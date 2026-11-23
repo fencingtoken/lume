@@ -62,6 +62,9 @@ export default function App() {
   const watchedPaths = useRef<Set<string>>(new Set());
   const [sidebarWidth, setSidebarWidth] = useState(288);
   const [resizing, setResizing] = useState(false);
+  // After the width transition finishes, remove the closed rail from layout
+  // entirely so no child can leave a blank column behind.
+  const [sidebarHidden, setSidebarHidden] = useState(false);
   const [terminalHeight, setTerminalHeight] = useState(260);
   const [resizingTerminal, setResizingTerminal] = useState(false);
 
@@ -194,6 +197,15 @@ export default function App() {
   useEffect(() => {
     setTerminalHeight(settings.terminalHeight);
   }, [settings.terminalHeight]);
+
+  useEffect(() => {
+    if (sidebarOpen) {
+      setSidebarHidden(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setSidebarHidden(true), 280);
+    return () => window.clearTimeout(timer);
+  }, [sidebarOpen]);
 
   useEffect(() => {
     document.documentElement.style.setProperty("--material-alpha", String(settings.materialOpacity));
@@ -444,7 +456,11 @@ export default function App() {
         <ActivityRail />
         <aside
           className="app-sidebar"
-          style={{ width: sidebarOpen ? sidebarWidth : 0 }}
+          style={{
+            width: sidebarOpen ? sidebarWidth : 0,
+            display: sidebarHidden ? "none" : undefined,
+            "--sidebar-width": sidebarWidth + "px",
+          } as CSSProperties}
           data-closed={sidebarOpen ? "false" : "true"}
           aria-hidden={!sidebarOpen}
         >

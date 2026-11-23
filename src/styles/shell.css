@@ -677,7 +677,18 @@
   overflow: hidden;
   z-index: 10;
   transition: width 260ms var(--ease-spring);
-  animation: lm-fade-in 180ms var(--ease) both;
+  animation: lm-sidebar-in 260ms var(--ease-spring);
+}
+
+@keyframes lm-sidebar-in {
+  from {
+    width: 0;
+    opacity: 0;
+  }
+  to {
+    width: var(--sidebar-width, 300px);
+    opacity: 1;
+  }
 }
 
 .app[data-resizing="true"] .app-sidebar {
