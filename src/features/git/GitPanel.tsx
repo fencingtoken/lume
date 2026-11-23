@@ -40,6 +40,7 @@ import { Menu, type MenuEntry } from "@/ui/Menu";
 import { buildCommitPatch, commitAuthorTime, shortCommitHash } from "./commitActions";
 import { useGitCopy } from "./useGitCopy";
 import { ChangesSection, type GitRowAction, type GitSectionId } from "./ChangesTree";
+import { CommitRefs } from "./CommitRefs";
 import { CommitComposer, type CommitRootOption } from "./CommitComposer";
 import { DiscardDialog, type DiscardRequest } from "./DiscardDialog";
 import type { GitTreeFile } from "./gitTree";
@@ -132,6 +133,9 @@ export function GitPanel() {
   const [diffCopying, setDiffCopying] = useState(false);
   const { toast, show, copy } = useGitCopy();
   const requestId = useRef(0);
+  // Only clear the list when the repository changes; stage/commit refreshes keep
+  // the previous rows on screen until the new page arrives (no flash).
+  const historyPathRef = useRef<string | null>(null);
   const stageGit = useAppStore((state) => state.stageGit);
   const unstageGit = useAppStore((state) => state.unstageGit);
   const discardGit = useAppStore((state) => state.discardGit);
@@ -199,7 +203,10 @@ export function GitPanel() {
     requestId.current = current;
     setHistoryLoading(true);
     setHistoryError(null);
-    setHistory([]);
+    if (historyPathRef.current !== historyWorkspacePath) {
+      historyPathRef.current = historyWorkspacePath;
+      setHistory([]);
+    }
     api
       .gitLog(historyWorkspacePath, null, historyLimit)
       .then((list) => {
@@ -829,6 +836,7 @@ export function GitPanel() {
                   </span>
                   <span className="git-commit__text">
                     <span className="git-commit__summary">{commit.summary || commit.shortId}</span>
+                    <CommitRefs refs={commit.refs} localOnly={commit.localOnly} />
                     <span className="git-commit__meta">
                       <span className="git-commit__author">{commit.author}</span>
                       <span className="git-commit__dot" aria-hidden="true">

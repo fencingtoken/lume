@@ -99,25 +99,54 @@ click itself keeps opening the diff.
 - Commits go to the current branch (HEAD). Detached HEAD commits are allowed by
   git and are not moved to a branch by Lume.
 
+## History decorations
+
+History remains read-only, but each row now carries its Git decorations:
+
+- `GitCommit.refs` is a list of `{ name, kind, isHead }` entries read from
+  `repo.references()`: `refs/heads/*` → `branch`, `refs/remotes/*` → `remote`
+  (`origin/HEAD` aliases are skipped), `refs/tags/*` → `tag` (annotated tags are
+  peeled to their commit). The reference that `HEAD` points at is marked
+  `isHead`. Decorations are ordered HEAD → local branch → remote → tag, capped
+  at six per commit.
+- `GitCommit.localOnly` is true when the commit is **not** reachable from the
+  upstream of the current HEAD branch. The upstream set is collected with a
+  revwalk capped at 5000 commits; a detached HEAD or a branch without an
+  upstream means no commit is flagged (no false badges).
+- The history row shows compact chips under the summary: HEAD/local branch with
+  a branch icon (accent), remote branches with a cloud icon (muted blue), tags
+  with a dashed tag chip, and a Local badge with a cloud-off icon for local-only
+  commits (`尚未推送到远端` / `Not pushed to the remote yet` tooltip). Chips shrink
+  and ellipsize, and live on their own line so author, time and short hash never
+  move. The commit detail header repeats the same chips.
+- The history list refreshes when Git status refreshes after stage/unstage/
+  discard/commit; refresh keeps the previous rows visible until the new page
+  arrives, so a new local commit appears with its Local badge without a reload.
+
 ## Browser mock
 
 The browser build keeps an **in-memory working tree** per root, seeded with
 staged, unstaged and untracked files across nested folders. git_stage,
 git_unstage, git_discard and git_commit mutate that state and return the same
 shapes as Rust; history and git_info read it back, so Playwright can exercise the
-whole workflow without a repository on disk.
+whole workflow without a repository on disk. Seeded commits carry branch, remote
+and tag decorations plus `localOnly` flags; a mock commit moves the branch chip
+to the new HEAD and marks it local-only until the next push (which the mock does
+not simulate).
 
 ## QA
 
     pnpm typecheck
-    cd src-tauri && cargo test    # git write tests: stage/folder, unstage, discard, commit, scope
+    cd src-tauri && cargo test    # git write tests: stage/folder, unstage, discard, commit, scope, refs/localOnly
     pnpm build
     node scripts/e2e-git-write.mjs   # tree/flat, stage, unstage, discard, delete, commit, menu
     node scripts/e2e-git-menu.mjs    # history menu + diff navigation regression
+    node scripts/e2e-git-refs.mjs    # branch/remote/tag/local-only chips, commit flow, ink/paper, 980
     pnpm test:ui
 
 Screenshots are written to .screenshots/e2e-git-write-*.png (ink/paper, 1440/980,
-tree and flat). Packaged-app smoke: open a scratch repository, stage a file,
+tree and flat) and .screenshots/e2e-git-refs-*.png (history chips and detail,
+ink/paper, 1440/980, plus the after-commit Local badge). Packaged-app smoke: open a scratch repository, stage a file,
 unstage it, discard a modification, commit with Cmd+Enter, then verify with the
 git CLI that the index/worktree match the UI. Keep a copy of the repo first —
 discard and untracked deletion are irreversible by design.

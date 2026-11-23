@@ -25,6 +25,7 @@ import { Segmented } from "@/ui/Segmented";
 import { Spinner } from "@/ui/Spinner";
 import { DiffSurface, type DiffNavState, type DiffSurfaceHandle } from "./DiffSurface";
 import { buildCommitPatch } from "./commitActions";
+import { CommitRefs } from "./CommitRefs";
 import { useGitCopy } from "./useGitCopy";
 import {
   countLineStats,
@@ -268,6 +269,11 @@ export function CommitView({ tab, workspace }: ViewerProps) {
             </div>
           </div>
         </div>
+        <CommitRefs
+          refs={commit.refs}
+          localOnly={commit.localOnly}
+          className="commit-head__refs"
+        />
         {body ? <pre className="commit-head__body">{body}</pre> : null}
       </header>
 

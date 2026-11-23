@@ -200,11 +200,15 @@ await step("file rows use a fixed icon | name | badge | path | actions layout", 
   assert(metrics.name.right <= metrics.badge.x + 0.5, "name overlaps the status badge");
   assert(metrics.badge.right <= metrics.path.x + 0.5, "badge overlaps the path");
   assert(metrics.path.right <= metrics.actions.x + 0.5, "path overlaps the actions slot");
-  assert(metrics.actions.width >= 40, "actions slot is not reserved: " + metrics.actions.width);
+  assert(metrics.actions.width < 1, "actions slot should be collapsed at rest: " + metrics.actions.width);
   assert(metrics.actionsPosition === "static", "actions are overlaid: " + metrics.actionsPosition);
   assert(metrics.badge.width <= 16 && metrics.badge.height <= 16, "status badge too large");
   assert(metrics.badgeText === "M", "unexpected status badge " + metrics.badgeText);
   assert(!metrics.oldBadge, "legacy leading badge is still rendered");
+  await row.hover();
+  await page.waitForTimeout(180);
+  const hoveredSlot = await row.locator(".git-row__actions").evaluate((element) => element.getBoundingClientRect().width);
+  assert(hoveredSlot >= 20, "actions do not expand on hover: " + hoveredSlot);
   const slotLabel = await row.locator('[data-action="unstage"]').getAttribute("aria-label");
   assert(slotLabel === "Unstage", "action aria-label: " + slotLabel);
   const slotTitle = await row.locator('[data-action="unstage"]').getAttribute("title");
@@ -245,12 +249,16 @@ await step("folder rows keep their count clear of the action slot and show no st
     assert(info.dotCount === 0, "folder " + path + " still renders an aggregate dot");
     assert(info.count, "folder " + path + " has no count");
     assert(info.count.right <= info.actions.x + 0.5, "count overlaps actions on " + path);
-    assert(info.actions.width >= 40, "folder actions slot not reserved on " + path);
+    assert(info.actions.width < 1, "folder actions should be collapsed at rest on " + path);
     assert(info.actionsPosition === "static", "folder actions overlay on " + path);
     assert(!info.oldBadge, "folder " + path + " still renders a big letter badge");
   }
   await dirNode("untracked", "docs").locator("> .git-tree__dir-row").hover();
   await page.waitForTimeout(200);
+  const folderHover = await dirNode("untracked", "docs")
+    .locator("> .git-tree__dir-row > .git-row__actions")
+    .evaluate((element) => element.getBoundingClientRect().width);
+  assert(folderHover >= 20, "folder actions do not expand on hover: " + folderHover);
   await shot("e2e-git-write-folder-actions-ink");
 });
 

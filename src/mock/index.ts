@@ -450,6 +450,11 @@ const mockCommits: GitCommit[] = [
     email: "mira@lume.local",
     time: Date.now() - 1000 * 60 * 90,
     parents: ["c3b81d9f2a6e4c0b7d5e8f1a9b3c6d0e2f4a7b9c"],
+    refs: [
+      { name: "feat/lume-v1", kind: "branch", isHead: true },
+    ],
+    // Two commits ahead of origin/feat/lume-v1 in the mock git_info.
+    localOnly: true,
   },
   {
     id: "c3b81d9f2a6e4c0b7d5e8f1a9b3c6d0e2f4a7b9c",
@@ -460,6 +465,8 @@ const mockCommits: GitCommit[] = [
     email: "ilya@lume.local",
     time: Date.now() - 1000 * 60 * 60 * 5,
     parents: ["7d4e2b8a1c9f3e6b0a2d5c8f4e7b1a3d6c9f0e2b"],
+    refs: [],
+    localOnly: true,
   },
   {
     id: "7d4e2b8a1c9f3e6b0a2d5c8f4e7b1a3d6c9f0e2b",
@@ -470,6 +477,11 @@ const mockCommits: GitCommit[] = [
     email: "mira@lume.local",
     time: Date.now() - 1000 * 60 * 60 * 26,
     parents: ["1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d"],
+    refs: [
+      { name: "origin/feat/lume-v1", kind: "remote", isHead: false },
+      { name: "v1.2.0", kind: "tag", isHead: false },
+    ],
+    localOnly: false,
   },
   {
     id: "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d",
@@ -480,6 +492,8 @@ const mockCommits: GitCommit[] = [
     email: "sora@lume.local",
     time: Date.now() - 1000 * 60 * 60 * 50,
     parents: [],
+    refs: [{ name: "v1.0.0", kind: "tag", isHead: false }],
+    localOnly: false,
   },
 ];
 
@@ -799,6 +813,15 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
       const shortId = id.slice(0, 7);
       const lines = message.split("\n");
       const summary = lines[0];
+      const branch = workspaceForPath(workspacePath)?.gitBranch ?? "feat/lume-v1";
+      // The local branch moves to the new commit; the old HEAD keeps its tags
+      // and remote refs (the mock remote is one push behind).
+      const previousHead = mockCommits[0];
+      if (previousHead) {
+        previousHead.refs = (previousHead.refs ?? []).filter(
+          (reference) => !(reference.kind === "branch" && reference.isHead),
+        );
+      }
       mockCommits.unshift({
         id,
         shortId,
@@ -808,6 +831,8 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
         email: "mira@lume.local",
         time: Date.now(),
         parents: parentId ? [parentId] : [],
+        refs: [{ name: branch, kind: "branch", isHead: true }],
+        localOnly: true,
       });
       mockHeads[gitRootKey(workspacePath)] = id;
       for (const entry of staged) {

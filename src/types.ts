@@ -166,6 +166,17 @@ export interface GitInfo {
   remote: string | null;
 }
 
+export type GitCommitRefKind = "branch" | "remote" | "tag";
+
+/** A branch, remote branch or tag pointing at a commit. */
+export interface GitCommitRef {
+  /** Short name: `main`, `origin/main` or `v1.2.0`. */
+  name: string;
+  kind: GitCommitRefKind;
+  /** True when this reference is the current HEAD branch (or tag). */
+  isHead: boolean;
+}
+
 export interface GitCommit {
   id: string;
   shortId: string;
@@ -175,6 +186,10 @@ export interface GitCommit {
   email: string;
   time: number;
   parents: string[];
+  /** HEAD first, then local branch, remote branch and tag (capped server-side). */
+  refs?: GitCommitRef[];
+  /** True when the commit is not reachable from the HEAD branch upstream. */
+  localOnly?: boolean;
 }
 
 /** Result of git_commit: the new HEAD commit and its first message line. */

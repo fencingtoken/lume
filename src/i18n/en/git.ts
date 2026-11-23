@@ -134,4 +134,11 @@ export const en = {
   "git.confirmDelete": "Delete",
   "git.folderStatus": "{count} files · {statuses}",
   "git.resetSplit": "Reset split view (double-click)",
+  "git.refs": "Commit references",
+  "git.head": "HEAD",
+  "git.localBranch": "Local branch",
+  "git.remote": "Remote branch",
+  "git.tag": "Tag",
+  "git.localOnly": "Local",
+  "git.localOnlyHint": "Not pushed to the remote yet",
 } as const;

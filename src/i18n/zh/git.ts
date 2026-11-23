@@ -136,4 +136,11 @@ export const zh: Record<keyof typeof en, string> = {
   "git.confirmDelete": "删除",
   "git.folderStatus": "{count} 个文件 · {statuses}",
   "git.resetSplit": "重置分栏（双击）",
+  "git.refs": "提交引用",
+  "git.head": "HEAD",
+  "git.localBranch": "本地分支",
+  "git.remote": "远端分支",
+  "git.tag": "标签",
+  "git.localOnly": "本地",
+  "git.localOnlyHint": "尚未推送到远端",
 };

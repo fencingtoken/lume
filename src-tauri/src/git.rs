@@ -4,6 +4,7 @@ use git2::{
 };
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use serde::Serialize;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -17,6 +18,10 @@ const MAX_STATUS_ENTRIES: usize = 4096;
 const DEFAULT_LOG_LIMIT: usize = 100;
 const DEFAULT_FILE_HISTORY_LIMIT: usize = 50;
 const MAX_LIMIT: usize = 500;
+/// Decorations rendered on one history row; keeps the chip row readable.
+const MAX_REFS_PER_COMMIT: usize = 6;
+/// Upper bound for the upstream reachability walk used to flag local-only commits.
+const MAX_UPSTREAM_WALK: usize = 5_000;
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -41,6 +46,18 @@ pub struct GitStatusEntry {
     pub staged: bool,
 }
 
+/// A branch, remote branch or tag that points at a commit.
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct GitCommitRef {
+    /// Short display name: `main`, `origin/main` or `v1.2.0`.
+    pub name: String,
+    /// `"branch"`, `"remote"` or `"tag"`.
+    pub kind: String,
+    /// True when this reference is the current `HEAD` branch (or tag).
+    pub is_head: bool,
+}
+
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct GitCommit {
@@ -52,6 +69,14 @@ pub struct GitCommit {
     pub email: String,
     pub time: i64,
     pub parents: Vec<String>,
+    /// Decorations pointing at this commit, HEAD first, then local branch,
+    /// remote branch and tag (capped).
+    #[serde(default)]
+    pub refs: Vec<GitCommitRef>,
+    /// True when the commit is not reachable from the HEAD branch's upstream.
+    /// Always false when the branch has no upstream configured.
+    #[serde(default)]
+    pub local_only: bool,
 }
 
 #[derive(Serialize, Clone)]
@@ -282,6 +307,125 @@ fn text_side(bytes: &[u8]) -> String {
 // Commits
 // ---------------------------------------------------------------------------
 
+/// Map one full reference name to `(sort_rank, display_name, kind)`.
+/// HEAD decorations sort first, then local branches, remotes and tags.
+fn ref_decoration(full_name: &str) -> Option<(u8, String, &'static str)> {
+    if let Some(name) = full_name.strip_prefix("refs/heads/") {
+        return Some((1, name.to_string(), "branch"));
+    }
+    if let Some(name) = full_name.strip_prefix("refs/remotes/") {
+        // `origin/HEAD` is a symbolic alias of another remote branch.
+        if name.ends_with("/HEAD") {
+            return None;
+        }
+        return Some((2, name.to_string(), "remote"));
+    }
+    full_name
+        .strip_prefix("refs/tags/")
+        .map(|name| (3, name.to_string(), "tag"))
+}
+
+/// Commit decorations shared by one history read: a ref map plus the set of
+/// commits reachable from the HEAD branch upstream (when one exists).
+#[derive(Default)]
+struct CommitDecorations {
+    refs: HashMap<Oid, Vec<GitCommitRef>>,
+    upstream: Option<HashSet<Oid>>,
+}
+
+impl CommitDecorations {
+    fn decorate(&self, commit: &mut GitCommit) {
+        let Ok(oid) = commit.id.parse::<Oid>() else {
+            return;
+        };
+        if let Some(refs) = self.refs.get(&oid) {
+            commit.refs = refs.clone();
+        }
+        if let Some(upstream) = &self.upstream {
+            commit.local_only = !upstream.contains(&oid);
+        }
+    }
+}
+
+/// Collect every branch / remote branch / tag and attach it to its commit OID.
+fn collect_refs(repo: &Repository) -> HashMap<Oid, Vec<GitCommitRef>> {
+    let head_name = repo
+        .find_reference("HEAD")
+        .ok()
+        .and_then(|head| head.symbolic_target().map(str::to_string));
+    // Keep the sort rank beside each ref so a commit with many decorations can
+    // be ordered head → local branch → remote → tag before capping.
+    let mut ranked: HashMap<Oid, Vec<(u8, GitCommitRef)>> = HashMap::new();
+    if let Ok(references) = repo.references() {
+        for reference in references.flatten() {
+            let Some(full_name) = reference.name().map(str::to_string) else {
+                continue;
+            };
+            let Some((rank, name, kind)) = ref_decoration(&full_name) else {
+                continue;
+            };
+            // Annotated tags point at a tag object: peel to the commit it tags.
+            let oid = match reference.peel_to_commit() {
+                Ok(commit) => commit.id(),
+                Err(_) => continue,
+            };
+            let is_head = head_name.as_deref() == Some(full_name.as_str());
+            ranked.entry(oid).or_default().push((
+                if is_head { 0 } else { rank },
+                GitCommitRef {
+                    name,
+                    kind: kind.to_string(),
+                    is_head,
+                },
+            ));
+        }
+    }
+
+    let mut refs: HashMap<Oid, Vec<GitCommitRef>> = HashMap::new();
+    for (oid, mut list) in ranked {
+        list.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.name.cmp(&b.1.name)));
+        let decorations: Vec<GitCommitRef> = list
+            .into_iter()
+            .take(MAX_REFS_PER_COMMIT)
+            .map(|(_, decoration)| decoration)
+            .collect();
+        if !decorations.is_empty() {
+            refs.insert(oid, decorations);
+        }
+    }
+    refs
+}
+
+/// Commits reachable from the upstream of the current HEAD branch, capped so a
+/// huge remote history cannot stall the log. `None` means the branch has no
+/// upstream (or HEAD is detached), so nothing can be called local-only.
+fn upstream_reachable(repo: &Repository) -> Option<HashSet<Oid>> {
+    let head = repo.head().ok()?;
+    if !head.is_branch() {
+        return None;
+    }
+    let branch = repo
+        .find_branch(head.shorthand()?, BranchType::Local)
+        .ok()?;
+    let upstream_oid = branch.upstream().ok()?.get().target()?;
+    let mut revwalk = repo.revwalk().ok()?;
+    revwalk.push(upstream_oid).ok()?;
+    let mut reachable = HashSet::new();
+    for oid in revwalk.take(MAX_UPSTREAM_WALK) {
+        if let Ok(oid) = oid {
+            reachable.insert(oid);
+        }
+    }
+    Some(reachable)
+}
+
+fn collect_decorations(repo: &Repository) -> CommitDecorations {
+    CommitDecorations {
+        refs: collect_refs(repo),
+        upstream: upstream_reachable(repo),
+    }
+}
+
 fn commit_to_commit(commit: &git2::Commit<'_>) -> GitCommit {
     let author = commit.author();
     let summary = commit.summary_bytes().map(lossy).unwrap_or_default();
@@ -295,6 +439,8 @@ fn commit_to_commit(commit: &git2::Commit<'_>) -> GitCommit {
         email: lossy(author.email_bytes()),
         time: commit.time().seconds().saturating_mul(1000),
         parents: commit.parent_ids().map(|oid| oid.to_string()).collect(),
+        refs: Vec::new(),
+        local_only: false,
     }
 }
 
@@ -340,6 +486,9 @@ fn walk_history(
         return Ok(Vec::new());
     }
 
+    // Read decorations once per history walk; each commit then only copies its
+    // own refs and local-only flag.
+    let decorations = collect_decorations(repo);
     let pathspec = rel_path.map(|rel| repo_path(prefix, rel));
     let mut commits: Vec<GitCommit> = Vec::new();
     for oid in revwalk {
@@ -361,7 +510,9 @@ fn walk_history(
                 Err(_) => continue,
             }
         }
-        commits.push(commit_to_commit(&commit));
+        let mut decorated = commit_to_commit(&commit);
+        decorations.decorate(&mut decorated);
+        commits.push(decorated);
     }
     Ok(commits)
 }
@@ -484,8 +635,10 @@ fn commit_detail(repo: &Repository, commit: &git2::Commit<'_>) -> Result<GitComm
         });
     }
 
+    let mut decorated = commit_to_commit(commit);
+    collect_decorations(repo).decorate(&mut decorated);
     Ok(GitCommitDetail {
-        commit: commit_to_commit(commit),
+        commit: decorated,
         files,
     })
 }
@@ -1559,6 +1712,88 @@ mod tests {
         .expect("nested worktree diff");
         assert_eq!(diff.original, "inside\n");
         assert_eq!(diff.modified, "changed inside\n");
+    }
+
+    #[test]
+    fn log_attaches_refs_and_marks_local_only_commits() {
+        let temp = TempDir::new();
+        let repo = init_repo(&temp);
+        write_file(&repo, "a.txt", "one\n");
+        stage(&repo, "a.txt");
+        let base = stage_commit(&repo, "base");
+        {
+            let base_commit = repo.find_commit(base).expect("base commit");
+            repo.branch("feature", &base_commit, false).expect("branch");
+            repo.tag_lightweight("v1.0.0", base_commit.as_object(), false)
+                .expect("tag");
+        }
+
+        // No upstream configured yet: refs are attached but nothing is local-only.
+        let log = git_log(temp.display(), None, None).expect("log");
+        assert_eq!(log.len(), 1);
+        let head_branch = log[0]
+            .refs
+            .iter()
+            .find(|reference| reference.kind == "branch" && reference.name == "main")
+            .expect("main branch ref");
+        assert!(head_branch.is_head, "main should be flagged as HEAD");
+        assert!(log[0]
+            .refs
+            .iter()
+            .any(|reference| reference.kind == "branch"
+                && reference.name == "feature"
+                && !reference.is_head));
+        assert!(log[0]
+            .refs
+            .iter()
+            .any(|reference| reference.kind == "tag" && reference.name == "v1.0.0"));
+        assert!(log[0].refs.len() <= MAX_REFS_PER_COMMIT);
+        assert!(!log[0].local_only, "no upstream means no local-only badge");
+
+        // Track origin/main at the base commit, then commit locally.
+        repo.remote("origin", "https://example.com/lume.git")
+            .expect("remote");
+        repo.reference("refs/remotes/origin/main", base, true, "track origin")
+            .expect("remote ref");
+        {
+            let mut branch = repo.find_branch("main", BranchType::Local).expect("main");
+            branch.set_upstream(Some("origin/main")).expect("upstream");
+        }
+        write_file(&repo, "a.txt", "two\n");
+        stage(&repo, "a.txt");
+        stage_commit(&repo, "local work");
+
+        let log = git_log(temp.display(), None, None).expect("log after upstream");
+        assert_eq!(log.len(), 2);
+        assert!(log[0].local_only, "new commit should be local-only");
+        assert!(
+            !log[1].local_only,
+            "upstream commit should not be local-only"
+        );
+        assert!(
+            log[0]
+                .refs
+                .iter()
+                .any(|reference| reference.kind == "branch"
+                    && reference.name == "main"
+                    && reference.is_head),
+            "HEAD branch ref should move to the new commit"
+        );
+        assert!(
+            log[1]
+                .refs
+                .iter()
+                .any(|reference| reference.kind == "remote" && reference.name == "origin/main"),
+            "remote ref should decorate the tracked commit"
+        );
+
+        let detail = git_commit_detail(temp.display(), log[0].id.clone()).expect("detail");
+        assert!(detail.commit.local_only);
+        assert!(detail
+            .commit
+            .refs
+            .iter()
+            .any(|reference| reference.kind == "branch" && reference.is_head));
     }
 
     #[test]
