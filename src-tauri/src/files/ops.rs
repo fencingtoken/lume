@@ -1,0 +1,448 @@
+//! File creation, rename/move and Trash delete inside opened workspaces.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use super::FileNode;
+
+/// Entry names Lume is willing to create or rename to. Rejects separators,
+/// traversal segments and the Git metadata directory. The parent is validated
+/// separately (canonicalised + inside a registered workspace).
+fn validate_entry_name(name: &str) -> Result<(), String> {
+    if name.is_empty() || name == "." || name == ".." {
+        return Err("名称不能为空，也不能是 . 或 ..".into());
+    }
+    if name.contains('/') || name.contains('\\') {
+        return Err("名称不能包含路径分隔符".into());
+    }
+    if name.contains('\0') {
+        return Err("名称包含无效字符".into());
+    }
+    if name.len() > 255 {
+        return Err("名称过长".into());
+    }
+    if name == ".git" {
+        return Err("不能对 .git 目录执行此操作".into());
+    }
+    Ok(())
+}
+
+/// True when any component of `path` is `.git`. Lume never writes Git metadata.
+fn path_has_git_component(path: &Path) -> bool {
+    path.components()
+        .any(|component| component.as_os_str() == ".git")
+}
+
+/// Workspace-relative, forward-slash path for a node that already exists.
+/// Falls back to the file name when the owning root cannot be resolved.
+fn workspace_rel_path(path: &Path) -> String {
+    if let Some(root) = crate::scope::root_for(path) {
+        if let Ok(rel) = path.strip_prefix(&root) {
+            return rel.to_string_lossy().replace('\\', "/");
+        }
+    }
+    path.file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_default()
+}
+
+fn node_for(path: &Path) -> Result<FileNode, String> {
+    let metadata = fs::symlink_metadata(path).map_err(|e| format!("无法读取文件信息（{e}）"))?;
+    let is_dir = metadata.is_dir();
+    let name = path
+        .file_name()
+        .map(|value| value.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let is_symlink = metadata.file_type().is_symlink();
+    Ok(FileNode {
+        name: name.clone(),
+        path: path.to_string_lossy().to_string(),
+        rel_path: workspace_rel_path(path),
+        kind: if is_dir { "dir".into() } else { "file".into() },
+        size: if is_dir { 0 } else { metadata.len() },
+        is_symlink,
+        hidden: name.starts_with('.'),
+    })
+}
+
+/// Create an empty UTF-8 file or a directory below an existing parent.
+///
+/// The parent is canonicalised and must live inside a registered workspace; the
+/// target must not exist yet (created with `create_new` so a race cannot
+/// clobber an existing file) and may not touch `.git`. Returns the new entry in
+/// the same shape as `fs_list_dir`.
+#[tauri::command]
+pub fn fs_create(path: String, kind: String) -> Result<FileNode, String> {
+    let kind = kind.trim().to_string();
+    if kind != "file" && kind != "dir" {
+        return Err("不支持的类型".into());
+    }
+    let requested = PathBuf::from(path.trim());
+    if path.trim().is_empty() {
+        return Err("需要提供路径".into());
+    }
+    if !requested.is_absolute() {
+        return Err("路径必须是绝对路径".into());
+    }
+    let name = requested
+        .file_name()
+        .map(|value| value.to_string_lossy().to_string())
+        .ok_or_else(|| "需要提供名称".to_string())?;
+    validate_entry_name(&name)?;
+    let parent_raw = requested
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .ok_or_else(|| "需要提供父目录".to_string())?;
+    let parent = fs::canonicalize(parent_raw).map_err(|e| format!("无法访问该目录（{e}）"))?;
+    if !parent.is_dir() {
+        return Err("父路径不是文件夹".into());
+    }
+    crate::scope::require(&parent)?;
+    if path_has_git_component(&parent) {
+        return Err("不能修改 .git 中的内容".into());
+    }
+    let target = parent.join(&name);
+    if fs::symlink_metadata(&target).is_ok() {
+        return Err("同名文件或文件夹已存在".into());
+    }
+    if kind == "dir" {
+        fs::create_dir(&target).map_err(|e| format!("无法创建文件夹（{e}）"))?;
+    } else {
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&target)
+            .map_err(|e| format!("无法创建文件（{e}）"))?;
+    }
+    node_for(&target)
+}
+
+/// Rename or move an entry inside the opened workspaces.
+///
+/// Both the source and the destination parent are canonicalised and must be in
+/// scope. Workspace roots, `.git` contents, existing destinations and moving a
+/// folder into itself are rejected. A cross-volume move of a single file falls
+/// back to copy + delete; folders stay on one volume (the UI only offers
+/// in-workspace moves, which share a volume in practice).
+#[tauri::command]
+pub fn fs_rename(path: String, new_path: String) -> Result<FileNode, String> {
+    let source_raw = path.trim();
+    if source_raw.is_empty() {
+        return Err("需要提供源路径".into());
+    }
+    let source =
+        fs::canonicalize(source_raw).map_err(|e| format!("无法访问该文件或文件夹（{e}）"))?;
+    crate::scope::require(&source)?;
+    if crate::scope::is_root(&source) {
+        return Err("不能重命名或移动工作区根目录".into());
+    }
+    if path_has_git_component(&source) {
+        return Err("不能修改 .git 中的内容".into());
+    }
+
+    let destination_raw = new_path.trim();
+    if destination_raw.is_empty() {
+        return Err("需要提供目标路径".into());
+    }
+    let destination = PathBuf::from(destination_raw);
+    if !destination.is_absolute() {
+        return Err("目标路径必须是绝对路径".into());
+    }
+    let name = destination
+        .file_name()
+        .map(|value| value.to_string_lossy().to_string())
+        .ok_or_else(|| "需要提供目标名称".to_string())?;
+    validate_entry_name(&name)?;
+    let destination_parent_raw = destination
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .ok_or_else(|| "需要提供目标文件夹".to_string())?;
+    let destination_parent =
+        fs::canonicalize(destination_parent_raw).map_err(|_| "目标文件夹不存在".to_string())?;
+    if !destination_parent.is_dir() {
+        return Err("目标路径不是文件夹".into());
+    }
+    crate::scope::require(&destination_parent)?;
+    if path_has_git_component(&destination_parent) {
+        return Err("不能修改 .git 中的内容".into());
+    }
+    let target = destination_parent.join(&name);
+    if target == source {
+        return node_for(&source);
+    }
+    if fs::symlink_metadata(&target).is_ok() {
+        return Err("目标位置已存在同名文件或文件夹".into());
+    }
+    if source.is_dir() && target.starts_with(&source) {
+        return Err("不能把文件夹移动到它自身内部".into());
+    }
+    if let Err(error) = fs::rename(&source, &target) {
+        // EXDEV: the destination is on another volume. A single file can be
+        // copied safely; folders keep their error so nothing is half-moved.
+        let cross_volume = error.raw_os_error() == Some(18);
+        if !cross_volume {
+            return Err(format!("无法移动文件（{error}）"));
+        }
+        if source.is_file() {
+            fs::copy(&source, &target).map_err(|e| format!("无法复制文件（{e}）"))?;
+            fs::remove_file(&source).map_err(|e| format!("无法删除源文件（{e}）"))?;
+        } else {
+            return Err("暂不支持跨磁盘移动文件夹，请先在访达中移动".into());
+        }
+    }
+    node_for(&target)
+}
+
+/// Move a file or folder to the system Trash. Never deletes permanently.
+///
+/// Workspace roots and anything inside `.git` are rejected; the target must
+/// live inside a registered workspace.
+#[tauri::command]
+pub fn fs_delete_to_trash(path: String) -> Result<(), String> {
+    let raw = path.trim();
+    if raw.is_empty() {
+        return Err("需要提供路径".into());
+    }
+    let target = fs::canonicalize(raw).map_err(|e| format!("无法访问该文件或文件夹（{e}）"))?;
+    crate::scope::require(&target)?;
+    if crate::scope::is_root(&target) {
+        return Err("不能删除工作区根目录".into());
+    }
+    if path_has_git_component(&target) {
+        return Err("不能删除 .git 中的内容".into());
+    }
+    trash::delete(&target).map_err(|e| format!("无法移入废纸篓（{e}）"))?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use super::super::test_support::{path_str, temp_dir};
+
+    #[test]
+    fn creates_files_and_folders_inside_scope() {
+        let root = temp_dir("create");
+        let file = fs_create(path_str(&root.join("notes.md")), "file".into()).unwrap();
+        assert_eq!(file.kind, "file");
+        assert_eq!(file.name, "notes.md");
+        assert_eq!(file.rel_path, "notes.md");
+        assert!(root.join("notes.md").is_file());
+        assert_eq!(fs::metadata(root.join("notes.md")).unwrap().len(), 0);
+
+        let dir = fs_create(path_str(&root.join("drafts")), "dir".into()).unwrap();
+        assert_eq!(dir.kind, "dir");
+        assert_eq!(dir.rel_path, "drafts");
+        assert!(root.join("drafts").is_dir());
+
+        // Nested creation needs the parent to exist already.
+        assert!(fs_create(path_str(&root.join("drafts/deep")), "dir".into()).is_ok());
+        let nested = fs_create(path_str(&root.join("drafts/deep/todo.md")), "file".into()).unwrap();
+        assert_eq!(nested.rel_path, "drafts/deep/todo.md");
+
+        // Hidden files are allowed, .git and invalid names are not.
+        assert!(fs_create(path_str(&root.join(".env")), "file".into()).is_ok());
+        assert!(fs_create(path_str(&root.join(".git")), "dir".into()).is_err());
+        assert!(fs_create(path_str(&root.join(".git/config")), "file".into()).is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rejects_duplicate_targets_and_invalid_names() {
+        let root = temp_dir("duplicate");
+        fs_create(path_str(&root.join("taken.md")), "file".into()).unwrap();
+        let duplicate = fs_create(path_str(&root.join("taken.md")), "file".into()).unwrap_err();
+        assert!(
+            duplicate.contains("已存在"),
+            "unexpected error: {duplicate}"
+        );
+        // A folder cannot shadow an existing file and vice versa.
+        assert!(fs_create(path_str(&root.join("taken.md")), "dir".into()).is_err());
+        fs_create(path_str(&root.join("folder")), "dir".into()).unwrap();
+        assert!(fs_create(path_str(&root.join("folder")), "file".into()).is_err());
+        assert!(fs_create(path_str(&root.join("thing")), "socket".into()).is_err());
+
+        assert!(validate_entry_name("").is_err());
+        assert!(validate_entry_name(".").is_err());
+        assert!(validate_entry_name("..").is_err());
+        assert!(validate_entry_name("a/b").is_err());
+        assert!(validate_entry_name(".git").is_err());
+        assert!(validate_entry_name("with\0nul").is_err());
+        assert!(validate_entry_name("normal name.md").is_ok());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn renames_and_moves_entries_inside_scope() {
+        let root = temp_dir("rename");
+        fs_create(path_str(&root.join("docs")), "dir".into()).unwrap();
+        fs_create(path_str(&root.join("note.md")), "file".into()).unwrap();
+        fs::write(root.join("note.md"), "hello").unwrap();
+
+        let moved = fs_rename(
+            path_str(&root.join("note.md")),
+            path_str(&root.join("docs/note.md")),
+        )
+        .unwrap();
+        assert_eq!(
+            moved.path,
+            fs::canonicalize(root.join("docs/note.md"))
+                .unwrap()
+                .to_string_lossy()
+        );
+        assert_eq!(moved.rel_path, "docs/note.md");
+        assert!(!root.join("note.md").exists());
+        assert_eq!(
+            fs::read_to_string(root.join("docs/note.md")).unwrap(),
+            "hello"
+        );
+
+        // Renaming a folder carries its contents.
+        fs_rename(
+            path_str(&root.join("docs")),
+            path_str(&root.join("reference")),
+        )
+        .unwrap();
+        assert!(root.join("reference/note.md").is_file());
+        assert!(!root.join("docs").exists());
+
+        // Renaming to the same path is a harmless no-op.
+        let same = fs_rename(
+            path_str(&root.join("reference/note.md")),
+            path_str(&root.join("reference/note.md")),
+        )
+        .unwrap();
+        assert_eq!(same.rel_path, "reference/note.md");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn moves_between_registered_workspace_roots() {
+        let first = temp_dir("move-source");
+        let second = temp_dir("move-target");
+        fs::write(first.join("shared.md"), "shared").unwrap();
+        let result = fs_rename(
+            path_str(&first.join("shared.md")),
+            path_str(&second.join("shared.md")),
+        )
+        .unwrap();
+        assert_eq!(result.rel_path, "shared.md");
+        assert!(second.join("shared.md").is_file());
+        assert!(!first.join("shared.md").exists());
+        let _ = fs::remove_dir_all(&first);
+        let _ = fs::remove_dir_all(&second);
+    }
+
+    #[test]
+    fn rename_rejects_overwrite_roots_self_move_and_scope_escape() {
+        let root = temp_dir("rename-guard");
+        fs::write(root.join("one.md"), "one").unwrap();
+        fs::write(root.join("two.md"), "two").unwrap();
+        fs_create(path_str(&root.join("nested")), "dir".into()).unwrap();
+
+        let overwrite = fs_rename(
+            path_str(&root.join("one.md")),
+            path_str(&root.join("two.md")),
+        )
+        .unwrap_err();
+        assert!(
+            overwrite.contains("已存在"),
+            "unexpected error: {overwrite}"
+        );
+        assert_eq!(fs::read_to_string(root.join("two.md")).unwrap(), "two");
+
+        let root_error =
+            fs_rename(path_str(&root), path_str(&root.join("renamed-root"))).unwrap_err();
+        assert!(
+            root_error.contains("根目录"),
+            "unexpected error: {root_error}"
+        );
+
+        let self_move = fs_rename(
+            path_str(&root.join("nested")),
+            path_str(&root.join("nested/inside")),
+        )
+        .unwrap_err();
+        assert!(self_move.contains("自身"), "unexpected error: {self_move}");
+
+        // Destination outside every registered workspace.
+        let outside = std::env::temp_dir().join(format!(
+            "lume-fsx-rename-outside-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = fs::remove_dir_all(&outside);
+        fs::create_dir_all(&outside).unwrap();
+        let escape = fs_rename(
+            path_str(&root.join("one.md")),
+            path_str(&outside.join("one.md")),
+        )
+        .unwrap_err();
+        assert!(escape.contains("outside"), "unexpected error: {escape}");
+        assert!(root.join("one.md").is_file());
+
+        // Source outside scope is refused too.
+        fs::write(outside.join("secret.md"), "secret").unwrap();
+        assert!(fs_rename(
+            path_str(&outside.join("secret.md")),
+            path_str(&root.join("secret.md")),
+        )
+        .is_err());
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn create_and_rename_reject_paths_outside_scope() {
+        let root = temp_dir("write-guard");
+        let outside = std::env::temp_dir().join(format!(
+            "lume-fsx-create-outside-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = fs::remove_dir_all(&outside);
+        fs::create_dir_all(&outside).unwrap();
+
+        let created = fs_create(path_str(&outside.join("escape.md")), "file".into()).unwrap_err();
+        assert!(created.contains("outside"), "unexpected error: {created}");
+        assert!(!outside.join("escape.md").exists());
+        assert!(fs_create(path_str(&root.join("ok.md")), "file".into()).is_ok());
+
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn delete_to_trash_rejects_roots_and_git_contents() {
+        let root = temp_dir("trash-guard");
+        fs::create_dir_all(root.join(".git/objects")).unwrap();
+        fs::write(root.join(".git/objects/loose"), "x").unwrap();
+        fs::write(root.join("keep.md"), "keep").unwrap();
+
+        let root_error = fs_delete_to_trash(path_str(&root)).unwrap_err();
+        assert!(
+            root_error.contains("根目录"),
+            "unexpected error: {root_error}"
+        );
+        let git_error = fs_delete_to_trash(path_str(&root.join(".git"))).unwrap_err();
+        assert!(git_error.contains(".git"), "unexpected error: {git_error}");
+        let nested_git =
+            fs_delete_to_trash(path_str(&root.join(".git/objects/loose"))).unwrap_err();
+        assert!(
+            nested_git.contains(".git"),
+            "unexpected error: {nested_git}"
+        );
+        assert!(root.join("keep.md").is_file());
+
+        // Missing paths fail before touching the Trash.
+        assert!(fs_delete_to_trash(path_str(&root.join("missing.md"))).is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
+}

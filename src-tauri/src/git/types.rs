@@ -1,0 +1,137 @@
+//! Serializable git payloads shared by the command modules.
+//!
+//! Field names and serde attributes cross the Tauri IPC boundary, so they are
+//! part of the renderer contract and must stay stable.
+
+use serde::Serialize;
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct GitInfo {
+    pub root: String,
+    pub branch: String,
+    pub upstream: Option<String>,
+    pub ahead: u32,
+    pub behind: u32,
+    pub dirty: bool,
+    pub head: String,
+    pub head_short: String,
+    pub remote: Option<String>,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct GitStatusEntry {
+    pub path: String,
+    pub rel_path: String,
+    pub status: String,
+    pub staged: bool,
+}
+
+/// One branch row in the title-bar switcher.
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct GitBranch {
+    /// Short display name: `main` for local, `origin/main` for remote refs.
+    pub name: String,
+    /// Canonical ref name: `refs/heads/main` or `refs/remotes/origin/main`.
+    pub full_name: String,
+    pub is_remote: bool,
+    pub is_current: bool,
+    /// Upstream shorthand of a local branch (`origin/main`), when configured.
+    pub upstream: Option<String>,
+    pub ahead: u32,
+    pub behind: u32,
+    /// Author time of the branch tip in milliseconds (0 for unreadable refs).
+    pub last_commit_time: i64,
+}
+
+/// Result of git_branches.
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct GitBranches {
+    /// Canonical current branch from HEAD shorthand; None for a detached HEAD.
+    pub current: Option<String>,
+    /// Local branches by default, or local + remote when include_remote is set.
+    pub branches: Vec<GitBranch>,
+    /// Total number of remote branch refs (origin/HEAD aliases excluded).
+    /// Always reported, even when remote rows were not requested, so the UI can
+    /// show a "Remote branches (N)" affordance without loading them.
+    pub remote_count: usize,
+}
+
+/// Result of git_checkout: the local branch that is now checked out.
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct GitCheckoutResult {
+    pub branch: String,
+}
+
+/// A branch, remote branch or tag that points at a commit.
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct GitCommitRef {
+    /// Short display name: `main`, `origin/main` or `v1.2.0`.
+    pub name: String,
+    /// `"branch"`, `"remote"` or `"tag"`.
+    pub kind: String,
+    /// True when this reference is the current `HEAD` branch (or tag).
+    pub is_head: bool,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct GitCommit {
+    pub id: String,
+    pub short_id: String,
+    pub summary: String,
+    pub body: String,
+    pub author: String,
+    pub email: String,
+    pub time: i64,
+    pub parents: Vec<String>,
+    /// Decorations pointing at this commit, HEAD first, then local branch,
+    /// remote branch and tag (capped).
+    #[serde(default)]
+    pub refs: Vec<GitCommitRef>,
+    /// True when the commit is not reachable from the HEAD branch's upstream.
+    /// Always false when the branch has no upstream configured.
+    #[serde(default)]
+    pub local_only: bool,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct GitCommitFile {
+    pub path: String,
+    pub old_path: Option<String>,
+    pub status: String,
+    pub additions: u32,
+    pub deletions: u32,
+    pub binary: bool,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct GitCommitDetail {
+    pub commit: GitCommit,
+    pub files: Vec<GitCommitFile>,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct GitDiff {
+    pub path: String,
+    pub old_path: Option<String>,
+    pub original: String,
+    pub modified: String,
+    pub binary: bool,
+    pub status: String,
+}
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct GitCommitResult {
+    pub id: String,
+    pub short_id: String,
+    pub summary: String,
+}

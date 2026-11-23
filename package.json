@@ -16,7 +16,8 @@
     "test:extras": "node tests/e2e/e2e-extras.mjs",
     "test:ui": "node tests/e2e/e2e.mjs && node tests/e2e/e2e-extras.mjs",
     "build:app": "tauri build --bundles app",
-    "build:app:fast": "bash scripts/build-app-fast.sh"
+    "build:app:fast": "bash scripts/build-app-fast.sh",
+    "release:dmg": "bash scripts/release-dmg.sh"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.1",

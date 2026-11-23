@@ -374,14 +374,8 @@ mod tests {
     fn pty_streams_output_and_reports_exit() {
         let cwd = std::env::temp_dir();
         let started = Instant::now();
-        let mut process = spawn_pty(
-            Path::new("/bin/sh"),
-            &["-c", "printf lume"],
-            &cwd,
-            80,
-            24,
-        )
-        .expect("spawn a shell through the PTY helper");
+        let mut process = spawn_pty(Path::new("/bin/sh"), &["-c", "printf lume"], &cwd, 80, 24)
+            .expect("spawn a shell through the PTY helper");
 
         let mut output = Vec::new();
         let mut buffer = [0u8; 1024];
@@ -439,10 +433,10 @@ mod tests {
     #[test]
     fn pty_sessions_run_independently() {
         let cwd = std::env::temp_dir();
-        let mut first = spawn_pty(Path::new("/bin/sh"), &[], &cwd, 80, 24)
-            .expect("first interactive shell");
-        let mut second = spawn_pty(Path::new("/bin/sh"), &[], &cwd, 80, 24)
-            .expect("second interactive shell");
+        let mut first =
+            spawn_pty(Path::new("/bin/sh"), &[], &cwd, 80, 24).expect("first interactive shell");
+        let mut second =
+            spawn_pty(Path::new("/bin/sh"), &[], &cwd, 80, 24).expect("second interactive shell");
 
         send(&mut first, "echo first-ok\n");
         send(&mut second, "echo second-ok\n");
@@ -471,8 +465,16 @@ mod tests {
 
         let first_status = first.child.wait().expect("wait for first shell");
         let second_status = second.child.wait().expect("wait for second shell");
-        assert_eq!(first_status.exit_code(), 0, "first shell exited with {first_status}");
-        assert_eq!(second_status.exit_code(), 0, "second shell exited with {second_status}");
+        assert_eq!(
+            first_status.exit_code(),
+            0,
+            "first shell exited with {first_status}"
+        );
+        assert_eq!(
+            second_status.exit_code(),
+            0,
+            "second shell exited with {second_status}"
+        );
     }
 
     #[test]

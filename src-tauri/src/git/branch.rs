@@ -1,0 +1,555 @@
+//! Branch listing and checkout for the title-bar switcher.
+
+use git2::{build::CheckoutBuilder, BranchType, Repository};
+
+use super::repo::{open_for_write, open_repo, status_options};
+use super::{GitBranch, GitBranches, GitCheckoutResult};
+
+/// Upper bound for the branch switcher list (local + remote refs).
+const MAX_BRANCHES: usize = 200;
+
+/// Read the branch list for the title-bar switcher.
+///
+/// Local refs/heads are always returned. Remote refs/remotes are only built
+/// when include_remote is true (default false): a large repository can carry
+/// thousands of remote refs and the popover only needs them after the user asks
+/// for them. The cheap remote_count is computed in both cases by walking the
+/// remote refs without peeking at each tip, so the UI can offer
+/// "Remote branches (N)" lazily. Remote HEAD aliases are skipped in both cases.
+#[tauri::command]
+pub fn git_branches(
+    workspace_path: String,
+    include_remote: Option<bool>,
+) -> Result<GitBranches, String> {
+    let (repo, _workspace) = open_repo(&workspace_path)?;
+    let current = current_branch(&repo);
+    let include_remote = include_remote.unwrap_or(false);
+    let mut branches: Vec<GitBranch> = Vec::new();
+
+    if let Ok(local) = repo.branches(Some(BranchType::Local)) {
+        for (branch, _) in local.flatten() {
+            if let Some(entry) = branch_entry(&repo, &branch, false, current.as_deref()) {
+                branches.push(entry);
+            }
+        }
+    }
+
+    // Count remote refs cheaply; only build GitBranch rows on demand.
+    let mut remote_count = 0usize;
+    if let Ok(remote) = repo.branches(Some(BranchType::Remote)) {
+        for (branch, _) in remote.flatten() {
+            let name = match branch.name().ok().flatten() {
+                Some(name) => name.to_string(),
+                None => continue,
+            };
+            // refs/remotes/origin/HEAD is a symbolic alias of another remote branch.
+            if name.ends_with("/HEAD") {
+                continue;
+            }
+            remote_count += 1;
+            if include_remote {
+                if let Some(entry) = branch_entry(&repo, &branch, true, current.as_deref()) {
+                    branches.push(entry);
+                }
+            }
+        }
+    }
+
+    // The current branch always leads; everything else is most-recent first so
+    // the popover can show a useful Recent section without its own sort.
+    branches.sort_by(|a, b| {
+        b.is_current
+            .cmp(&a.is_current)
+            .then_with(|| b.last_commit_time.cmp(&a.last_commit_time))
+            .then_with(|| a.name.cmp(&b.name))
+            .then_with(|| a.is_remote.cmp(&b.is_remote))
+    });
+    branches.truncate(MAX_BRANCHES);
+
+    Ok(GitBranches {
+        current,
+        branches,
+        remote_count,
+    })
+}
+
+fn current_branch(repo: &Repository) -> Option<String> {
+    repo.head()
+        .ok()
+        .filter(|head| head.is_branch())
+        .and_then(|head| head.shorthand().map(str::to_string))
+}
+
+fn branch_entry(
+    repo: &Repository,
+    branch: &git2::Branch<'_>,
+    is_remote: bool,
+    current: Option<&str>,
+) -> Option<GitBranch> {
+    let name = branch.name().ok().flatten()?.to_string();
+    // refs/remotes/origin/HEAD is a symbolic alias of another remote branch.
+    if is_remote && name.ends_with("/HEAD") {
+        return None;
+    }
+    let reference = branch.get();
+    let full_name = reference.name()?.to_string();
+
+    let mut is_current = false;
+    let mut upstream = None;
+    let mut ahead = 0u32;
+    let mut behind = 0u32;
+    if is_remote {
+        // A remote ref is never checked out directly; its local counterpart is.
+    } else {
+        is_current = current == Some(name.as_str());
+        if let Ok(tracking) = branch.upstream() {
+            upstream = tracking.get().shorthand().map(str::to_string);
+            if let (Some(local_oid), Some(upstream_oid)) =
+                (reference.target(), tracking.get().target())
+            {
+                if let Ok((a, b)) = repo.graph_ahead_behind(local_oid, upstream_oid) {
+                    ahead = a.min(u32::MAX as usize) as u32;
+                    behind = b.min(u32::MAX as usize) as u32;
+                }
+            }
+        }
+    }
+
+    let last_commit_time = reference
+        .peel_to_commit()
+        .ok()
+        .map(|commit| commit.time().seconds().saturating_mul(1000))
+        .unwrap_or(0);
+
+    Some(GitBranch {
+        name,
+        full_name,
+        is_remote,
+        is_current,
+        upstream,
+        ahead,
+        behind,
+        last_commit_time,
+    })
+}
+
+/// Cheap dirty check shared by checkout: any status entry (staged, worktree or
+/// untracked) means the working tree must not be switched under the user.
+fn worktree_has_changes(repo: &Repository) -> Result<bool, String> {
+    repo.statuses(Some(&mut status_options()))
+        .map(|statuses| !statuses.is_empty())
+        .map_err(|e| format!("Cannot read the git status ({e})"))
+}
+
+fn normalize_branch_name(raw: &str) -> Result<String, String> {
+    let name = raw.trim();
+    if name.is_empty() {
+        return Err("No branch name was given".into());
+    }
+    if name.len() > 255 {
+        return Err("The branch name is too long".into());
+    }
+    if name.starts_with('-')
+        || name.contains("..")
+        || name.contains('\\')
+        || name.contains(char::is_whitespace)
+        || name.contains('\0')
+    {
+        return Err("This is not a valid branch name".into());
+    }
+    if !git2::Reference::is_valid_name(&format!("refs/heads/{name}")) {
+        return Err("This is not a valid branch name".into());
+    }
+    Ok(name.to_string())
+}
+
+/// Switch the working tree to a local branch. Remote branches are checked out
+/// through a local tracking branch: an existing local branch is reused,
+/// otherwise one is created at the remote tip with the remote configured as its
+/// upstream. A dirty working tree is always refused (no forced checkout).
+#[tauri::command]
+pub fn git_checkout(
+    workspace_path: String,
+    branch_name: String,
+) -> Result<GitCheckoutResult, String> {
+    let (repo, _workspace, _prefix) = open_for_write(&workspace_path)?;
+    let requested = normalize_branch_name(&branch_name)?;
+
+    if worktree_has_changes(&repo)? {
+        return Err(
+            "DIRTY: The working tree has uncommitted changes. Commit or stash them before switching branches."
+                .into(),
+        );
+    }
+
+    let current = current_branch(&repo);
+
+    let (local_name, target_ref) = match repo.find_branch(&requested, BranchType::Local) {
+        Ok(branch) => {
+            let full_name = branch
+                .get()
+                .name()
+                .map(str::to_string)
+                .ok_or_else(|| "This branch has no readable name".to_string())?;
+            let name = branch
+                .name()
+                .ok()
+                .flatten()
+                .map(str::to_string)
+                .ok_or_else(|| "This branch has no readable name".to_string())?;
+            (name, full_name)
+        }
+        Err(_) => {
+            let remote = repo
+                .find_branch(&requested, BranchType::Remote)
+                .map_err(|_| format!("Branch \"{requested}\" does not exist"))?;
+            // origin/feature/x -> feature/x
+            let local_name = requested
+                .split_once('/')
+                .map(|(_, rest)| rest.to_string())
+                .filter(|rest| !rest.is_empty())
+                .ok_or_else(|| "This remote branch has no local name".to_string())?;
+            if repo.find_branch(&local_name, BranchType::Local).is_err() {
+                let commit = remote
+                    .get()
+                    .peel_to_commit()
+                    .map_err(|e| format!("Cannot read the remote branch ({e})"))?;
+                let mut created = repo.branch(&local_name, &commit, false).map_err(|e| {
+                    format!("Cannot create the local branch \"{local_name}\" ({e})")
+                })?;
+                // A missing remote configuration simply leaves the new local
+                // branch without an upstream; the checkout still succeeds.
+                let _ = created.set_upstream(Some(&requested));
+            }
+            (local_name.clone(), format!("refs/heads/{local_name}"))
+        }
+    };
+
+    if current.as_deref() == Some(local_name.as_str()) {
+        return Ok(GitCheckoutResult { branch: local_name });
+    }
+
+    // Check out the target tree while HEAD still points at the old branch, then
+    // move HEAD. Doing it the other way round makes the index look staged
+    // against the new HEAD and a safe checkout would leave the worktree behind.
+    let target = repo
+        .revparse_single(&target_ref)
+        .map_err(|e| format!("Cannot read branch \"{local_name}\" ({e})"))?;
+    let mut options = CheckoutBuilder::new();
+    options.safe().remove_untracked(false).update_index(true);
+    repo.checkout_tree(&target, Some(&mut options))
+        .map_err(|e| format!("Cannot switch to branch \"{local_name}\" ({e})"))?;
+    repo.set_head(&target_ref)
+        .map_err(|e| format!("Cannot switch to branch \"{local_name}\" ({e})"))?;
+    if let Ok(mut index) = repo.index() {
+        let _ = index.read(false);
+    }
+
+    Ok(GitCheckoutResult { branch: local_name })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::test_support::*;
+    use super::*;
+
+    use crate::git::git_discard;
+    use std::fs;
+
+    #[test]
+    fn branches_list_current_local_remote_upstream_and_recent_order() {
+        let temp = TempDir::new();
+        let repo = init_repo(&temp);
+        write_file(&repo, "a.txt", "one\n");
+        stage(&repo, "a.txt");
+        let base = stage_commit(&repo, "base");
+        write_file(&repo, "a.txt", "two\n");
+        stage(&repo, "a.txt");
+        stage_commit(&repo, "ahead");
+
+        repo.remote("origin", "https://example.com/lume.git")
+            .expect("remote");
+        repo.reference("refs/remotes/origin/main", base, true, "track main")
+            .expect("remote main");
+        repo.reference("refs/remotes/origin/feature", base, true, "track feature")
+            .expect("remote feature");
+        repo.reference("refs/remotes/origin/HEAD", base, true, "remote head alias")
+            .expect("remote head");
+        {
+            let base_commit = repo.find_commit(base).expect("base commit");
+            repo.branch("feature", &base_commit, false)
+                .expect("feature");
+        }
+        {
+            let mut main = repo.find_branch("main", BranchType::Local).expect("main");
+            main.set_upstream(Some("origin/main"))
+                .expect("main upstream");
+        }
+
+        let result = git_branches(temp.display(), Some(true)).expect("branches");
+        assert_eq!(result.current.as_deref(), Some("main"));
+        assert_eq!(result.remote_count, 2);
+        assert!(result.branches.len() >= 3);
+
+        let head = &result.branches[0];
+        assert_eq!(head.name, "main");
+        assert!(head.is_current && !head.is_remote);
+        assert_eq!(head.full_name, "refs/heads/main");
+        assert_eq!(head.upstream.as_deref(), Some("origin/main"));
+        assert_eq!((head.ahead, head.behind), (1, 0));
+        assert!(head.last_commit_time > 1_600_000_000_000);
+
+        let feature = result
+            .branches
+            .iter()
+            .find(|branch| branch.name == "feature")
+            .expect("local feature branch");
+        assert!(!feature.is_remote && !feature.is_current);
+        assert_eq!(feature.full_name, "refs/heads/feature");
+        assert!(feature.upstream.is_none());
+
+        let remote_feature = result
+            .branches
+            .iter()
+            .find(|branch| branch.name == "origin/feature")
+            .expect("remote feature branch");
+        assert!(remote_feature.is_remote && !remote_feature.is_current);
+        assert_eq!(remote_feature.full_name, "refs/remotes/origin/feature");
+        assert!(
+            result
+                .branches
+                .iter()
+                .all(|branch| branch.name != "origin/HEAD"),
+            "remote HEAD alias must be skipped"
+        );
+
+        // Current first, then most recent commit time.
+        let rest = &result.branches[1..];
+        assert!(rest
+            .windows(2)
+            .all(|pair| pair[0].last_commit_time >= pair[1].last_commit_time));
+    }
+
+    #[test]
+    fn branches_remote_rows_are_opt_in_and_remote_count_is_always_reported() {
+        let temp = TempDir::new();
+        let repo = init_repo(&temp);
+        write_file(&repo, "a.txt", "one\n");
+        stage(&repo, "a.txt");
+        let base = stage_commit(&repo, "base");
+        write_file(&repo, "a.txt", "two\n");
+        stage(&repo, "a.txt");
+        stage_commit(&repo, "ahead");
+
+        repo.remote("origin", "https://example.com/lume.git")
+            .expect("remote");
+        repo.reference("refs/remotes/origin/main", base, true, "track main")
+            .expect("remote main");
+        repo.reference("refs/remotes/origin/feature", base, true, "track feature")
+            .expect("remote feature");
+        repo.reference("refs/remotes/origin/HEAD", base, true, "remote head alias")
+            .expect("remote head");
+        {
+            let base_commit = repo.find_commit(base).expect("base commit");
+            repo.branch("feature", &base_commit, false)
+                .expect("feature");
+        }
+
+        // Default (None) is the cheap local-only payload: no remote rows are
+        // built, but the count is still available for the lazy button.
+        let local_only = git_branches(temp.display(), None).expect("local branches");
+        assert_eq!(local_only.current.as_deref(), Some("main"));
+        assert_eq!(local_only.remote_count, 2);
+        assert_eq!(
+            local_only
+                .branches
+                .iter()
+                .filter(|branch| branch.is_remote)
+                .count(),
+            0,
+            "remote rows must not be built by default"
+        );
+        assert_eq!(local_only.branches.len(), 2);
+        assert!(local_only
+            .branches
+            .iter()
+            .any(|branch| branch.name == "main"));
+        assert!(local_only
+            .branches
+            .iter()
+            .any(|branch| branch.name == "feature"));
+
+        // Explicit false behaves like the default.
+        let explicit_false = git_branches(temp.display(), Some(false)).expect("false branches");
+        assert_eq!(explicit_false.remote_count, 2);
+        assert!(explicit_false
+            .branches
+            .iter()
+            .all(|branch| !branch.is_remote));
+
+        // Opt-in: remote rows appear with the same metadata as before.
+        let with_remote = git_branches(temp.display(), Some(true)).expect("all branches");
+        assert_eq!(with_remote.remote_count, 2);
+        let remote: Vec<&GitBranch> = with_remote
+            .branches
+            .iter()
+            .filter(|branch| branch.is_remote)
+            .collect();
+        assert_eq!(remote.len(), 2);
+        let origin_main = remote
+            .iter()
+            .find(|branch| branch.name == "origin/main")
+            .expect("remote main row");
+        assert_eq!(origin_main.full_name, "refs/remotes/origin/main");
+        assert!(origin_main.last_commit_time > 1_600_000_000_000);
+        assert!(
+            with_remote
+                .branches
+                .iter()
+                .all(|branch| branch.name != "origin/HEAD"),
+            "remote HEAD alias must be skipped from rows and the count"
+        );
+    }
+
+    #[test]
+    fn checkout_switches_clean_branches_and_updates_the_worktree() {
+        let temp = TempDir::new();
+        let repo = init_repo(&temp);
+        let workdir = repo.workdir().expect("workdir").to_path_buf();
+        write_file(&repo, "a.txt", "main\n");
+        stage(&repo, "a.txt");
+        stage_commit(&repo, "base");
+        {
+            let base = repo
+                .find_commit(repo.head().unwrap().target().unwrap())
+                .expect("base commit");
+            repo.branch("feature", &base, false).expect("feature");
+        }
+
+        let checked_out = git_checkout(temp.display(), "feature".into()).expect("checkout feature");
+        assert_eq!(checked_out.branch, "feature");
+        assert_eq!(repo.head().unwrap().shorthand(), Some("feature"));
+        assert_eq!(fs::read_to_string(workdir.join("a.txt")).unwrap(), "main\n");
+
+        write_file(&repo, "a.txt", "feature\n");
+        stage(&repo, "a.txt");
+        stage_commit(&repo, "feature work");
+
+        let back = git_checkout(temp.display(), "main".into()).expect("checkout main");
+        assert_eq!(back.branch, "main");
+        assert_eq!(repo.head().unwrap().shorthand(), Some("main"));
+        assert_eq!(fs::read_to_string(workdir.join("a.txt")).unwrap(), "main\n");
+        assert!(!worktree_has_changes(&repo).expect("clean status"));
+
+        // Re-checking out the current branch is a no-op, not an error.
+        let same = git_checkout(temp.display(), "main".into()).expect("no-op checkout");
+        assert_eq!(same.branch, "main");
+    }
+
+    #[test]
+    fn checkout_refuses_a_dirty_worktree_and_leaves_it_untouched() {
+        let temp = TempDir::new();
+        let repo = init_repo(&temp);
+        let workdir = repo.workdir().expect("workdir").to_path_buf();
+        write_file(&repo, "a.txt", "main\n");
+        stage(&repo, "a.txt");
+        stage_commit(&repo, "base");
+        {
+            let base = repo
+                .find_commit(repo.head().unwrap().target().unwrap())
+                .expect("base commit");
+            repo.branch("feature", &base, false).expect("feature");
+        }
+
+        write_file(&repo, "a.txt", "dirty\n");
+        let error = git_checkout(temp.display(), "feature".into()).expect_err("dirty checkout");
+        assert!(
+            error.contains("DIRTY"),
+            "dirty error should be tagged: {error}"
+        );
+        assert_eq!(repo.head().unwrap().shorthand(), Some("main"));
+        assert_eq!(
+            fs::read_to_string(workdir.join("a.txt")).unwrap(),
+            "dirty\n"
+        );
+
+        // Untracked files also count as a dirty worktree.
+        git_discard(temp.display(), vec!["a.txt".into()], false).expect("restore tracked");
+        write_file(&repo, "scratch.txt", "scratch\n");
+        let error = git_checkout(temp.display(), "feature".into()).expect_err("untracked checkout");
+        assert!(
+            error.contains("DIRTY"),
+            "untracked error should be tagged: {error}"
+        );
+        assert_eq!(repo.head().unwrap().shorthand(), Some("main"));
+        assert!(workdir.join("scratch.txt").exists());
+        let _ = fs::remove_file(workdir.join("scratch.txt"));
+    }
+
+    #[test]
+    fn checkout_creates_a_local_tracking_branch_from_a_remote_branch() {
+        let temp = TempDir::new();
+        let repo = init_repo(&temp);
+        let workdir = repo.workdir().expect("workdir").to_path_buf();
+        repo.remote("origin", "https://example.com/lume.git")
+            .expect("remote");
+        write_file(&repo, "a.txt", "main\n");
+        stage(&repo, "a.txt");
+        stage_commit(&repo, "base");
+        {
+            let base = repo
+                .find_commit(repo.head().unwrap().target().unwrap())
+                .expect("base commit");
+            repo.branch("remote-work", &base, false)
+                .expect("remote work");
+        }
+        git_checkout(temp.display(), "remote-work".into()).expect("switch remote-work");
+        write_file(&repo, "a.txt", "remote\n");
+        stage(&repo, "a.txt");
+        stage_commit(&repo, "remote work");
+        let remote_tip = repo.head().unwrap().target().unwrap();
+        git_checkout(temp.display(), "main".into()).expect("back to main");
+
+        repo.reference(
+            "refs/remotes/origin/remote-work",
+            remote_tip,
+            true,
+            "remote work",
+        )
+        .expect("remote ref");
+        {
+            let mut stale = repo
+                .find_branch("remote-work", BranchType::Local)
+                .expect("local branch");
+            stale.delete().expect("delete local branch");
+        }
+
+        let result =
+            git_checkout(temp.display(), "origin/remote-work".into()).expect("remote checkout");
+        assert_eq!(result.branch, "remote-work");
+        assert_eq!(repo.head().unwrap().shorthand(), Some("remote-work"));
+        assert_eq!(
+            fs::read_to_string(workdir.join("a.txt")).unwrap(),
+            "remote\n"
+        );
+
+        let local = repo
+            .find_branch("remote-work", BranchType::Local)
+            .expect("local tracking branch");
+        let upstream = local.upstream().expect("upstream configured");
+        assert_eq!(upstream.name().unwrap(), Some("origin/remote-work"));
+
+        let branches = git_branches(temp.display(), None).expect("branches");
+        let entry = branches
+            .branches
+            .iter()
+            .find(|branch| branch.name == "remote-work" && !branch.is_remote)
+            .expect("local branch entry");
+        assert_eq!(entry.upstream.as_deref(), Some("origin/remote-work"));
+        assert!(entry.is_current);
+
+        assert!(git_checkout(temp.display(), "origin/missing".into()).is_err());
+        assert!(git_checkout(temp.display(), "   ".into()).is_err());
+        assert!(git_checkout(temp.display(), "-bad".into()).is_err());
+    }
+}

@@ -13,7 +13,9 @@ fn roots() -> &'static Mutex<Vec<PathBuf>> {
 }
 
 fn lock_roots() -> std::sync::MutexGuard<'static, Vec<PathBuf>> {
-    roots().lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    roots()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// Register a workspace root. The path is canonicalised so symlinked workspaces

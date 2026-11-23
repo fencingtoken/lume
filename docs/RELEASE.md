@@ -1,0 +1,88 @@
+# Build, install and distribute
+
+Lume ships as a macOS `.app` inside a `.dmg`. Development, install testing and
+public distribution are three different gates; do not use a dev build to judge
+an installer.
+
+## 1. Local development
+
+```bash
+pnpm dev          # browser + mock backend, fastest UI loop
+pnpm tauri dev    # real WebView + Rust IPC + PTY + file system
+```
+
+Use the browser build for layout/motion/copy changes. Use `tauri dev` for IPC,
+file operations, Git, PTY, protocol and menu changes. Browser e2e runs against
+the shared dev server:
+
+```bash
+pnpm test:ui
+node tests/e2e/e2e-fileops.mjs
+```
+
+## 2. Install-form testing (before sharing)
+
+```bash
+pnpm typecheck
+pnpm check:structure
+cd src-tauri && cargo test && cd ..
+pnpm build:app
+open src-tauri/target/release/bundle/macos/Lume.app
+```
+
+Test the optimized bundle, not the dev binary:
+
+- Copy `Lume.app` to `/Applications`, quit the dev instance first.
+- Launch from Finder, not from the build directory.
+- Test cold start, restoring a workspace, opening a folder, saving a file,
+  Git status/diff, terminal PTY, PDF/DOCX/ZIP previews, external file changes.
+- Test a fresh macOS user account (or a clean VM) to catch permissions and
+  persisted-state assumptions. App state lives in
+  `~/Library/Application Support/com.lume.reader/`.
+- Remove the app and that support directory to simulate a first install.
+
+## 3. DMG for other people to try
+
+```bash
+bash scripts/release-dmg.sh
+```
+
+The script builds the release `.app`, signs it ad-hoc when no Developer ID is
+configured, creates `dist/Lume-<version>-<arch>.dmg` with an `Applications`
+shortcut, verifies the image and prints its SHA-256.
+
+An ad-hoc DMG is fine for internal trials but **not** a public release:
+
+- Gatekeeper shows “unidentified developer”; the tester must right-click
+  **Open**, or clear quarantine explicitly:
+  `xattr -dr com.apple.quarantine /Applications/Lume.app`
+- It is not notarized, so `spctl` rejects it.
+- It is arm64-only. For Intel Macs build a universal app:
+  `rustup target add x86_64-apple-darwin` then
+  `pnpm tauri build --target universal-apple-darwin --bundles app`.
+
+### Proper signed distribution
+
+Requires an Apple Developer Program account and a **Developer ID Application**
+certificate:
+
+```bash
+export APPLE_SIGNING_IDENTITY="Developer ID Application: Your Name (TEAMID)"
+export APPLE_ID="you@example.com"
+export APPLE_PASSWORD="app-specific-password"
+export APPLE_TEAM_ID="TEAMID"
+bash scripts/release-dmg.sh --notarize
+```
+
+The script signs with hardened runtime, submits the DMG with `notarytool`,
+waits, and staples the ticket. Verify with:
+
+```bash
+codesign --verify --deep --strict --verbose=2 Lume.app
+spctl -a -vv Lume.app        # accepted, source=Notarized Developer ID
+xcrun stapler validate Lume.dmg
+hdiutil verify Lume.dmg
+```
+
+Until a Developer ID is available, label distributed builds as **unsigned
+internal preview** and include the right-click / quarantine instructions.

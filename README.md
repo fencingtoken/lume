@@ -99,6 +99,7 @@ pnpm install
 pnpm tauri dev        # 开发（真实 Tauri 窗口）
 pnpm dev              # 纯浏览器 + Mock 数据，便于 UI 调试
 pnpm typecheck        # TypeScript 检查
+pnpm check:structure  # 目录边界检查（ui/lib/features 依赖方向）
 pnpm test:ui          # 浏览器 e2e
 node tests/e2e/e2e-office-pdf.mjs && node tests/e2e/e2e-office-archive.mjs
 node tests/e2e/e2e-media.mjs && node tests/e2e/e2e-terminal.mjs
@@ -165,6 +166,7 @@ docs/
 ## 文档
 
 - [架构与目录规范](docs/ARCHITECTURE.md)
+- [构建、安装与分发](docs/RELEASE.md)
 - [产品需求文档](docs/PRD.md)
 - [工程契约](docs/CONTRACT.md)
 - [QA / 真机冒烟清单](docs/QA.md)

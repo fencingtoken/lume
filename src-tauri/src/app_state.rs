@@ -44,7 +44,8 @@ pub fn state_load(app: tauri::AppHandle) -> Result<PersistedState, String> {
 pub fn state_save(app: tauri::AppHandle, state: PersistedState) -> Result<(), String> {
     let path = state_path(&app)?;
     let tmp = path.with_extension("json.tmp");
-    let text = serde_json::to_string_pretty(&state).map_err(|e| format!("cannot serialize state: {e}"))?;
+    let text =
+        serde_json::to_string_pretty(&state).map_err(|e| format!("cannot serialize state: {e}"))?;
     fs::write(&tmp, text).map_err(|e| format!("cannot write state: {e}"))?;
     fs::rename(&tmp, &path).map_err(|e| format!("cannot commit state: {e}"))?;
     Ok(())

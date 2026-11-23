@@ -146,7 +146,11 @@ pub fn build(app: &AppHandle, lang: &str) -> tauri::Result<Menu<Wry>> {
         .separator()
         .item(&PredefinedMenuItem::fullscreen(
             app,
-            Some(if zh { "进入全屏幕" } else { "Enter Full Screen" }),
+            Some(if zh {
+                "进入全屏幕"
+            } else {
+                "Enter Full Screen"
+            }),
         )?)
         .build()?;
 
@@ -162,7 +166,11 @@ pub fn build(app: &AppHandle, lang: &str) -> tauri::Result<Menu<Wry>> {
         .separator()
         .item(&PredefinedMenuItem::bring_all_to_front(
             app,
-            Some(if zh { "全部置于顶层" } else { "Bring All to Front" }),
+            Some(if zh {
+                "全部置于顶层"
+            } else {
+                "Bring All to Front"
+            }),
         )?)
         .build()?;
 

@@ -240,19 +240,16 @@ where
     let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     let workspace = root.to_string_lossy().to_string();
     let root_for_events = root.clone();
-    let mut debouncer = new_debouncer(
-        DEBOUNCE,
-        move |result: DebounceEventResult| match result {
-            Ok(events) => {
-                if let Some(event) = build_event(&workspace, &root_for_events, &events) {
-                    emit(event);
-                }
+    let mut debouncer = new_debouncer(DEBOUNCE, move |result: DebounceEventResult| match result {
+        Ok(events) => {
+            if let Some(event) = build_event(&workspace, &root_for_events, &events) {
+                emit(event);
             }
-            // Backend errors (the folder vanished, permissions changed) are not
-            // fatal: the next successful event still refreshes the reader.
-            Err(error) => eprintln!("lume watcher: {error}"),
-        },
-    )
+        }
+        // Backend errors (the folder vanished, permissions changed) are not
+        // fatal: the next successful event still refreshes the reader.
+        Err(error) => eprintln!("lume watcher: {error}"),
+    })
     .map_err(|error| format!("Could not watch this folder ({error})"))?;
 
     debouncer

@@ -31,8 +31,8 @@ pub struct WorkspaceSpecInfo {
 
 #[tauri::command]
 pub fn workspace_open(path: String) -> Result<WorkspaceInfo, String> {
-    let canonical = std::fs::canonicalize(path.trim())
-        .map_err(|e| format!("无法访问该路径（{e}）"))?;
+    let canonical =
+        std::fs::canonicalize(path.trim()).map_err(|e| format!("无法访问该路径（{e}）"))?;
     if !canonical.is_dir() {
         return Err("该路径不是文件夹".into());
     }
@@ -74,7 +74,8 @@ pub fn workspace_open(path: String) -> Result<WorkspaceInfo, String> {
 
 #[tauri::command]
 pub fn workspace_close(path: String) -> Result<(), String> {
-    let canonical = std::fs::canonicalize(path.trim()).map_err(|e| format!("无法访问该路径（{e}）"))?;
+    let canonical =
+        std::fs::canonicalize(path.trim()).map_err(|e| format!("无法访问该路径（{e}）"))?;
     crate::scope::unregister(&canonical);
     Ok(())
 }
@@ -91,18 +92,18 @@ pub fn workspace_close(path: String) -> Result<(), String> {
 pub fn workspace_read_spec(path: String) -> Result<WorkspaceSpecInfo, String> {
     const MAX_SPEC_BYTES: u64 = 2 * 1024 * 1024;
 
-    let canonical = std::fs::canonicalize(path.trim())
-        .map_err(|e| format!("无法访问该路径（{e}）"))?;
+    let canonical =
+        std::fs::canonicalize(path.trim()).map_err(|e| format!("无法访问该路径（{e}）"))?;
     if !canonical.is_file() {
         return Err("该路径不是文件".into());
     }
-    let metadata = std::fs::metadata(&canonical)
-        .map_err(|e| format!("无法读取工作区文件（{e}）"))?;
+    let metadata =
+        std::fs::metadata(&canonical).map_err(|e| format!("无法读取工作区文件（{e}）"))?;
     if metadata.len() > MAX_SPEC_BYTES {
         return Err("工作区文件过大".into());
     }
-    let text = std::fs::read_to_string(&canonical)
-        .map_err(|e| format!("无法读取工作区文件（{e}）"))?;
+    let text =
+        std::fs::read_to_string(&canonical).map_err(|e| format!("无法读取工作区文件（{e}）"))?;
     let value: serde_json::Value =
         serde_json::from_str(&text).map_err(|e| format!("无法解析工作区文件（{e}）"))?;
     let entries = value
@@ -167,8 +168,8 @@ pub fn workspace_read_spec(path: String) -> Result<WorkspaceSpecInfo, String> {
 }
 
 pub fn canonical_dir(path: &str) -> Result<PathBuf, String> {
-    let canonical = std::fs::canonicalize(path.trim())
-        .map_err(|e| format!("无法访问该路径（{e}）"))?;
+    let canonical =
+        std::fs::canonicalize(path.trim()).map_err(|e| format!("无法访问该路径（{e}）"))?;
     if !canonical.is_dir() {
         return Err("该路径不是文件夹".into());
     }
@@ -216,16 +217,25 @@ mod tests {
         // The group identity in the renderer is the canonical spec path.
         assert_eq!(
             info.spec_path,
-            std::fs::canonicalize(&spec).unwrap().to_string_lossy().to_string()
+            std::fs::canonicalize(&spec)
+                .unwrap()
+                .to_string_lossy()
+                .to_string()
         );
         assert_eq!(
             info.folders[0].path,
-            std::fs::canonicalize(&alpha).unwrap().to_string_lossy().to_string()
+            std::fs::canonicalize(&alpha)
+                .unwrap()
+                .to_string_lossy()
+                .to_string()
         );
         assert_eq!(info.folders[1].name, "Beta");
         assert_eq!(
             info.folders[1].path,
-            std::fs::canonicalize(&beta).unwrap().to_string_lossy().to_string()
+            std::fs::canonicalize(&beta)
+                .unwrap()
+                .to_string_lossy()
+                .to_string()
         );
 
         let _ = std::fs::remove_dir_all(&root);
@@ -241,7 +251,10 @@ mod tests {
 
         let info = workspace_read_spec(spec.to_string_lossy().to_string()).unwrap();
         assert_eq!(info.folders.len(), 1);
-        assert_eq!(info.folders[0].path, docs.canonicalize().unwrap().to_string_lossy().to_string());
+        assert_eq!(
+            info.folders[0].path,
+            docs.canonicalize().unwrap().to_string_lossy().to_string()
+        );
         assert_eq!(info.folders[0].name, "docs");
         assert_eq!(info.skipped, 0);
 

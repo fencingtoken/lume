@@ -1,12 +1,12 @@
-mod fsx;
+mod app_menu;
+mod app_state;
+mod file_watcher;
+mod files;
 mod git;
-mod menu;
 mod protocol;
 mod scope;
 mod search;
-mod state;
 mod terminal;
-mod watcher;
 mod workspace;
 
 use serde::Serialize;
@@ -22,7 +22,7 @@ struct AppInfo {
 
 #[tauri::command]
 fn set_app_language(app: tauri::AppHandle, language: String) -> Result<(), String> {
-    let menu = menu::build(&app, &language).map_err(|error| error.to_string())?;
+    let menu = app_menu::build(&app, &language).map_err(|error| error.to_string())?;
     app.set_menu(menu).map_err(|error| error.to_string())?;
     Ok(())
 }
@@ -62,9 +62,9 @@ pub fn run() {
             // Live PTY sessions; the reader threads remove themselves when a shell exits.
             app.manage(terminal::TerminalState::default());
             // Read-only filesystem watchers, one per opened workspace.
-            app.manage(watcher::WatchState::default());
+            app.manage(file_watcher::WatchState::default());
             // Localized menu; rebuilt by set_app_language when the UI language changes.
-            let menu = menu::build(app.handle(), "zh")?;
+            let menu = app_menu::build(app.handle(), "zh")?;
             app.set_menu(menu)?;
             Ok(())
         })
@@ -72,25 +72,25 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             app_info,
             set_app_language,
-            state::state_load,
-            state::state_save,
+            app_state::state_load,
+            app_state::state_save,
             workspace::workspace_open,
             workspace::workspace_close,
             workspace::workspace_read_spec,
-            watcher::fs_watch_start,
-            watcher::fs_watch_stop,
+            file_watcher::fs_watch_start,
+            file_watcher::fs_watch_stop,
             terminal::terminal_create,
             terminal::terminal_write,
             terminal::terminal_resize,
             terminal::terminal_close,
-            fsx::fs_list_dir,
-            fsx::fs_read_file,
-            fsx::fs_read_binary,
-            fsx::fs_file_index,
-            fsx::fs_write,
-            fsx::fs_create,
-            fsx::fs_rename,
-            fsx::fs_delete_to_trash,
+            files::fs_list_dir,
+            files::fs_read_file,
+            files::fs_read_binary,
+            files::fs_file_index,
+            files::fs_write,
+            files::fs_create,
+            files::fs_rename,
+            files::fs_delete_to_trash,
             search::search_text,
             git::git_info,
             git::git_status,
@@ -112,7 +112,7 @@ pub fn run() {
     app.run(|handle, event| {
         // Stop every watcher thread before the process tears down.
         if let tauri::RunEvent::Exit = event {
-            handle.state::<watcher::WatchState>().stop_all();
+            handle.state::<file_watcher::WatchState>().stop_all();
         }
     });
 }

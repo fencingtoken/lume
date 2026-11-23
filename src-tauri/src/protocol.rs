@@ -29,7 +29,10 @@ pub fn handle(request: Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
         return error_response(StatusCode::NOT_FOUND, "file not found");
     }
     if crate::scope::require(&path).is_err() {
-        return error_response(StatusCode::FORBIDDEN, "file is outside the opened workspaces");
+        return error_response(
+            StatusCode::FORBIDDEN,
+            "file is outside the opened workspaces",
+        );
     }
 
     let ext = path
@@ -129,8 +132,14 @@ mod tests {
 
         let inside = handle(request(&markdown));
         assert_eq!(inside.status(), 200);
-        assert!(inside.headers().get("access-control-allow-origin").is_none());
-        assert_eq!(inside.headers().get("x-content-type-options").unwrap(), "nosniff");
+        assert!(inside
+            .headers()
+            .get("access-control-allow-origin")
+            .is_none());
+        assert_eq!(
+            inside.headers().get("x-content-type-options").unwrap(),
+            "nosniff"
+        );
 
         let html_response = handle(request(&html));
         assert_eq!(html_response.status(), 200);
