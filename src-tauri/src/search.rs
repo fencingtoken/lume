@@ -28,6 +28,8 @@ pub struct SearchOptions {
     #[serde(default)]
     pub include: Option<String>,
     #[serde(default)]
+    pub exclude: Option<String>,
+    #[serde(default)]
     pub ignore: Vec<String>,
     #[serde(default)]
     pub max_results: Option<usize>,
@@ -73,6 +75,7 @@ fn run_search(opts: SearchOptions) -> Result<SearchResult, String> {
     let matcher = build_matcher(query, &opts)?;
     let ignore_globs = build_ignore_set(&opts.ignore);
     let include_globs = build_include_set(opts.include.as_deref())?;
+    let exclude_globs = build_include_set(opts.exclude.as_deref())?;
     let max_results = opts
         .max_results
         .unwrap_or(DEFAULT_MAX_RESULTS)
@@ -115,6 +118,11 @@ fn run_search(opts: SearchOptions) -> Result<SearchResult, String> {
         }
         if let Some(include) = &include_globs {
             if !include.is_match(&rel) {
+                continue;
+            }
+        }
+        if let Some(exclude) = &exclude_globs {
+            if exclude.is_match(&rel) {
                 continue;
             }
         }
@@ -396,6 +404,7 @@ mod tests {
                 case_sensitive: false,
                 whole_word: false,
                 include: None,
+                exclude: None,
                 ignore: Vec::new(),
                 max_results: None,
             }

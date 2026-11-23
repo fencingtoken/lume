@@ -2,6 +2,7 @@ import { create } from "zustand";
 import type {
   AppSettings,
   FsChangeEvent,
+  GitCommitResult,
   GitInfo,
   GitStatusEntry,
   PersistedSession,
@@ -121,6 +122,14 @@ interface AppState {
   setShortcutsOpen: (open: boolean) => void;
   setWelcomeOpen: (open: boolean) => void;
   refreshGit: (workspaceId?: string) => Promise<void>;
+  /** Stage workspace-relative paths for the active (or given) git root. */
+  stageGit: (paths: string[], options?: GitWriteOptions) => Promise<void>;
+  /** Move paths out of the index; worktree content is untouched. */
+  unstageGit: (paths: string[], options?: GitWriteOptions) => Promise<void>;
+  /** Restore tracked changes / delete confirmed untracked files, then refresh. */
+  discardGit: (paths: string[], includeUntracked: boolean, options?: GitWriteOptions) => Promise<void>;
+  /** Commit the staged index and refresh status + history. */
+  commitGit: (message: string, options?: GitWriteOptions) => Promise<GitCommitResult>;
   refreshWorkspace: () => void;
   setExpanded: (workspaceId: string, paths: string[]) => void;
   setReading: (key: string, value: number) => void;
@@ -153,6 +162,7 @@ function sanitizeSettings(settings: AppSettings): AppSettings {
       typeof settings.materialOpacity === "number" && Number.isFinite(settings.materialOpacity)
         ? Math.min(1, Math.max(0.45, settings.materialOpacity))
         : DEFAULT_SETTINGS.materialOpacity,
+    tabBarMode: settings.tabBarMode === "wrap" ? "wrap" : "scroll",
     sidebarWidth: clamp(settings.sidebarWidth, 220, 460, DEFAULT_SETTINGS.sidebarWidth),
     outlineWidth: clamp(settings.outlineWidth, 180, 360, DEFAULT_SETTINGS.outlineWidth),
     ignorePatterns: Array.isArray(settings.ignorePatterns)
@@ -254,6 +264,27 @@ function rootForPath(workspace: Workspace, path: string): WorkspaceRoot | null {
 /** Root that owns `path`; falls back to the workspace path for standalone files. */
 export function rootPathForFile(workspace: Workspace, path: string): string {
   return rootForPath(workspace, path)?.path ?? workspace.path;
+}
+
+/** Optional routing for a git write action in a multi-root workspace. */
+export interface GitWriteOptions {
+  workspaceId?: string;
+  /** Absolute folder root the paths are relative to (defaults to the first root). */
+  rootPath?: string;
+}
+
+/** Workspace + root a git write action should target. */
+function gitWriteTarget(
+  state: Pick<AppState, "activeWorkspaceId" | "workspaces">,
+  options?: GitWriteOptions,
+): { workspace: Workspace; rootPath: string } | null {
+  const workspaceId = options?.workspaceId ?? state.activeWorkspaceId;
+  const workspace = state.workspaces.find((item) => item.id === workspaceId);
+  if (!workspace) return null;
+  const roots = rootsOf(workspace).filter((root) => root.available !== false);
+  const rootPath =
+    options?.rootPath ?? roots.find((root) => root.isGit)?.path ?? workspace.path;
+  return { workspace, rootPath };
 }
 
 interface PathOwner {
@@ -1450,6 +1481,39 @@ export const useAppStore = create<AppState>()((set, get) => ({
         }),
       };
     });
+  },
+
+  async stageGit(paths, options) {
+    const target = gitWriteTarget(get(), options);
+    if (!target || paths.length === 0) return;
+    await api.gitStage(target.rootPath, paths);
+    await get().refreshGit(target.workspace.id);
+    get().refreshWorkspace();
+  },
+
+  async unstageGit(paths, options) {
+    const target = gitWriteTarget(get(), options);
+    if (!target || paths.length === 0) return;
+    await api.gitUnstage(target.rootPath, paths);
+    await get().refreshGit(target.workspace.id);
+    get().refreshWorkspace();
+  },
+
+  async discardGit(paths, includeUntracked, options) {
+    const target = gitWriteTarget(get(), options);
+    if (!target || paths.length === 0) return;
+    await api.gitDiscard(target.rootPath, paths, includeUntracked);
+    await get().refreshGit(target.workspace.id);
+    get().refreshWorkspace();
+  },
+
+  async commitGit(message, options) {
+    const target = gitWriteTarget(get(), options);
+    if (!target) throw new Error("No workspace is open");
+    const result = await api.gitCommit(target.rootPath, message);
+    await get().refreshGit(target.workspace.id);
+    get().refreshWorkspace();
+    return result;
   },
 
   refreshWorkspace() {

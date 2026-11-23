@@ -248,4 +248,10 @@ export const zh: Record<keyof typeof en, string> = {
   "viewer.regexp": "正则",
   "viewer.byWord": "全词",
   "viewer.currentMatch": "当前匹配",
+  "tabs.diffLabel": "差异 · {name}",
+  "tabs.commitLabel": "提交 · {id}",
+  "settings.tabBarMode": "标签栏溢出",
+  "settings.tabBarMode.desc": "保持单行横向滚动，或把多余标签换到下一行。",
+  "settings.tabBarMode.scroll": "横向",
+  "settings.tabBarMode.wrap": "换行",
 };

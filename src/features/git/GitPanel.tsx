@@ -7,6 +7,7 @@ import {
   CircleAlert,
   CircleCheck,
   Copy,
+  ExternalLink,
   FileDiff,
   FileDigit,
   FileText,
@@ -14,14 +15,18 @@ import {
   GitBranch,
   GitCommitHorizontal,
   Hash,
+  List,
+  ListTree,
   MessageSquare,
+  Minus,
   MoreHorizontal,
+  Plus,
   RefreshCw,
   Search,
   UserRound,
 } from "lucide-react";
 import type { GitCommit, GitStatusEntry } from "@/types";
-import { useLanguage, useT } from "@/i18n";
+import { useLanguage, useT, type TKey } from "@/i18n";
 import { rootsOf, useAppStore } from "@/store/appStore";
 import { api, copyText, revealPath } from "@/lib/ipc";
 import { formatTime } from "@/lib/format";
@@ -32,17 +37,27 @@ import { Segmented } from "@/ui/Segmented";
 import { Spinner } from "@/ui/Spinner";
 import { TextField } from "@/ui/TextField";
 import { Menu, type MenuEntry } from "@/ui/Menu";
-import {
-  fileBase,
-  fileDir,
-  STATUS_LABEL_KEY,
-  STATUS_LETTER,
-} from "./diffModel";
 import { buildCommitPatch, commitAuthorTime, shortCommitHash } from "./commitActions";
 import { useGitCopy } from "./useGitCopy";
+import { ChangesSection, type GitRowAction, type GitSectionId } from "./ChangesTree";
+import { CommitComposer, type CommitRootOption } from "./CommitComposer";
+import { DiscardDialog, type DiscardRequest } from "./DiscardDialog";
+import type { GitTreeFile } from "./gitTree";
 import "./git.css";
 
 type PanelTab = "changes" | "history";
+type ChangesView = "tree" | "flat";
+
+/** Directory tree is the default; the flat list keeps the same sections. */
+const CHANGES_VIEW_KEY = "lume.git.changesView";
+
+function readChangesView(): ChangesView {
+  try {
+    return window.localStorage.getItem(CHANGES_VIEW_KEY) === "flat" ? "flat" : "tree";
+  } catch {
+    return "tree";
+  }
+}
 
 interface ContextState {
   x: number;
@@ -117,6 +132,19 @@ export function GitPanel() {
   const [diffCopying, setDiffCopying] = useState(false);
   const { toast, show, copy } = useGitCopy();
   const requestId = useRef(0);
+  const stageGit = useAppStore((state) => state.stageGit);
+  const unstageGit = useAppStore((state) => state.unstageGit);
+  const discardGit = useAppStore((state) => state.discardGit);
+  const commitGit = useAppStore((state) => state.commitGit);
+  // Directory expansion survives status refreshes; the key is section + path so
+  // the same folder can be open in Staged and closed in Untracked.
+  const [expandedDirs, setExpandedDirs] = useState<Record<string, boolean>>({});
+  const [changesView, setChangesView] = useState<ChangesView>(() => readChangesView());
+  const [writeBusy, setWriteBusy] = useState(false);
+  const [writeError, setWriteError] = useState<string | null>(null);
+  const [commitMessage, setCommitMessage] = useState("");
+  const [commitRootPath, setCommitRootPath] = useState<string | null>(null);
+  const [discardRequest, setDiscardRequest] = useState<DiscardRequest | null>(null);
 
   const gitRoots = useMemo(() => roots.filter((root) => root.isGit), [roots]);
   const primaryGitRoot = gitRoots[0] ?? null;
@@ -157,6 +185,14 @@ export function GitPanel() {
   }, [workspaceId, refreshToken, refreshGit]);
 
   useEffect(() => {
+    try {
+      window.localStorage.setItem(CHANGES_VIEW_KEY, changesView);
+    } catch {
+      // Persisting the layout preference is best effort.
+    }
+  }, [changesView]);
+
+  useEffect(() => {
     if (tab !== "history" || !historyWorkspacePath || !historyIsRepo) return;
     let cancelled = false;
     const current = requestId.current + 1;
@@ -185,6 +221,192 @@ export function GitPanel() {
 
   const grouped = useMemo(() => groupStatuses(entries ?? []), [entries]);
 
+  const changeEntries = entries ?? [];
+  const allStatuses = useMemo(
+    () =>
+      isMulti
+        ? gitRoots.flatMap((root) => rootGitStatus[root.id] ?? [])
+        : changeEntries,
+    [isMulti, gitRoots, rootGitStatus, changeEntries],
+  );
+  const canStageAll = allStatuses.some((entry) => !entry.staged && entry.status !== "conflicted");
+  const canUnstageAll = allStatuses.some((entry) => entry.staged && entry.status !== "conflicted");
+
+  const commitRoots: CommitRootOption[] = useMemo(
+    () =>
+      gitRoots.map((root) => ({
+        path: root.path,
+        name: root.name,
+        staged: (rootGitStatus[root.id] ?? []).filter(
+          (entry) => entry.staged && entry.status !== "conflicted",
+        ).length,
+      })),
+    [gitRoots, rootGitStatus],
+  );
+  const activeCommitRoot = useMemo(() => {
+    if (!isMulti) return primaryGitRoot;
+    return (
+      gitRoots.find((root) => root.path === commitRootPath) ??
+      gitRoots.find((root) =>
+        (rootGitStatus[root.id] ?? []).some((entry) => entry.staged),
+      ) ??
+      primaryGitRoot
+    );
+  }, [isMulti, gitRoots, commitRootPath, rootGitStatus, primaryGitRoot]);
+  const activeCommitStatus = activeCommitRoot
+    ? isMulti
+      ? rootGitStatus[activeCommitRoot.id] ?? []
+      : changeEntries
+    : [];
+  const stagedCount = activeCommitStatus.filter(
+    (entry) => entry.staged && entry.status !== "conflicted",
+  ).length;
+
+  const countMessage = (single: TKey, many: TKey, count: number) =>
+    count === 1 ? t(single) : t(many, { n: count });
+
+  const runWrite = async (
+    task: () => Promise<unknown>,
+    success?: string,
+    inlineError = false,
+  ) => {
+    if (writeBusy) return;
+    setWriteBusy(true);
+    setWriteError(null);
+    try {
+      await task();
+      if (success) show(success, "ok");
+    } catch (error: unknown) {
+      const message = errorMessage(error);
+      setWriteError(message);
+      if (!inlineError) show(t("git.writeError") + " · " + message, "error");
+    } finally {
+      setWriteBusy(false);
+    }
+  };
+
+  const handleAction = (action: GitRowAction, files: GitTreeFile[], rootPath: string) => {
+    const paths = Array.from(new Set(files.map((file) => file.relPath)));
+    if (paths.length === 0) return;
+    if (action === "discard") {
+      const untrackedCount = files.filter((file) => file.entry.status === "untracked").length;
+      const trackedCount = files.length - untrackedCount;
+      if (trackedCount === 0 && untrackedCount === 0) return;
+      setDiscardRequest({
+        workspaceId: workspace?.id ?? "",
+        rootPath,
+        paths,
+        trackedCount,
+        untrackedCount,
+      });
+      return;
+    }
+    const success =
+      action === "stage"
+        ? countMessage("git.stageSuccessOne", "git.stageSuccess", paths.length)
+        : countMessage("git.unstageSuccessOne", "git.unstageSuccess", paths.length);
+    void runWrite(async () => {
+      if (action === "stage") {
+        await stageGit(paths, { workspaceId: workspace?.id, rootPath });
+      } else {
+        await unstageGit(paths, { workspaceId: workspace?.id, rootPath });
+      }
+    }, success);
+  };
+
+  const stageAll = () => {
+    const groups = isMulti
+      ? gitRoots.map((root) => ({
+          rootPath: root.path,
+          paths: (rootGitStatus[root.id] ?? [])
+            .filter((entry) => !entry.staged && entry.status !== "conflicted")
+            .map((entry) => entry.relPath),
+        }))
+      : [
+          {
+            rootPath: workspacePath ?? "",
+            paths: changeEntries
+              .filter((entry) => !entry.staged && entry.status !== "conflicted")
+              .map((entry) => entry.relPath),
+          },
+        ];
+    const total = groups.reduce((sum, group) => sum + group.paths.length, 0);
+    if (total === 0) return;
+    void runWrite(async () => {
+      for (const group of groups) {
+        if (group.paths.length === 0) continue;
+        await stageGit(group.paths, { workspaceId: workspace?.id, rootPath: group.rootPath });
+      }
+    }, countMessage("git.stageAllSuccessOne", "git.stageAllSuccess", total));
+  };
+
+  const unstageAll = () => {
+    const groups = isMulti
+      ? gitRoots.map((root) => ({
+          rootPath: root.path,
+          paths: (rootGitStatus[root.id] ?? [])
+            .filter((entry) => entry.staged && entry.status !== "conflicted")
+            .map((entry) => entry.relPath),
+        }))
+      : [
+          {
+            rootPath: workspacePath ?? "",
+            paths: changeEntries
+              .filter((entry) => entry.staged && entry.status !== "conflicted")
+              .map((entry) => entry.relPath),
+          },
+        ];
+    const total = groups.reduce((sum, group) => sum + group.paths.length, 0);
+    if (total === 0) return;
+    void runWrite(async () => {
+      for (const group of groups) {
+        if (group.paths.length === 0) continue;
+        await unstageGit(group.paths, { workspaceId: workspace?.id, rootPath: group.rootPath });
+      }
+    }, countMessage("git.unstageAllSuccessOne", "git.unstageAllSuccess", total));
+  };
+
+  const confirmDiscard = () => {
+    const request = discardRequest;
+    if (!request) return;
+    setDiscardRequest(null);
+    const includeUntracked = request.untrackedCount > 0;
+    const success =
+      includeUntracked && request.trackedCount === 0
+        ? countMessage("git.deleteSuccessOne", "git.deleteSuccess", request.untrackedCount)
+        : countMessage("git.discardSuccessOne", "git.discardSuccess", request.paths.length);
+    void runWrite(
+      () =>
+        discardGit(request.paths, includeUntracked, {
+          workspaceId: request.workspaceId || undefined,
+          rootPath: request.rootPath,
+        }),
+      success,
+    );
+  };
+
+  const commit = () => {
+    const root = activeCommitRoot;
+    const message = commitMessage.trim();
+    if (!root || !message || stagedCount === 0 || writeBusy) return;
+    void runWrite(
+      async () => {
+        const result = await commitGit(message, {
+          workspaceId: workspace?.id,
+          rootPath: root.path,
+        });
+        setCommitMessage("");
+        setHistoryNonce((value) => value + 1);
+        show(t("git.commitSuccess", { short: result.shortId }), "ok");
+      },
+      undefined,
+      true,
+    );
+  };
+
+  const toggleDir = (key: string) => {
+    setExpandedDirs((current) => ({ ...current, [key]: !(current[key] ?? true) }));
+  };
 
   const filteredHistory = useMemo(() => {
     const query = filter.trim().toLowerCase();
@@ -244,6 +466,20 @@ export function GitPanel() {
           label: t("git.copyRelativePath"),
           icon: Copy,
           onSelect: () => void copyText(menu.entry.relPath),
+        },
+        {
+          id: "copy-absolute",
+          label: t("git.copyAbsolutePath"),
+          icon: Copy,
+          onSelect: () => void copyText(menu.entry.path),
+        },
+        { id: "sep-open", separator: true },
+        {
+          id: "open-original",
+          label: t("git.openOriginalFile"),
+          icon: ExternalLink,
+          // View the working-tree file inside Lume; the row click opens the diff.
+          onSelect: () => openFile(menu.entry.path, { workspaceId: workspace?.id }),
         },
       ]
     : [];
@@ -367,55 +603,49 @@ export function GitPanel() {
     rows[Math.min(rows.length - 1, Math.max(0, next))]?.focus();
   };
 
-  const renderGroup = (
-    label: string,
+  const renderSection = (
+    section: GitSectionId,
     groupEntries: GitStatusEntry[],
-    tone: string,
+    rootPath: string,
   ) => {
     if (groupEntries.length === 0) return null;
+    const label =
+      section === "staged"
+        ? t("git.staged")
+        : section === "changes"
+          ? t("git.unstaged")
+          : section === "untracked"
+            ? t("git.untracked")
+            : t("git.conflicted");
     return (
-      <section className="git-group" aria-label={label}>
-        <header className="git-group__head">
-          <span className={"git-group__dot git-group__dot--" + tone} aria-hidden="true" />
-          <span className="git-group__label">{label}</span>
-          <span className="git-group__count">{groupEntries.length}</span>
-        </header>
-        <div className="git-group__rows">
-          {groupEntries.map((entry) => {
-            const dir = fileDir(entry.relPath);
-            const statusLabel = t(STATUS_LABEL_KEY[entry.status]);
-            return (
-              <button
-                key={entry.relPath + ":" + entry.staged + ":" + entry.status}
-                type="button"
-                data-git-row
-                className="git-row"
-                data-status={entry.status}
-                title={entry.relPath}
-                aria-label={entry.relPath + " — " + statusLabel}
-                onClick={() => openEntry(entry)}
-                onContextMenu={(event) => handleContext(event, entry)}
-                onKeyDown={focusSibling}
-              >
-                <span className={"git-row__badge git-row__badge--" + entry.status} aria-hidden="true">
-                  {STATUS_LETTER[entry.status]}
-                </span>
-                <span className="git-row__text">
-                  <span className="git-row__name">{fileBase(entry.relPath)}</span>
-                  {dir ? <span className="git-row__dir">{dir}</span> : null}
-                </span>
-                {entry.staged ? (
-                  <span className="git-row__staged" title={t("git.staged")} aria-hidden="true">
-                    <Check size={11} strokeWidth={2.4} />
-                  </span>
-                ) : null}
-              </button>
-            );
-          })}
-        </div>
-      </section>
+      <ChangesSection
+        key={section}
+        section={section}
+        label={label}
+        entries={groupEntries}
+        mode={changesView}
+        expanded={expandedDirs}
+        busy={writeBusy}
+        onToggleDir={toggleDir}
+        onOpen={openEntry}
+        onContextMenu={handleContext}
+        onAction={(action, files) => handleAction(action, files, rootPath)}
+      />
     );
   };
+
+  const renderSections = (statuses: GitStatusEntry[], rootPath: string) => {
+    const groups = groupStatuses(statuses);
+    return (
+      <>
+        {renderSection("staged", groups.staged, rootPath)}
+        {renderSection("changes", groups.changed, rootPath)}
+        {renderSection("untracked", groups.untracked, rootPath)}
+        {renderSection("conflicted", groups.conflicted, rootPath)}
+      </>
+    );
+  };
+
 
   const renderMultiChanges = () => {
     return (
@@ -451,12 +681,7 @@ export function GitPanel() {
                 ) : rootGrouped.total === 0 ? (
                   <div className="git-root-empty">{t("git.clean")}</div>
                 ) : (
-                  <>
-                    {renderGroup(t("git.staged"), rootGrouped.staged, "added")}
-                    {renderGroup(t("git.unstaged"), rootGrouped.changed, "modified")}
-                    {renderGroup(t("git.untracked"), rootGrouped.untracked, "untracked")}
-                    {renderGroup(t("git.conflicted"), rootGrouped.conflicted, "conflicted")}
-                  </>
+                  renderSections(statuses, root.path)
                 )}
               </div>
             </section>
@@ -514,14 +739,7 @@ export function GitPanel() {
         </div>
       );
     }
-    return (
-      <div className="git-changes">
-        {renderGroup(t("git.staged"), grouped.staged, "added")}
-        {renderGroup(t("git.unstaged"), grouped.changed, "modified")}
-        {renderGroup(t("git.untracked"), grouped.untracked, "untracked")}
-        {renderGroup(t("git.conflicted"), grouped.conflicted, "conflicted")}
-      </div>
-    );
+    return <div className="git-changes">{renderSections(changeEntries, workspace.path)}</div>;
   };
 
   const renderHistory = () => {
@@ -686,14 +904,16 @@ export function GitPanel() {
             ) : null}
           </div>
         </div>
-        <IconButton
-          icon={RefreshCw}
-          size="sm"
-          label={t("git.refresh")}
-          className={clsx("git-head__refresh", refreshing && "is-busy")}
-          onClick={refresh}
-          disabled={!workspaceId || !isRepo}
-        />
+        {tab === "history" ? (
+          <IconButton
+            icon={RefreshCw}
+            size="sm"
+            label={t("git.refresh")}
+            className={clsx("git-head__refresh", refreshing && "is-busy")}
+            onClick={refresh}
+            disabled={!workspaceId || !isRepo}
+          />
+        ) : null}
       </header>
 
       <div className="git-tabs">
@@ -716,7 +936,84 @@ export function GitPanel() {
         />
       </div>
 
+      {tab === "changes" && isRepo ? (
+        <div className="git-actions" role="toolbar" aria-label={t("git.changes")}>
+          <button
+            type="button"
+            className="git-action"
+            data-action="stage-all"
+            disabled={writeBusy || !canStageAll}
+            onClick={stageAll}
+          >
+            <Plus size={12} strokeWidth={2.2} aria-hidden="true" />
+            <span>{t("git.stageAll")}</span>
+          </button>
+          <button
+            type="button"
+            className="git-action"
+            data-action="unstage-all"
+            disabled={writeBusy || !canUnstageAll}
+            onClick={unstageAll}
+          >
+            <Minus size={12} strokeWidth={2.2} aria-hidden="true" />
+            <span>{t("git.unstageAll")}</span>
+          </button>
+          <div className="git-view-toggle" role="group" aria-label={t("git.changesView")}>
+            <button
+              type="button"
+              className={clsx("git-view-btn", changesView === "tree" && "is-active")}
+              data-view="tree"
+              aria-pressed={changesView === "tree"}
+              aria-label={t("git.viewTree")}
+              title={t("git.viewTree")}
+              onClick={() => setChangesView("tree")}
+            >
+              <ListTree size={13} strokeWidth={1.9} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className={clsx("git-view-btn", changesView === "flat" && "is-active")}
+              data-view="flat"
+              aria-pressed={changesView === "flat"}
+              aria-label={t("git.viewFlat")}
+              title={t("git.viewFlat")}
+              onClick={() => setChangesView("flat")}
+            >
+              <List size={13} strokeWidth={1.9} aria-hidden="true" />
+            </button>
+          </div>
+          <button
+            type="button"
+            className={clsx("git-action", "git-action--icon", refreshing && "is-busy")}
+            data-action="refresh"
+            aria-label={t("git.refresh")}
+            title={t("git.refresh")}
+            disabled={!workspaceId || refreshing}
+            onClick={refresh}
+          >
+            <RefreshCw size={13} strokeWidth={1.9} aria-hidden="true" />
+          </button>
+        </div>
+      ) : null}
+
       <div className="git-body">{tab === "changes" ? renderChanges() : renderHistory()}</div>
+
+      {tab === "changes" && isRepo ? (
+        <CommitComposer
+          message={commitMessage}
+          onMessageChange={(value) => {
+            setCommitMessage(value);
+            if (writeError) setWriteError(null);
+          }}
+          stagedCount={stagedCount}
+          busy={writeBusy}
+          error={writeError}
+          onCommit={commit}
+          roots={isMulti ? commitRoots : undefined}
+          activeRootPath={activeCommitRoot?.path ?? null}
+          onSelectRoot={setCommitRootPath}
+        />
+      ) : null}
 
       {isRepo && info ? (
         <footer className="git-foot">
@@ -739,6 +1036,12 @@ export function GitPanel() {
           onClose={() => setCommitMenu(null)}
         />
       ) : null}
+      <DiscardDialog
+        request={discardRequest}
+        busy={writeBusy}
+        onCancel={() => setDiscardRequest(null)}
+        onConfirm={confirmDiscard}
+      />
       {toast ? (
         <div
           className={"git-toast git-toast--" + toast.tone}

@@ -49,4 +49,10 @@ export const en = {
   "search.hintClose": "close",
   "search.fileCount": "{n} files",
   "search.clearQuery": "Clear query",
+  "search.exclude": "Files to exclude",
+  "search.excludePlaceholder": "e.g. *.lock, dist/**, node_modules/**",
+  "search.clearExclude": "Clear exclude filter",
+  "search.scopeAllRoots": "Searching all roots ({count} folders)",
+  "search.collapseAll": "Collapse all results",
+  "search.expandAll": "Expand all results",
 } as const;

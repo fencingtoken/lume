@@ -262,7 +262,7 @@ await step("row click still opens the commit and filter still narrows rows", asy
   await second.click();
   await page.waitForTimeout(900);
   const labels = await page.locator(".tabbar__label").allInnerTexts();
-  assert(labels.includes(secondId.slice(0, 7)), "commit tab not opened: " + JSON.stringify(labels));
+  assert(labels.some((label) => label.includes(secondId.slice(0, 7))), "commit tab not opened: " + JSON.stringify(labels));
 });
 
 await step("ArrowDown moves focus between commit rows", async () => {

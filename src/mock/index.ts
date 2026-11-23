@@ -299,22 +299,148 @@ function buildChildren(workspacePath: string, relPath: string, ignore: string[],
   return nodes;
 }
 
-const GIT_STATUSES: { rel: string; status: GitStatusEntry["status"]; staged: boolean }[] = [
+interface MockGitEntry {
+  rel: string;
+  status: GitStatusEntry["status"];
+  staged: boolean;
+}
+
+/**
+ * Seed for the in-memory working tree: staged, unstaged and untracked files
+ * spread across nested folders so tree grouping and folder actions have
+ * something real to render.
+ */
+const INITIAL_ATLAS_STATUSES: MockGitEntry[] = [
   { rel: "README.md", status: "modified", staged: false },
   { rel: "docs/architecture.md", status: "modified", staged: true },
   { rel: "docs/product-notes.md", status: "untracked", staged: false },
+  { rel: "docs/guide/keyboard.md", status: "untracked", staged: false },
   { rel: "src/app/state.ts", status: "added", staged: true },
+  { rel: "src/app/session.ts", status: "modified", staged: false },
   { rel: "src/components/Button.tsx", status: "modified", staged: false },
+  { rel: "src/components/icons/moon.tsx", status: "untracked", staged: false },
   { rel: "assets/lume-cover.png", status: "untracked", staged: false },
 ];
 
-const RESEARCH_STATUSES: { rel: string; status: GitStatusEntry["status"]; staged: boolean }[] = [
+const INITIAL_RESEARCH_STATUSES: MockGitEntry[] = [
   { rel: "docs/plan.md", status: "modified", staged: false },
   { rel: "docs/findings.md", status: "untracked", staged: false },
   { rel: "README.md", status: "modified", staged: true },
 ];
 
-const COMMITS: GitCommit[] = [
+/**
+ * Mutable working-tree state, one list per workspace root. Browser e2e drives
+ * stage / unstage / discard / commit against this and the panel re-reads it.
+ */
+const mockGitStatuses: Record<string, MockGitEntry[]> = {};
+
+function gitRootKey(workspacePath: string): string {
+  return workspacePath.replace(/\/+$/, "");
+}
+
+function mockStatusList(workspacePath: string): MockGitEntry[] {
+  const root = gitRootKey(workspacePath);
+  if (!mockGitStatuses[root]) {
+    const seed = root === "/Users/demo/research" ? INITIAL_RESEARCH_STATUSES : INITIAL_ATLAS_STATUSES;
+    mockGitStatuses[root] = seed.map((entry) => ({ ...entry }));
+  }
+  return mockGitStatuses[root];
+}
+
+function sortGitEntries(list: MockGitEntry[]): void {
+  list.sort((a, b) => {
+    const byPath = a.rel.toLowerCase().localeCompare(b.rel.toLowerCase());
+    if (byPath !== 0) return byPath;
+    if (a.staged === b.staged) return 0;
+    return a.staged ? 1 : -1;
+  });
+}
+
+function mockCommitId(): string {
+  let id = "";
+  while (id.length < 40) {
+    id += Math.floor(Math.random() * 0xffffffff)
+      .toString(16)
+      .padStart(8, "0");
+  }
+  return id.slice(0, 40);
+}
+
+function normalizeMockRel(raw: unknown): string {
+  return String(raw ?? "")
+    .replace(/\\/g, "/")
+    .replace(/^\.\//, "")
+    .replace(/^\/+/, "")
+    .replace(/\/+$/, "");
+}
+
+function relMatches(entryRel: string, requested: string): boolean {
+  return entryRel === requested || entryRel.startsWith(requested + "/");
+}
+
+function mockStagePaths(workspacePath: string, paths: unknown): number {
+  const list = mockStatusList(workspacePath);
+  let touched = 0;
+  for (const raw of Array.isArray(paths) ? paths : []) {
+    const rel = normalizeMockRel(raw);
+    if (!rel) continue;
+    const matches = list.filter((entry) => !entry.staged && relMatches(entry.rel, rel));
+    for (const match of matches) {
+      const index = list.indexOf(match);
+      if (index >= 0) list.splice(index, 1);
+      const stagedStatus: GitStatusEntry["status"] =
+        match.status === "untracked" ? "added" : match.status;
+      if (!list.some((entry) => entry.rel === match.rel && entry.staged)) {
+        list.push({ rel: match.rel, status: stagedStatus, staged: true });
+      }
+      touched += 1;
+    }
+  }
+  sortGitEntries(list);
+  return touched;
+}
+
+function mockUnstagePaths(workspacePath: string, paths: unknown): number {
+  const list = mockStatusList(workspacePath);
+  let touched = 0;
+  for (const raw of Array.isArray(paths) ? paths : []) {
+    const rel = normalizeMockRel(raw);
+    if (!rel) continue;
+    const matches = list.filter((entry) => entry.staged && relMatches(entry.rel, rel));
+    for (const match of matches) {
+      const index = list.indexOf(match);
+      if (index >= 0) list.splice(index, 1);
+      const unstagedStatus: GitStatusEntry["status"] =
+        match.status === "added" ? "untracked" : match.status;
+      if (!list.some((entry) => entry.rel === match.rel && !entry.staged)) {
+        list.push({ rel: match.rel, status: unstagedStatus, staged: false });
+      }
+      touched += 1;
+    }
+  }
+  sortGitEntries(list);
+  return touched;
+}
+
+function mockDiscardPaths(workspacePath: string, paths: unknown, includeUntracked: boolean): number {
+  const list = mockStatusList(workspacePath);
+  let touched = 0;
+  for (const raw of Array.isArray(paths) ? paths : []) {
+    const rel = normalizeMockRel(raw);
+    if (!rel) continue;
+    const matches = list.filter((entry) => !entry.staged && relMatches(entry.rel, rel));
+    for (const match of matches) {
+      if (match.status === "untracked" && !includeUntracked) continue;
+      const index = list.indexOf(match);
+      if (index >= 0) list.splice(index, 1);
+      touched += 1;
+    }
+  }
+  sortGitEntries(list);
+  return touched;
+}
+
+const mockCommits: GitCommit[] = [
   {
     id: "9f2c1a7d3b2e4f6a8c0d1e2f3a4b5c6d7e8f9a0b",
     shortId: "9f2c1a7",
@@ -356,6 +482,12 @@ const COMMITS: GitCommit[] = [
     parents: [],
   },
 ];
+
+/** HEAD per workspace root; commits move it forward for the next git_info. */
+const mockHeads: Record<string, string> = {
+  "/Users/demo/atlas": mockCommits[0].id,
+  "/Users/demo/research": mockCommits[2].id,
+};
 
 const COMMIT_FILES: GitCommitFile[] = [
   { path: "src/app/reading.ts", oldPath: null, status: "added", additions: 64, deletions: 0, binary: false },
@@ -414,9 +546,27 @@ function mockSearch(options: SearchOptions): SearchResult {
     return { hits: [], truncated: false, filesScanned: files.length };
   }
   if (!options.query.trim()) return { hits: [], truncated: false, filesScanned: 0 };
+  const globs = (value?: string | null) => {
+    if (!value) return [];
+    return value
+      .split(/[,\n]/)
+      .map((item) => item.trim())
+      .filter(Boolean)
+      .map((pattern) => {
+        const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+        return new RegExp("^" + escaped.replace(/\*\*/g, ".*").replace(/\*/g, "[^/]*").replace(/\?/g, ".") + "$");
+      });
+  };
+  const includeGlobs = globs(options.include);
+  const excludeGlobs = globs(options.exclude);
+  const searchFiles = files.filter((file) => {
+    if (includeGlobs.length > 0 && !includeGlobs.some((rx) => rx.test(file.path))) return false;
+    if (excludeGlobs.some((rx) => rx.test(file.path))) return false;
+    return true;
+  });
   const hits: SearchHit[] = [];
   const max = options.maxResults ?? 200;
-  for (const file of files) {
+  for (const file of searchFiles) {
     if (hits.length >= max) break;
     const lines = (mockContentFor(root, file) ?? "").split("\n");
     for (let index = 0; index < lines.length; index += 1) {
@@ -438,7 +588,7 @@ function mockSearch(options: SearchOptions): SearchResult {
       if (hits.length >= max) break;
     }
   }
-  return { hits, truncated: hits.length >= max, filesScanned: files.length };
+  return { hits, truncated: hits.length >= max, filesScanned: searchFiles.length };
 }
 
 export async function mockInvoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
@@ -582,22 +732,29 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
       const workspacePath = String(a.workspacePath ?? ATLAS);
       return delay(listForRoot(workspacePath).map((file) => file.path) as unknown as T);
     }
-    case "search_text":
-      return delay(mockSearch(a as SearchOptions) as unknown as T);
+    case "search_text": {
+      const searchArgs = ((a as { opts?: SearchOptions }).opts ?? a) as SearchOptions;
+      return delay(mockSearch(searchArgs) as unknown as T);
+    }
     case "git_info": {
-      const workspace = workspaceForPath(String(a.workspacePath ?? ATLAS));
+      const workspacePath = String(a.workspacePath ?? ATLAS);
+      const workspace = workspaceForPath(workspacePath);
       if (!workspace?.isGit) return delay(null as unknown as T);
+      const root = gitRootKey(workspacePath);
+      const statuses = mockStatusList(root);
       const research = workspace.path === "/Users/demo/research";
       const branch = workspace.gitBranch ?? (research ? "notes-v2" : "feat/lume-v1");
+      const headCommit =
+        mockCommits.find((commit) => commit.id === mockHeads[root]) ?? mockCommits[0];
       const info: GitInfo = {
         root: workspace.gitRoot ?? workspace.path,
         branch,
         upstream: "origin/" + branch,
         ahead: research ? 0 : 2,
         behind: research ? 1 : 0,
-        dirty: true,
-        head: COMMITS[research ? 2 : 0].id,
-        headShort: COMMITS[research ? 2 : 0].shortId,
+        dirty: statuses.length > 0,
+        head: headCommit.id,
+        headShort: headCommit.shortId,
         remote: research
           ? "git@github.com:lume-reader/research.git"
           : "git@github.com:lume-reader/atlas.git",
@@ -608,23 +765,64 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
       const workspacePath = String(a.workspacePath ?? ATLAS);
       const workspace = workspaceForPath(workspacePath);
       if (!workspace?.isGit) return delay([] as unknown as T);
-      const statuses = workspace.path === "/Users/demo/research" ? RESEARCH_STATUSES : GIT_STATUSES;
+      const root = gitRootKey(workspacePath);
       return delay(
-        statuses.map((entry) => ({
-          path: workspacePath + "/" + entry.rel,
+        mockStatusList(root).map((entry) => ({
+          path: root + "/" + entry.rel,
           relPath: entry.rel,
           status: entry.status,
           staged: entry.staged,
         })) as unknown as T,
       );
     }
+    case "git_stage":
+      return delay(mockStagePaths(String(a.workspacePath ?? ATLAS), a.paths) as unknown as T);
+    case "git_unstage":
+      return delay(mockUnstagePaths(String(a.workspacePath ?? ATLAS), a.paths) as unknown as T);
+    case "git_discard":
+      return delay(
+        mockDiscardPaths(
+          String(a.workspacePath ?? ATLAS),
+          a.paths,
+          Boolean(a.includeUntracked),
+        ) as unknown as T,
+      );
+    case "git_commit": {
+      const workspacePath = String(a.workspacePath ?? ATLAS);
+      const message = String(a.message ?? "").trim();
+      if (!message) throw new Error("A commit message is required");
+      const list = mockStatusList(workspacePath);
+      const staged = list.filter((entry) => entry.staged);
+      if (staged.length === 0) throw new Error("There are no staged changes to commit");
+      const parentId = mockCommits[0]?.id;
+      const id = mockCommitId();
+      const shortId = id.slice(0, 7);
+      const lines = message.split("\n");
+      const summary = lines[0];
+      mockCommits.unshift({
+        id,
+        shortId,
+        summary,
+        body: lines.slice(1).join("\n"),
+        author: "Mira Chen",
+        email: "mira@lume.local",
+        time: Date.now(),
+        parents: parentId ? [parentId] : [],
+      });
+      mockHeads[gitRootKey(workspacePath)] = id;
+      for (const entry of staged) {
+        const index = list.indexOf(entry);
+        if (index >= 0) list.splice(index, 1);
+      }
+      return delay({ id, shortId, summary } as unknown as T);
+    }
     case "git_log":
-      return delay(COMMITS as unknown as T);
+      return delay(mockCommits as unknown as T);
     case "git_file_history":
-      return delay(COMMITS.slice(0, 3) as unknown as T);
+      return delay(mockCommits.slice(0, 3) as unknown as T);
     case "git_commit_detail": {
-      const id = String(a.commitId ?? COMMITS[0].id);
-      const commit = COMMITS.find((item) => item.id === id) ?? COMMITS[0];
+      const id = String(a.commitId ?? mockCommits[0].id);
+      const commit = mockCommits.find((item) => item.id === id) ?? mockCommits[0];
       const detail: GitCommitDetail = { commit, files: COMMIT_FILES };
       return delay(detail as unknown as T);
     }

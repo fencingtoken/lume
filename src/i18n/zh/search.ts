@@ -50,4 +50,10 @@ export const zh: Record<keyof typeof en, string> = {
   "search.hintClose": "关闭",
   "search.fileCount": "{n} 个文件",
   "search.clearQuery": "清空关键词",
+  "search.exclude": "排除文件",
+  "search.excludePlaceholder": "例如 *.lock, dist/**, node_modules/**",
+  "search.clearExclude": "清除排除规则",
+  "search.scopeAllRoots": "搜索全部根（{count} 个文件夹）",
+  "search.collapseAll": "全部折叠",
+  "search.expandAll": "全部展开",
 };

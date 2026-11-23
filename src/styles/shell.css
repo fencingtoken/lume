@@ -421,6 +421,37 @@
   display: none;
 }
 
+/* One row: tabs may grow wider and the strip scrolls horizontally. */
+.tabbar--scroll .tabbar__tab {
+  max-width: 280px;
+}
+
+/* Multiple rows: the tab bar grows in height, the viewer keeps the rest. */
+.tabbar--wrap {
+  height: auto;
+  min-height: 38px;
+  align-items: flex-start;
+}
+
+.tabbar--wrap .tabbar__track {
+  flex-wrap: wrap;
+  align-items: center;
+  align-content: flex-start;
+  overflow-x: visible;
+  overflow-y: visible;
+  row-gap: 3px;
+  padding: 5px 6px;
+}
+
+.tabbar--wrap .tabbar__tab {
+  max-width: 260px;
+}
+
+.tabbar--wrap .tabbar__actions {
+  align-self: flex-start;
+  padding-top: 5px;
+}
+
 .tabbar__tab {
   position: relative;
   display: flex;

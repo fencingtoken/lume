@@ -6,6 +6,7 @@ import type {
   FileNode,
   GitCommit,
   GitCommitDetail,
+  GitCommitResult,
   GitDiff,
   GitInfo,
   GitStatusEntry,
@@ -114,7 +115,7 @@ export const api = {
     }),
   fileIndex: (workspacePath: string, ignore: string[], limit?: number) =>
     invoke<string[]>("fs_file_index", { workspacePath, ignore, limit: limit ?? null }),
-  searchText: (options: SearchOptions) => invoke<SearchResult>("search_text", options),
+  searchText: (options: SearchOptions) => invoke<SearchResult>("search_text", { opts: options }),
   gitInfo: (workspacePath: string) => invoke<GitInfo | null>("git_info", { workspacePath }),
   gitStatus: (workspacePath: string, ignore: string[]) =>
     invoke<GitStatusEntry[]>("git_status", { workspacePath, ignore }),
@@ -128,6 +129,21 @@ export const api = {
     invoke<GitDiff>("git_commit_diff", { workspacePath, commitId, relPath }),
   gitFileHistory: (workspacePath: string, relPath: string, limit?: number) =>
     invoke<GitCommit[]>("git_file_history", { workspacePath, relPath, limit: limit ?? 50 }),
+  /** Stage workspace-relative paths (files or a folder prefix). */
+  gitStage: (workspacePath: string, paths: string[]) =>
+    invoke<number>("git_stage", { workspacePath, paths }),
+  /** Unstage workspace-relative paths, restoring their HEAD state in the index. */
+  gitUnstage: (workspacePath: string, paths: string[]) =>
+    invoke<number>("git_unstage", { workspacePath, paths }),
+  /**
+   * Restore tracked worktree changes from the index. Untracked files are only
+   * deleted when the caller explicitly confirms it (includeUntracked).
+   */
+  gitDiscard: (workspacePath: string, paths: string[], includeUntracked: boolean) =>
+    invoke<number>("git_discard", { workspacePath, paths, includeUntracked }),
+  /** Commit the staged index and return the new HEAD commit. */
+  gitCommit: (workspacePath: string, message: string) =>
+    invoke<GitCommitResult>("git_commit", { workspacePath, message }),
 };
 
 export async function pickFolder(title = "Open folder"): Promise<string | null> {

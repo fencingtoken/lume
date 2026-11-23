@@ -423,11 +423,13 @@
    status colour with the theme background as the letter colour, which stays
    high-contrast in all four themes. Directories get a small ring aggregate. */
 .explorer-badge {
-  display: inline-flex;
-  align-items: center;
+  display: inline-grid;
+  place-items: center;
+  align-content: center;
   justify-content: center;
   margin-left: auto;
   flex: 0 0 auto;
+  box-sizing: border-box;
   width: 16px;
   height: 16px;
   padding: 0;
@@ -435,10 +437,12 @@
   background: var(--surface-3);
   color: var(--text-2);
   font-family: var(--font-ui);
-  font-size: 10.5px;
-  font-weight: 750;
+  font-size: 9.5px;
+  font-weight: 760;
+  font-variant-numeric: tabular-nums;
   line-height: 1;
   letter-spacing: 0;
+  text-align: center;
   box-shadow: inset 0 0 0 1px var(--border-strong);
 }
 
@@ -477,22 +481,28 @@
 }
 
 .explorer-dot {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  position: relative;
+  display: block;
   margin-left: auto;
   flex: 0 0 auto;
+  box-sizing: border-box;
   width: 14px;
   height: 14px;
+  border: 1.5px solid currentColor;
   border-radius: 50%;
   color: var(--git-modified);
-  box-shadow: inset 0 0 0 1.5px currentColor;
+  box-shadow: none;
 }
 
+/* Absolute centring avoids the flex/baseline drift that made the dot sit
+   off-centre and the 1.5px ring look uneven at 1x. */
 .explorer-dot::after {
   content: "";
+  position: absolute;
+  inset: 0;
   width: 5px;
   height: 5px;
+  margin: auto;
   border-radius: 50%;
   background: currentColor;
 }

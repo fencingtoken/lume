@@ -7,6 +7,7 @@ automated suite (Playwright) runs against the mock backend:
 pnpm dev                      # http://127.0.0.1:5183
 pnpm test:ui                  # e2e.mjs + e2e-extras.mjs
 node scripts/e2e-edit.mjs     # editing/save/conflict/markdown edit/width modes
+node scripts/e2e-git-write.mjs # Git tree/flat, stage/unstage/discard/commit, context menu
 pnpm shots                    # all mock scenes -> .screenshots/
 pnpm typecheck
 cd src-tauri && cargo test    # fsx / scope / git / search (incl. 4 fs_write tests)
@@ -47,8 +48,14 @@ Launch `src-tauri/target/release/bundle/macos/Lume.app` (or the debug bundle).
    in-file panel (code) or the localized CodeMirror panel (Markdown source); Copy
    path / Copy relative path / Reveal in Finder / Open in default app work; the menu
    is keyboard-navigable and follows zh/en. ⌘C/⌘V and normal typing still work.
-6. **Git** — Changes/History lists, split/unified diff toggle, commit detail, patch
-   viewer. No Git write operations exist.
+6. **Git** — Staged/Changes/Untracked sections as a directory tree (toggle to flat,
+   persisted), file-type icons + compact status badges, folder/file stage, unstage
+   and discard/delete with confirmation, commit composer (button + ⌘↵), then
+   Changes/History, split/unified diff toggle, commit detail and patch viewer still
+   work. Row text is not selectable; diff content is. Right-click a file row:
+   Open diff / Open file / Reveal / Copy relative path / Copy absolute path / Open
+   original file (opens a Lume tab, not the OS app). Verify with `git status`/`git log`
+   that stage, discard and commit did what the UI shows. No push/branch operations.
 7. **Search** — ⌘⇧F content search returns grouped hits and jumps to the line; ⌘P quick
    open fuzzy-matches files.
 8. **HTML preview** — open a local `.html` with inline CSS/JS; it renders in the

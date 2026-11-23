@@ -249,4 +249,10 @@ export const en = {
   "viewer.regexp": "Regexp",
   "viewer.byWord": "By word",
   "viewer.currentMatch": "Current match",
+  "tabs.diffLabel": "Diff · {name}",
+  "tabs.commitLabel": "Commit · {id}",
+  "settings.tabBarMode": "Tab bar overflow",
+  "settings.tabBarMode.desc": "Keep one scrolling row, or wrap extra tabs onto more rows.",
+  "settings.tabBarMode.scroll": "Horizontal",
+  "settings.tabBarMode.wrap": "Wrap",
 } as const;

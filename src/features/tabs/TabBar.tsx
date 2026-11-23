@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type WheelEvent as ReactWheelEvent } from "react";
 import {
   Ellipsis,
   GitCommitHorizontal,
@@ -35,6 +35,7 @@ export function TabBar() {
   const reorderTab = useAppStore((state) => state.reorderTab);
   const closeAllTabs = useAppStore((state) => state.closeAllTabs);
   const closeOtherTabs = useAppStore((state) => state.closeOtherTabs);
+  const tabBarMode = useAppStore((state) => state.settings.tabBarMode);
 
   const [menu, setMenu] = useState<{ x: number; y: number; tab: Tab } | null>(null);
   const [moreMenu, setMoreMenu] = useState<{ x: number; y: number } | null>(null);
@@ -95,10 +96,19 @@ export function TabBar() {
   );
 
   useEffect(() => {
-    if (!activeTabId) return;
+    if (!activeTabId || tabBarMode !== "scroll") return;
     const element = trackRef.current?.querySelector<HTMLElement>('[data-tab-id="' + activeTabId + '"]');
     element?.scrollIntoView({ inline: "nearest", block: "nearest" });
-  }, [activeTabId]);
+  }, [activeTabId, tabBarMode]);
+
+  const handleWheel = useCallback(
+    (event: ReactWheelEvent<HTMLDivElement>) => {
+      if (tabBarMode !== "scroll" || !trackRef.current) return;
+      if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+      trackRef.current.scrollLeft += event.deltaY;
+    },
+    [tabBarMode],
+  );
 
   const tabMenuItems = (tab: Tab): MenuEntry[] => [
     {
@@ -155,8 +165,8 @@ export function TabBar() {
   ];
 
   return (
-    <div className="tabbar">
-      <div className="tabbar__track" ref={trackRef} role="tablist">
+    <div className={"tabbar tabbar--" + tabBarMode} data-tab-mode={tabBarMode}>
+      <div className="tabbar__track" ref={trackRef} role="tablist" onWheel={handleWheel}>
         {visibleTabs.map((tab, index) => {
           const active = tab.id === activeTabId;
           const closingTab = closing[tab.id];
@@ -227,7 +237,13 @@ export function TabBar() {
               ) : (
                 <GitCommitHorizontal size={15} strokeWidth={1.7} className="tabbar__icon" />
               )}
-              <span className="tabbar__label">{tab.title}</span>
+              <span className="tabbar__label">
+                {tab.target.kind === "git-diff"
+                  ? t("tabs.diffLabel", { name: tab.title })
+                  : tab.target.kind === "commit"
+                    ? t("tabs.commitLabel", { id: tab.title })
+                    : tab.title}
+              </span>
               {tab.dirty ? (
                 <span
                   className="tabbar__dirty"

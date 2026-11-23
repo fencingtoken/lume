@@ -46,6 +46,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   reduceMotion: false,
   terminalHeight: 260,
   materialOpacity: 0.82,
+  tabBarMode: "scroll",
   autoRefresh: true,
   editableText: true,
 };

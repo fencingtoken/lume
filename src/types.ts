@@ -22,6 +22,8 @@ export interface AppSettings {
   terminalHeight: number;
   /** 0.45–1.0; controls the alpha of title bar / sidebar / panel materials. */
   materialOpacity: number;
+  /** Tab bar overflow behaviour: one scrolling row, or multiple wrapped rows. */
+  tabBarMode: "scroll" | "wrap";
   /** Reload open files and refresh the tree when they change on disk. */
   autoRefresh: boolean;
   /** Text files open in an editor; images/PDF/Office/media stay read-only previews. */
@@ -175,6 +177,13 @@ export interface GitCommit {
   parents: string[];
 }
 
+/** Result of git_commit: the new HEAD commit and its first message line. */
+export interface GitCommitResult {
+  id: string;
+  shortId: string;
+  summary: string;
+}
+
 export interface GitCommitFile {
   path: string;
   oldPath: string | null;
@@ -205,6 +214,7 @@ export interface SearchOptions {
   caseSensitive: boolean;
   wholeWord: boolean;
   include?: string | null;
+  exclude?: string | null;
   ignore: string[];
   maxResults?: number;
 }

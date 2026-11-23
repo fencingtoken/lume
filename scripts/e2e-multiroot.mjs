@@ -192,7 +192,9 @@ await step("search merges results from every root with root badges", async () =>
     throw new Error("expected atlas + research hits, got: " + unique.join(","));
   }
   const scope = await page.locator(".search-scope").innerText();
-  if (!scope.includes(GROUP) || !scope.includes("3 个文件夹")) throw new Error("search scope: " + scope);
+  if (!(scope.includes("全部根") || scope.includes("all roots")) || !scope.includes("3 个文件夹")) {
+    throw new Error("search scope: " + scope);
+  }
   await page.screenshot({ path: ".screenshots/multiroot-search-ink.png" });
 });
 

@@ -26,14 +26,14 @@ Lume 的答案是：**一个以阅读为中心的审阅面（review surface）**
 | 维度 | 定位 |
 | --- | --- |
 | 是什么 | 代码查看器 + 文档浏览器 + 轻量 Git 审阅器 |
-| 不是什么 | 不是 IDE、不是 Git 客户端、不是笔记软件；只是一个文本可编辑的阅读器 |
+| 不是什么 | 不是 IDE、不是完整 Git 客户端（只做工作区暂存/放弃/提交）、不是笔记软件；只是一个文本可编辑的阅读器 |
 | 核心动作 | 看、读、对照、跳转 |
 | 核心用户 | 需要审阅 AI 产出的开发者、技术写作者、代码评审者、方案阅读者 |
-| 差异点 | 预览只读、文本可编辑 / 秒开 / 文档级渲染质量 / 变更与文档同屏 / 无需配置 |
+| 差异点 | 预览只读、文本可编辑、Git 工作区可审可提交 / 秒开 / 文档级渲染质量 / 变更与文档同屏 / 无需配置 |
 
 ### 2.1 设计原则
 
-1. **预览只读、文本可编辑**：图片、PDF、Office、归档、媒体、Diff/Commit/Patch 与 Notebook 不写回；文本文件通过受控的 `fs_write` 保存（工作区范围、UTF-8、原子写、mtime 冲突检测、⌘S）。
+1. **预览只读、文本可编辑、Git 工作区可写**：图片、PDF、Office、归档、媒体、Diff/Commit/Patch 与 Notebook 不写回；文本文件通过受控的 `fs_write` 保存（工作区范围、UTF-8、原子写、mtime 冲突检测、⌘S）；Git 仅通过受控的 stage/unstage/discard/commit 写工作区与索引（相对路径、拒绝 `..`/绝对路径/`.git`，详见 docs/GIT.md）。
 2. **读得舒服**：排版、字体、留白、主题按「阅读器」而非「工具」标准打磨。
 3. **键盘可达**：所有核心路径都能用键盘完成，鼠标只是补充。
 4. **本地优先**：不联网、不上传、无遥测；数据只存在本机。
@@ -156,19 +156,21 @@ Lume 的答案是：**一个以阅读为中心的审阅面（review surface）**
 | M-10 | 阅读体验 | 字号/行宽设置（窄/宽/通栏）；代码块、表格与 Mermaid 突破正文栏宽并横向滚动；阅读进度；字数与阅读时间；阅读位置记忆 |
 | M-11 | 安全 | HTML 消毒；禁止脚本执行；外链加 noopener |
 
-#### 5.6 Git 审阅（只读）
+#### 5.6 Git 审阅与工作区写入
 
 | 编号 | 需求 | 验收标准 |
 | --- | --- | --- |
-| G-01 | 状态列表 | 已暂存 / 未暂存 / 未跟踪 / 冲突分组；状态图标 |
+| G-01 | 变更列表 | 已暂存 / 未暂存 / 未跟踪 / 冲突分组；目录树 ↔ 平铺列表切换（localStorage 记忆）；文件行 = 文件类型图标 + 文件名 + 紧凑状态徽标 + 相对目录 + 预留操作位；目录行 = 文件夹图标 + 后代数量（不显示聚合状态点）；行文本不可选择 |
 | G-02 | 工作区 Diff | 分栏与统一视图切换；语法高亮；新增/删除统计 |
 | G-03 | 提交历史 | 提交列表、作者、时间、摘要；筛选 |
 | G-04 | 提交详情 | 元信息 + 变更文件 + 单文件 Diff |
 | G-05 | 文件历史 | 按文件路径过滤提交 |
 | G-06 | 分支信息 | 当前分支、ahead/behind、dirty 状态 |
-| G-07 | 边界 | 不提供 commit/push/merge/checkout；不修改仓库 |
+| G-07 | 边界 | 只写工作区与索引：stage/unstage/discard/commit；不提供 push/pull/merge/checkout/branch/rebase/amend；不修改 `.git` 内部结构；discard 与未跟踪删除必须二次确认 |
 | G-08 | Patch 查看 | 解析 unified diff，多文件/多 hunk，显示新旧行号 |
-| G-09 | 多根聚合 | 多根工作区的变更面板按 root 分组显示（名称/分支/变更数，非 Git root 明确提示），历史面板提供 root 选择器；Diff/Commit 标签记住所属 root |
+| G-09 | 多根聚合 | 多根工作区的变更面板按 root 分组显示（名称/分支/变更数，非 Git root 明确提示），历史面板提供 root 选择器；Diff/Commit 标签记住所属 root；写操作按 root 路由，提交框提供 root 选择 |
+| G-10 | 暂存与提交 | 文件/文件夹级 Stage、Unstage、Discard/Delete（二次确认，目录按后代生效）；头部 Stage all / Unstage all / Refresh；提交输入框显示已暂存数量，消息为空或无暂存时禁用，⌘↵ 提交，成功后清空并刷新状态与历史 |
+| G-11 | 行菜单 | 文件行右键：打开 Diff / 打开文件 / 在访达中显示 / 复制相对路径 / 复制绝对路径 / 打开原始文件（在 Lume 内以普通标签打开，不调用系统默认应用） |
 
 #### 5.7 全文搜索
 
@@ -292,7 +294,7 @@ React 19 (WebView)
         │
 Rust 核心
 ├── fsx：目录遍历、编码探测、大文件保护、忽略规则、受控原子写入
-├── git：libgit2 只读（status/diff/log/commit/file history）
+├── git：libgit2（status/diff/log/commit/file history + 受控的 stage/unstage/discard/commit）
 ├── search：ignore + regex 全文检索
 ├── terminal：portable-pty（PTY 会话 + base64 输出事件）
 ├── protocol：lume:// 本地资源协议（图片/HTML 沙箱）

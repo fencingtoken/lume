@@ -96,6 +96,10 @@ pub fn run() {
             git::git_worktree_diff,
             git::git_commit_diff,
             git::git_file_history,
+            git::git_stage,
+            git::git_unstage,
+            git::git_discard,
+            git::git_commit,
         ])
         .build(tauri::generate_context!())
         .expect("error while building lume");

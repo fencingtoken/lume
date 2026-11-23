@@ -191,6 +191,10 @@ export function codeTheme(dark: boolean) {
         color: "var(--text-3)",
         border: "none",
         borderRight: "1px solid var(--border)",
+        // Gutter metrics follow the code font so line numbers scale with the
+        // "code font size" setting instead of drifting off the baseline.
+        fontFamily: "var(--code-font-family)",
+        fontSize: "var(--code-font-size)",
       },
       ".cm-gutterElement": {
         padding: "0 10px 0 16px",

@@ -3,7 +3,7 @@
 > 为代码与文档留一间安静的阅览室。
 > A quiet reading room for code, docs and AI artifacts — text editable, previews read-only.
 
-Lume 是一个代码查看器与文档浏览器：打开一个文件夹，读它的 Markdown、代码、Git 变更、Office 文档、压缩包与媒体。**文本文件可直接编辑并用 ⌘S 保存；图片、PDF、Office、归档与媒体仍是只读预览。** 不做 Git 写操作；内置终端是唯一其他显式例外（⌘J，你主动打开才会启动 Shell）。编辑模型与写入安全见 [docs/EDITING.md](docs/EDITING.md)。
+Lume 是一个代码查看器与文档浏览器：打开一个文件夹，读它的 Markdown、代码、Git 变更、Office 文档、压缩包与媒体。**文本文件可直接编辑并用 ⌘S 保存；图片、PDF、Office、归档与媒体仍是只读预览。** Git 只提供工作区内的暂存/取消暂存/放弃/提交，不做 push、切分支或历史改写；内置终端是唯一其他显式例外（⌘J，你主动打开才会启动 Shell）。编辑与 Git 写入安全见 [docs/EDITING.md](docs/EDITING.md) 与 [docs/GIT.md](docs/GIT.md)。
 
 ## 为什么
 
@@ -16,7 +16,7 @@ AI 写代码的速度已经超过了人读代码的速度。我们缺的不是�
 - **文件树**：懒加载、高对比 Git 状态徽标（M/A/D/U/R/C 实心徽标 + 目录聚合环）、.gitignore 过滤、文件名 fuzzy 搜索、右键菜单
 - **代码查看与编辑**：CodeMirror 6、语法高亮、折叠、文件内查找、行号锚点、大文件保护、编码探测；默认可编辑，脏标记、⌘S 保存、磁盘冲突提示（重新加载 / 覆盖）
 - **Markdown**：GFM、Mermaid、KaTeX、GitHub Alerts、代码高亮、相对图片、内部链接、大纲；渲染预览 + 可编辑源码（编辑/预览切换），窄/宽/通栏三种文档宽度，代码块、表格与图表可突破正文栏宽
-- **Git 审阅**：状态分组、分栏/统一 Diff、提交历史、提交详情、文件历史、Patch 解析
+- **Git 审阅与工作区**：Staged/Changes/Untracked 分组、目录树/平铺视图、文件类型图标 + 紧凑状态徽标、文件与文件夹级暂存/取消暂存/放弃（二次确认）、提交输入框（⌘↵）、分栏/统一 Diff、提交历史、提交详情、文件历史、Patch 解析、复制绝对路径/在 Lume 中打开原文件等右键操作（见 [docs/GIT.md](docs/GIT.md)）
 - **搜索**：Rust 全文检索（正则 / 大小写 / 全词 / 文件过滤）、⌘P 快速打开
 - **其他预览**：图片（缩放/平移）、本地 HTML（沙箱）、Jupyter Notebook
 - **Office / 归档**：PDF（连续页 + 缩放）、DOCX（分页渲染）、PPTX（逐页幻灯片）、XLSX（工作表/格式化只读表格）、ZIP（条目浏览 + 文本/图片预览）
@@ -29,7 +29,7 @@ AI 写代码的速度已经超过了人读代码的速度。我们缺的不是�
 - **原生菜单**：macOS 文件/编辑/显示/窗口/帮助随应用语言实时切换；文件菜单包含打开文件…/打开工作区文件…/打开文件夹…/保存（⌘S）/全部保存（⌘⌥S）与刷新工作区
 - **上下文菜单**：在代码与 Markdown 内容上右键打开 Lume 自绘菜单（复制/剪切/粘贴/全选/查找/跳转/复制路径/复制相对路径/访达显示/默认应用打开），不再弹出 WebView 原生菜单（查询、翻译、拼写等），中英文跟随界面
 - **动效**：文件树展开/折叠、标签页、侧边栏、抽屉与微交互；支持减少动效
-- **写入安全**：唯一的写命令 `fs_write` 仅限已注册工作区内的已有 UTF-8 文本文件（8 MiB 上限、临时文件 + rename 原子替换、保留权限、mtime 冲突检测）；Markdown HTML 消毒、HTML 沙箱、自定义 `lume://` 协议仅限已打开的工作区、预览页 `connect-src 'none'`
+- **写入安全**：`fs_write` 仅限已注册工作区内的已有 UTF-8 文本文件（8 MiB 上限、临时文件 + rename 原子替换、保留权限、mtime 冲突检测）；Git 写命令（`git_stage` / `git_unstage` / `git_discard` / `git_commit`）同样只接受已注册工作区的相对路径，拒绝 `..`、绝对路径与 `.git`，unstage 只改索引、discard 只恢复跟踪文件或删除用户确认的未跟踪文件、commit 使用仓库/全局 git 身份；另有 Markdown HTML 消毒、HTML 沙箱、自定义 `lume://` 协议仅限已打开的工作区、预览页 `connect-src 'none'`
 
 ## 界面
 

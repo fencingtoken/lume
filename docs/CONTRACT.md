@@ -15,6 +15,7 @@ node scripts/shots.mjs # capture all mock scenes into .screenshots/
 node scripts/shots.mjs code-ink   # capture one scene
 node scripts/e2e-multiroot.mjs    # multi-root .code-workspace group coverage
 node scripts/e2e-edit.mjs         # editing: dirty/save/conflict/markdown edit/width modes
+node scripts/e2e-git-write.mjs    # Git tree/flat, stage/unstage/discard/commit, context menu
 cd src-tauri && cargo check      # Rust compile check
 cd src-tauri && cargo test       # Rust tests
 ```
@@ -96,8 +97,15 @@ api.gitCommitDetail(workspacePath, commitId): GitCommitDetail
 api.gitWorktreeDiff(workspacePath, relPath): GitDiff
 api.gitCommitDiff(workspacePath, commitId, relPath): GitDiff
 api.gitFileHistory(workspacePath, relPath, limit?): GitCommit[]
+api.gitStage(workspacePath, paths: string[]): number          // add/remove index entries (folder prefix ok)
+api.gitUnstage(workspacePath, paths: string[]): number        // reset index from HEAD (unborn-HEAD fallback)
+api.gitDiscard(workspacePath, paths, includeUntracked): number // restore tracked / delete confirmed untracked
+api.gitCommit(workspacePath, message): GitCommitResult        // { id, shortId, summary }
 pickFolder(), revealPath(path), openPath(path), openExternal(url), fileUrl(absPath), copyText(text)
 ```
+
+`GitCommitResult = { id: string; shortId: string; summary: string }`. Git write paths are workspace-relative;
+the Rust side canonicalises them and rejects absolute paths, `..`, `.git` and anything outside the opened workspace.
 
 `fileUrl(absPath)` builds the `lume://localhost/...` URL that serves local images/assets (in browser mock it maps the
 basename to `/demo/<name>`). Use it for every local image/HTML asset.
@@ -114,7 +122,10 @@ Actions: `init`, `addWorkspace(path)`, `addWorkspaceInteractive()`, `removeWorks
 `closeTab`, `closeOtherTabs`, `closeAllTabs`, `activateTab`, `pinTab`, `reorderTab`,
 `updateSettings(patch)`, `resetSettings`, `setSidebarView`, `toggleSidebar`, `setOutlineOpen`, `toggleOutline`,
 `setPaletteOpen`, `setQuickOpenOpen`, `setSettingsOpen`, `setShortcutsOpen`, `setWelcomeOpen`,
-`refreshGit(workspaceId?)`, `refreshWorkspace()`, `setExpanded(workspaceId, paths)`, `setReading(key, offset)`, `getActiveWorkspace()`.
+`refreshGit(workspaceId?)`, `refreshWorkspace()`, `setExpanded(workspaceId, paths)`, `setReading(key, offset)`, `getActiveWorkspace()`,
+`stageGit(paths, { workspaceId?, rootPath? })`, `unstageGit(paths, options?)`,
+`discardGit(paths, includeUntracked, options?)`, `commitGit(message, options?) => GitCommitResult`.
+Each write action refreshes Git status (and the tree) on success; failures reject so the panel can show the error.
 
 Reading position key convention: `reading:` + tab.id (value = scrollTop px).
 Editing settings triggers re-render; theme is applied by the lead's hook.
@@ -197,9 +208,10 @@ export function QuickOpen(): JSX.Element;               // portal overlay, visib
 
 ## Behaviour rules
 
-1. **Previews are read-only; text is editable.** The only write IPC is `fs_write` (workspace-scoped, UTF-8,
-   atomic, mtime-conflict aware). Never fake a save in the renderer: use `api.writeFile` and the store's
-   dirty/saveToken flow. No `dangerouslySetInnerHTML` without DOMPurify.
+1. **Previews are read-only; text is editable; Git worktree is writable.** Text saves go through `fs_write`
+   (workspace-scoped, UTF-8, atomic, mtime-conflict aware). Git stage/unstage/discard/commit go through the four
+   `git_*` write commands and the store actions above; never fake a write in the renderer. No `dangerouslySetInnerHTML`
+   without DOMPurify. Diff/commit/patch and other previews stay read-only.
 2. **Every asynchronous view** has loading, error and empty states; no layout jump after load.
 3. **Keyboard-first.** Esc closes overlays; Enter opens; arrow keys navigate lists. Do not steal global shortcuts
    (lead owns mod+K/P/F/Shift+F/B/,/W/1-9). In-file search in CodeMirror is `mod+f` while the viewer is focused.
@@ -223,8 +235,10 @@ export function QuickOpen(): JSX.Element;               // portal overlay, visib
   8 MiB; it writes through a temp file in the same directory and renames atomically (permissions preserved);
   `expectedMtime` older/newer than the file by more than 1 ms returns `CONFLICT: …` without writing.
 - `scope.rs` keeps the set of opened workspace roots. `fs_read_file`, `fs_list_dir`, `fs_file_index`, all `git_*`,
-  `search_text`, the `lume://` protocol and `fs_write` require the canonical target to be inside one of those roots
-  (symlinks are resolved, prefix siblings are rejected). `workspace_close` unregisters a root when the user removes it.
+  `search_text`, the `lume://` protocol, `fs_write` and the four Git write commands require the canonical target to be
+  inside one of those roots (symlinks are resolved, prefix siblings are rejected). Git write paths must be
+  workspace-relative; absolute paths, `..`, any `.git` component and paths resolving outside the workspace are rejected.
+  `workspace_close` unregisters a root when the user removes it.
 - HTML previews are served with `default-src 'none'; connect-src 'none'` and run in an iframe sandbox without
   `allow-same-origin`, so preview content cannot read other local files or phone home.
 - **Trust assumption:** the main renderer is trusted (it can ask to register a workspace path). Hardening the renderer
@@ -233,9 +247,14 @@ export function QuickOpen(): JSX.Element;               // portal overlay, visib
 
 ## Rust rules
 
-- `git.rs`: git2 0.20 (`default-features = false`), read-only. Never mutate repo. Worktree paths are relative to the workspace;
-  use `Repository::discover`. Handle deleted files, renames, binary blobs (UTF-8 lossy is fine). Cap log/diff sizes; return
-  `Result<_, String>` with user-safe messages.
+- `git.rs`: git2 0.20 (`default-features = false`). Read commands never mutate the repo. The write commands are limited to
+  the working tree and index: `git_stage` (add_path / remove_path, folder prefixes), `git_unstage`
+  (`reset_default(Some(HEAD), …)`, unborn-HEAD removes index entries), `git_discard` (`checkout_index` + force for tracked
+  worktree changes, file-by-file deletion of untracked files only when `includeUntracked`), `git_commit` (non-empty message,
+  staged tree must differ from HEAD, repo/global signature, `repo.commit(Some("HEAD"), …)`, refreshed index). Never touch
+  `.git` internals, never delete directories, never push/checkout/branch/rewrite history. Worktree paths are relative to the
+  workspace; use `Repository::discover`. Handle deleted files, renames, binary blobs (UTF-8 lossy is fine). Cap log/diff sizes;
+  return `Result<_, String>` with user-safe messages and cover every write path in `#[cfg(test)]` temp-repo tests.
 - `search.rs`: walk with `ignore::WalkBuilder`, honour workspace ignore patterns + .gitignore, skip binary files and files > 2 MB,
   cap results (default 200, max 500), return line/column/preview/match offsets. Support regex, case sensitivity, whole word,
   include glob. Never panic on invalid regex — return a friendly error.

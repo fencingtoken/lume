@@ -2,9 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent a
 import clsx from "clsx";
 import {
   AlertTriangle,
+  Ban,
   CaseSensitive,
   ChevronDown,
   ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
   FolderSearch,
   ListFilter,
   Regex,
@@ -73,6 +76,7 @@ export function SearchPanel() {
   const [wholeWord, setWholeWord] = useState(false);
   const [regex, setRegex] = useState(false);
   const [include, setInclude] = useState("");
+  const [exclude, setExclude] = useState("");
   const [includeOpen, setIncludeOpen] = useState(false);
   const [result, setResult] = useState<SearchResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -137,6 +141,7 @@ export function SearchPanel() {
                 caseSensitive,
                 wholeWord,
                 include: include.trim() ? include.trim() : null,
+                exclude: exclude.trim() ? exclude.trim() : null,
                 ignore,
                 maxResults: roots.length > 1 ? perRoot : MAX_RESULTS,
               }),
@@ -264,6 +269,7 @@ export function SearchPanel() {
     setWholeWord(false);
     setRegex(false);
     setInclude("");
+    setExclude("");
   }, []);
 
   const handleEscape = useCallback(() => {
@@ -271,13 +277,14 @@ export function SearchPanel() {
       clearQuery();
       return;
     }
-    if (includeOpen || include) {
+    if (includeOpen || include || exclude) {
       setInclude("");
+      setExclude("");
       setIncludeOpen(false);
       return;
     }
     useAppStore.getState().toggleSidebar();
-  }, [query, includeOpen, include, clearQuery]);
+  }, [query, includeOpen, include, exclude, clearQuery]);
 
   const handleKeyDown = useCallback(
     (event: ReactKeyboardEvent<HTMLInputElement>) => {
@@ -307,6 +314,11 @@ export function SearchPanel() {
     [activeIndex, flatHits, handleEscape, moveActive, openHit],
   );
 
+  const allGroupsCollapsed = groups.length > 0 && groups.every((group) => collapsed.has(group.key));
+  const toggleAllGroups = () => {
+    setCollapsed(allGroupsCollapsed ? new Set() : new Set(groups.map((group) => group.key)));
+  };
+
   const toggleCollapsed = useCallback((key: string) => {
     setCollapsed((current) => {
       const next = new Set(current);
@@ -333,7 +345,7 @@ export function SearchPanel() {
     node?.scrollIntoView({ block: "nearest" });
   }, [activeIndex, collapsedKey, flatHits, groupKeyForHit, result]);
 
-  const filtersActive = caseSensitive || wholeWord || regex || Boolean(include.trim());
+  const filtersActive = caseSensitive || wholeWord || regex || Boolean(include.trim()) || Boolean(exclude.trim());
   const isRegexError = Boolean(error && error.toLowerCase().startsWith("invalid regular expression"));
   const hasResult = result !== null && result.hits.length > 0;
   const searching = Boolean(workspace) && Boolean(query.trim()) && !error && (pending || result === null);
@@ -420,6 +432,13 @@ export function SearchPanel() {
         <div className="search-summary-row" role="status" aria-live="polite">
           <span className="search-summary-count">{t("search.results", { n: result.hits.length, m: groups.length })}</span>
           <span className="search-summary-scanned">{t("search.filesScanned", { n: result.filesScanned })}</span>
+          <IconButton
+            size="sm"
+            className="search-collapse-all"
+            icon={allGroupsCollapsed ? ChevronsUpDown : ChevronsDownUp}
+            label={allGroupsCollapsed ? t("search.expandAll") : t("search.collapseAll")}
+            onClick={toggleAllGroups}
+          />
         </div>
         {result.truncated ? (
           <div className="search-notice" role="status">
@@ -559,36 +578,67 @@ export function SearchPanel() {
           ) : null}
         </div>
         {includeOpen ? (
-          <TextField
-            inputSize="sm"
-            className="search-include"
-            icon={<FolderSearch size={13} />}
-            placeholder={t("search.includePlaceholder")}
-            aria-label={t("search.include")}
-            value={include}
-            spellCheck={false}
-            autoComplete="off"
-            onChange={(event) => setInclude(event.target.value)}
-            onKeyDown={handleKeyDown}
-            trailing={
-              include ? (
-                <IconButton
-                  size="sm"
-                  icon={X}
-                  label={t("search.clearInclude")}
-                  onClick={() => {
-                    setInclude("");
-                    inputRef.current?.focus();
-                  }}
-                />
-              ) : null
-            }
-          />
+          <>
+            <TextField
+              inputSize="sm"
+              className="search-include"
+              icon={<FolderSearch size={13} />}
+              placeholder={t("search.includePlaceholder")}
+              aria-label={t("search.include")}
+              value={include}
+              spellCheck={false}
+              autoComplete="off"
+              onChange={(event) => setInclude(event.target.value)}
+              onKeyDown={handleKeyDown}
+              trailing={
+                include ? (
+                  <IconButton
+                    size="sm"
+                    icon={X}
+                    label={t("search.clearInclude")}
+                    onClick={() => {
+                      setInclude("");
+                      inputRef.current?.focus();
+                    }}
+                  />
+                ) : null
+              }
+            />
+            <TextField
+              inputSize="sm"
+              className="search-include search-exclude"
+              icon={<Ban size={13} />}
+              placeholder={t("search.excludePlaceholder")}
+              aria-label={t("search.exclude")}
+              value={exclude}
+              spellCheck={false}
+              autoComplete="off"
+              onChange={(event) => setExclude(event.target.value)}
+              onKeyDown={handleKeyDown}
+              trailing={
+                exclude ? (
+                  <IconButton
+                    size="sm"
+                    icon={X}
+                    label={t("search.clearExclude")}
+                    onClick={() => {
+                      setExclude("");
+                      inputRef.current?.focus();
+                    }}
+                  />
+                ) : null
+              }
+            />
+          </>
         ) : null}
         {workspace ? (
-          <div className="search-scope" title={workspace.specPath ?? workspace.path}>
+          <div className="search-scope" title={roots.map((root) => root.path).join(" | ") || workspace.path}>
             <FolderSearch size={11} strokeWidth={1.8} />
-            <span className="search-scope-name">{t("search.scope", { name: workspace.name })}</span>
+            <span className="search-scope-name">
+              {isGroup
+                ? t("search.scopeAllRoots", { count: roots.length })
+                : t("search.scope", { name: workspace.name })}
+            </span>
             {isGroup ? (
               <span className="search-scope-count">
                 {t("workspace.foldersCount", { count: roots.length })}

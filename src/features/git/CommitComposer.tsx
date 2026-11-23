@@ -1,0 +1,125 @@
+import { useMemo, type KeyboardEvent } from "react";
+import clsx from "clsx";
+import { Check, CircleAlert, GitCommitHorizontal } from "lucide-react";
+import { useT } from "@/i18n";
+import { Button } from "@/ui/Button";
+import { Spinner } from "@/ui/Spinner";
+
+export interface CommitRootOption {
+  path: string;
+  name: string;
+  staged: number;
+}
+
+interface CommitComposerProps {
+  message: string;
+  onMessageChange: (value: string) => void;
+  stagedCount: number;
+  busy: boolean;
+  error: string | null;
+  onCommit: () => void;
+  /** Multi-root groups commit into one repository at a time. */
+  roots?: CommitRootOption[];
+  activeRootPath?: string | null;
+  onSelectRoot?: (path: string) => void;
+}
+
+/**
+ * Commit composer pinned below the Changes tree. The button is disabled until
+ * there is both a message and a staged change; Cmd/Ctrl+Enter commits.
+ */
+export function CommitComposer({
+  message,
+  onMessageChange,
+  stagedCount,
+  busy,
+  error,
+  onCommit,
+  roots,
+  activeRootPath,
+  onSelectRoot,
+}: CommitComposerProps) {
+  const t = useT();
+  const canCommit = message.trim().length > 0 && stagedCount > 0 && !busy;
+  const multiRoot = (roots?.length ?? 0) > 1;
+
+  const hint = useMemo(() => {
+    if (stagedCount === 0) return t("git.commitNoStaged");
+    if (message.trim().length === 0) return t("git.commitEmpty");
+    return t("git.commitShortcut");
+  }, [stagedCount, message, t]);
+
+  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key !== "Enter" || (!event.metaKey && !event.ctrlKey)) return;
+    event.preventDefault();
+    if (canCommit) onCommit();
+  };
+
+  return (
+    <div className="git-commit-box" data-commit-box>
+      <div className="git-commit-box__head">
+        <span className="git-commit-box__title">
+          <GitCommitHorizontal size={13} strokeWidth={1.9} aria-hidden="true" />
+          {t("git.commitTitle")}
+        </span>
+        <span
+          className={clsx("git-commit-box__count", stagedCount > 0 && "has-staged")}
+          data-staged-count={stagedCount}
+        >
+          <Check size={11} strokeWidth={2.4} aria-hidden="true" />
+          {t("git.commitStaged", { n: stagedCount })}
+        </span>
+      </div>
+      {multiRoot ? (
+        <div className="git-commit-box__roots" role="tablist" aria-label={t("git.commitRoot")}>
+          {roots?.map((root) => (
+            <button
+              key={root.path}
+              type="button"
+              role="tab"
+              aria-selected={root.path === activeRootPath}
+              className={clsx("git-root-chip", root.path === activeRootPath && "is-active")}
+              title={root.path}
+              data-root-path={root.path}
+              onClick={() => onSelectRoot?.(root.path)}
+            >
+              <span className="git-root-chip__name">{root.name}</span>
+              {root.staged > 0 ? <span className="git-root-chip__count">{root.staged}</span> : null}
+            </button>
+          ))}
+        </div>
+      ) : null}
+      <textarea
+        className="git-commit-box__input"
+        rows={3}
+        spellCheck={false}
+        placeholder={t("git.commitPlaceholder")}
+        aria-label={t("git.commitPlaceholder")}
+        value={message}
+        onChange={(event) => onMessageChange(event.target.value)}
+        onKeyDown={onKeyDown}
+        disabled={busy}
+      />
+      {error ? (
+        <div className="git-commit-box__error" role="alert">
+          <CircleAlert size={12.5} aria-hidden="true" />
+          <span>{error}</span>
+        </div>
+      ) : null}
+      <div className="git-commit-box__foot">
+        <span className="git-commit-box__hint">{hint}</span>
+        <Button
+          variant="primary"
+          size="sm"
+          className="git-commit-box__button"
+          data-action="commit"
+          disabled={!canCommit}
+          onClick={onCommit}
+        >
+          {busy ? <Spinner size={12} /> : null}
+          {t("git.commit")}
+        </Button>
+      </div>
+    </div>
+  );
+}

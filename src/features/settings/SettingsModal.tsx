@@ -284,6 +284,23 @@ export function SettingsModal() {
           ),
         },
         {
+          key: "tab-bar-mode",
+          label: t("settings.tabBarMode"),
+          hint: t("settings.tabBarMode.desc"),
+          content: (
+            <Row label={t("settings.tabBarMode")} hint={t("settings.tabBarMode.desc")}>
+              <Segmented<"scroll" | "wrap">
+                value={settings.tabBarMode}
+                onChange={(tabBarMode) => updateSettings({ tabBarMode })}
+                options={[
+                  { value: "scroll", label: t("settings.tabBarMode.scroll") },
+                  { value: "wrap", label: t("settings.tabBarMode.wrap") },
+                ]}
+              />
+            </Row>
+          ),
+        },
+        {
           key: "material",
           label: t("settings.material"),
           hint: t("settings.material.desc"),
