@@ -34,8 +34,8 @@ import { Segmented } from "@/ui/Segmented";
 import { Button } from "@/ui/Button";
 import { IconButton } from "@/ui/IconButton";
 import { TextField } from "@/ui/TextField";
-import { useReducedMotion } from "@/ui/useMotion";
-import { THEMES } from "@/app/theme";
+import { useReducedMotion } from "@/hooks/useMotion";
+import { THEMES } from "@/lib/theme";
 import type { CodeFontId, DocWidth, Language, ThemePreference } from "@/types";
 import { APP_VERSION } from "@/lib/defaults";
 

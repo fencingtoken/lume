@@ -24,7 +24,7 @@ import { useT } from "@/i18n";
 import { compactHomePath } from "@/lib/path";
 import { rootsOf, useAppStore } from "@/store/appStore";
 import { Kbd } from "@/ui/Kbd";
-import "./explorer.css";
+import "../explorer/explorer.css";
 
 interface WorkspaceSwitcherProps {
   compact?: boolean;

@@ -17,9 +17,9 @@ import { Button } from "@/ui/Button";
 import { EmptyState } from "@/ui/EmptyState";
 import { IconButton } from "@/ui/IconButton";
 import { Spinner } from "@/ui/Spinner";
-import { prepareDeck } from "./pptx/prepareDeck";
-import { useBinaryFile } from "./useBinaryFile";
-import "./office.css";
+import { prepareDeck } from "./prepareDeck";
+import { useBinaryFile } from "../shared/useBinaryFile";
+import "../shared/office.css";
 import "./pptx.css";
 
 /** Fixed virtual canvas. The deck is rendered once at this size, then scaled with CSS. */

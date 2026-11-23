@@ -18,7 +18,7 @@
 | Rust compile | `cd src-tauri && cargo check --all-targets` | **pass**, 1 warning (`git.rs:368 fn is_unborn is never used`) |
 | Rust tests | `cd src-tauri && cargo test` | **24 passed, 0 failed** |
 | Web build | `pnpm build` | **pass** in 1.54 s; main chunk 1,406 kB (gzip 441 kB); 3 × INEFFECTIVE_DYNAMIC_IMPORT warnings |
-| Mock scenes | `node scripts/shots.mjs` (12 scenes) | **12/12 ok**, zero console errors |
+| Mock scenes | `node scripts/dev/shots.mjs` (12 scenes) | **12/12 ok**, zero console errors |
 | Themes | Playwright + computed tokens | paper/linen light, ink/slate dark; per-theme `--bg/--accent/--accent-soft/--selection` all switch; no hardcoded hex found in feature CSS |
 | i18n | key-parity script over `src/i18n/{en,zh}/*` | 451 keys each; 0 missing in zh; 0 keys used but undefined; 0 duplicates |
 | Layout | Playwright, 1440×900 and 980×620 | shell rects consistent (titlebar 46 / rail 50 / sidebar 288 / tabbar 38 / outline 248 / statusbar 26); no panel horizontal overflow at 980 |
@@ -62,13 +62,13 @@ Everything below was either reproduced through Playwright or validated by readin
 - **Fix:** add `"opener:allow-open-path"` to the capability list (plus a scope if you want to limit it to workspace paths); or route these buttons through `revealPath`/`openExternal`.
 
 #### M2. A recoverable workspace-open failure replaces the entire app with the full-screen boot error
-- **Files:** `src/store/appStore.ts:288-291` (`addWorkspace` catch sets global `bootError`), `src/App.tsx:106-117` (`bootError` short-circuits the whole shell into the boot screen), `src-tauri/src/workspace.rs:18,20,59,61` (raw Chinese error strings).
+- **Files:** `src/store/appStore.ts:288-291` (`addWorkspace` catch sets global `bootError`), `src/app/App.tsx:106-117` (`bootError` short-circuits the whole shell into the boot screen), `src-tauri/src/workspace.rs:18,20,59,61` (raw Chinese error strings).
 - **Impact:** pick an unavailable folder / unplugged volume / permission-denied path and the app is replaced by the boot screen with only "Reload"; the shell, tabs and session are lost from view even though they are still valid. An English UI also displays a Chinese Rust error verbatim.
 - **Repro:** in the browser console (mock can't fail) call `useAppStore.getState().addWorkspace("/nonexistent/x")` after forcing `workspaceOpen` to throw, or in the packaged app use ⌘O on an inaccessible path.
 - **Fix:** introduce a separate non-fatal `workspaceError` (toast/inline in the switcher); keep `bootError` only for `init()` failure; localise Rust errors (return stable codes + parameters, or English messages).
 
 #### M3. Workspaces that are temporarily unavailable are silently deleted from the persisted list
-- **Files:** `src/store/appStore.ts:171-187` (validation maps failures to `null` and filters them out), `:631-661` (`persistNow` writes `workspaces` back), `src/App.tsx:119` (welcome if no workspace).
+- **Files:** `src/store/appStore.ts:171-187` (validation maps failures to `null` and filters them out), `:631-661` (`persistNow` writes `workspaces` back), `src/app/App.tsx:119` (welcome if no workspace).
 - **Impact:** one launch with an external drive unmounted permanently removes that workspace (and its persisted tabs) from "Recent". This is silent data loss in the session store.
 - **Fix:** keep the entry with an `available: false`/missing flag, skip IPC for it, resolve lazily when selected, and never persist the deletion of a path that failed to open. Show a "missing workspace" state in the switcher/welcome.
 
@@ -78,7 +78,7 @@ Everything below was either reproduced through Playwright or validated by readin
 - **Fix:** `tabs.filter(t => t.workspaceId !== activeWorkspaceId || t.pinned)`; delete/rewrite `activeTabByWorkspace` for removed tabs; set `activeTabId` to the first surviving pinned tab.
 
 #### M5. The outline is hidden by CSS below 1240 px, but its state and controls still say "on" — outline is unreachable at the 980 px minimum width
-- **Files:** `src/styles/shell.css:264-268` (`.app-outline { display: none }` under `max-width: 1240px`), `src/App.tsx:81-85,154-158`, `src/features/shell/ActivityRail.tsx:69-75` (outline button shows `active`), `src/app/shortcuts.ts:62-66` (⌘⇧O toggles state only).
+- **Files:** `src/styles/shell.css:264-268` (`.app-outline { display: none }` under `max-width: 1240px`), `src/app/App.tsx:81-85,154-158`, `src/app/layout/ActivityRail.tsx:69-75` (outline button shows `active`), `src/app/shortcuts.ts:62-66` (⌘⇧O toggles state only).
 - **Impact:** *verified at 980×620*: `outlineOpen: true`, outline `display: none`, rail button rendered active/highlighted; clicking it or pressing ⌘⇧O flips state true↔false with no visible change. Long markdown documents have no navigable outline at the minimum window size, and the toggle is a dead control.
 - **Fix:** pick one: (a) render the outline as an overlay/drawer between ~980–1240 px; (b) keep the panel and let the viewer shrink (with a min-width), only hiding it under 980; (c) disable the rail/shortcut with a tooltip when it cannot show, and never report "active" while hidden.
 
@@ -88,7 +88,7 @@ Everything below was either reproduced through Playwright or validated by readin
 - **Fix:** focus the first useful control (or the close button) on open; trap Tab/Shift+Tab within the dialog; restore focus to the trigger on close; wire `aria-labelledby` to the title; localise the close label.
 
 #### M7. macOS window cannot be dragged by the titlebar — drag region is CSS-only
-- **Files:** `src/styles/base.css:171-182` (`.drag-region { -webkit-app-region: drag }`), `src/features/shell/TitleBar.tsx:22` (`className="titlebar drag-region"`, no `data-tauri-drag-region` anywhere — verified by DOM query `[data-tauri-drag-region]` → false).
+- **Files:** `src/styles/base.css:171-182` (`.drag-region { -webkit-app-region: drag }`), `src/app/layout/TitleBar.tsx:22` (`className="titlebar drag-region"`, no `data-tauri-drag-region` anywhere — verified by DOM query `[data-tauri-drag-region]` → false).
 - **Impact:** WKWebView does not implement `-webkit-app-region`; Tauri's drag capability is driven by `data-tauri-drag-region` (that's why `core:window:allow-start-dragging` is in the capability list). With `titleBarStyle: "Overlay"` + `hiddenTitle: true` there is no native title bar left to drag, so the window cannot be moved and double-click-to-zoom is unavailable. *Static — confirm in phase 2 packaged app.*
 - **Fix:** add `data-tauri-drag-region` to the `<header>` (and keep interactive children out of it / mark them as no-drag targets), then remove the dead `-webkit-app-region` rules. Test drag + double-click + traffic-light spacing (paddingLeft 82 vs traffic lights at x=18 y=20).
 
@@ -103,7 +103,7 @@ Everything below was either reproduced through Playwright or validated by readin
 - **Fix:** at the top of the handler `if (event.defaultPrevented) return;`; skip destructive global keys when the target is editable/inside CodeMirror (or only when the viewer/chrome has focus); add CM-compatible find-next/prev (⌘G/⌘⇧G) and route the global Changes shortcut to something non-conflicting (e.g. ⌘⇧E is already Files; use the palette or ⌘⇧G only outside the editor); update `ShortcutsModal` to match reality and add ⌘L/⌘1–9.
 
 #### M10. Welcome: clicking the already-active workspace does nothing (and Esc does not dismiss Welcome)
-- **Files:** `src/features/explorer/Welcome.tsx:109-119` (`onClick={() => selectWorkspace(workspace.id)}`), `src/store/appStore.ts:324-326` (early return when the id is already active), `src/app/shortcuts.ts:19-34` (Esc list has no `welcomeOpen`).
+- **Files:** `src/features/workspace/Welcome.tsx:109-119` (`onClick={() => selectWorkspace(workspace.id)}`), `src/store/appStore.ts:324-326` (early return when the id is already active), `src/app/shortcuts.ts:19-34` (Esc list has no `welcomeOpen`).
 - **Impact:** *verified*: open Welcome via ⌘K → "Welcome screen"; click the first (current, highlighted) recent workspace → nothing happens, Welcome stays; Esc also leaves it open (only the ✕ or opening a file/other workspace exits). The most obvious affordance on the welcome screen is a no-op.
 - **Fix:** in `selectWorkspace`, when the id is already active still `set({ welcomeOpen: false })`; add `welcomeOpen` to the Esc chain (when a workspace exists so the close button is available).
 
@@ -117,7 +117,7 @@ Everything below was either reproduced through Playwright or validated by readin
 1. **Shortcut labels render as `CTRLTab`, `CTRLG`, `CTRL⇧Tab`** — `src/lib/platform.ts:21-38`: the `shortcut()` parser handles `mod/alt/shift` but not `ctrl`, so `"ctrl+tab"` falls into `out += part.toUpperCase()` → "CTRL" with no separator. *Verified* in the Shortcuts modal. Fix: map `ctrl` → macOS `⌃` / Windows `Ctrl+`, and build labels from an explicit token table.
 2. **Browser mock cannot exercise persistence (and returns invalid tab ids)** — `src/mock/index.ts:301-302` (`state_save` is a no-op) and `:100` (`activeTabByWorkspace` built as `"file:file:<path>"`, which never matches `tabIdFor` → silently discarded by `init`). *Verified*: theme → paper + 2 tabs, reload → theme back to ink + 1 tab. Fix: persist mock state to `localStorage`; reuse the store's id rule for the mock session.
 3. **Tab bar accessibility** — `src/features/tabs/TabBar.tsx:114-150` gives every tab `tabIndex={0}` (ARIA tabs pattern expects roving tabindex/arrow navigation) and `shell.css:369-385` hides the close button (`opacity: 0`) until hover/active, so keyboard users cannot see the per-tab close affordance; right-click also activates the tab (mousedown path at :132-139). Fix: roving tabindex + `aria-controls`; show close on `:focus-visible`/selected only if intended; ignore non-left buttons for activation.
-4. **Workspace switcher popup opens detached from its chip** — `src/features/explorer/WorkspaceSwitcher.tsx:97-118`: two competing `useLayoutEffect`s; the clamp pass runs once with the initial `{0,0}` position and wins, so the popup opens at x≈10 instead of the chip's x≈82 (*verified in screenshot*: popup overlaps the traffic-light area). Fix: measure chip and popup in one layout pass; clamp only after the first real position is set.
+4. **Workspace switcher popup opens detached from its chip** — `src/features/workspace/WorkspaceSwitcher.tsx:97-118`: two competing `useLayoutEffect`s; the clamp pass runs once with the initial `{0,0}` position and wins, so the popup opens at x≈10 instead of the chip's x≈82 (*verified in screenshot*: popup overlaps the traffic-light area). Fix: measure chip and popup in one layout pass; clamp only after the first real position is set.
 5. **Popover focus is not moved into the popup** — *verified* `focusWithinPop: false` for the workspace switcher; `src/ui/Menu.tsx:65-82` and the switcher use global key listeners with a highlighted index but no focus/aria-activedescendant, so screen readers cannot follow the active item and Tab leaves the popup. Fix: focus the popup, `aria-activedescendant` or roving focus, restore to trigger on close.
 6. **Hardcoded English in UI chrome** — `src/ui/Modal.tsx:48` close button label "Close"; `src/features/settings/SettingsModal.tsx:28,35` aria-labels "Decrease"/"Increase"; `src/store/appStore.ts:107-119` commit tab subtitle "Commit". Chinese UI exposes English to assistive tech (and "Commit" visibly). Fix: add i18n keys or take labels via props.
 7. **`<html lang>` never updates and `theme-color` meta is dead code** — `index.html:3` is `lang="zh-CN"`; `src/app/theme.ts:73-76` queries `meta[name="theme-color"]` that does not exist. *Verified*: switching the UI to en leaves `document.documentElement.lang === "zh-CN"`. Fix: set `lang` in `useThemeSync`/a language effect; add the meta tag or delete the query.

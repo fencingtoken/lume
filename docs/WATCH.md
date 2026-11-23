@@ -25,7 +25,7 @@ src/lib/ipc.ts                    api.fsWatchStart(path) / api.fsWatchStop(path)
 src/types.ts                      FsChangeEvent, AppSettings.autoRefresh, Tab.reloadToken
 src/store/appStore.ts             fsRevision / fsChangedAt / fsChangedPaths / fsNotice,
                                   applyFsChange(), dismissFsNotice()
-src/App.tsx                       watcher lifecycle + native event listener + notice toast
+src/app/App.tsx                       watcher lifecycle + native event listener + notice toast
 src/features/explorer/ExplorerTree.tsx   silent in-place directory refetch
 src/features/search/QuickOpen.tsx         debounced index invalidation
 src/features/settings/SettingsModal.tsx   Privacy → auto-refresh switch
@@ -74,7 +74,7 @@ interface FsChangeEvent {
 
 The browser build (`!isTauri`) has no filesystem, so `api.fsWatchStart/Stop` resolve
 immediately and `App.tsx` additionally listens for a `lume:fs-change` **DOM
-CustomEvent** with the same `detail` payload. That is the seam `scripts/e2e-watch.mjs`
+CustomEvent** with the same `detail` payload. That is the seam `tests/e2e/e2e-watch.mjs`
 drives; it is not a polling fallback.
 
 ## Debounce and ignore rules
@@ -169,7 +169,7 @@ walked on every keystroke.
 ```bash
 cd src-tauri && cargo test watcher     # 3 tests: ignore rules, batching/cap, live debounce
 pnpm typecheck
-node scripts/e2e-watch.mjs             # browser: toast, remount + scroll restore, tree,
+node tests/e2e/e2e-watch.mjs             # browser: toast, remount + scroll restore, tree,
                                        # quick open, auto-refresh off/on
 ```
 

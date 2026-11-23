@@ -364,14 +364,14 @@ No shortcut changed in task-28 (`⌘⇧O` was already moved to `⌘⇧U` in task
 pnpm typecheck
 cd src-tauri && cargo check --all-targets && cargo test   # incl. spec_path parser tests
 pnpm build
-node scripts/e2e-open.mjs        # single folder + standalone file + group-open semantics
-node scripts/e2e-watch.mjs       # watcher regression
-node scripts/e2e.mjs && node scripts/e2e-extras.mjs
-node scripts/e2e-multiroot.mjs   # 3-root group end to end
-node scripts/e2e-workspace-manage.mjs  # add / remove / reload roots (task-36)
+node tests/e2e/e2e-open.mjs        # single folder + standalone file + group-open semantics
+node tests/e2e/e2e-watch.mjs       # watcher regression
+node tests/e2e/e2e.mjs && node tests/e2e/e2e-extras.mjs
+node tests/e2e/e2e-multiroot.mjs   # 3-root group end to end
+node tests/e2e/e2e-workspace-manage.mjs  # add / remove / reload roots (task-36)
 ```
 
-`scripts/e2e-multiroot.mjs` drives the real store through the browser mock:
+`tests/e2e/e2e-multiroot.mjs` drives the real store through the browser mock:
 opening a 3-root spec creates **one** group (one switcher entry, three root
 headers), files from two roots share one tab set, Quick Open hits a non-first root
 with a root prefix, Search merges atlas + research hits with root badges, Git
@@ -382,7 +382,7 @@ Screenshots: `.screenshots/multiroot-ink.png`, `multiroot-paper.png`,
 `multiroot-tabs-ink.png`, `multiroot-quickopen-ink.png`, `multiroot-search-ink.png`,
 `multiroot-git-ink.png`, `multiroot-watch-ink.png`.
 
-`scripts/e2e-workspace-manage.mjs` covers the root-management surface end to end:
+`tests/e2e/e2e-workspace-manage.mjs` covers the root-management surface end to end:
 the group and root overflow menus (items, Escape and outside-click dismissal), a
 root removal that names the folder, closes only its tabs and proves the files stay,
 adding a mock folder (keyboard-activated menu) with root count / tree / tab / search

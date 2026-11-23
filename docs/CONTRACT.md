@@ -11,12 +11,12 @@ This file is the source of truth for interfaces and file ownership. Read it befo
 pnpm typecheck         # tsc --noEmit (must pass before you report)
 pnpm dev               # Vite dev server on http://127.0.0.1:5183 (a shared one may already be running)
 pnpm exec playwright ... # Chromium is installed for screenshots
-node scripts/shots.mjs # capture all mock scenes into .screenshots/
-node scripts/shots.mjs code-ink   # capture one scene
-node scripts/e2e-multiroot.mjs    # multi-root .code-workspace group coverage
-node scripts/e2e-edit.mjs         # editing: dirty/save/conflict/markdown edit/width modes
-node scripts/e2e-git-write.mjs    # Git tree/flat, stage/unstage/discard/commit, context menu
-node scripts/e2e-fileops.mjs      # create/rename/move/trash, tab remap, dialog validation
+node scripts/dev/shots.mjs # capture all mock scenes into .screenshots/
+node scripts/dev/shots.mjs code-ink   # capture one scene
+node tests/e2e/e2e-multiroot.mjs    # multi-root .code-workspace group coverage
+node tests/e2e/e2e-edit.mjs         # editing: dirty/save/conflict/markdown edit/width modes
+node tests/e2e/e2e-git-write.mjs    # Git tree/flat, stage/unstage/discard/commit, context menu
+node tests/e2e/e2e-fileops.mjs      # create/rename/move/trash, tab remap, dialog validation
 cd src-tauri && cargo check      # Rust compile check
 cd src-tauri && cargo test       # Rust tests
 ```
@@ -29,10 +29,10 @@ The browser build runs with a **mock backend** (`src/mock`) selected by `!isTaur
 
 | Area | Owner | Files |
 | --- | --- | --- |
-| Foundation, shell, tabs, settings, command palette | lead | `src/types.ts`, `src/store/`, `src/lib/`, `src/i18n/*/index.ts`, `src/i18n/*/core.ts`, `src/ui/`, `src/styles/tokens.css`, `src/styles/base.css`, `src/App.tsx`, `src/features/shell/`, `src/features/tabs/`, `src/features/viewer/ViewerPane.tsx`, `src/features/settings/`, `src/features/command/`, `src-tauri/src/{lib,state,workspace,fsx,protocol}.rs` |
+| Foundation, shell, tabs, settings, command palette | lead | `src/types.ts`, `src/store/`, `src/lib/`, `src/i18n/*/index.ts`, `src/i18n/*/core.ts`, `src/ui/`, `src/styles/tokens.css`, `src/styles/base.css`, `src/app/App.tsx`, `src/app/layout/`, `src/features/tabs/`, `src/features/viewer/ViewerPane.tsx`, `src/features/settings/`, `src/features/command/`, `src-tauri/src/{lib,state,workspace,fsx,protocol}.rs` |
 | Explorer / workspaces | explorer agent | `src/features/explorer/`, `src/features/workspace/`, `src/features/explorer/explorer.css`, `src/i18n/en/explorer.ts`, `src/i18n/zh/explorer.ts` |
 | Code + image + HTML viewers | code agent | `src/features/viewer/code/`, `src/features/viewer/image/`, `src/features/viewer/html/`, their CSS, `src/i18n/*/code.ts` |
-| Markdown + outline + notebook | docs agent | `src/features/viewer/markdown/`, `src/features/viewer/notebook/`, `src/features/viewer/outline/`, their CSS, `src/i18n/*/markdown.ts`, `src/i18n/*/notebook.ts` |
+| Markdown + outline + notebook | docs agent | `src/features/viewer/markdown/`, `src/features/viewer/notebook/`, `src/features/outline/`, their CSS, `src/i18n/*/markdown.ts`, `src/i18n/*/notebook.ts` |
 | Git + diff + patch | git agent | `src-tauri/src/git.rs`, `src/features/git/`, their CSS, `src/i18n/*/git.ts` |
 | Search + quick open | search agent | `src-tauri/src/search.rs`, `src/features/search/`, their CSS, `src/i18n/*/search.ts` |
 
@@ -182,9 +182,9 @@ export function ExplorerTree(props: {
   rootLabel?: string;
   rootPath?: string;            // folder this tree lists (default workspace.path)
 }): JSX.Element;
-// src/features/explorer/WorkspaceSwitcher.tsx
+// src/features/workspace/WorkspaceSwitcher.tsx
 export function WorkspaceSwitcher({ compact }: { compact?: boolean }): JSX.Element; // titlebar chip
-// src/features/explorer/Welcome.tsx
+// src/features/workspace/Welcome.tsx
 export function Welcome(): JSX.Element;
 
 // src/features/viewer/code/CodeViewer.tsx
@@ -201,7 +201,7 @@ export function HtmlPreview(props: ViewerProps): JSX.Element;
 export function MarkdownViewer(props: ViewerProps): JSX.Element;
 // src/features/viewer/notebook/NotebookViewer.tsx
 export function NotebookViewer(props: ViewerProps): JSX.Element;
-// src/features/viewer/outline/OutlinePanel.tsx
+// src/features/outline/OutlinePanel.tsx
 export function OutlinePanel(): JSX.Element;            // reads active tab, rendered by lead's right panel
 // src/features/git/GitPanel.tsx
 export function GitPanel(): JSX.Element;                // sidebar, no props

@@ -155,7 +155,7 @@ conflict tests.
 pnpm typecheck
 cd src-tauri && cargo test        # includes 4 fs_write tests
 cd src-tauri && cargo check --all-targets
-node scripts/e2e-edit.mjs         # 21 browser steps, screenshots in .screenshots/
+node tests/e2e/e2e-edit.mjs         # 21 browser steps, screenshots in .screenshots/
 ```
 
 Rust tests: scoped write to a temp file (content + fresh mtime + no temp leftovers),

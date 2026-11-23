@@ -17,7 +17,7 @@
 | 3 | Rust tests | `cd src-tauri && cargo test` | **27 passed, 0 failed** (scope denial tests for `scope::` + `fsx` landed during the review; first run of the day saw 24) |
 | 4 | Web build | `pnpm build` | **pass** in 1.49 s; main chunk 1,413.11 kB (443 kB gzip); 3 INEFFECTIVE_DYNAMIC_IMPORT warnings (N-5) |
 | 5 | Packaged app | `pnpm tauri build --debug --bundles app` | **pass**: compile 38.9 s, Lume.app **46.10 MiB** at src-tauri/target/debug/bundle/macos/Lume.app |
-| 6 | Mock scenes | `node scripts/shots.mjs` | **12/12 scenes ok**, zero console errors |
+| 6 | Mock scenes | `node scripts/dev/shots.mjs` | **12/12 scenes ok**, zero console errors |
 | 7 | Team e2e suites | `pnpm test:ui` (e2e.mjs + e2e-extras.mjs) | **15/15 pass**, zero errors |
 | 8 | Independent scope/protocol tests | temp crate copy + 3 review tests (§3) | **3/3 pass** |
 

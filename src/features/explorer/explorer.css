@@ -553,29 +553,18 @@
 }
 
 .explorer-dot {
-  display: inline-grid;
-  place-items: center;
-  place-content: center;
+  /* Directory aggregate: one solid status dot. A ring + inner dot looked
+     off-centre at 1x because two circles had to share a fractional pixel
+     grid. A single filled dot has no concentric alignment to get wrong. */
+  display: block;
   margin-left: auto;
   flex: 0 0 auto;
-  box-sizing: border-box;
-  width: 14px;
-  height: 14px;
-  border: 1.5px solid currentColor;
-  border-radius: 50%;
-  color: var(--git-modified);
-  box-shadow: none;
-}
-
-/* Grid centring keeps the inner dot on the true optical centre at 1x; the
-   previous absolute inset/margin-auto approach drifted by a subpixel. */
-.explorer-dot::after {
-  content: "";
-  display: block;
-  width: 5px;
-  height: 5px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
   background: currentColor;
+  box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 16%, transparent);
+  color: var(--git-modified);
 }
 
 .explorer-dot.is-modified {

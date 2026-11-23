@@ -5,7 +5,7 @@ import { Button } from "@/ui/Button";
 import { Kbd } from "@/ui/Kbd";
 import { EmptyState } from "@/ui/EmptyState";
 import { Spinner } from "@/ui/Spinner";
-import { fileIconFor } from "./fileIcons";
+import { fileIconFor } from "@/ui/fileIcons";
 import { highlightSegments, type FuzzyResult } from "./fuzzy";
 import type { FileIndexStatus } from "./useFileIndex";
 

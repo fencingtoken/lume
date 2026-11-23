@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { useAppStore } from "@/store/appStore";
 import { isTauri } from "@/lib/platform";
-import { applyTheme, resolveTheme, themeMode } from "./theme";
+import { applyTheme, resolveTheme, themeMode } from "@/lib/theme";
 
 export function useThemeSync(): void {
   const preference = useAppStore((state) => state.settings.theme);

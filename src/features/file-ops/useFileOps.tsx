@@ -5,7 +5,7 @@ import { baseName, dirName, relativePath } from "@/lib/path";
 import { rootPathForFile, rootsOf, useAppStore } from "@/store/appStore";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { PromptDialog } from "./PromptDialog";
-import { requestExplorerFocus } from "./focus";
+import { requestExplorerFocus } from "../explorer/focus";
 
 export interface FileOpTarget {
   path: string;

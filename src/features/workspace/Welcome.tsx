@@ -23,8 +23,8 @@ import { Button } from "@/ui/Button";
 import { IconButton } from "@/ui/IconButton";
 import { Kbd } from "@/ui/Kbd";
 import { Spinner } from "@/ui/Spinner";
-import { FolderDropOverlay } from "./useFolderDrop";
-import "./explorer.css";
+import { FolderDropOverlay } from "../explorer/useFolderDrop";
+import "../explorer/explorer.css";
 
 const SHORTCUTS = [
   { keys: "mod+p", labelKey: "shortcut.quickOpen" },

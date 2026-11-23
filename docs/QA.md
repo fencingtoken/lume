@@ -6,11 +6,11 @@ automated suite (Playwright) runs against the mock backend:
 ```bash
 pnpm dev                      # http://127.0.0.1:5183
 pnpm test:ui                  # e2e.mjs + e2e-extras.mjs
-node scripts/e2e-edit.mjs     # editing/save/conflict/markdown edit/width modes
-node scripts/e2e-git-write.mjs # Git tree/flat, stage/unstage/discard/commit, context menu
-node scripts/e2e-fileops.mjs  # create/rename/move/trash, tab remap, validation errors, ink/paper
-node scripts/e2e-workspace-manage.mjs # add/remove root + reload .code-workspace, last root -> Welcome
-node scripts/e2e-zip-tree.mjs # ZIP folder tree, counts, keyboard, large-archive cap, ink/paper 1440+980
+node tests/e2e/e2e-edit.mjs     # editing/save/conflict/markdown edit/width modes
+node tests/e2e/e2e-git-write.mjs # Git tree/flat, stage/unstage/discard/commit, context menu
+node tests/e2e/e2e-fileops.mjs  # create/rename/move/trash, tab remap, validation errors, ink/paper
+node tests/e2e/e2e-workspace-manage.mjs # add/remove root + reload .code-workspace, last root -> Welcome
+node tests/e2e/e2e-zip-tree.mjs # ZIP folder tree, counts, keyboard, large-archive cap, ink/paper 1440+980
 pnpm shots                    # all mock scenes -> .screenshots/
 pnpm typecheck
 cd src-tauri && cargo test    # fsx / scope / git / search (incl. 4 fs_write tests)

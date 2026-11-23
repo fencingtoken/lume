@@ -1,7 +1,7 @@
 import { useAppStore } from "@/store/appStore";
 import type { Language } from "@/types";
-import { en } from "./en";
-import { zh } from "./zh";
+import { en } from "./en/index";
+import { zh } from "./zh/index";
 
 export type TKey = keyof typeof en;
 export type TParams = Record<string, string | number>;

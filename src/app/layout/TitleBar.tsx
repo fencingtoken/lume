@@ -3,10 +3,10 @@ import { useAppStore } from "@/store/appStore";
 import { useT } from "@/i18n";
 import { IconButton } from "@/ui/IconButton";
 import { Kbd } from "@/ui/Kbd";
-import { WorkspaceSwitcher } from "@/features/explorer/WorkspaceSwitcher";
-import { BranchSwitcher } from "@/features/shell/BranchSwitcher";
+import { WorkspaceSwitcher } from "@/features/workspace/WorkspaceSwitcher";
+import { BranchSwitcher } from "@/app/layout/BranchSwitcher";
 import { isMac } from "@/lib/platform";
-import { resolveTheme, THEME_IDS } from "@/app/theme";
+import { resolveTheme, THEME_IDS } from "@/lib/theme";
 
 export function TitleBar() {
   const t = useT();

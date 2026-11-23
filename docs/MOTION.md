@@ -54,7 +54,7 @@ Legacy aliases: `--ease` → standard, `--ease-out` → emphasized,
 `--speed-fast` → fast, `--speed-slow` → slow.
 
 JS mirrors only the timing windows that decide when to mount/unmount, in
-`src/ui/useMotion.ts`:
+`src/hooks/useMotion.ts`:
 
 | Constant | Value | Purpose |
 | --- | --- | --- |
@@ -140,7 +140,7 @@ Files: [TabBar.tsx](../src/features/tabs/TabBar.tsx),
 
 ### Sidebar view switch
 
-Files: [Sidebar.tsx](../src/features/shell/Sidebar.tsx), `shell.css`.
+Files: [Sidebar.tsx](../src/app/layout/Sidebar.tsx), `shell.css`.
 
 All three panes stay mounted (hidden attribute), preserving scroll/filter state.
 The active pane gets `is-enter-forward` or `is-enter-back` based on the activity
@@ -152,7 +152,7 @@ identical before/after.
 
 ### Terminal drawer
 
-Files: [App.tsx](../src/App.tsx), `shell.css`.
+Files: [App.tsx](../src/app/App.tsx), `shell.css`.
 
 `usePresence(terminalOpen, 180ms)` in App keeps the drawer mounted for its exit.
 Open animates height from 0 to `--terminal-height` (the resizable setting) plus
@@ -280,7 +280,7 @@ tick, and the palette is fully visible without stagger.
 
 ```bash
 pnpm typecheck
-node scripts/motion-check.mjs
+node tests/motion-check.mjs
 ```
 
 The script drives the shared dev server (`http://127.0.0.1:5183`), pauses

@@ -116,7 +116,7 @@ expansion state), the owning root is resolved from the path itself.
 pnpm typecheck
 cd src-tauri && cargo test && cargo check --all-targets
 pnpm build
-node scripts/e2e-fileops.mjs   # browser mock, .screenshots/fileops-*.png
+node tests/e2e/e2e-fileops.mjs   # browser mock, .screenshots/fileops-*.png
 ~~~
 
 Rust tests cover: create file/dir, duplicate + invalid names, rename/move inside

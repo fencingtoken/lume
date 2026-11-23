@@ -20,13 +20,13 @@ import { FileTypeIcon } from "@/ui/FileTypeIcon";
 import { IconButton } from "@/ui/IconButton";
 import { Spinner } from "@/ui/Spinner";
 import { TextField } from "@/ui/TextField";
-import { useBinaryFile } from "./useBinaryFile";
+import { useBinaryFile } from "../shared/useBinaryFile";
 import {
   formatBytes,
   humanizeError,
   isProbablyBinary,
   mimeForImage,
-} from "./zip/format";
+} from "./format";
 import {
   MAX_ARCHIVE_ENTRIES,
   MAX_VISIBLE_ROWS,
@@ -38,8 +38,8 @@ import {
   type ArchiveRow,
   type ArchiveTree,
   type ZipEntryHandle,
-} from "./zip/tree";
-import "./office.css";
+} from "./tree";
+import "../shared/office.css";
 import "./zip.css";
 
 const TEXT_PREVIEW_LIMIT = 512 * 1024;

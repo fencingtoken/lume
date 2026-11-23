@@ -33,7 +33,7 @@ import { Button } from "@/ui/Button";
 import { EmptyState } from "@/ui/EmptyState";
 import { Menu, type MenuEntry } from "@/ui/Menu";
 import { FileTypeIcon } from "@/ui/FileTypeIcon";
-import { MOTION, useReducedMotion } from "@/ui/useMotion";
+import { MOTION, useReducedMotion } from "@/hooks/useMotion";
 import {
   buildGitStatusIndex,
   GIT_STATUS_BADGE,
@@ -42,7 +42,7 @@ import {
   sortFileNodes,
 } from "./gitStatus";
 import { requestExplorerFocus, takeExplorerFocus } from "./focus";
-import type { FileOpParent, FileOpTarget } from "./useFileOps";
+import type { FileOpParent, FileOpTarget } from "../file-ops/useFileOps";
 
 const EMPTY_PATHS: string[] = [];
 const GUIDE_WIDTH = 14;

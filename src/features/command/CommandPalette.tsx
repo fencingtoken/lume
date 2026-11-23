@@ -5,7 +5,7 @@ import clsx from "clsx";
 import { useAppStore } from "@/store/appStore";
 import { useT } from "@/i18n";
 import { Kbd } from "@/ui/Kbd";
-import { MOTION, usePresence } from "@/ui/useMotion";
+import { MOTION, usePresence } from "@/hooks/useMotion";
 import { commandsFor, COMMAND_GROUPS } from "./paletteModel";
 
 export function CommandPalette() {

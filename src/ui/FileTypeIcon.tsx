@@ -1,5 +1,5 @@
 import { GlyphSvg } from "@/assets/icons/GlyphSvg";
-import { fileIconFor, type FileTone } from "@/lib/fileIcons";
+import { fileIconFor, type FileTone } from "@/ui/fileIcons";
 
 export interface FileTypeIconProps {
   /** File or folder name; extension and special names drive the glyph. */

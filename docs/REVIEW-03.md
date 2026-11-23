@@ -15,8 +15,8 @@
 | cargo test | **31 passed / 0 failed** (incl. 2 real PTY tests, 2 protocol scoping tests, scope/git/search/fsx suites) |
 | pnpm build | **pass** in 2.00 s |
 | Browser e2e (all suites) | **61 checks, 0 failures, 0 console errors**: e2e 9, e2e-extras 6, e2e-office-pdf 19, e2e-office-archive 12, e2e-media 6, e2e-terminal 9 |
-| node scripts/motion-check.mjs | **56/57** first run, **55/57** second run — a different single frame assertion each time (flaky suite; see P-4) |
-| node scripts/shots.mjs | **19/19 scenes ok**, zero console errors |
+| node tests/motion-check.mjs | **56/57** first run, **55/57** second run — a different single frame assertion each time (flaky suite; see P-4) |
+| node scripts/dev/shots.mjs | **19/19 scenes ok**, zero console errors |
 | i18n parity | **547/547 keys** en↔zh, 0 missing/extra |
 
 Build output (dist): main entry index-*.js **1,500 kB (468 kB gzip)**; heavy libs are **separate chunks**: pdf 403 kB, pdf.worker 1,134 kB (+64 B stub), docx-preview 75 kB, jszip 96 kB, pptx-preview 1,227 kB, xterm 331 kB.
@@ -60,7 +60,7 @@ Build output (dist): main entry index-*.js **1,500 kB (468 kB gzip)**; heavy lib
 - **Release impact:** non-blocking; note in known issues if not chased.
 
 **P-2. PDF mounts one component + two IntersectionObservers per page for the whole document.**
-- **Files:** src/features/viewer/office/PdfViewer.tsx (Array.from over numPages), src/features/viewer/office/pdf/PdfPage.tsx:96-126.
+- **Files:** src/features/viewer/pdf/PdfViewer.tsx (Array.from over numPages), src/features/viewer/pdf/PdfPage.tsx:96-126.
 - **Impact:** canvas painting is lazy and memory-safe, but a 1000-page PDF mounts 1000 wrappers, 2000 observers and runs 1000 getPage calls in eager-measure mode for documents <=100 pages. Normal documents scroll smoothly; very large PDFs pay a mount/open cost. Suggest a windowed page list (visible +/-10 placeholders, or one shared observer in the parent) and a cap on eager measurement.
 
 **P-3. Media path duplicates the buffer ~3-4x and cannot stream.**

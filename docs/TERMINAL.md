@@ -168,11 +168,11 @@ A writable shell is a deliberate product decision, not an IPC leak:
 pnpm typecheck
 cd src-tauri && cargo test          # 3 PTY tests: echo/exit, input+resize, independent sessions
 cd src-tauri && cargo check --all-targets
-node scripts/e2e-terminal.mjs       # browser mock + mocked-Tauri PTY suites
-node scripts/shots.mjs docs-ink-zh  # regression shot for the docs scene
+node tests/e2e/e2e-terminal.mjs       # browser mock + mocked-Tauri PTY suites
+node scripts/dev/shots.mjs docs-ink-zh  # regression shot for the docs scene
 ```
 
-`scripts/e2e-terminal.mjs` runs two suites:
+`tests/e2e/e2e-terminal.mjs` runs two suites:
 
 1. **Browser mock** — rail glyph, desktop-only state, no fake shell, hide keeps the panel
    mounted (same DOM node), `⌘J` reopens, enter animation restarts, both theme screenshots.

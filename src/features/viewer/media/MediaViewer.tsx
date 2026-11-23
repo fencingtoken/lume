@@ -8,10 +8,10 @@ import { viewerKindForPath } from "@/lib/language";
 import { Button } from "@/ui/Button";
 import { IconButton } from "@/ui/IconButton";
 import { Spinner } from "@/ui/Spinner";
-import { formatDuration } from "../office/utils";
-import { useBinaryFile } from "../office/useBinaryFile";
+import { formatDuration } from "../shared/utils";
+import { useBinaryFile } from "../shared/useBinaryFile";
 import { AudioPlayer } from "./AudioPlayer";
-import "../office/office.css";
+import "../shared/office.css";
 import "./media.css";
 
 /** Rendered media never loads on its own; the reader decides when to play. */

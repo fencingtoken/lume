@@ -3,7 +3,7 @@ import { Files, GitBranch, Search, Settings2, PanelRight, Sun, Moon } from "luci
 import { useAppStore } from "@/store/appStore";
 import { useT } from "@/i18n";
 import { IconButton } from "@/ui/IconButton";
-import { resolveTheme, THEME_IDS } from "@/app/theme";
+import { resolveTheme, THEME_IDS } from "@/lib/theme";
 import { TerminalGlyph } from "@/features/terminal/TerminalGlyph";
 
 export function ActivityRail() {

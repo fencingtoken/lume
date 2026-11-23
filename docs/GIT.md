@@ -225,10 +225,10 @@ can prove the rejection first and then a successful checkout.
     pnpm typecheck
     cd src-tauri && cargo test    # git write tests: stage/folder, unstage, discard, commit, scope, refs/localOnly
     pnpm build
-    node scripts/e2e-git-write.mjs   # tree/flat, stage, unstage, discard, delete, commit, menu
-    node scripts/e2e-git-menu.mjs    # history menu + diff navigation regression
-    node scripts/e2e-git-refs.mjs    # branch/remote/tag/local-only chips, commit flow, ink/paper, 980
-    node scripts/e2e-branch.mjs      # lazy remote, search, dirty rejection, local/remote checkout, keyboard
+    node tests/e2e/e2e-git-write.mjs   # tree/flat, stage, unstage, discard, delete, commit, menu
+    node tests/e2e/e2e-git-menu.mjs    # history menu + diff navigation regression
+    node tests/e2e/e2e-git-refs.mjs    # branch/remote/tag/local-only chips, commit flow, ink/paper, 980
+    node tests/e2e/e2e-branch.mjs      # lazy remote, search, dirty rejection, local/remote checkout, keyboard
     pnpm test:ui
 
 Screenshots are written to .screenshots/e2e-git-write-*.png (ink/paper, 1440/980,

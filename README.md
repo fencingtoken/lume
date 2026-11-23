@@ -16,7 +16,7 @@ AI 写代码的速度已经超过了人读代码的速度。我们缺的不是�
 - **文件树**：懒加载、高对比 Git 状态徽标（M/A/D/U/R/C 实心徽标 + 目录聚合环）、.gitignore 过滤、文件名 fuzzy 搜索、右键菜单
 - **文件操作**：侧栏「+」与右键菜单新建文件/文件夹、重命名、移动到其他文件夹、移到系统废纸篓（可从访达恢复）；重命名/移动会同步已打开标签的路径、标题与阅读位置，删除会关闭其下标签；全部经工作区范围校验，拒绝覆盖、工作区根目录、`.git` 与越界路径（见 [docs/FILES.md](docs/FILES.md)）
 - **代码查看与编辑**：CodeMirror 6、语法高亮、折叠、文件内查找、行号锚点、大文件保护、编码探测；默认可编辑，脏标记、⌘S 保存、磁盘冲突提示（重新加载 / 覆盖）
-- **Markdown**：GFM、Mermaid、KaTeX、GitHub Alerts、代码高亮、相对图片、内部链接、大纲；渲染预览 + 可编辑源码（编辑/预览切换），窄/宽/通栏三种文档宽度，代码块、表格与图表可突破正文栏宽
+- **Markdown**：GFM、Mermaid、KaTeX、GitHub Alerts、代码高亮、相对图片、内部链接、大纲；渲染预览 + 可编辑源码（编辑/预览切换），窄/宽/通栏三种文档宽度，正文列整体居中，代码块/图表可突破栏宽，表格可切换自动换行或横向滚动
 - **Git 审阅与工作区**：Staged/Changes/Untracked 分组、目录树/平铺视图、文件类型图标 + 紧凑状态徽标、文件与文件夹级暂存/取消暂存/放弃（二次确认）、提交输入框（⌘↵）、分栏/统一 Diff、提交历史、提交详情、文件历史、Patch 解析、复制绝对路径/在 Lume 中打开原文件等右键操作（见 [docs/GIT.md](docs/GIT.md)）
 - **搜索**：Rust 全文检索（正则 / 大小写 / 全词 / 文件过滤）、⌘P 快速打开
 - **其他预览**：图片（缩放/平移）、本地 HTML（沙箱）、Jupyter Notebook
@@ -100,12 +100,12 @@ pnpm tauri dev        # 开发（真实 Tauri 窗口）
 pnpm dev              # 纯浏览器 + Mock 数据，便于 UI 调试
 pnpm typecheck        # TypeScript 检查
 pnpm test:ui          # 浏览器 e2e
-node scripts/e2e-office-pdf.mjs && node scripts/e2e-office-archive.mjs
-node scripts/e2e-media.mjs && node scripts/e2e-terminal.mjs
-node scripts/e2e-open.mjs     # 打开文件 / 打开工作区文件 / 单文件侧栏
-node scripts/e2e-multiroot.mjs # 多根工作区：3 个 root、统一标签、跨根搜索/快速打开/Git、水合
-node scripts/e2e-edit.mjs      # 编辑与保存：脏标记、⌘S、冲突、Markdown 编辑/预览、文档宽度
-node scripts/e2e-fileops.mjs   # 文件操作：新建/重命名/移动/废纸篓、标签同步、校验错误、双主题截图
+node tests/e2e/e2e-office-pdf.mjs && node tests/e2e/e2e-office-archive.mjs
+node tests/e2e/e2e-media.mjs && node tests/e2e/e2e-terminal.mjs
+node tests/e2e/e2e-open.mjs     # 打开文件 / 打开工作区文件 / 单文件侧栏
+node tests/e2e/e2e-multiroot.mjs # 多根工作区：3 个 root、统一标签、跨根搜索/快速打开/Git、水合
+node tests/e2e/e2e-edit.mjs      # 编辑与保存：脏标记、⌘S、冲突、Markdown 编辑/预览、文档宽度
+node tests/e2e/e2e-fileops.mjs   # 文件操作：新建/重命名/移动/废纸篓、标签同步、校验错误、双主题截图
 cd src-tauri && cargo test   # Rust 测试（含 PTY）
 pnpm build:app        # 打包 .app
 ```
@@ -120,26 +120,51 @@ scene 支持 docs | diff | code | notebook | patch | commit | welcome | search |
 
 ## 目录
 
-```
+```text
 src/
-├── app/            # 主题、快捷键
-├── features/       # explorer / viewer(code,markdown,office,media) / git / search / terminal / settings
-├── i18n/           # 中英文字典（按域拆分）
-├── lib/            # IPC、路径、语言、格式化
-├── mock/           # 浏览器 Mock 后端与演示数据
-├── store/          # Zustand 应用状态
-├── styles/         # 设计令牌与全局样式
-├── ui/             # 共享基础组件
+├── app/                # 应用入口、布局壳、主题、快捷键
+│   └── layout/         # TitleBar / ActivityRail / Sidebar / StatusBar
+├── features/           # 按领域划分，互不越级依赖
+│   ├── explorer/       # 文件树、筛选、拖放、Git 状态
+│   ├── workspace/      # 工作区切换、欢迎页
+│   ├── file-ops/       # 新建/重命名/移动/废纸篓
+│   ├── git/            # 变更、Diff、历史、提交、分支切换
+│   ├── search/         # 全文搜索、快速打开
+│   ├── command/        # 命令面板与命令注册
+│   ├── tabs/           # 标签栏与关闭动效
+│   ├── terminal/       # 内置 PTY
+│   ├── settings/       # 设置与快捷键
+│   ├── outline/         # 文档大纲
+│   └── viewer/         # 按格式拆分：code / markdown / html / image /
+│                       # media / notebook / pdf / docx / pptx / xlsx / zip
+├── ui/                 # 无业务依赖的基础控件
+├── hooks/              # 可复用 React hooks（动效、视图过渡）
+├── lib/                # 无 React 的适配层（IPC、路径、语言、格式化）
+├── i18n/               # 中英文字典（按域拆分）
+├── mock/               # 浏览器 Mock 后端与演示数据
+├── store/              # Zustand 应用状态
+├── styles/             # 设计令牌与全局样式
+├── assets/             # 静态资源
+└── types.ts            # 跨域类型
+tests/
+├── e2e/                # Playwright 流程测试
+└── motion-check.mjs    # 动效帧检查
+scripts/
+├── assets/             # 图标 / 演示素材生成
+├── dev/                # 截图辅助
+└── build-app-fast.sh
 src-tauri/
-├── src/            # fsx / git / search / state / terminal / protocol
+├── src/                # fsx / git / search / state / terminal / protocol
 └── tauri.conf.json
 docs/
-├── PRD.md          # 产品需求文档
-└── CONTRACT.md     # 工程契约
+├── ARCHITECTURE.md     # 目录契约、依赖方向、命名规范
+├── PRD.md              # 产品需求文档
+└── CONTRACT.md         # 工程契约
 ```
 
 ## 文档
 
+- [架构与目录规范](docs/ARCHITECTURE.md)
 - [产品需求文档](docs/PRD.md)
 - [工程契约](docs/CONTRACT.md)
 - [QA / 真机冒烟清单](docs/QA.md)

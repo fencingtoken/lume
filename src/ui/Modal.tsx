@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import clsx from "clsx";
 import { IconButton } from "./IconButton";
-import { MOTION, usePresence } from "./useMotion";
+import { MOTION, usePresence } from "../hooks/useMotion";
 import { useT } from "@/i18n";
 
 interface ModalProps {

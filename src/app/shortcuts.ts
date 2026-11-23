@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { useAppStore } from "@/store/appStore";
 import { isModPressed } from "@/lib/platform";
-import { resolveTheme, THEME_IDS } from "./theme";
+import { resolveTheme, THEME_IDS } from "@/lib/theme";
 
 const isTypingTarget = (target: EventTarget | null): boolean => {
   if (!(target instanceof HTMLElement)) return false;

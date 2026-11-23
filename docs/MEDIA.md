@@ -100,7 +100,7 @@ No horizontal overflow at either size (`document.scrollWidth === innerWidth`, st
 
 ```bash
 pnpm typecheck
-node scripts/e2e-media.mjs
+node tests/e2e/e2e-media.mjs
 ```
 
 The suite asserts the audio stage structure and hidden element, record size/rotation state,
@@ -118,5 +118,5 @@ zero console errors; the video scene assertions are unchanged. Screenshots (2×,
 - The center label text stays upright while the record spins by design; the visible rotation
   cues are the sheen, the edge stamp and the tonearm.
 - Tested in the browser mock only; the packaged Tauri app was not exercised from this agent.
-- `scripts/e2e-media.mjs` keeps the pre-existing video codec-failure step; that step once
+- `tests/e2e/e2e-media.mjs` keeps the pre-existing video codec-failure step; that step once
   exceeded 30s while Chromium demuxed the deliberately broken mp4, so its wait window is 60s.

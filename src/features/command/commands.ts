@@ -23,7 +23,7 @@ import {
 } from "lucide-react";
 import type { TKey } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
-import { THEME_IDS, resolveTheme } from "@/app/theme";
+import { THEME_IDS, resolveTheme } from "@/lib/theme";
 import type { ThemeId } from "@/types";
 
 export type CommandGroup = "navigation" | "view" | "workspace" | "appearance" | "help";

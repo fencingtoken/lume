@@ -6,11 +6,11 @@ import { openPath } from "@/lib/ipc";
 import { formatBytes } from "@/lib/format";
 import { Button } from "@/ui/Button";
 import { Spinner } from "@/ui/Spinner";
-import { useBinaryFile } from "./useBinaryFile";
-import { PdfPage } from "./pdf/PdfPage";
-import { PdfToolbar } from "./pdf/PdfToolbar";
-import { usePdfDocument } from "./pdf/usePdfDocument";
-import "./office.css";
+import { useBinaryFile } from "../shared/useBinaryFile";
+import { PdfPage } from "./PdfPage";
+import { PdfToolbar } from "./PdfToolbar";
+import { usePdfDocument } from "./usePdfDocument";
+import "../shared/office.css";
 import "./pdf.css";
 
 type ZoomMode = "fit" | "actual" | "custom";

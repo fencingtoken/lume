@@ -10,7 +10,7 @@ disk, film/play, note, photo frame, bound notebook, folder).
 - Renderer: `src/assets/icons/GlyphSvg.tsx` → `src/ui/FileTypeIcon.tsx`
 - Mapping: `src/lib/fileIcons.ts` (`fileIconFor(name, isDir, expanded)`)
 - Colour: `src/styles/file-icons.css` (light base + `[data-mode="dark"]` overrides)
-- App icon: `scripts/make-app-icon.py` → `src-tauri/icons/app-icon.png` → `pnpm tauri icon`
+- App icon: `scripts/assets/make-app-icon.py` → `src-tauri/icons/app-icon.png` → `pnpm tauri icon`
 
 Nothing else draws file icons. If a new surface needs one, render `<FileTypeIcon>`;
 do not inline a lucide file icon, or the same file will show two different shapes.
@@ -203,7 +203,7 @@ Captured on the shared mock (1440×900, deviceScaleFactor 2 unless noted):
 
 ```bash
 pnpm typecheck
-node scripts/shots.mjs docs-ink-zh docs-paper-zh
+node scripts/dev/shots.mjs docs-ink-zh docs-paper-zh
 ```
 
 Acceptance check at 18px: Word **blue page + W**, Excel **green worksheet + grid/X**,
@@ -212,6 +212,6 @@ MP4 **play**, MP3 **note**, TS/RS/MD **letters** are identifiable without readin
 
 ## 10. App icon
 
-Unchanged from the original work: `scripts/make-app-icon.py` renders the Dock icon at
+Unchanged from the original work: `scripts/assets/make-app-icon.py` renders the Dock icon at
 2048px and downsamples to 1024 using Apple's squircle grid, the ink palette and the
 cream crescent. Regenerate with `pnpm tauri icon src-tauri/icons/app-icon.png`.

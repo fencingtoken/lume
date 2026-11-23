@@ -7,11 +7,11 @@ import { openPath } from "@/lib/ipc";
 import { Button } from "@/ui/Button";
 import { IconButton } from "@/ui/IconButton";
 import { Spinner } from "@/ui/Spinner";
-import { useBinaryFile } from "./useBinaryFile";
-import { XlsxGrid } from "./xlsx/XlsxGrid";
-import { XlsxSheetBar } from "./xlsx/XlsxSheetBar";
-import { useWorkbook } from "./xlsx/useWorkbook";
-import "./office.css";
+import { useBinaryFile } from "../shared/useBinaryFile";
+import { XlsxGrid } from "./XlsxGrid";
+import { XlsxSheetBar } from "./XlsxSheetBar";
+import { useWorkbook } from "./useWorkbook";
+import "../shared/office.css";
 import "./xlsx.css";
 
 /** Above this size the workbook warning is worth the extra chrome. */

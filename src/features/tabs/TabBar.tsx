@@ -15,8 +15,8 @@ import { baseName } from "@/lib/path";
 import type { Tab } from "@/types";
 import { shortcut } from "@/lib/platform";
 import { FileTypeIcon } from "@/ui/FileTypeIcon";
-import { MOTION, useReducedMotion } from "@/ui/useMotion";
-import { runViewTransition } from "@/ui/viewTransition";
+import { MOTION, useReducedMotion } from "@/hooks/useMotion";
+import { runViewTransition } from "@/hooks/viewTransition";
 import "./tabs.css";
 
 /** Measured once when closing starts; the next frame collapses it to 0. */

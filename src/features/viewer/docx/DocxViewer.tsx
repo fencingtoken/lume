@@ -6,10 +6,10 @@ import { openPath } from "@/lib/ipc";
 import { formatBytes } from "@/lib/format";
 import { Button } from "@/ui/Button";
 import { Spinner } from "@/ui/Spinner";
-import { useBinaryFile } from "./useBinaryFile";
-import { DocxToolbar } from "./docx/DocxToolbar";
-import { useDocxRender } from "./docx/useDocxRender";
-import "./office.css";
+import { useBinaryFile } from "../shared/useBinaryFile";
+import { DocxToolbar } from "./DocxToolbar";
+import { useDocxRender } from "./useDocxRender";
+import "../shared/office.css";
 import "./docx.css";
 
 type ZoomMode = "fit" | "custom";

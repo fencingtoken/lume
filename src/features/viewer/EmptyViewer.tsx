@@ -3,7 +3,7 @@ import type { Workspace } from "@/types";
 import { useT } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { Kbd } from "@/ui/Kbd";
-import { Logo } from "@/features/shell/Logo";
+import { Logo } from "@/ui/Logo";
 
 export function EmptyViewer({ workspace }: { workspace: Workspace }) {
   const t = useT();

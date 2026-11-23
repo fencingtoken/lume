@@ -33,11 +33,11 @@ import { useAppStore, expandedStateKey, rootsOf } from "@/store/appStore";
 import { Button } from "@/ui/Button";
 import { IconButton } from "@/ui/IconButton";
 import { Menu, type MenuEntry } from "@/ui/Menu";
-import { ConfirmDialog } from "./ConfirmDialog";
+import { ConfirmDialog } from "../file-ops/ConfirmDialog";
 import { ExplorerTree } from "./ExplorerTree";
-import { FileOpToast } from "./FileOpToast";
+import { FileOpToast } from "../file-ops/FileOpToast";
 import { FolderDropOverlay } from "./useFolderDrop";
-import { useFileOps } from "./useFileOps";
+import { useFileOps } from "../file-ops/useFileOps";
 import "./explorer.css";
 
 interface MultiRootExplorerProps {
