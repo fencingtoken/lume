@@ -45,7 +45,13 @@ pub fn run() {
             let id = event.id().as_ref();
             if matches!(
                 id,
-                "open-folder" | "refresh" | "toggle-sidebar" | "toggle-outline" | "shortcuts"
+                "open-file"
+                    | "open-workspace-file"
+                    | "open-folder"
+                    | "refresh"
+                    | "toggle-sidebar"
+                    | "toggle-outline"
+                    | "shortcuts"
             ) {
                 let _ = app.emit("lume://menu", id);
             }
@@ -68,6 +74,7 @@ pub fn run() {
             state::state_save,
             workspace::workspace_open,
             workspace::workspace_close,
+            workspace::workspace_read_spec,
             watcher::fs_watch_start,
             watcher::fs_watch_stop,
             terminal::terminal_create,

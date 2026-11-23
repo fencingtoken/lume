@@ -63,10 +63,23 @@ pub fn build(app: &AppHandle, lang: &str) -> tauri::Result<Menu<Wry>> {
     let file_menu = SubmenuBuilder::new(app, if zh { "文件" } else { "File" })
         .item(&custom(
             app,
+            "open-file",
+            text(lang, "打开文件…", "Open File…"),
+            "CmdOrCtrl+Shift+O",
+        )?)
+        .item(&custom(
+            app,
+            "open-workspace-file",
+            text(lang, "打开工作区文件…", "Open Workspace File…"),
+            "CmdOrCtrl+Alt+O",
+        )?)
+        .item(&custom(
+            app,
             "open-folder",
             text(lang, "打开文件夹…", "Open Folder…"),
             "CmdOrCtrl+O",
         )?)
+        .separator()
         .item(&custom(
             app,
             "refresh",
@@ -114,7 +127,8 @@ pub fn build(app: &AppHandle, lang: &str) -> tauri::Result<Menu<Wry>> {
             app,
             "toggle-outline",
             text(lang, "切换文档大纲", "Toggle Outline"),
-            "CmdOrCtrl+Shift+O",
+            // ⌘⇧O is now "Open File…" (VS Code muscle memory); outline moved.
+            "CmdOrCtrl+Shift+U",
         )?)
         .separator()
         .item(&PredefinedMenuItem::fullscreen(

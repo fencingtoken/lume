@@ -225,25 +225,22 @@ const GLYPH_TABLE = {
   font: { field: [], marks: [typeMono("Aa", 8.8, 11.2)] },
 
 
-  /* Worksheet — green Excel tablet with white grid and bold X. */
+  /* Worksheet — green Excel tablet: one header band + a dominant white X. */
   sheet: {
     field: [WORKSHEET],
     marks: [
-      bar(1.3, 4.25, 13.4, 1.35, 0, true),
-      bar(7.55, 5.6, 0.9, 8.6, 0, true, 0.55),
-      bar(1.3, 8.95, 13.4, 0.9, 0, true, 0.55),
-      { d: "M4.0 10.0 11.4 12.8M11.4 10.0 4.0 12.8", weight: 1.5, white: true },
+      bar(2.6, 2.65, 10.8, 1.0, 0.3, true),
+      { d: "M4.0 5.8 12.0 13.6M12.0 5.8 4.0 13.6", weight: 2.2, white: true },
     ],
   },
 
-  /* Presentation — orange 16:9 slide with large white P + small chart. */
+  /* Presentation — orange 16:9 slide: dominant white P + small chart accent. */
   slides: {
     field: [SLIDE],
     marks: [
-      { text: "P", size: 9.6, x: 5.7, y: 11.3, white: true },
-      bar(9.4, 8.7, 1.0, 2.2, 0.3, true),
-      bar(10.8, 7.3, 1.0, 3.6, 0.3, true),
-      bar(12.2, 9.6, 1.0, 1.3, 0.3, true),
+      { text: "P", size: 10.8, x: 5.3, y: 12.0, white: true },
+      bar(9.8, 9.3, 0.85, 2.1, 0.25, true),
+      bar(11.25, 8.2, 0.85, 3.2, 0.25, true),
     ],
   },
 

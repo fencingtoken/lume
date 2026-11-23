@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { GitBranch, Search } from "lucide-react";
 import { useAppStore } from "@/store/appStore";
 import { useThemeSync } from "@/app/useTheme";
 import { useGlobalShortcuts } from "@/app/shortcuts";
@@ -22,7 +23,37 @@ import { isMarkdownPath } from "@/lib/language";
 import { isTauri } from "@/lib/platform";
 import { useT } from "@/i18n";
 import { api } from "@/lib/ipc";
+import { Button } from "@/ui/Button";
+import { EmptyState } from "@/ui/EmptyState";
 import { MOTION, usePresence, useReducedMotion } from "@/ui/useMotion";
+import type { SidebarView } from "@/types";
+
+/**
+ * A standalone file workspace has no folder tree, search index or git status.
+ * Instead of faking those panes, show one calm, actionable empty state.
+ */
+function FileWorkspacePane({ view }: { view: Exclude<SidebarView, "files"> }) {
+  const t = useT();
+  const setSidebarView = useAppStore((state) => state.setSidebarView);
+  return (
+    <div className="explorer">
+      <div className="explorer-body">
+        <div className="explorer-body__center">
+          <EmptyState
+            icon={view === "git" ? GitBranch : Search}
+            title={t("open.paneUnavailableTitle")}
+            description={t("open.paneUnavailableDesc")}
+            action={
+              <Button variant="soft" size="sm" onClick={() => setSidebarView("files")}>
+                {t("open.paneShowFiles")}
+              </Button>
+            }
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export default function App() {
   const t = useT();
@@ -46,7 +77,10 @@ export default function App() {
   const outlineOpen = useAppStore((state) => state.outlineOpen);
   const settings = useAppStore((state) => state.settings);
   const welcomeOpen = useAppStore((state) => state.welcomeOpen);
+  const sidebarView = useAppStore((state) => state.sidebarView);
   const workspaceError = useAppStore((state) => state.workspaceError);
+  const notice = useAppStore((state) => state.notice);
+  const dismissNotice = useAppStore((state) => state.dismissNotice);
   const setWorkspaceError = useAppStore((state) => state.setWorkspaceError);
   const tabs = useAppStore((state) => state.tabs);
   const activeTabId = useAppStore((state) => state.activeTabId);
@@ -134,6 +168,12 @@ export default function App() {
   }, [fsNotice, dismissFsNotice]);
 
   useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => dismissNotice(), 2800);
+    return () => window.clearTimeout(timer);
+  }, [notice, dismissNotice]);
+
+  useEffect(() => {
     setSidebarWidth(settings.sidebarWidth);
   }, [settings.sidebarWidth]);
 
@@ -184,34 +224,50 @@ export default function App() {
   }, [resizingTerminal, terminalHeight, updateSettings]);
 
   useEffect(() => {
-    if (!isTauri) return;
+    const handleMenu = (payload: string) => {
+      const state = useAppStore.getState();
+      switch (payload) {
+        case "open-file":
+          void state.openFileInteractive();
+          break;
+        case "open-workspace-file":
+          void state.openWorkspaceFileInteractive();
+          break;
+        case "open-folder":
+          void state.addWorkspaceInteractive();
+          break;
+        case "refresh":
+          state.refreshWorkspace();
+          break;
+        case "toggle-sidebar":
+          state.toggleSidebar();
+          break;
+        case "toggle-outline":
+          state.toggleOutline();
+          break;
+        case "shortcuts":
+          state.setShortcutsOpen(true);
+          break;
+        default:
+          break;
+      }
+    };
+    // The browser mock has no native menu; Playwright drives the same handler
+    // through a CustomEvent so menu wiring is covered outside the desktop build.
+    const onMockMenu = (event: Event) => {
+      const detail = (event as CustomEvent<unknown>).detail;
+      if (typeof detail === "string") handleMenu(detail);
+    };
+    window.addEventListener("lume:menu", onMockMenu as EventListener);
+    if (!isTauri) {
+      return () => window.removeEventListener("lume:menu", onMockMenu as EventListener);
+    }
     let disposed = false;
     let unlisten: (() => void) | undefined;
     void (async () => {
       try {
         const { listen } = await import("@tauri-apps/api/event");
-        const stop = await listen<string>("lume://menu", (event) => {
-          const state = useAppStore.getState();
-          switch (event.payload) {
-            case "open-folder":
-              void state.addWorkspaceInteractive();
-              break;
-            case "refresh":
-              state.refreshWorkspace();
-              break;
-            case "toggle-sidebar":
-              state.toggleSidebar();
-              break;
-            case "toggle-outline":
-              state.toggleOutline();
-              break;
-            case "shortcuts":
-              state.setShortcutsOpen(true);
-              break;
-            default:
-              break;
-          }
-        });
+        const stop = await listen<string>("lume://menu", (event) => handleMenu(event.payload));
         if (disposed) stop();
         else unlisten = stop;
       } catch {
@@ -221,6 +277,7 @@ export default function App() {
     return () => {
       disposed = true;
       unlisten?.();
+      window.removeEventListener("lume:menu", onMockMenu as EventListener);
     };
   }, []);
 
@@ -366,7 +423,11 @@ export default function App() {
         {sidebarOpen ? (
           <>
             <aside className="app-sidebar" style={{ width: sidebarWidth }}>
-              <Sidebar />
+              {workspace?.kind === "file" && workspace.entryFile && sidebarView !== "files" ? (
+                <FileWorkspacePane view={sidebarView} />
+              ) : (
+                <Sidebar />
+              )}
             </aside>
             <div
               className="app-resizer"
@@ -449,6 +510,28 @@ export default function App() {
         <div className="app-toast" role="alert">
           <span className="app-toast__text">{workspaceError}</span>
           <button type="button" className="app-toast__close" onClick={() => setWorkspaceError(null)} aria-label={t("common.close")}>
+            ×
+          </button>
+        </div>
+      ) : null}
+      {notice ? (
+        <div
+          className="app-toast"
+          style={workspaceError ? { bottom: "calc(var(--statusbar-h) + 58px)" } : undefined}
+          role="status"
+          aria-live="polite"
+        >
+          <span className="app-toast__text">
+            {notice.skipped > 0
+              ? t("open.openedFoldersSkipped", { count: notice.count, skipped: notice.skipped })
+              : t("open.openedFolders", { count: notice.count })}
+          </span>
+          <button
+            type="button"
+            className="app-toast__close"
+            onClick={() => dismissNotice()}
+            aria-label={t("common.close")}
+          >
             ×
           </button>
         </div>

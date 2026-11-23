@@ -12,6 +12,7 @@ AI 写代码的速度已经超过了人读代码的速度。我们缺的不是�
 ## 功能
 
 - **工作区**：多文件夹管理、自动识别 Git、拖拽导入、重启恢复
+- **打开入口**：与 VS Code 对齐的「打开文件 ⌘⇧O / 打开文件夹 ⌘O / 打开工作区文件 ⌘⌥O」；单文件模式使用独立文件卡片侧栏（相对图片仍可加载），`.code-workspace` 的 folders 逐个作为工作区打开（多根统一树见 [docs/WORKSPACE.md](docs/WORKSPACE.md)）
 - **文件树**：懒加载、Git 状态着色、.gitignore 过滤、文件名 fuzzy 搜索、右键菜单
 - **代码查看**：CodeMirror 6 只读、语法高亮、折叠、文件内查找、行号锚点、大文件保护、编码探测
 - **Markdown**：GFM、Mermaid、KaTeX、GitHub Alerts、代码高亮、相对图片、内部链接、大纲、渲染/源码切换
@@ -25,7 +26,7 @@ AI 写代码的速度已经超过了人读代码的速度。我们缺的不是�
 - **阅读体验**：四套主题、跟随系统、中英文切换、阅读位置记忆、命令面板、快捷键面板
 - **设置**：macOS 风格双栏设置，主题/材质透明度/排版/代码/终端/隐私分区，支持搜索与恢复默认
 - **文件图标**：按类型定制的字母/物件图标（Office、代码、归档、磁盘镜像、媒体、数据库、字体等），不靠文件名也能识别
-- **原生菜单**：macOS 文件/编辑/显示/窗口/帮助随应用语言实时切换
+- **原生菜单**：macOS 文件/编辑/显示/窗口/帮助随应用语言实时切换；文件菜单包含打开文件…/打开工作区文件…/打开文件夹…与刷新工作区
 - **动效**：文件树展开/折叠、标签页、侧边栏、抽屉与微交互；支持减少动效
 - **只读安全**：无写入 IPC、Markdown HTML 消毒、HTML 沙箱、自定义 `lume://` 协议仅限已打开的工作区、预览页 `connect-src 'none'`
 
@@ -95,6 +96,7 @@ pnpm typecheck        # TypeScript 检查
 pnpm test:ui          # 浏览器 e2e
 node scripts/e2e-office-pdf.mjs && node scripts/e2e-office-archive.mjs
 node scripts/e2e-media.mjs && node scripts/e2e-terminal.mjs
+node scripts/e2e-open.mjs     # 打开文件 / 打开工作区文件 / 单文件侧栏
 cd src-tauri && cargo test   # Rust 测试（含 PTY）
 pnpm build:app        # 打包 .app
 ```
@@ -134,7 +136,7 @@ docs/
 - [QA / 真机冒烟清单](docs/QA.md)
 - [独立评审 01](docs/REVIEW-01.md) · [独立评审 02](docs/REVIEW-02.md) · [性能与回归评审 03](docs/REVIEW-03.md)
 - [终端说明](docs/TERMINAL.md) · [图标系统](docs/ICONS.md) · [动效规范](docs/MOTION.md)
-- [实时刷新](docs/WATCH.md) · [媒体预览](docs/MEDIA.md)
+- [实时刷新](docs/WATCH.md) · [媒体预览](docs/MEDIA.md) · [工作区模型与多根迁移](docs/WORKSPACE.md)
 
 ## License
 

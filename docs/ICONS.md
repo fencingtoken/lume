@@ -1,4 +1,4 @@
-# Lume — icon system (v3.1 + v4 Office/PDF)
+# Lume — icon system (v3.1 + v4/v5 Office/PDF)
 
 Lume's file icons are one hand-drawn family on a shared 16px grid and a restrained
 four-theme palette. v3.1 is the final correction after three rejections: **typographic
@@ -51,8 +51,8 @@ The typographic side lost every page/tile; the object side kept real silhouettes
 | Type | Shape | Colour |
 | --- | --- | --- |
 | Word `doc/docx/rtf/pages/odt` | blue portrait page, folded top-right corner with white fold shade + crease, large white W, thin bottom edge | Word blue `#185ABD` / `#3E7FD1` |
-| Excel `xls/xlsx/numbers/csv` | green **worksheet tablet** with white header band, grid and bold white X, no page behind | Excel green `#107C41` / `#1E9556` |
-| PowerPoint `ppt/pptx/key` | wide **16:9 slide**, large white P + small white chart, no page behind | PPT orange `#C43E1C` / `#D75A35` |
+| Excel `xls/xlsx/numbers/csv` | green **worksheet tablet** with one white header band and a **dominant white X** (~8–10px at 18px), no grid clutter | Excel green `#107C41` / `#1E9556` |
+| PowerPoint `ppt/pptx/key` | wide **16:9 slide**, **large white P** (~8–10px at 18px) + small chart accent, no page behind | PPT orange `#C43E1C` / `#D75A35` |
 | PDF | red page, folded corner with white fold shade + crease, white P + DF mark + Acrobat wave, thin bottom edge | PDF red `#B30B00` / `#C92B20` |
 
 v4 changed Office/PDF back to **document objects**, not bare letters: Word and PDF are
@@ -114,8 +114,8 @@ the tone directly; object marks are knocked out.
 | `text` | `txt text log srt vtt nfo epub mobi azw3 ics vcf eml bib strings`, `LICENSE*` | three bold bars alone |
 | `doc` | `doc docx docm dot dotx rtf pages odt ott` | blue page + folded corner + white W |
 | `pdf` | `pdf ps eps` | red page + folded corner + white PDF mark/wave |
-| `sheet` | `xls xlsx xlsm xlsb xlt xltx numbers ods ots csv tsv parquet avro orc` | green worksheet tablet + white grid/X |
-| `slides` | `ppt pptx pptm pps ppsx pot potx key odp otp` | 16:9 orange slide + white P/chart |
+| `sheet` | `xls xlsx xlsm xlsb xlt xltx numbers ods ots csv tsv parquet avro orc` | green worksheet tablet + header band + dominant white X |
+| `slides` | `ppt pptx pptm pps ppsx pot potx key odp otp` | 16:9 orange slide + large white P + chart accent |
 | `archive` | `zip zipx tar gz tgz bz2 xz 7z rar zst jar war nupkg cab arj lz4 lz lzma asar crx cbz cbr xpi txz tbz2 tzst` | lidded archive box + zipper |
 | `disk` | `dmg iso img vhd vhdx vmdk qcow2` | drive with slot + down arrow |
 | `pkg` | `pkg mpkg exe msi msix msixbundle app appx apk aab ipa deb rpm xip` | package box + down arrow |
@@ -187,7 +187,10 @@ import { FileTypeIcon } from "@/ui/FileTypeIcon";
 
 Captured on the shared mock (1440×900, deviceScaleFactor 2 unless noted):
 
-- `icon-v4-vs-v3-ink.png` — v3 vs v4 acceptance rows (Office/PDF objects now).
+- `icon-v5-office-before-after-ink.png` / `-paper.png` — v4 vs v5 xlsx/pptx at 18px/15px/2× (docx/pdf unchanged).
+- `icon-v5-office-ink.png` / `-paper.png` — final docx/xlsx/pptx/pdf at 18px, 15px, 2×.
+- `icon-v5-tree-ink-2x.png` / `-paper-2x.png`, `icon-v5-tabs-ink.png`, `icon-v5-quickopen-all-*-2x.png`.
+- `icon-v4-vs-v3-ink.png` — v3 vs v4 acceptance rows.
 - `icon-v4-office-ink.png` / `-paper.png` — docx/xlsx/pptx/pdf at 18px, 15px and 2×.
 - `icon-v4-acceptance-ink.png` / `-paper.png` — Office/PDF + ZIP/DMG/PKG/TAR.GZ/DB/TTF/CSV/media/TS/RS/MD at 18px, 15px, 2×.
 - `icon-v4-tree-ink-2x.png` / `-paper-2x.png`, `icon-v4-tabs-ink.png`, `icon-v4-quickopen-*-2x.png`.

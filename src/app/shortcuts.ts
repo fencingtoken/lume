@@ -52,6 +52,16 @@ export function useGlobalShortcuts(): void {
 
       if (!mod) return;
 
+      // ⌘⌥O: Open Workspace File… (a .code-workspace spec). Alt is checked
+      // before Shift so ⌘⇧O (Open File…) never matches this branch.
+      if (event.altKey && !event.shiftKey) {
+        if (key === "o") {
+          event.preventDefault();
+          void state.openWorkspaceFileInteractive();
+          return;
+        }
+      }
+
       if (event.shiftKey) {
         if (key === "f") {
           event.preventDefault();
@@ -67,6 +77,13 @@ export function useGlobalShortcuts(): void {
           return;
         }
         if (key === "o") {
+          // VS Code muscle memory: ⌘⇧O is "Open File…". The old outline
+          // shortcut moved to ⌘⇧U (and the native View menu matches).
+          event.preventDefault();
+          void state.openFileInteractive();
+          return;
+        }
+        if (key === "u") {
           event.preventDefault();
           state.toggleOutline();
           return;

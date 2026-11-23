@@ -26,6 +26,15 @@ export interface AppSettings {
   autoRefresh: boolean;
 }
 
+/**
+ * A workspace is either a folder the user opened (the original model) or a
+ * standalone file opened with "Open File…". Standalone workspaces still register
+ * their parent folder as the read scope so relative images and assets resolve.
+ * Persisted sessions written before this field existed have no `kind` and are
+ * treated as folders.
+ */
+export type WorkspaceKind = "folder" | "file";
+
 export interface Workspace {
   id: string;
   name: string;
@@ -38,6 +47,17 @@ export interface Workspace {
   ignore: string[];
   /** False when the folder could not be opened on the last launch (unmounted drive, moved folder…). */
   available?: boolean;
+  /** Defaults to `"folder"` for sessions persisted before standalone files existed. */
+  kind?: WorkspaceKind;
+  /** Absolute path of the opened file; only set when `kind === "file"`. */
+  entryFile?: string;
+}
+
+/** Transient notice raised by a workspace-opening action, translated by the shell. */
+export interface WorkspaceNotice {
+  kind: "folders-opened";
+  count: number;
+  skipped: number;
 }
 
 export interface FileNode {

@@ -27,6 +27,54 @@ async function invoke<T>(command: string, args?: object): Promise<T> {
   return tauriInvoke<T>(command, args as Record<string, unknown> | undefined);
 }
 
+export interface WorkspaceSpecFolder {
+  path: string;
+  name: string;
+}
+
+/** Result of parsing a VS Code `.code-workspace` file (native command `workspace_read_spec`). */
+export interface WorkspaceSpec {
+  folders: WorkspaceSpecFolder[];
+  /** Folders that were listed in the file but are missing or not directories. */
+  skipped: number;
+}
+
+/**
+ * Browser-mock seam for the native pickers. The desktop build always asks the
+ * system dialog; the browser build (and Playwright) can override a value or
+ * return `null` to simulate a cancelled dialog.
+ */
+export interface MockOpenDialogState {
+  file?: string | null;
+  workspaceFile?: string | null;
+  workspaceSpec?: WorkspaceSpec | null;
+}
+
+declare global {
+  interface Window {
+    __lumeMockOpen?: MockOpenDialogState;
+  }
+}
+
+const MOCK_FILE_PATH = "/Users/demo/atlas/docs/architecture.md";
+const MOCK_WORKSPACE_FILE = "/Users/demo/lume.code-workspace";
+const MOCK_WORKSPACE_SPEC: WorkspaceSpec = {
+  folders: [
+    { path: "/Users/demo/atlas", name: "atlas" },
+    { path: "/Users/demo/field-notes", name: "field-notes" },
+  ],
+  skipped: 0,
+};
+
+function mockDialogValue<K extends keyof MockOpenDialogState>(
+  key: K,
+): MockOpenDialogState[K] | undefined {
+  if (typeof window === "undefined") return undefined;
+  const state = window.__lumeMockOpen;
+  if (!state || !Object.prototype.hasOwnProperty.call(state, key)) return undefined;
+  return state[key];
+}
+
 export const api = {
   stateLoad: () => invoke<PersistedState>("state_load"),
   stateSave: (state: PersistedState) => invoke<void>("state_save", { state }),
@@ -67,15 +115,69 @@ export const api = {
     invoke<GitCommit[]>("git_file_history", { workspacePath, relPath, limit: limit ?? 50 }),
 };
 
-export async function pickFolder(): Promise<string | null> {
+export async function pickFolder(title = "Open folder"): Promise<string | null> {
   if (!isTauri) return mockPickFolder();
   const { open } = await import("@tauri-apps/plugin-dialog");
   const result = await open({
     directory: true,
     multiple: false,
-    title: "Open folder",
+    title,
   });
   return typeof result === "string" ? result : null;
+}
+
+/** "Open File…" picker (⌘⇧O): one file, no directory navigation. */
+export async function pickFile(title = "Open file"): Promise<string | null> {
+  if (!isTauri) {
+    const override = mockDialogValue("file");
+    if (override !== undefined) return override;
+    return MOCK_FILE_PATH;
+  }
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const result = await open({
+    directory: false,
+    multiple: false,
+    title,
+  });
+  return typeof result === "string" ? result : null;
+}
+
+/** "Open Workspace File…" picker (⌘⌥O): a VS Code `.code-workspace` JSON file. */
+export async function pickWorkspaceFile(title = "Open Workspace File"): Promise<string | null> {
+  if (!isTauri) {
+    const override = mockDialogValue("workspaceFile");
+    if (override !== undefined) return override;
+    return MOCK_WORKSPACE_FILE;
+  }
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const result = await open({
+    directory: false,
+    multiple: false,
+    title,
+    filters: [
+      {
+        name: "Workspace",
+        extensions: ["code-workspace", "json"],
+      },
+    ],
+  });
+  return typeof result === "string" ? result : null;
+}
+
+/**
+ * Parse a `.code-workspace` file into folder roots. The native command
+ * canonicalises the spec, resolves relative `folders[].path` entries against the
+ * spec directory, drops missing paths and registers nothing by itself: the store
+ * calls `workspaceOpen` for every returned folder (which registers the scope).
+ */
+export async function readWorkspaceSpec(path: string): Promise<WorkspaceSpec> {
+  if (!isTauri) {
+    const override = mockDialogValue("workspaceSpec");
+    if (override === undefined) return MOCK_WORKSPACE_SPEC;
+    if (override === null) throw new Error("Could not read the workspace file");
+    return override;
+  }
+  return invoke<WorkspaceSpec>("workspace_read_spec", { path });
 }
 
 export async function revealPath(path: string): Promise<void> {

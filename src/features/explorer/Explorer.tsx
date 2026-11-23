@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useMemo, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, type CSSProperties, type KeyboardEvent } from "react";
 import {
   CircleAlert,
   Eye,
   EyeOff,
+  FileText,
+  FolderOpen,
   FolderPlus,
   ListCollapse,
   RefreshCw,
@@ -13,8 +15,11 @@ import {
 import type { Workspace } from "@/types";
 import { useT } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
+import { revealPath } from "@/lib/ipc";
+import { compactHomePath } from "@/lib/path";
 import { Button } from "@/ui/Button";
 import { EmptyState } from "@/ui/EmptyState";
+import { FileTypeIcon } from "@/ui/FileTypeIcon";
 import { IconButton } from "@/ui/IconButton";
 import { Kbd } from "@/ui/Kbd";
 import { TextField } from "@/ui/TextField";
@@ -27,6 +32,83 @@ import "./explorer.css";
 
 const RESULT_LIMIT = 300;
 
+// Standalone single-file sidebar. Styling is inline on purpose: the explorer
+// stylesheet is owned by the explorer feature and this card is a shell-level
+// addition for the "Open File…" model.
+const FILE_CARD: CSSProperties = {
+  display: "flex",
+  flexDirection: "column",
+  alignItems: "center",
+  padding: "26px 18px 22px",
+  margin: "14px 12px 0",
+  border: "1px solid var(--border)",
+  borderRadius: 14,
+  background: "var(--surface)",
+};
+const FILE_CARD_ICON: CSSProperties = {
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "center",
+  width: 96,
+  height: 96,
+  marginBottom: 12,
+  borderRadius: 20,
+  border: "1px solid var(--border)",
+  background: "var(--surface-2)",
+};
+const FILE_CARD_BADGE: CSSProperties = {
+  display: "inline-flex",
+  alignItems: "center",
+  gap: 5,
+  padding: "2px 8px",
+  borderRadius: 999,
+  background: "var(--accent-soft)",
+  color: "var(--accent)",
+  fontSize: 9.5,
+  fontWeight: 650,
+  letterSpacing: "0.09em",
+  textTransform: "uppercase",
+};
+const FILE_CARD_NAME: CSSProperties = {
+  marginTop: 10,
+  maxWidth: "100%",
+  fontSize: 15.5,
+  fontWeight: 600,
+  lineHeight: 1.3,
+  color: "var(--text)",
+  textAlign: "center",
+  wordBreak: "break-word",
+};
+const FILE_CARD_PARENT: CSSProperties = {
+  display: "flex",
+  alignItems: "center",
+  gap: 6,
+  maxWidth: "100%",
+  marginTop: 10,
+  padding: "5px 9px",
+  borderRadius: 8,
+  background: "var(--surface-2)",
+  color: "var(--text-3)",
+  fontFamily: "var(--font-mono)",
+  fontSize: 10.5,
+  lineHeight: 1.5,
+  wordBreak: "break-all",
+};
+const FILE_CARD_HINT: CSSProperties = {
+  marginTop: 10,
+  fontSize: 11.5,
+  lineHeight: 1.65,
+  color: "var(--text-3)",
+  textAlign: "center",
+};
+const FILE_CARD_ACTIONS: CSSProperties = {
+  display: "flex",
+  flexDirection: "column",
+  gap: 8,
+  width: "100%",
+  marginTop: 18,
+};
+
 function workspaceFrom(state: { workspaces: Workspace[]; activeWorkspaceId: string | null }): Workspace | null {
   return state.workspaces.find((workspace) => workspace.id === state.activeWorkspaceId) ?? null;
 }
@@ -38,6 +120,7 @@ export function Explorer() {
   const showIgnored = useAppStore((state) => state.settings.showIgnored);
   const updateSettings = useAppStore((state) => state.updateSettings);
   const addWorkspaceInteractive = useAppStore((state) => state.addWorkspaceInteractive);
+  const addWorkspace = useAppStore((state) => state.addWorkspace);
   const refreshWorkspace = useAppStore((state) => state.refreshWorkspace);
   const setExpanded = useAppStore((state) => state.setExpanded);
   const openFile = useAppStore((state) => state.openFile);
@@ -54,7 +137,11 @@ export function Explorer() {
   const [selectedIndex, setSelectedIndex] = useState(0);
 
   const workspaceUnavailable = workspace?.available === false;
-  const index = useFileIndex(workspace, filterOpen && Boolean(workspace) && !workspaceUnavailable);
+  const singleFile = workspace?.kind === "file" ? (workspace.entryFile ?? null) : null;
+  const index = useFileIndex(
+    workspace,
+    filterOpen && Boolean(workspace) && !workspaceUnavailable && !singleFile,
+  );
   const filterActive = filterOpen && query.trim().length > 0;
   const results = useMemo(
     () => (filterActive && index.status === "ready" ? fuzzyRank(query, index.paths, RESULT_LIMIT) : []),
@@ -68,7 +155,7 @@ export function Explorer() {
   useEffect(() => {
     setQuery("");
     setFilterOpen(false);
-  }, [workspace?.id]);
+  }, [workspace?.id, singleFile]);
 
   const addFolder = useCallback(() => {
     void addWorkspaceInteractive();
@@ -175,51 +262,53 @@ export function Explorer() {
             </span>
           ) : null}
           <span className="explorer-head__spacer" />
-          <div className="explorer-actions">
-            <IconButton
-              size="sm"
-              tipPos="right"
-              icon={Search}
-              label={t("explorer.filter")}
-              active={filterOpen}
-              disabled={!workspace || workspaceUnavailable}
-              onClick={toggleFilter}
-            />
-            <IconButton
-              size="sm"
-              tipPos="right"
-              icon={RefreshCw}
-              label={t("explorer.refresh")}
-              disabled={!workspace || workspaceUnavailable}
-              onClick={refresh}
-            />
-            <IconButton
-              size="sm"
-              tipPos="right"
-              icon={ListCollapse}
-              label={t("explorer.collapseAll")}
-              disabled={!workspace || workspaceUnavailable || expandedCount === 0}
-              onClick={collapseAll}
-            />
-            <IconButton
-              size="sm"
-              tipPos="right"
-              icon={showIgnored ? EyeOff : Eye}
-              label={showIgnored ? t("explorer.hideIgnored") : t("explorer.showIgnored")}
-              active={showIgnored}
-              disabled={!workspace || workspaceUnavailable}
-              onClick={() => updateSettings({ showIgnored: !showIgnored })}
-            />
-            <IconButton
-              size="sm"
-              tipPos="right"
-              icon={FolderPlus}
-              label={t("explorer.addFolder")}
-              onClick={addFolder}
-            />
-          </div>
+          {singleFile ? null : (
+            <div className="explorer-actions">
+              <IconButton
+                size="sm"
+                tipPos="right"
+                icon={Search}
+                label={t("explorer.filter")}
+                active={filterOpen}
+                disabled={!workspace || workspaceUnavailable}
+                onClick={toggleFilter}
+              />
+              <IconButton
+                size="sm"
+                tipPos="right"
+                icon={RefreshCw}
+                label={t("explorer.refresh")}
+                disabled={!workspace || workspaceUnavailable}
+                onClick={refresh}
+              />
+              <IconButton
+                size="sm"
+                tipPos="right"
+                icon={ListCollapse}
+                label={t("explorer.collapseAll")}
+                disabled={!workspace || workspaceUnavailable || expandedCount === 0}
+                onClick={collapseAll}
+              />
+              <IconButton
+                size="sm"
+                tipPos="right"
+                icon={showIgnored ? EyeOff : Eye}
+                label={showIgnored ? t("explorer.hideIgnored") : t("explorer.showIgnored")}
+                active={showIgnored}
+                disabled={!workspace || workspaceUnavailable}
+                onClick={() => updateSettings({ showIgnored: !showIgnored })}
+              />
+              <IconButton
+                size="sm"
+                tipPos="right"
+                icon={FolderPlus}
+                label={t("explorer.addFolder")}
+                onClick={addFolder}
+              />
+            </div>
+          )}
         </div>
-        {filterOpen && !workspaceUnavailable ? (
+        {filterOpen && !workspaceUnavailable && !singleFile ? (
           <div className="explorer-filterbar">
             <TextField
               inputSize="sm"
@@ -272,13 +361,60 @@ export function Explorer() {
               <CircleAlert size={20} strokeWidth={1.6} />
             </span>
             <div className="explorer-state__title">{t("explorer.unavailable")}</div>
-            <div className="explorer-state__path">{workspace.path}</div>
+            <div className="explorer-state__path">{workspace.entryFile ?? workspace.path}</div>
             <div className="explorer-state__detail">{t("explorer.unavailableDetail")}</div>
             <div className="explorer-state__actions">
               <Button variant="soft" size="sm" onClick={() => removeUnavailableWorkspace(workspace)}>
                 <Trash2 size={13} strokeWidth={1.8} />
                 {t("workspace.remove")}
               </Button>
+            </div>
+          </div>
+        ) : singleFile ? (
+          <div className="explorer-filecard" data-kind="file">
+            <div style={FILE_CARD}>
+              <span style={FILE_CARD_ICON}>
+                <FileTypeIcon name={singleFile} size={60} />
+              </span>
+              <span style={FILE_CARD_BADGE}>
+                <FileText size={9} strokeWidth={2.2} />
+                {t("open.fileKind")}
+              </span>
+              <div style={FILE_CARD_NAME}>{singleFile.slice(singleFile.lastIndexOf("/") + 1)}</div>
+              <div style={FILE_CARD_PARENT} title={workspace.path}>
+                <FolderOpen size={11} strokeWidth={1.9} />
+                <span>{compactHomePath(workspace.path)}</span>
+              </div>
+              <p style={FILE_CARD_HINT}>{t("open.fileHint")}</p>
+              <div style={FILE_CARD_ACTIONS}>
+                <Button
+                  variant="soft"
+                  size="sm"
+                  style={{ width: "100%" }}
+                  onClick={() => openFile(singleFile, { workspaceId: workspace.id })}
+                >
+                  <FileText size={13} strokeWidth={1.8} />
+                  {t("open.openFile")}
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  style={{ width: "100%" }}
+                  onClick={() => void revealPath(singleFile)}
+                >
+                  <FolderOpen size={13} strokeWidth={1.8} />
+                  {t("workspace.reveal")}
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  style={{ width: "100%" }}
+                  onClick={() => void addWorkspace(workspace.path)}
+                >
+                  <FolderPlus size={13} strokeWidth={1.8} />
+                  {t("open.parentFolder")}
+                </Button>
+              </div>
             </div>
           </div>
         ) : filterActive ? (

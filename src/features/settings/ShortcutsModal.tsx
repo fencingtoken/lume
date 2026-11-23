@@ -27,9 +27,11 @@ const GROUPS: { titleKey: TKey; items: { labelKey: TKey; keys: string }[] }[] = 
     titleKey: "shortcut.view",
     items: [
       { labelKey: "shortcut.sidebar", keys: "mod+b" },
-      { labelKey: "shortcut.toggleOutline", keys: "mod+shift+o" },
+      { labelKey: "shortcut.toggleOutline", keys: "mod+shift+u" },
       { labelKey: "shortcut.settings", keys: "mod+," },
       { labelKey: "shortcut.refresh", keys: "mod+r" },
+      { labelKey: "shortcut.openFile", keys: "mod+shift+o" },
+      { labelKey: "shortcut.openWorkspaceFile", keys: "mod+alt+o" },
       { labelKey: "shortcut.openFolder", keys: "mod+o" },
     ],
   },

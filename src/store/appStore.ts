@@ -10,8 +10,10 @@ import type {
   Tab,
   TabTarget,
   Workspace,
+  WorkspaceKind,
+  WorkspaceNotice,
 } from "@/types";
-import { api } from "@/lib/ipc";
+import { api, pickFile, pickWorkspaceFile, readWorkspaceSpec } from "@/lib/ipc";
 import { DEFAULT_SESSION, DEFAULT_SETTINGS } from "@/lib/defaults";
 import { baseName, dirName, normalizeSlashes, relativePath } from "@/lib/path";
 
@@ -42,6 +44,8 @@ interface AppState {
   settingsOpen: boolean;
   shortcutsOpen: boolean;
   welcomeOpen: boolean;
+  /** Translated-by-the-shell notice for multi-folder / workspace-file opens. */
+  notice: WorkspaceNotice | null;
   gitInfo: Record<string, GitInfo | null>;
   gitStatus: Record<string, GitStatusEntry[]>;
   gitVersion: number;
@@ -59,6 +63,13 @@ interface AppState {
   init: () => Promise<void>;
   addWorkspace: (path: string) => Promise<Workspace | null>;
   addWorkspaceInteractive: () => Promise<void>;
+  /** ⌘⇧O: system file picker → standalone workspace + tab (no tree/readme/git). */
+  openFileInteractive: () => Promise<void>;
+  /** Open a known file path as (or reuse) a standalone file workspace. */
+  openStandaloneFile: (path: string) => Promise<void>;
+  /** ⌘⌥O: parse a .code-workspace file and open each folder as a workspace. */
+  openWorkspaceFileInteractive: () => Promise<void>;
+  dismissNotice: () => void;
   removeWorkspace: (id: string) => void;
   selectWorkspace: (id: string) => void;
   openFile: (path: string, options?: OpenFileOptions) => void;
@@ -182,6 +193,68 @@ function findReadme(paths: string[]): string | null {
   return null;
 }
 
+/** Paths from persisted state and native dialogs can differ only by a trailing slash. */
+function pathKey(path: string): string {
+  return normalizeSlashes(path).replace(/\/+$/, "");
+}
+
+function folderWorkspaceByPath(workspaces: Workspace[], path: string): Workspace | null {
+  const key = pathKey(path);
+  // A standalone file workspace has the parent folder as its *scope*, not as a
+  // folder entry: it must not make the matching spec folder look "already open".
+  return (
+    workspaces.find(
+      (workspace) => workspace.kind !== "file" && pathKey(workspace.path) === key,
+    ) ?? null
+  );
+}
+
+function isStandaloneWorkspace(workspace: Workspace): boolean {
+  return workspace.kind === "file" && typeof workspace.entryFile === "string" && workspace.entryFile.length > 0;
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * A standalone file keeps its parent folder as `path` (that is what
+ * `workspace_open` registered as the read scope) and stores the file itself in
+ * `entryFile`. The id is derived from the canonical file path so reopening the
+ * same file reuses the existing entry instead of growing the switcher.
+ */
+function standaloneWorkspace(info: Workspace, filePath: string): Workspace {
+  const parent = pathKey(info.path || dirName(filePath));
+  const entryFile = parent + "/" + baseName(filePath);
+  const now = Date.now();
+  return {
+    id: "file:" + entryFile,
+    name: baseName(filePath) || info.name,
+    path: parent,
+    isGit: false,
+    gitBranch: null,
+    gitRoot: null,
+    addedAt: now,
+    lastOpenedAt: now,
+    ignore: [],
+    available: true,
+    kind: "file",
+    entryFile,
+  };
+}
+
+function makeFolderWorkspace(info: Workspace): Workspace {
+  const now = Date.now();
+  return {
+    ...info,
+    kind: "folder" as WorkspaceKind,
+    entryFile: undefined,
+    addedAt: now,
+    lastOpenedAt: now,
+    ignore: [],
+  };
+}
+
 export const useAppStore = create<AppState>()((set, get) => ({
   hydrated: false,
   bootError: null,
@@ -203,6 +276,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
   settingsOpen: false,
   shortcutsOpen: false,
   welcomeOpen: false,
+  notice: null,
   gitInfo: {},
   gitStatus: {},
   gitVersion: 0,
@@ -221,17 +295,43 @@ export const useAppStore = create<AppState>()((set, get) => ({
 
       const validated = await Promise.all(
         rawWorkspaces.map(async (workspace) => {
+          // Sessions persisted before standalone files existed have no `kind`;
+          // they must hydrate exactly like folder workspaces.
+          const standalone =
+            workspace.kind === "file" &&
+            typeof workspace.entryFile === "string" &&
+            workspace.entryFile.length > 0;
+          const kind: WorkspaceKind = standalone ? "file" : "folder";
           const base = {
             ...workspace,
+            kind,
+            entryFile: standalone ? workspace.entryFile : undefined,
             ignore: Array.isArray(workspace.ignore) ? workspace.ignore : [],
             addedAt: workspace.addedAt ?? Date.now(),
             lastOpenedAt: workspace.lastOpenedAt ?? Date.now(),
           };
           try {
             const info = await api.workspaceOpen(workspace.path);
-            return { ...base, ...info, available: true } as Workspace;
+            if (standalone) {
+              // Re-registering the parent scope must not overwrite the file
+              // workspace identity (id/name/entryFile) with the parent folder's.
+              return {
+                ...base,
+                ...info,
+                id: workspace.id || "file:" + workspace.entryFile,
+                name: workspace.name || baseName(workspace.entryFile as string),
+                kind: "file",
+                entryFile: workspace.entryFile,
+                isGit: false,
+                gitBranch: null,
+                gitRoot: null,
+                available: true,
+              } as Workspace;
+            }
+            return { ...base, ...info, kind, entryFile: undefined, available: true } as Workspace;
           } catch {
-            // Keep the entry so an unmounted drive does not silently erase the workspace.
+            // Keep the entry so an unmounted drive or deleted parent folder does
+            // not silently erase the workspace (and its restored tab).
             return {
               ...base,
               isGit: false,
@@ -312,15 +412,26 @@ export const useAppStore = create<AppState>()((set, get) => ({
       const info = await api.workspaceOpen(path);
       const existing = get().workspaces.find((workspace) => workspace.id === info.id);
       if (existing) {
+        // The folder may have been unavailable on the last launch; opening it
+        // successfully is what makes the stored entry usable again.
+        const refreshed: Workspace = {
+          ...existing,
+          ...info,
+          kind: "folder",
+          entryFile: undefined,
+          available: true,
+          lastOpenedAt: Date.now(),
+        };
+        set((state) => ({
+          workspaces: state.workspaces.map((item) =>
+            item.id === existing.id ? refreshed : item,
+          ),
+          workspaceError: null,
+        }));
         get().selectWorkspace(existing.id);
-        return existing;
+        return refreshed;
       }
-      const workspace: Workspace = {
-        ...info,
-        addedAt: Date.now(),
-        lastOpenedAt: Date.now(),
-        ignore: [],
-      };
+      const workspace: Workspace = makeFolderWorkspace(info);
       set((state) => ({
         workspaces: [...state.workspaces, workspace],
         activeWorkspaceId: workspace.id,
@@ -354,12 +465,182 @@ export const useAppStore = create<AppState>()((set, get) => ({
 
   async addWorkspaceInteractive() {
     const { pickFolder } = await import("@/lib/ipc");
-    const path = await pickFolder();
+    const path = await pickFolder(get().settings.language === "zh" ? "打开文件夹" : "Open Folder");
     if (path) await get().addWorkspace(path);
   },
 
+  async openFileInteractive() {
+    const lang = get().settings.language;
+    try {
+      const path = await pickFile(lang === "zh" ? "打开文件" : "Open File");
+      if (!path) return;
+      await get().openStandaloneFile(path);
+    } catch (error) {
+      set({ workspaceError: errorMessage(error) });
+    }
+  },
+
+  async openStandaloneFile(path) {
+    try {
+      const parent = dirName(path);
+      if (!parent || parent === path) throw new Error("Not a file path: " + path);
+      // Always register the parent folder scope through the existing command, so
+      // the read boundary is identical to "Open Folder" and relative markdown
+      // images resolve.
+      const info = await api.workspaceOpen(parent);
+      const workspace = standaloneWorkspace(info, path);
+      const existing = get().workspaces.find(
+        (item) => item.id === workspace.id || (isStandaloneWorkspace(item) && item.entryFile === workspace.entryFile),
+      );
+      if (existing) {
+        const entryFile = existing.entryFile;
+        set((state) => ({
+          activeWorkspaceId: existing.id,
+          welcomeOpen: false,
+          workspaceError: null,
+          workspaces: state.workspaces.map((item) =>
+            item.id === existing.id
+              ? {
+                  ...item,
+                  ...info,
+                  id: existing.id,
+                  name: existing.name,
+                  kind: "file",
+                  entryFile: existing.entryFile,
+                  isGit: false,
+                  gitBranch: null,
+                  gitRoot: null,
+                  available: true,
+                  lastOpenedAt: Date.now(),
+                }
+              : item,
+          ),
+        }));
+        if (entryFile) get().openFile(entryFile, { workspaceId: existing.id });
+        schedulePersist();
+        return;
+      }
+      set((state) => ({
+        workspaces: [...state.workspaces, workspace],
+        activeWorkspaceId: workspace.id,
+        welcomeOpen: false,
+        workspaceError: null,
+      }));
+      // No fileIndex / README / git for a standalone file: the sidebar shows the
+      // single-file card instead of a tree and there is no repository context.
+      if (workspace.entryFile) {
+        get().openFile(workspace.entryFile, { workspaceId: workspace.id });
+      }
+      schedulePersist();
+    } catch (error) {
+      set({ workspaceError: errorMessage(error) });
+    }
+  },
+
+  async openWorkspaceFileInteractive() {
+    const lang = get().settings.language;
+    try {
+      const specPath = await pickWorkspaceFile(lang === "zh" ? "打开工作区文件" : "Open Workspace File");
+      if (!specPath) return;
+      const spec = await readWorkspaceSpec(specPath);
+      if (!spec.folders.length) {
+        set({
+          workspaceError:
+            lang === "zh"
+              ? "该工作区文件中没有可用的文件夹"
+              : "No usable folders in this workspace file",
+        });
+        return;
+      }
+      const opened: Workspace[] = [];
+      const added: Workspace[] = [];
+      let failed = 0;
+      for (const folder of spec.folders) {
+        // Duplicate folders must select the existing entry, never add a twin.
+        const existing = folderWorkspaceByPath(get().workspaces, folder.path);
+        if (existing && existing.available !== false) {
+          opened.push(existing);
+          continue;
+        }
+        try {
+          const info = await api.workspaceOpen(folder.path);
+          if (existing) {
+            const refreshed: Workspace = {
+              ...existing,
+              ...info,
+              kind: "folder",
+              entryFile: undefined,
+              available: true,
+              lastOpenedAt: Date.now(),
+            };
+            opened.push(refreshed);
+            set((state) => ({
+              workspaces: state.workspaces.map((item) =>
+                item.id === existing.id ? refreshed : item,
+              ),
+            }));
+            continue;
+          }
+          const known = get().workspaces.find((item) => item.id === info.id);
+          if (known) {
+            opened.push(known);
+            continue;
+          }
+          const workspace = makeFolderWorkspace(info);
+          added.push(workspace);
+          opened.push(workspace);
+          set((state) => ({ workspaces: [...state.workspaces, workspace] }));
+        } catch {
+          failed += 1;
+        }
+      }
+      if (!opened.length) {
+        set({
+          workspaceError:
+            lang === "zh"
+              ? "该工作区文件中没有可用的文件夹"
+              : "No usable folders in this workspace file",
+        });
+        return;
+      }
+      const first = opened[0];
+      set({
+        activeWorkspaceId: first.id,
+        welcomeOpen: false,
+        workspaceError: null,
+        notice: {
+          kind: "folders-opened",
+          count: spec.folders.length,
+          skipped: spec.skipped + failed,
+        },
+      });
+      get().selectWorkspace(first.id);
+      for (const workspace of added) {
+        if (workspace.isGit) void get().refreshGit(workspace.id);
+      }
+      schedulePersist();
+    } catch (error) {
+      set({ workspaceError: errorMessage(error) });
+    }
+  },
+
+  dismissNotice() {
+    if (get().notice === null) return;
+    set({ notice: null });
+  },
+
   removeWorkspace(id) {
-    void api.workspaceClose(id).catch(() => undefined);
+    const current = get();
+    const workspace = current.workspaces.find((item) => item.id === id);
+    if (workspace) {
+      // workspace_close takes the canonical *path*. A standalone file workspace
+      // id is "file:/…/note.md" while its scope is the parent folder; another
+      // workspace pointing at the same folder must keep that scope registered.
+      const shared = current.workspaces.some(
+        (item) => item.id !== id && pathKey(item.path) === pathKey(workspace.path),
+      );
+      if (!shared) void api.workspaceClose(workspace.path).catch(() => undefined);
+    }
     set((state) => {
       const workspaces = state.workspaces.filter((workspace) => workspace.id !== id);
       const tabs = state.tabs.filter((tab) => tab.workspaceId !== id);

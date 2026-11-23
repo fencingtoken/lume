@@ -1,0 +1,274 @@
+// Open entries (task-26) browser coverage.
+//
+// Covers the three VS Code-style entries end to end through the browser mock:
+//   ⌘⇧O Open File…  → standalone file workspace + single-file sidebar card
+//   ⌘⌥O Open Workspace File… → .code-workspace folders opened as workspace entries
+//   ⌘O  Open Folder… (existing, unchanged)
+// The native macOS menu is not available in Chromium, so App.tsx exposes the
+// same handler on a `lume:menu` CustomEvent. Dialog/spec results are overridden
+// through `window.__lumeMockOpen` (the browser-only seam in src/lib/ipc.ts).
+import { chromium } from "playwright";
+
+const base = process.env.LUME_URL ?? "http://127.0.0.1:5183";
+const results = [];
+const errors = [];
+const browser = await chromium.launch();
+const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+const page = await context.newPage();
+// Actions must never hang the suite: a missing control should fail a step fast.
+page.setDefaultTimeout(8000);
+page.on("pageerror", (error) => errors.push("pageerror: " + error));
+page.on("console", (message) => {
+  if (message.type() === "error") errors.push("console: " + message.text());
+});
+
+async function step(name, fn) {
+  try {
+    await fn();
+    results.push({ name, ok: true });
+    console.log("PASS " + name);
+  } catch (error) {
+    results.push({ name, ok: false, error: String(error).split("\n")[0] });
+    console.log("FAIL " + name + " :: " + String(error).split("\n")[0]);
+  }
+}
+
+const menu = (payload) =>
+  page.evaluate((id) => window.dispatchEvent(new CustomEvent("lume:menu", { detail: id })), payload);
+
+const setMockOpen = (value) =>
+  page.evaluate((next) => {
+    window.__lumeMockOpen = next;
+  }, value);
+
+async function clearToasts() {
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const close = page.locator(".app-toast__close").first();
+    if ((await close.count()) === 0) return;
+    await close.click().catch(() => undefined);
+    await page.waitForTimeout(120);
+  }
+}
+
+async function waitToast(fragment, timeout = 5000) {
+  await page.waitForFunction(
+    (needle) =>
+      Array.from(document.querySelectorAll(".app-toast__text")).some((node) =>
+        (node.textContent ?? "").includes(needle),
+      ),
+    fragment,
+    { timeout },
+  );
+}
+
+async function activeWorkspaceName() {
+  await page.locator(".ws-switcher").waitFor({ timeout: 4000 });
+  const text = await page.locator(".ws-switcher__name").innerText();
+  return text.trim();
+}
+
+async function workspaceCount() {
+  await page.locator(".ws-switcher").click();
+  await page.locator(".ws-switcher-pop").waitFor({ timeout: 3000 });
+  const count = await page.locator(".ws-switcher-item").count();
+  await page.keyboard.press("Escape");
+  await page.locator(".ws-switcher-pop").waitFor({ state: "detached", timeout: 3000 });
+  return count;
+}
+
+async function openStandaloneFromSwitcher() {
+  const name = "architecture.md";
+  await page.locator(".ws-switcher").click();
+  await page.locator(".ws-switcher-pop").waitFor({ timeout: 3000 });
+  const item = page.locator(".ws-switcher-item", { hasText: name }).first();
+  await item.waitFor({ timeout: 3000 });
+  await item.click();
+  await page.waitForTimeout(500);
+}
+
+await page.goto(base + "/?scene=docs&theme=ink&lang=zh", { waitUntil: "networkidle" });
+await page.locator(".md-scroll").first().waitFor({ timeout: 15000 });
+await page.waitForTimeout(900);
+
+/* ------------------------------------------------------------------ */
+/* 1. Command palette entries and shortcut labels                      */
+/* ------------------------------------------------------------------ */
+await step("palette lists Open File and Open Workspace File with their accelerators", async () => {
+  await page.keyboard.press("Meta+k");
+  await page.locator(".palette__input").waitFor({ timeout: 4000 });
+  await page.locator(".palette__input").fill("打开");
+  await page.waitForTimeout(350);
+  const text = await page.locator(".palette").innerText();
+  if (!text.includes("打开文件…")) throw new Error("missing Open File command");
+  if (!text.includes("打开工作区文件…")) throw new Error("missing Open Workspace File command");
+  if (!text.includes("⌘⇧O")) throw new Error("missing ⌘⇧O label");
+  if (!text.includes("⌘⌥O")) throw new Error("missing ⌘⌥O label");
+  await page.screenshot({ path: ".screenshots/open-palette-ink.png" });
+  await page.keyboard.press("Escape");
+  await page.locator(".palette").waitFor({ state: "detached", timeout: 3000 });
+});
+
+/* ------------------------------------------------------------------ */
+/* 2. ⌘⇧O opens a standalone file                                      */
+/* ------------------------------------------------------------------ */
+await step("⌘⇧O opens a standalone file card and its tab", async () => {
+  await page.keyboard.press("Meta+Shift+O");
+  await page.locator(".explorer-filecard").waitFor({ timeout: 6000 });
+  const card = await page.locator(".explorer-filecard").innerText();
+  if (!card.includes("architecture.md")) throw new Error("card name missing: " + card.slice(0, 120));
+  if (!card.includes("~/atlas/docs")) throw new Error("card parent path missing: " + card.slice(0, 160));
+  if (!card.includes("单文件")) throw new Error("card kind badge missing");
+  if ((await page.locator(".explorer-actions").count()) !== 0) {
+    throw new Error("folder header actions are still visible in file mode");
+  }
+  await page.locator('.tabbar__tab[aria-selected="true"]', { hasText: "architecture.md" }).first().waitFor({ timeout: 5000 });
+  await page.locator(".md-content h1").first().waitFor({ timeout: 8000 });
+  const heading = await page.locator(".md-content h1").first().innerText();
+  if (!/Architecture/i.test(heading)) throw new Error("unexpected markdown heading: " + heading);
+  if ((await activeWorkspaceName()) !== "architecture.md") throw new Error("workspace chip not switched");
+  await page.screenshot({ path: ".screenshots/open-file-sidebar-ink.png" });
+});
+
+await step("standalone card keeps the Apple-like light theme too", async () => {
+  // ink → slate → paper. Two presses keep the existing global shortcut contract.
+  await page.keyboard.press("Meta+l");
+  await page.waitForTimeout(250);
+  await page.keyboard.press("Meta+l");
+  await page.waitForTimeout(650);
+  const theme = await page.evaluate(() => document.documentElement.dataset.theme);
+  if (theme !== "paper") throw new Error("theme=" + theme);
+  await page.screenshot({ path: ".screenshots/open-file-sidebar-paper.png" });
+  await page.keyboard.press("Meta+l");
+  await page.waitForTimeout(250);
+  await page.keyboard.press("Meta+l");
+  await page.waitForTimeout(650);
+});
+
+/* ------------------------------------------------------------------ */
+/* 3. Git/search panes are honest in file mode                         */
+/* ------------------------------------------------------------------ */
+await step("git and search panes show a folder-workspace hint in file mode", async () => {
+  await page.locator('.activity-rail button[aria-label="变更"]').click();
+  await page.locator(".lm-empty__title", { hasText: "需要文件夹工作区" }).waitFor({ timeout: 4000 });
+  await page.locator('.activity-rail button[aria-label="搜索"]').click();
+  await page.locator(".lm-empty__title", { hasText: "需要文件夹工作区" }).waitFor({ timeout: 4000 });
+  await page.locator(".lm-empty__action button", { hasText: "显示文件" }).click();
+  await page.locator(".explorer-filecard").waitFor({ timeout: 4000 });
+});
+
+/* ------------------------------------------------------------------ */
+/* 4. Native menu event: Open File… (and reuse of an existing entry)   */
+/* ------------------------------------------------------------------ */
+await step("native menu event opens a file and re-running it reuses the entry", async () => {
+  await setMockOpen({ file: "/Users/demo/atlas/CHANGELOG.md" });
+  const before = await workspaceCount();
+  await menu("open-file");
+  await page.locator('.tabbar__tab[aria-selected="true"]', { hasText: "CHANGELOG.md" }).first().waitFor({ timeout: 6000 });
+  if ((await activeWorkspaceName()) !== "CHANGELOG.md") throw new Error("menu open-file did not switch workspace");
+  const after = await workspaceCount();
+  if (after !== before + 1) throw new Error("workspace count " + before + " -> " + after);
+  await menu("open-file");
+  await page.waitForTimeout(700);
+  const again = await workspaceCount();
+  if (again !== after) throw new Error("reopening the same file duplicated its workspace: " + after + " -> " + again);
+});
+
+/* ------------------------------------------------------------------ */
+/* 5. Cancelled dialog must be a no-op                                 */
+/* ------------------------------------------------------------------ */
+await step("a cancelled file dialog changes nothing", async () => {
+  await setMockOpen({ file: null });
+  const before = await workspaceCount();
+  await menu("open-file");
+  await page.waitForTimeout(700);
+  const after = await workspaceCount();
+  if (after !== before) throw new Error("cancelled dialog changed workspaces: " + before + " -> " + after);
+  if ((await page.locator(".app-toast").count()) !== 0) throw new Error("cancelled dialog raised a toast");
+});
+
+/* ------------------------------------------------------------------ */
+/* 6. Native menu event: Open Workspace File…                          */
+/* ------------------------------------------------------------------ */
+await step("menu Open Workspace File opens folders, reuses duplicates and reports skips", async () => {
+  await setMockOpen({
+    workspaceSpec: {
+      folders: [
+        { path: "/Users/demo/atlas", name: "atlas" },
+        { path: "/Users/demo/atlas/docs", name: "docs" },
+        { path: "/Users/demo/atlas", name: "atlas" },
+      ],
+      skipped: 1,
+    },
+  });
+  await clearToasts();
+  const before = await workspaceCount();
+  await menu("open-workspace-file");
+  await waitToast("已打开 3 个文件夹");
+  const toast = await page.locator(".app-toast__text").first().innerText();
+  if (!toast.includes("跳过 1 个不可用路径")) throw new Error("skip count missing: " + toast);
+  if ((await activeWorkspaceName()) !== "atlas") throw new Error("first folder was not activated");
+  const after = await workspaceCount();
+  if (after !== before + 1) throw new Error("duplicate folders were added twice: " + before + " -> " + after);
+  await page.screenshot({ path: ".screenshots/open-workspace-toast-ink.png" });
+});
+
+/* ------------------------------------------------------------------ */
+/* 7. Shortcut: ⌘⌥O                                                    */
+/* ------------------------------------------------------------------ */
+await step("⌘⌥O opens a workspace file through the shortcut", async () => {
+  await setMockOpen(undefined);
+  await clearToasts();
+  await page.keyboard.press("Meta+Alt+O");
+  await waitToast("已打开 2 个文件夹");
+  const text = await page.locator(".app-toast__text").first().innerText();
+  if (text.includes("跳过")) throw new Error("unexpected skip warning: " + text);
+});
+
+/* ------------------------------------------------------------------ */
+/* 8. Command palette executes Open File…                              */
+/* ------------------------------------------------------------------ */
+await step("command palette executes Open File… (cancel path)", async () => {
+  await setMockOpen({ file: null });
+  const before = await workspaceCount();
+  await page.keyboard.press("Meta+k");
+  await page.locator(".palette__input").waitFor({ timeout: 4000 });
+  await page.locator(".palette__input").fill("打开文件");
+  await page.waitForTimeout(300);
+  await page.locator('.palette__item', { hasText: "打开文件…" }).first().click();
+  await page.waitForTimeout(700);
+  const after = await workspaceCount();
+  if (after !== before) throw new Error("palette open-file (cancelled) changed workspaces");
+});
+
+/* ------------------------------------------------------------------ */
+/* 9. Persist + hydrate the standalone workspace and its tab           */
+/* ------------------------------------------------------------------ */
+await step("standalone workspace and its tab survive a relaunch", async () => {
+  await setMockOpen(undefined);
+  await openStandaloneFromSwitcher();
+  await page.locator(".explorer-filecard").waitFor({ timeout: 4000 });
+  await page.waitForTimeout(1400); // debounced persist (700 ms) + margin
+  await page.goto(base + "/?theme=ink&lang=zh", { waitUntil: "networkidle" });
+  await page.locator(".explorer-filecard").waitFor({ timeout: 10000 });
+  if ((await activeWorkspaceName()) !== "architecture.md") throw new Error("standalone workspace was not restored");
+  await page.locator('.tabbar__tab[aria-selected="true"]', { hasText: "architecture.md" }).first().waitFor({ timeout: 6000 });
+  await page.locator(".md-content h1").first().waitFor({ timeout: 8000 });
+  const heading = await page.locator(".md-content h1").first().innerText();
+  if (!/Architecture/i.test(heading)) throw new Error("restored tab is not the opened file: " + heading);
+  await page.screenshot({ path: ".screenshots/open-file-sidebar-restored.png" });
+});
+
+/* ------------------------------------------------------------------ */
+/* 10. Card action: open the parent folder as a normal workspace       */
+/* ------------------------------------------------------------------ */
+await step("card action opens the parent folder as a folder workspace", async () => {
+  await page.locator(".explorer-filecard button", { hasText: "打开所在文件夹" }).click();
+  await page.locator(".explorer-row").first().waitFor({ timeout: 6000 });
+  if ((await page.locator(".explorer-filecard").count()) !== 0) throw new Error("file card still visible");
+  if ((await page.locator(".explorer-actions").count()) === 0) throw new Error("folder header actions missing");
+  if ((await activeWorkspaceName()) !== "docs") throw new Error("parent folder was not activated");
+});
+
+console.log("\nSUMMARY " + JSON.stringify({ results, errors: errors.slice(0, 10) }, null, 2));
+await browser.close();
+if (results.some((result) => !result.ok) || errors.length > 0) process.exitCode = 1;
