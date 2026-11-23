@@ -25,11 +25,10 @@ export function ActivityRail() {
   const dark = themeId === "ink" || themeId === "slate";
 
   const activate = (view: "files" | "git" | "search") => {
-    if (sidebarOpen && sidebarView === view) {
-      useAppStore.getState().toggleSidebar();
-    } else {
-      setSidebarView(view);
-    }
+    // Always switch/keep the sidebar open. Previously a second click on the
+    // active icon collapsed the sidebar, so a quick double click during the
+    // pane animation looked like the switch had failed.
+    setSidebarView(view);
   };
 
   return (
@@ -68,39 +67,47 @@ export function ActivityRail() {
         </div>
       </div>
       <div className="activity-rail__group activity-rail__group--bottom">
-        <IconButton
-          iconSize={20}
-          icon={TerminalGlyph}
-          label={t("terminal.title")}
-          tipPos="right"
-          active={terminalOpen}
-          onClick={toggleTerminal}
-        />
-        <IconButton
-          iconSize={20}
-          icon={PanelRight}
-          label={t("cmd.toggleOutline")}
-          tipPos="right"
-          active={outlineOpen}
-          onClick={toggleOutline}
-        />
-        <IconButton
-          iconSize={20}
-          icon={dark ? Moon : Sun}
-          label={t("theme.next")}
-          tipPos="right"
-          onClick={() => {
-            const index = THEME_IDS.indexOf(themeId);
-            updateSettings({ theme: THEME_IDS[(index + 1) % THEME_IDS.length] });
-          }}
-        />
-        <IconButton
-          iconSize={20}
-          icon={Settings2}
-          label={t("common.settings")}
-          tipPos="right"
-          onClick={() => setSettingsOpen(true)}
-        />
+        <div className="activity-rail__item">
+          <IconButton
+            iconSize={22}
+            icon={TerminalGlyph}
+            label={t("terminal.title")}
+            tipPos="right"
+            active={terminalOpen}
+            onClick={toggleTerminal}
+          />
+        </div>
+        <div className="activity-rail__item">
+          <IconButton
+            iconSize={20}
+            icon={PanelRight}
+            label={t("cmd.toggleOutline")}
+            tipPos="right"
+            active={outlineOpen}
+            onClick={toggleOutline}
+          />
+        </div>
+        <div className="activity-rail__item">
+          <IconButton
+            iconSize={20}
+            icon={dark ? Moon : Sun}
+            label={t("theme.next")}
+            tipPos="right"
+            onClick={() => {
+              const index = THEME_IDS.indexOf(themeId);
+              updateSettings({ theme: THEME_IDS[(index + 1) % THEME_IDS.length] });
+            }}
+          />
+        </div>
+        <div className="activity-rail__item">
+          <IconButton
+            iconSize={20}
+            icon={Settings2}
+            label={t("common.settings")}
+            tipPos="right"
+            onClick={() => setSettingsOpen(true)}
+          />
+        </div>
       </div>
     </nav>
   );

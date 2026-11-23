@@ -561,14 +561,6 @@
   opacity: 0.8;
 }
 
-.tabbar__diff-dot {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--git-modified);
-  flex: 0 0 auto;
-}
-
 .tabbar__close {
   display: flex;
   align-items: center;

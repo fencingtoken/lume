@@ -1,8 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { LucideIcon } from "lucide-react";
 import clsx from "clsx";
-import { MOTION } from "./useMotion";
 
 export interface MenuItem {
   id: string;
@@ -88,6 +87,11 @@ export function Menu({ x, y, items, onClose, minWidth = 208 }: MenuProps) {
       className="lm-menu"
       style={{ left: position.left, top: position.top, minWidth }}
       role="menu"
+      onMouseMove={() => {
+        // The pointer owns the highlight once the menu is open. Clearing the
+        // keyboard-active item prevents two rows looking selected at once.
+        if (activeIndex !== -1) setActiveIndex(-1);
+      }}
     >
       {items.map((item) => {
         if ("separator" in item) return <div key={item.id} className="lm-menu__separator" role="separator" />;
@@ -100,13 +104,10 @@ export function Menu({ x, y, items, onClose, minWidth = 208 }: MenuProps) {
             role="menuitem"
             className={clsx(
               "lm-menu__item",
-              "lm-reveal",
               item.danger && "is-danger",
               activeIndex === index && "is-active",
             )}
-            style={{ "--reveal-index": Math.min(index, MOTION.staggerCap) } as CSSProperties}
             disabled={item.disabled}
-            onMouseEnter={() => setActiveIndex(index)}
             onClick={() => {
               item.onSelect?.();
               onClose();

@@ -252,7 +252,6 @@ export function TabBar() {
                   aria-label={t("edit.unsaved")}
                 />
               ) : null}
-              {tab.target.kind === "git-diff" ? <span className="tabbar__diff-dot" /> : null}
               <button
                 type="button"
                 className="tabbar__close"

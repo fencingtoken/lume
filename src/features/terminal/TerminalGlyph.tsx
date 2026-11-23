@@ -27,9 +27,9 @@ const Glyph = forwardRef<SVGSVGElement, LucideProps>(function TerminalGlyph(
       aria-hidden="true"
       {...props}
     >
-      <rect x="2.9" y="4.4" width="18.2" height="15.2" rx="3.9" />
-      <path d="M7.15 9.8 9.95 12.3 7.15 14.8" />
-      <path d="M12.4 14.95h4.15" />
+      <rect x="2.2" y="3.4" width="19.6" height="17.2" rx="4.3" />
+      <path d="M6.9 9.3 10 12 6.9 14.7" />
+      <path d="M12.6 15.1h4.6" />
     </svg>
   );
 });

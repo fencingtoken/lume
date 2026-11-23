@@ -169,6 +169,7 @@ export function ExplorerTree({
   dirsRef.current = dirs;
   const fsRefreshTimer = useRef<number | null>(null);
   const [focusedIndex, setFocusedIndex] = useState(-1);
+  const [keyboardFocus, setKeyboardFocus] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number; node: FileNode } | null>(null);
   const [copied, setCopied] = useState(false);
   // Transient motion bookkeeping. `revealing` holds folders whose children are
@@ -485,6 +486,7 @@ export function ExplorerTree({
   }, []);
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    setKeyboardFocus(true);
     if (!rows.length) return;
     const current = focusedIndex >= 0 && focusedIndex < rows.length ? rows[focusedIndex] : null;
     switch (event.key) {
@@ -643,12 +645,13 @@ export function ExplorerTree({
     <div className="explorer-tree-host">
       <div
         ref={containerRef}
-        className="explorer-tree"
+        className={"explorer-tree" + (keyboardFocus ? " is-keyboard" : "")}
         role="tree"
         aria-label={rootLabel ? t("explorer.treeLabel") + " · " + rootLabel : t("explorer.treeLabel")}
         aria-activedescendant={focusedIndex >= 0 ? "explorer-row-" + focusedIndex : undefined}
         tabIndex={0}
         onKeyDown={handleKeyDown}
+        onPointerDown={() => setKeyboardFocus(false)}
       >
         {rows.map((row, index) => {
           const revealIndex = Math.min(row.index, MOTION.staggerCap);

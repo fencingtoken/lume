@@ -7,7 +7,6 @@
   margin-left: 1px;
   border-radius: 50%;
   background: var(--accent);
-  box-shadow: 0 0 0 1px var(--surface);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--surface) 70%, transparent);
   animation: tab-dirty-in 180ms ease-out;
 }
