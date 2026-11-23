@@ -142,8 +142,15 @@
 /* Headings ---------------------------------------------------------------- */
 
 .md-content {
+  width: 100%;
+  max-width: var(--md-measure);
+  margin-inline: auto;
   min-width: 0;
   overflow-wrap: break-word;
+}
+
+.md-doc[data-width="full"] .md-content {
+  max-width: 100%;
 }
 
 .md-content > :first-child {
