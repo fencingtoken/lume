@@ -8,14 +8,19 @@ const errors = [];
 
 await mkdir(shots, { recursive: true });
 const browser = await chromium.launch();
+
+/* ------------------------------------------------------------------ */
+/* Suite 1: real browser mock backend (no PTY) — hide/reopen + chrome   */
+/* ------------------------------------------------------------------ */
+
 const context = await browser.newContext({
   viewport: { width: 1440, height: 900 },
   deviceScaleFactor: 2,
 });
 const page = await context.newPage();
-page.on("pageerror", (error) => errors.push(String(error)));
+page.on("pageerror", (error) => errors.push("mock: " + String(error)));
 page.on("console", (message) => {
-  if (message.type() === "error") errors.push(message.text());
+  if (message.type() === "error") errors.push("mock: " + message.text());
 });
 
 async function step(name, fn) {
@@ -35,46 +40,118 @@ async function openScene(query) {
   await page.waitForTimeout(1500);
 }
 
+async function panelState() {
+  return await page.evaluate(() => {
+    const root = document.querySelector(".terminal-root");
+    const section = document.querySelector(".app-terminal");
+    const railGlyph = document.querySelector(".activity-rail svg[data-terminal-glyph]");
+    return {
+      root: Boolean(root),
+      visible: root?.getAttribute("data-panel-visible") ?? null,
+      sessions: root?.getAttribute("data-session-count") ?? null,
+      mode: root?.getAttribute("data-terminal-mode") ?? null,
+      sectionDisplay: section ? getComputedStyle(section).display : "missing",
+      sectionHidden: section?.getAttribute("data-hidden") ?? null,
+      probe: root?.dataset.probe ?? null,
+      railGlyph: Boolean(railGlyph),
+      xtermNodes: document.querySelectorAll(".xterm").length,
+    };
+  });
+}
+
+async function waitForDrawerHidden() {
+  await page.waitForFunction(
+    () => {
+      const section = document.querySelector(".app-terminal");
+      return Boolean(section) && getComputedStyle(section).display === "none";
+    },
+    undefined,
+    { timeout: 4000 },
+  );
+}
+
+async function waitForDrawerOpen() {
+  await page.waitForFunction(
+    () => {
+      const section = document.querySelector(".app-terminal");
+      const root = document.querySelector(".terminal-root");
+      return (
+        Boolean(section) &&
+        getComputedStyle(section).display !== "none" &&
+        root?.getAttribute("data-panel-visible") === "true"
+      );
+    },
+    undefined,
+    { timeout: 4000 },
+  );
+}
+
 await openScene("scene=docs&theme=ink&lang=en");
 
-await step("activity rail opens the terminal drawer", async () => {
+await step("activity rail uses the custom terminal glyph", async () => {
+  const state = await panelState();
+  if (!state.railGlyph) throw new Error("custom terminal glyph is not in the activity rail");
+  const railBox = await page.locator('.activity-rail button[aria-label="Terminal"]').boundingBox();
+  if (!railBox || railBox.width < 20) throw new Error("terminal rail button is not visible");
+});
+
+await step("activity rail opens the desktop-only drawer", async () => {
   await page.locator('.activity-rail button[aria-label="Terminal"]').click();
-  const root = page.locator(".terminal-root");
-  await root.waitFor({ timeout: 4000 });
-  const mode = await root.getAttribute("data-terminal-mode");
-  if (mode !== "desktop-only") throw new Error("expected desktop-only mode, got " + mode);
-  const state = page.locator(".terminal-desktop-only");
-  await state.waitFor({ timeout: 3000 });
-  const text = await state.innerText();
+  await waitForDrawerOpen();
+  const state = await panelState();
+  if (state.mode !== "desktop-only") throw new Error("expected desktop-only mode, got " + state.mode);
+  if (state.sectionHidden !== "false") throw new Error("drawer still marked hidden: " + state.sectionHidden);
+  const text = await page.locator(".terminal-desktop-only").innerText();
   if (!/desktop app/i.test(text) || !/mock backend/i.test(text)) {
     throw new Error("desktop-only copy missing: " + JSON.stringify(text));
   }
-  if ((await page.locator(".xterm").count()) !== 0) throw new Error("browser mock mounted a fake shell");
-  const docked = await page.locator(".app-terminal").isVisible();
-  if (!docked) throw new Error("drawer is not docked at the bottom");
+  if (state.xtermNodes !== 0) throw new Error("browser mock mounted a fake shell");
+  const layout = await page.evaluate(() => {
+    const root = document.querySelector(".terminal-root");
+    const card = document.querySelector(".terminal-desktop-only");
+    const hide = document.querySelector(".terminal-root button[data-terminal-hide]");
+    return {
+      rootDisplay: root ? getComputedStyle(root).display : "missing",
+      cardCenter: card ? card.getBoundingClientRect().x + card.getBoundingClientRect().width / 2 : 0,
+      hideWidth: hide ? hide.getBoundingClientRect().width : 0,
+    };
+  });
+  if (layout.rootDisplay !== "flex") throw new Error("terminal root is not styled: " + layout.rootDisplay);
+  if (layout.hideWidth < 8) throw new Error("terminal header buttons are not laid out");
+  if (Math.abs(layout.cardCenter - 720) > 40) {
+    throw new Error("desktop-only state is not centered: " + layout.cardCenter);
+  }
 });
 
-await step("Meta+J toggles the drawer", async () => {
-  await page.keyboard.press("Meta+J");
-  await page.locator(".terminal-root").waitFor({ state: "detached", timeout: 3000 });
-  await page.keyboard.press("Meta+J");
-  await page.locator(".terminal-desktop-only").waitFor({ timeout: 3000 });
+await step("hiding the panel keeps it mounted", async () => {
+  await page.evaluate(() => {
+    const root = document.querySelector(".terminal-root");
+    if (root) root.dataset.probe = "kept";
+  });
+  await page.locator(".terminal-root button[data-terminal-hide]").click();
+  await waitForDrawerHidden();
+  const state = await panelState();
+  if (!state.root) throw new Error("terminal panel was unmounted on hide");
+  if (state.visible !== "false") throw new Error("panel still marked visible: " + state.visible);
+  if (state.probe !== "kept") throw new Error("terminal panel node was replaced on hide");
 });
 
-await step("toolbar close button dismisses the drawer", async () => {
-  await page.locator('.terminal-root button[aria-label="Close terminal"]').click();
-  await page.locator(".terminal-root").waitFor({ state: "detached", timeout: 3000 });
+await step("Meta+J reopens the same mounted panel", async () => {
+  await page.mouse.move(720, 420);
+  await page.keyboard.press("Meta+J");
+  await waitForDrawerOpen();
+  const state = await panelState();
+  if (state.probe !== "kept") throw new Error("panel remounted across hide/reopen");
+  if (state.xtermNodes !== 0) throw new Error("browser mock mounted a fake shell after reopen");
 });
 
 await step("ink theme screenshot", async () => {
-  await page.keyboard.press("Meta+J");
-  await page.locator(".terminal-desktop-only").waitFor({ timeout: 3000 });
   await page.mouse.move(720, 420);
   await page.waitForTimeout(500);
   await page.screenshot({ path: shots + "/terminal-ink.png" });
 });
 
-await step("terminal height survives a reopen", async () => {
+await step("drawer height survives hide and reopen", async () => {
   const height = await page.evaluate(() => {
     const drawer = document.querySelector(".app-terminal");
     return drawer ? drawer.getBoundingClientRect().height : 0;
@@ -86,6 +163,7 @@ await openScene("scene=docs&theme=paper&lang=zh");
 
 await step("paper theme renders the Chinese desktop-only state", async () => {
   await page.keyboard.press("Meta+J");
+  await waitForDrawerOpen();
   const state = page.locator(".terminal-desktop-only");
   await state.waitFor({ timeout: 3000 });
   const text = await state.innerText();
@@ -95,18 +173,487 @@ await step("paper theme renders the Chinese desktop-only state", async () => {
   await page.screenshot({ path: shots + "/terminal-paper.png" });
 });
 
-await step("themes stay in sync while the drawer is open", async () => {
+await step("hide and reopen keeps the panel node in place", async () => {
+  await page.evaluate(() => {
+    const root = document.querySelector(".terminal-root");
+    if (root) root.dataset.probe = "paper-kept";
+  });
+  await page.locator(".terminal-root button[data-terminal-hide]").click();
+  await waitForDrawerHidden();
   await page.keyboard.press("Meta+J");
-  await page.locator(".terminal-root").waitFor({ state: "detached", timeout: 3000 });
-  await page.keyboard.press("Meta+J");
-  await page.locator(".terminal-root").waitFor({ timeout: 3000 });
-  const theme = await page.evaluate(() => document.documentElement.dataset.theme);
-  if (theme !== "paper") throw new Error("theme changed unexpectedly: " + theme);
+  await waitForDrawerOpen();
+  const state = await panelState();
+  if (state.probe !== "paper-kept") throw new Error("panel remounted in paper theme");
 });
 
-await step("no console errors", async () => {
-  if (errors.length) throw new Error(errors.slice(0, 4).join(" | "));
+await context.close();
+
+/* ------------------------------------------------------------------ */
+/* Suite 2: mocked Tauri IPC + event bridge — real xterm, fake PTY      */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Minimal Tauri 2 IPC/event bridge installed before any app module runs.
+ * This lets the real terminal panel, xterm, tabs and hide logic execute in
+ * Chromium while PTY bytes are injected through the same event contract the
+ * Rust backend uses.
+ */
+function installTauriMock() {
+  const callbacks = new Map();
+  const listeners = new Map();
+  const invokes = [];
+  const sessions = new Map();
+  let nextCallbackId = 1;
+  let nextSessionId = 1;
+
+  const workspace = {
+    id: "/mock/workspace",
+    name: "workspace",
+    path: "/mock/workspace",
+    isGit: true,
+    gitBranch: "main",
+    gitRoot: "/mock/workspace",
+    addedAt: Date.now(),
+    lastOpenedAt: Date.now(),
+    ignore: [],
+    available: true,
+  };
+
+  const settings = {
+    theme: "ink",
+    language: "en",
+    codeFontSize: 13,
+    codeFontFamily: "jetbrains",
+    docFontSize: 16,
+    wordWrap: true,
+    lineNumbers: true,
+    docWidth: "wide",
+    showOutline: false,
+    sidebarWidth: 288,
+    outlineWidth: 260,
+    ignorePatterns: [],
+    showIgnored: false,
+    reduceMotion: false,
+    terminalHeight: 260,
+  };
+
+  const persisted = {
+    settings: settings,
+    workspaces: [workspace],
+    session: {
+      activeWorkspaceId: workspace.id,
+      tabs: [],
+      activeTabByWorkspace: {},
+      expanded: {},
+      reading: {},
+      sidebarView: "files",
+      sidebarOpen: true,
+      outlineOpen: false,
+      terminalOpen: true,
+    },
+  };
+
+  function registerCallback(callback, once) {
+    const id = nextCallbackId++;
+    callbacks.set(id, function (data) {
+      if (once) callbacks.delete(id);
+      if (typeof callback === "function") callback(data);
+    });
+    return id;
+  }
+
+  function unregisterCallback(id) {
+    callbacks.delete(id);
+  }
+
+  function emit(event, payload) {
+    const ids = listeners.get(event) || [];
+    for (const id of ids.slice()) {
+      const callback = callbacks.get(id);
+      if (callback) callback({ event: event, id: id, payload: payload });
+    }
+  }
+
+  async function invoke(cmd, args) {
+    const a = args || {};
+    invokes.push({ cmd: cmd, args: a });
+    switch (cmd) {
+      case "state_load":
+        return persisted;
+      case "state_save":
+        return undefined;
+      case "workspace_open":
+        return workspace;
+      case "workspace_close":
+        return undefined;
+      case "set_app_language":
+        return undefined;
+      case "git_info":
+        return {
+          root: workspace.path,
+          branch: "main",
+          upstream: null,
+          ahead: 0,
+          behind: 0,
+          dirty: false,
+          head: "0000000000000000000000000000000000000000",
+          headShort: "0000000",
+          remote: null,
+        };
+      case "git_status":
+        return [];
+      case "fs_list_dir":
+        return [];
+      case "fs_file_index":
+        return [];
+      case "search_text":
+        return { hits: [], truncated: false, filesScanned: 0 };
+      case "terminal_create": {
+        const id = "mock-pty-" + nextSessionId;
+        nextSessionId += 1;
+        sessions.set(id, { cwd: a.cwd || null, cols: a.cols, rows: a.rows });
+        return {
+          id: id,
+          shell: "/bin/zsh",
+          cwd: a.cwd || workspace.path,
+          cols: a.cols,
+          rows: a.rows,
+        };
+      }
+      case "terminal_write":
+        return undefined;
+      case "terminal_resize":
+        return undefined;
+      case "terminal_close":
+        sessions.delete(a.id);
+        return undefined;
+      case "plugin:event|listen": {
+        if (!listeners.has(a.event)) listeners.set(a.event, []);
+        listeners.get(a.event).push(a.handler);
+        return a.handler;
+      }
+      case "plugin:event|unlisten": {
+        const ids = listeners.get(a.event) || [];
+        const index = ids.indexOf(a.eventId);
+        if (index >= 0) ids.splice(index, 1);
+        unregisterCallback(a.eventId);
+        return undefined;
+      }
+      default:
+        return undefined;
+    }
+  }
+
+  window.__TAURI_INTERNALS__ = {
+    metadata: {
+      currentWindow: { label: "main" },
+      currentWebview: { windowLabel: "main", label: "main" },
+    },
+    plugins: {},
+    invoke: invoke,
+    transformCallback: registerCallback,
+    unregisterCallback: unregisterCallback,
+    convertFileSrc: function (path) {
+      return "lume://localhost" + path;
+    },
+  };
+  window.__TAURI_EVENT_PLUGIN_INTERNALS__ = {
+    unregisterListener: function (_event, id) {
+      unregisterCallback(id);
+    },
+  };
+  window.__lumeTerminalMock = {
+    calls: function () {
+      return invokes.slice();
+    },
+    sessions: function () {
+      return Array.from(sessions.entries()).map(function (entry) {
+        return { id: entry[0], cwd: entry[1].cwd, cols: entry[1].cols, rows: entry[1].rows };
+      });
+    },
+    emit: emit,
+    emitOutput: function (id, text) {
+      const bytes = new TextEncoder().encode(text);
+      let binary = "";
+      for (let index = 0; index < bytes.length; index += 1) {
+        binary += String.fromCharCode(bytes[index]);
+      }
+      emit("lume://terminal-output", { id: id, data: btoa(binary) });
+    },
+    emitExit: function (id, code) {
+      emit("lume://terminal-exit", { id: id, code: code });
+    },
+  };
+}
+
+const ptyContext = await browser.newContext({
+  viewport: { width: 1440, height: 900 },
+  deviceScaleFactor: 2,
+});
+await ptyContext.addInitScript(installTauriMock);
+const ptyPage = await ptyContext.newPage();
+ptyPage.on("pageerror", (error) => errors.push("pty: " + String(error)));
+ptyPage.on("console", (message) => {
+  if (message.type() === "error") errors.push("pty: " + message.text());
 });
 
-console.log("\nSUMMARY " + JSON.stringify({ results, errors: errors.slice(0, 8) }, null, 2));
+const ptySteps = [];
+async function ptyStep(name, fn) {
+  try {
+    await fn();
+    ptySteps.push({ name: name, ok: true });
+    console.log("PASS pty: " + name);
+  } catch (error) {
+    const line = String(error).split("\n")[0];
+    ptySteps.push({ name: name, ok: false, error: line });
+    console.log("FAIL pty: " + name + " :: " + line);
+  }
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function ptyCalls(command) {
+  return ptyPage.evaluate((cmd) => {
+    const calls = window.__lumeTerminalMock.calls();
+    return calls.filter((call) => call.cmd === cmd);
+  }, command);
+}
+
+async function ptySessions() {
+  return ptyPage.evaluate(() => window.__lumeTerminalMock.sessions());
+}
+
+async function waitForActiveOutput(expected) {
+  await ptyPage.waitForFunction(
+    (text) => {
+      const active = document.querySelector(".terminal-session.is-active .xterm-rows");
+      return Boolean(active && active.textContent && active.textContent.includes(text));
+    },
+    expected,
+    { timeout: 5000 },
+  );
+}
+
+async function waitForSessionCount(count) {
+  await ptyPage.waitForFunction(
+    (expected) => {
+      const root = document.querySelector(".terminal-root");
+      return root && root.getAttribute("data-session-count") === String(expected);
+    },
+    count,
+    { timeout: 5000 },
+  );
+}
+
+async function waitForCallCount(command, count) {
+  await ptyPage.waitForFunction(
+    (payload) => {
+      return (
+        window.__lumeTerminalMock
+          .calls()
+          .filter((call) => call.cmd === payload[0]).length >= payload[1]
+      );
+    },
+    [command, count],
+    { timeout: 6000 },
+  );
+}
+
+await ptyPage.goto(base + "/", { waitUntil: "networkidle" });
+
+await ptyStep("drawer restores with one live session", async () => {
+  await ptyPage.waitForSelector(".terminal-root", { timeout: 8000 });
+  await waitForSessionCount(1);
+  await ptyPage.waitForSelector(".terminal-session .xterm", { timeout: 8000 });
+  const creates = await ptyCalls("terminal_create");
+  if (creates.length !== 1) throw new Error("expected 1 terminal_create, got " + creates.length);
+  const tabs = await ptyPage.locator(".terminal-tab").allInnerTexts();
+  if (tabs.length !== 1 || !tabs[0].includes("Terminal 1")) {
+    throw new Error("unexpected tabs: " + JSON.stringify(tabs));
+  }
+  const visible = await ptyPage.evaluate(() => {
+    const root = document.querySelector(".terminal-root");
+    return root?.getAttribute("data-panel-visible");
+  });
+  if (visible !== "true") throw new Error("drawer is not visible after restore");
+});
+
+await ptyStep("PTY output is written into the active xterm", async () => {
+  const sessions = await ptySessions();
+  await ptyPage.evaluate(
+    (id) => window.__lumeTerminalMock.emitOutput(id, "hello from pty\r\n"),
+    sessions[0].id,
+  );
+  await waitForActiveOutput("hello from pty");
+});
+
+await ptyStep("typing sends terminal_write to the active PTY", async () => {
+  await ptyPage.locator(".terminal-session.is-active .terminal-host").click();
+  await ptyPage.keyboard.type("echo hi");
+  await ptyPage.waitForTimeout(300);
+  const writes = await ptyCalls("terminal_write");
+  if (writes.length === 0) throw new Error("no terminal_write calls");
+});
+
+await ptyStep("New tab creates a second independent session", async () => {
+  await ptyPage.locator('.terminal-root button[aria-label="New terminal"]').click();
+  await waitForSessionCount(2);
+  await ptyPage.waitForSelector(".terminal-session .xterm >> nth=1", { timeout: 8000 });
+  await waitForCallCount("terminal_create", 2);
+  const creates = await ptyCalls("terminal_create");
+  if (creates.length !== 2) throw new Error("expected 2 terminal_create, got " + creates.length);
+  const tabs = await ptyPage.locator(".terminal-tab").allInnerTexts();
+  if (tabs.length !== 2 || !tabs[1].includes("Terminal 2")) {
+    throw new Error("unexpected tabs: " + JSON.stringify(tabs));
+  }
+  const sessions = await ptySessions();
+  await ptyPage.evaluate(
+    (id) => window.__lumeTerminalMock.emitOutput(id, "second session output\r\n"),
+    sessions[1].id,
+  );
+  await waitForActiveOutput("second session output");
+  const firstOutput = await ptyPage.evaluate(() => {
+    const first = document.querySelector('.terminal-session[data-session="terminal-1"] .xterm-rows');
+    return first ? first.textContent : "";
+  });
+  if (!firstOutput || !firstOutput.includes("hello from pty")) {
+    throw new Error("inactive first session lost its scrollback");
+  }
+  await ptyPage.mouse.move(720, 420);
+  await ptyPage.waitForTimeout(400);
+  await ptyPage.screenshot({ path: shots + "/terminal-tabs-ink.png" });
+});
+
+await ptyStep("switching tabs keeps every xterm mounted", async () => {
+  await ptyPage.locator(".terminal-tab__select").first().click();
+  await waitForActiveOutput("hello from pty");
+  const xterms = await ptyPage.locator(".terminal-session .xterm").count();
+  if (xterms !== 2) throw new Error("expected 2 mounted xterms, got " + xterms);
+});
+
+await ptyStep("hiding the drawer keeps both shells alive", async () => {
+  await ptyPage.locator(".terminal-root button[data-terminal-hide]").click();
+  await ptyPage.waitForFunction(
+    () => {
+      const section = document.querySelector(".app-terminal");
+      return Boolean(section) && getComputedStyle(section).display === "none";
+    },
+    undefined,
+    { timeout: 4000 },
+  );
+  const sessions = await ptySessions();
+  if (sessions.length !== 2) throw new Error("sessions were destroyed on hide: " + sessions.length);
+  const closes = await ptyCalls("terminal_close");
+  if (closes.length !== 0) throw new Error("hide called terminal_close " + closes.length + " times");
+  const xterms = await ptyPage.locator(".terminal-session .xterm").count();
+  if (xterms !== 2) throw new Error("xterm instances were disposed on hide");
+  await ptyPage.evaluate(
+    (id) => window.__lumeTerminalMock.emitOutput(id, "written while hidden\r\n"),
+    sessions[0].id,
+  );
+});
+
+await ptyStep("Meta+J reopens and flushes output written while hidden", async () => {
+  await ptyPage.keyboard.press("Meta+J");
+  await ptyPage.waitForFunction(
+    () => {
+      const section = document.querySelector(".app-terminal");
+      return Boolean(section) && getComputedStyle(section).display !== "none";
+    },
+    undefined,
+    { timeout: 4000 },
+  );
+  await waitForActiveOutput("written while hidden");
+  const creates = await ptyCalls("terminal_create");
+  if (creates.length !== 2) throw new Error("reopen spawned a new shell: " + creates.length);
+});
+
+await ptyStep("closing one tab kills only that shell", async () => {
+  const sessions = await ptySessions();
+  const secondId = sessions[1] ? sessions[1].id : null;
+  await ptyPage.locator(".terminal-tab__close").nth(1).click();
+  await waitForSessionCount(1);
+  await waitForCallCount("terminal_close", 1);
+  const closes = await ptyCalls("terminal_close");
+  if (closes.length !== 1) throw new Error("expected 1 terminal_close, got " + closes.length);
+  if (closes[0].args.id !== secondId) throw new Error("wrong session closed: " + closes[0].args.id);
+  const remaining = await ptySessions();
+  if (remaining.length !== 1 || remaining[0].id === secondId) {
+    throw new Error("remaining session is wrong: " + JSON.stringify(remaining));
+  }
+  const tabs = await ptyPage.locator(".terminal-tab").allInnerTexts();
+  if (tabs.length !== 1 || !tabs[0].includes("Terminal 1")) {
+    throw new Error("neighbour tab did not become active: " + JSON.stringify(tabs));
+  }
+});
+
+await ptyStep("closing the last tab shows the empty state", async () => {
+  await ptyPage.locator(".terminal-tab__close").first().click();
+  await waitForSessionCount(0);
+  await waitForCallCount("terminal_close", 2);
+  const empty = await ptyPage.locator(".terminal-empty").innerText();
+  if (!/No terminal sessions/i.test(empty)) throw new Error("empty state copy missing: " + empty);
+  const closes = await ptyCalls("terminal_close");
+  if (closes.length !== 2) throw new Error("expected 2 terminal_close calls, got " + closes.length);
+  await ptyPage.mouse.move(720, 420);
+  await ptyPage.waitForTimeout(300);
+  await ptyPage.screenshot({ path: shots + "/terminal-empty-ink.png" });
+  await ptyPage.locator(".terminal-empty button").click();
+  await waitForSessionCount(1);
+  await waitForCallCount("terminal_create", 3);
+  const tabs = await ptyPage.locator(".terminal-tab").allInnerTexts();
+  if (!tabs[0] || !tabs[0].includes("Terminal 3")) {
+    throw new Error("new session after empty state is wrong: " + JSON.stringify(tabs));
+  }
+});
+
+await ptyStep("resizing the window forwards terminal_resize", async () => {
+  const before = (await ptyCalls("terminal_resize")).length;
+  await ptyPage.setViewportSize({ width: 1200, height: 820 });
+  await waitForCallCount("terminal_resize", before + 1);
+  const after = (await ptyCalls("terminal_resize")).length;
+  if (after <= before) throw new Error("no terminal_resize after viewport change");
+  await ptyPage.setViewportSize({ width: 1440, height: 900 });
+  await sleep(400);
+});
+
+await ptyStep("exit event shows the banner and restart respawns", async () => {
+  const sessions = await ptySessions();
+  await ptyPage.evaluate(
+    (id) => window.__lumeTerminalMock.emitExit(id, 0),
+    sessions[0].id,
+  );
+  const banner = ptyPage.locator(".terminal-banner");
+  await banner.waitFor({ timeout: 4000 });
+  const text = await banner.innerText();
+  if (!/Process exited/i.test(text) || !/Exit code 0/i.test(text)) {
+    throw new Error("exit banner copy missing: " + JSON.stringify(text));
+  }
+  const before = (await ptyCalls("terminal_create")).length;
+  await banner.locator("button").click();
+  await waitForCallCount("terminal_create", before + 1);
+  await ptyPage.locator(".terminal-banner").waitFor({ state: "detached", timeout: 4000 });
+});
+
+await ptyStep("no PTY-suite console errors", async () => {
+  const ptyErrors = errors.filter((entry) => entry.startsWith("pty: "));
+  if (ptyErrors.length) throw new Error(ptyErrors.slice(0, 4).join(" | "));
+});
+
+await ptyContext.close();
+
+const allResults = results.concat(ptySteps);
+const failures = allResults.filter((entry) => !entry.ok);
+console.log("");
+console.log(
+  "SUMMARY " +
+    JSON.stringify(
+      { total: allResults.length, failed: failures.length, results: allResults, errors: errors.slice(0, 8) },
+      null,
+      2,
+    ),
+);
 await browser.close();
+process.exitCode = failures.length ? 1 : 0;

@@ -77,6 +77,17 @@ interface MatchResult {
  * file index on every keystroke, and it prefers word starts, camelCase and
  * contiguous runs so short queries land on the file the reader meant.
  */
+/** True when the remaining needle is still a subsequence of the haystack. */
+function canMatchFrom(needle: string, queryIndex: number, haystack: string, cursor: number): boolean {
+  let position = cursor;
+  for (let index = queryIndex; index < needle.length; index += 1) {
+    const found = haystack.indexOf(needle[index] ?? "", position);
+    if (found < 0) return false;
+    position = found + 1;
+  }
+  return true;
+}
+
 function fuzzyMatch(query: string, target: string): MatchResult | null {
   if (!query) return { indices: [], score: 0 };
   const needle = query.toLowerCase();
@@ -89,17 +100,23 @@ function fuzzyMatch(query: string, target: string): MatchResult | null {
     const wanted = needle[queryIndex] ?? "";
     let found = haystack.indexOf(wanted, cursor);
     if (found < 0) return null;
-    // Prefer a nearby boundary hit over the first mid-word hit.
-    let probe = found + 1;
-    let boundary: number | null = null;
-    while (probe < haystack.length && probe - found <= 8) {
-      if (haystack[probe] === wanted && isBoundary(target, probe)) {
-        boundary = probe;
-        break;
+    // Prefer a nearby boundary hit over the first mid-word hit, but only when the
+    // rest of the query still matches from there. Blindly jumping to a boundary
+    // dead-ended common names like "readme" (the m jumps into ".md").
+    if (!isBoundary(target, found)) {
+      let probe = found + 1;
+      while (probe < haystack.length && probe - found <= 8) {
+        if (
+          haystack[probe] === wanted &&
+          isBoundary(target, probe) &&
+          canMatchFrom(needle, queryIndex + 1, haystack, probe + 1)
+        ) {
+          found = probe;
+          break;
+        }
+        probe += 1;
       }
-      probe += 1;
     }
-    if (boundary !== null && !isBoundary(target, found)) found = boundary;
     indices.push(found);
     cursor = found + 1;
 

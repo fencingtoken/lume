@@ -1,16 +1,18 @@
 /**
- * Lume — file-type icon system.
+ * Lume — file-type icon system (v3.1).
  *
- * The family is drawn as inline SVG on a 16×16 grid (see
- * src/assets/icons/fileGlyphs.ts) so it can borrow the theme's optical
- * language: one hairline silhouette, a faint wash, one bold mark.
+ * Inline SVG on a 16×16 grid (geometry in src/assets/icons/fileGlyphs.ts).
+ * Typographic families are letters alone, painted in the tone with no container.
+ * Object families are filled silhouettes — worksheet, slide, archive box, disk,
+ * installer box, play shape, note, photo frame, notebook, database cylinder,
+ * folder — with their marks knocked out by an SVG mask so the surface shows through.
  *
- * Colours are tokens, never literals in components. Light values are the base
- * and `:root[data-mode="dark"]` lifts them for Ink and Slate so the same hue
- * reads at the same weight on cream and on near-black.
+ * The field fill is the only colour, and it comes from a token. Light values
+ * are the base; `:root[data-mode="dark"]` lifts them for Ink and Slate so a
+ * solid field keeps the same optical weight on cream and on near-black.
  *
  * Naming: `.file-icon--<tone>` maps a semantic tone to `--file-tone`, which
- * every stroke and wash in the glyph inherits.
+ * the field inherits.
  */
 
 /* ─── Palette ─────────────────────────────────────────────────────────────
@@ -41,8 +43,8 @@
   --fi-video: #45658a;
   --fi-audio: #8e5160;
   --fi-doc: #0069a4;
-  --fi-slides: #8e5848;
-  --fi-sheet: #4e6b48;
+  --fi-slides: #b34f2f;
+  --fi-sheet: #2f7d4d;
   --fi-patch: #3f7a4d;
   --fi-shell: #2c7d72;
   --fi-git: #8f6b2a;
@@ -50,12 +52,6 @@
   --fi-package: #776c5f;
   --fi-folder: #7f7669;
   --fi-muted: #93897c;
-
-  /* Wash = the faint body tint that gives the silhouette mass at 15–16px. */
-  --fi-wash: 0.07;
-  --fi-wash-folder: 0.1;
-  /* The fold crease is a whisper, not a second line. */
-  --fi-fold-opacity: 0.6;
 }
 
 :root[data-mode="dark"] {
@@ -81,8 +77,8 @@
   --fi-video: #94b3dc;
   --fi-audio: #e892ac;
   --fi-doc: #69b7f8;
-  --fi-slides: #dd9f8d;
-  --fi-sheet: #9ab993;
+  --fi-slides: #e99a75;
+  --fi-sheet: #7fc9a0;
   --fi-patch: #7fbf8f;
   --fi-shell: #7fd0c2;
   --fi-git: #d8b27c;
@@ -90,10 +86,6 @@
   --fi-package: #b3a898;
   --fi-folder: #b6aea2;
   --fi-muted: #9a938a;
-
-  --fi-wash: 0.1;
-  --fi-wash-folder: 0.14;
-  --fi-fold-opacity: 0.55;
 }
 
 /* ─── Structure ─────────────────────────────────────────────────────────── */
@@ -106,38 +98,29 @@
   opacity: 1;
 }
 
-.file-icon__wash {
+/* The one ink of the family: the silhouette fill. Marks are knocked out. */
+.file-icon__field {
   fill: var(--file-tone, currentColor);
-  fill-opacity: var(--fi-wash);
-  stroke: none;
 }
 
-.file-icon__frame {
-  fill: none;
-  stroke: var(--file-tone, currentColor);
-  stroke-width: 1.4;
-  stroke-linecap: round;
-  stroke-linejoin: round;
+/* Folders sit a touch quieter than files so the tree keeps its hierarchy. */
+.file-icon[data-base="folder"] .file-icon__field {
+  fill-opacity: 0.88;
 }
 
-.file-icon__fold {
-  opacity: var(--fi-fold-opacity);
+/* Monograms are set in the UI face at heavy weight, not drawn as paths. */
+/* Monograms knocked out of object silhouettes (Office P) */
+.file-icon__mono {
+  font-family: var(--font-ui);
+  font-weight: 900;
+  letter-spacing: -0.02em;
 }
 
-.file-icon__mark {
-  fill: none;
-  stroke: var(--file-tone, currentColor);
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.file-icon__solid {
-  fill: var(--file-tone, currentColor);
-  stroke: none;
-}
-
-.file-icon[data-base="folder"] .file-icon__wash {
-  fill-opacity: var(--fi-wash-folder);
+/* Typographic families: the letters are the icon, drawn in the tone. */
+.file-icon__type {
+  font-family: var(--font-ui);
+  font-weight: 900;
+  letter-spacing: -0.05em;
 }
 
 /* ─── Tones ─────────────────────────────────────────────────────────────── */
@@ -173,10 +156,10 @@
 .file-icon--folder { --file-tone: var(--fi-folder); }
 .file-icon--muted { --file-tone: var(--fi-muted); }
 
-/* The tree row reserves 16px for the icon slot so the larger family stays
-   optically centred instead of bleeding over the 6px gap. */
+/* The tree row reserves 18px for the icon slot (the tree renders at 18px);
+   tabs, search headers and quick open render the same family at 15px. */
 .explorer-ic {
-  width: 16px;
+  width: 18px;
 }
 
 /* ─── Context states (colour stays semantic; only weight changes) ───────── */

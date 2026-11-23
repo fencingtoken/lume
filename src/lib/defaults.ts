@@ -45,6 +45,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   showIgnored: false,
   reduceMotion: false,
   terminalHeight: 260,
+  materialOpacity: 0.82,
 };
 
 export const DEFAULT_SESSION = {

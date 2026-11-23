@@ -38,6 +38,9 @@ export default function App() {
   const activeWorkspaceId = useAppStore((state) => state.activeWorkspaceId);
   const sidebarOpen = useAppStore((state) => state.sidebarOpen);
   const terminalOpen = useAppStore((state) => state.terminalOpen);
+  // Once opened, the terminal surface stays mounted (hidden) so live PTY
+  // sessions survive closing the drawer; only per-tab close kills a shell.
+  const [terminalEverOpened, setTerminalEverOpened] = useState(terminalOpen);
   const outlineOpen = useAppStore((state) => state.outlineOpen);
   const settings = useAppStore((state) => state.settings);
   const welcomeOpen = useAppStore((state) => state.welcomeOpen);
@@ -67,6 +70,14 @@ export default function App() {
   useEffect(() => {
     setTerminalHeight(settings.terminalHeight);
   }, [settings.terminalHeight]);
+
+  useEffect(() => {
+    document.documentElement.style.setProperty("--material-alpha", String(settings.materialOpacity));
+  }, [settings.materialOpacity]);
+
+  useEffect(() => {
+    if (terminalOpen) setTerminalEverOpened(true);
+  }, [terminalOpen]);
 
   useEffect(() => {
     document.documentElement.lang = settings.language === "zh" ? "zh-CN" : "en";
@@ -317,26 +328,35 @@ export default function App() {
           </aside>
         ) : null}
       </div>
-      {terminal.mounted ? (
+      {terminalEverOpened ? (
         <>
-          <div
-            className={"app-terminal-resizer" + (terminal.closing ? " is-closing" : "")}
-            role="separator"
-            aria-orientation="horizontal"
-            title={t("terminal.resizeHint")}
-            onPointerDown={(event) => {
-              if (terminal.closing) return;
-              event.preventDefault();
-              setResizingTerminal(true);
-            }}
-          />
+          {terminal.mounted ? (
+            <div
+              className={"app-terminal-resizer" + (terminal.closing ? " is-closing" : "")}
+              role="separator"
+              aria-orientation="horizontal"
+              title={t("terminal.resizeHint")}
+              onPointerDown={(event) => {
+                if (terminal.closing) return;
+                event.preventDefault();
+                setResizingTerminal(true);
+              }}
+            />
+          ) : null}
           <section
             className={"app-terminal" + (terminal.closing ? " is-closing" : "")}
             style={
-              { height: terminalHeight, "--terminal-height": terminalHeight + "px" } as CSSProperties
+              {
+                height: terminalHeight,
+                "--terminal-height": terminalHeight + "px",
+                // Hidden, not unmounted: the PTY keeps running, reopening refits.
+                display: terminal.mounted ? undefined : "none",
+              } as CSSProperties
             }
+            data-hidden={terminal.mounted ? "false" : "true"}
+            aria-hidden={!terminalOpen}
           >
-            <TerminalPanel />
+            <TerminalPanel visible={terminalOpen} />
           </section>
         </>
       ) : null}

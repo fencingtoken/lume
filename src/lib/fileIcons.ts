@@ -53,27 +53,51 @@ const CODE_EXT = new Set([
   "vue", "svelte", "astro", "rb", "java", "kt", "kts", "swift", "c", "h", "cc", "cpp", "cxx", "hpp",
   "cs", "php", "lua", "dart", "ex", "exs", "erl", "clj", "cljs", "hs", "scala", "r", "jl", "nim",
   "zig", "sol", "proto", "graphql", "gql", "prisma", "tf", "hcl", "sql", "pl", "pm", "f90", "m",
+  "vb", "fs", "fsx", "elm", "v", "asm", "groovy", "tex", "sty", "cls", "mm",
+  "glsl", "hlsl", "wgsl", "vert", "frag", "cmake", "bzl", "nix", "dhall", "jsonnet", "libsonnet", "rego", "qml", "xaml",
 ]);
-const MD_EXT = new Set(["md", "markdown", "mdx", "mdown", "mkd", "mdoc"]);
-const TEXT_EXT = new Set(["txt", "text", "log"]);
-const DATA_EXT = new Set(["csv", "tsv"]);
-const JSON_EXT = new Set(["json", "jsonc", "json5", "jsonl", "ndjson", "webmanifest"]);
+const MD_EXT = new Set(["md", "markdown", "mdx", "mdown", "mkd", "mdoc", "rst", "adoc", "qmd", "rmd"]);
+const TEXT_EXT = new Set([
+  "txt", "text", "log", "srt", "vtt", "nfo", "epub", "mobi", "azw3",
+  "ics", "vcf", "eml", "bib", "strings",
+]);
+const JSON_EXT = new Set([
+  "json", "jsonc", "json5", "jsonl", "ndjson", "webmanifest", "map", "tsbuildinfo", "har",
+  "geojson", "topojson", "avsc",
+]);
 const YAML_EXT = new Set(["yaml", "yml"]);
 const TOML_EXT = new Set(["toml"]);
 const CONFIG_EXT = new Set([
   "ini", "env", "conf", "cfg", "properties", "plist", "xml", "editorconfig", "gitconfig",
   "npmrc", "nvmrc", "yarnrc", "prettierrc", "eslintrc", "babelrc", "stylelintrc",
+  "pem", "crt", "cer", "csr", "der", "p12", "pfx", "mobileprovision", "entitlements", "xcscheme",
+  "storyboard", "xib", "resx", "kml", "gpx", "desktop", "cabal", "mk", "ninja", "bazel",
+  "code-workspace", "sublime-project", "pbxproj", "xcconfig", "gradle", "csproj", "sln", "iml", "vbproj", "props", "targets", "nuspec",
 ]);
-const LOCK_EXT = new Set(["lock"]);
+const LOCK_EXT = new Set(["lock", "lockb"]);
 const STYLE_EXT = new Set(["css", "scss", "sass", "less", "styl", "pcss"]);
 const HTML_EXT = new Set(["html", "htm", "xhtml"]);
 const IMAGE_EXT = new Set([
   "png", "jpg", "jpeg", "gif", "webp", "avif", "bmp", "ico", "tif", "tiff", "heic", "raw",
+  "psd", "ai", "sketch", "fig", "xd", "afdesign", "indd",
+  "jxl", "heif", "icns", "cur", "stl", "glb", "gltf", "fbx", "blend", "dwg", "obj",
 ]);
-const SVG_EXT = new Set(["svg"]);
+const SVG_EXT = new Set(["svg", "svgz"]);
 const PATCH_EXT = new Set(["patch", "diff", "rej"]);
 const SHELL_EXT = new Set(["sh", "bash", "zsh", "fish", "ps1", "bat", "cmd"]);
-const ARCHIVE_EXT = new Set(["zip", "tar", "gz", "tgz", "bz2", "xz", "7z", "rar", "zst"]);
+const ARCHIVE_EXT = new Set([
+  "zip", "zipx", "tar", "gz", "tgz", "bz2", "xz", "7z", "rar", "zst",
+  "jar", "war", "nupkg", "cab", "arj", "lz4", "lz", "lzma", "asar", "crx", "cbz", "cbr",
+  "xpi", "txz", "tbz2", "tzst",
+]);
+const DISK_EXT = new Set(["dmg", "iso", "img", "vhd", "vhdx", "vmdk", "qcow2"]);
+const PKG_EXT = new Set(["pkg", "mpkg", "exe", "msi", "msix", "msixbundle", "app", "appx", "apk", "aab", "ipa", "deb", "rpm", "xip"]);
+const DB_EXT = new Set(["db", "sqlite", "sqlite2", "sqlite3", "mdb", "accdb", "duckdb", "sqlite-wal", "sqlite-shm"]);
+const FONT_EXT = new Set(["woff", "woff2", "ttf", "otf", "ttc", "otc", "eot"]);
+const BINARY_EXT = new Set([
+  "dll", "so", "dylib", "a", "lib", "o", "class", "pyc", "wasm",
+  "onnx", "pt", "pth", "ckpt", "safetensors", "pkl", "pickle", "h5", "hdf5", "tflite", "mlmodel", "gguf", "msgpack",
+]);
 const VIDEO_EXT = new Set([
   "mp4", "m4v", "mov", "webm", "mkv", "avi", "ogv", "wmv", "flv", "mpeg", "mpg", "3gp", "m2ts", "mts",
 ]);
@@ -85,6 +109,7 @@ const SLIDES_EXT = new Set([
 ]);
 const SHEET_EXT = new Set([
   "xls", "xlsx", "xlsm", "xlsb", "xlt", "xltx", "numbers", "ods", "ots",
+  "csv", "tsv", "parquet", "avro", "orc",
 ]);
 const AUDIO_EXT = new Set([
   "mp3", "m4a", "aac", "wav", "flac", "ogg", "oga", "opus", "aiff", "aif", "wma", "mid", "midi", "amr", "mka",
@@ -205,18 +230,22 @@ function fileSpec(name: string): FileIconSpec {
   if (ext === "ipynb") return spec("notebook", "notebook");
   if (SVG_EXT.has(ext)) return spec("svg", "svg");
   if (IMAGE_EXT.has(ext)) return spec("image", "image");
-  if (ext === "pdf") return spec("pdf", "pdf");
+  if (ext === "pdf" || ext === "ps" || ext === "eps") return spec("pdf", "pdf");
   if (VIDEO_EXT.has(ext)) return spec("video", "video");
   if (AUDIO_EXT.has(ext)) return spec("audio", "audio");
   if (DOC_EXT.has(ext)) return spec("doc", "doc");
   if (SLIDES_EXT.has(ext)) return spec("slides", "slides");
   if (SHEET_EXT.has(ext)) return spec("sheet", "sheet");
+  if (DISK_EXT.has(ext)) return spec("disk", "archive");
+  if (PKG_EXT.has(ext)) return spec("pkg", "package");
+  if (DB_EXT.has(ext)) return spec("db", "sheet");
+  if (FONT_EXT.has(ext)) return spec("font", "image");
   if (ARCHIVE_EXT.has(ext)) return spec("archive", "archive");
+  if (BINARY_EXT.has(ext)) return spec("package", "package");
   if (SHELL_EXT.has(ext)) return spec("shell", "shell");
   if (STYLE_EXT.has(ext)) return spec("style", "style");
   if (HTML_EXT.has(ext)) return spec("html", "html");
   if (CONFIG_EXT.has(ext)) return spec("config", "config");
-  if (DATA_EXT.has(ext)) return spec("text", "json");
   if (TEXT_EXT.has(ext)) return spec("text", "text");
   if (CODE_EXT.has(ext)) return spec("code", "code");
   return spec("file", "muted");

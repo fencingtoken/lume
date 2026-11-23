@@ -4,7 +4,7 @@ import { fileIconFor, type FileTone } from "@/lib/fileIcons";
 export interface FileTypeIconProps {
   /** File or folder name; extension and special names drive the glyph. */
   name: string;
-  /** Rendered square size in px. The family is tuned for 13–16. */
+  /** Rendered square size in px. The family is tuned for 15–18 (tree 18, tabs 15). */
   size?: number;
   /** Override the semantic colour (rare). */
   tone?: FileTone;
@@ -18,9 +18,13 @@ export interface FileTypeIconProps {
 /**
  * The one icon component for files and folders.
  *
+ * v3.1 renders typographic families as letters alone and object families as
+ * silhouettes with knocked-out marks (see GlyphSvg and docs/ICONS.md), sized for
+ * the 18px tree and 15px tabs.
+ *
  * ```tsx
- * <FileTypeIcon name="fileIcons.ts" />              // TypeScript mark
- * <FileTypeIcon name="src" isDir expanded />        // open source folder
+ * <FileTypeIcon name="fileIcons.ts" size={18} />    // TS document
+ * <FileTypeIcon name="src" isDir expanded size={18} />
  * ```
  *
  * The SVG is decorative (`aria-hidden`); the row or link that contains it must

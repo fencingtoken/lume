@@ -241,7 +241,7 @@ const browser = await chromium.launch();
     advance: { 200: 180 },
     probe: (target) =>
       target.evaluate(() => {
-        const child = Array.from(document.querySelectorAll(".explorer-row")).find((row) => row.textContent === "architecture.mdM");
+        const child = Array.from(document.querySelectorAll(".explorer-row")).find((row) => row.textContent?.includes("architecture.md"));
         return {
           childFound: Boolean(child),
           childOpacity: child ? Number(getComputedStyle(child).opacity) : null,
@@ -284,7 +284,7 @@ const browser = await chromium.launch();
   // 2d. Tabs - mount scale/fade, then close width/opacity beat.
   const tabCountBefore = await page.locator(".tabbar__tab").count();
   const openTabFrames = await captureFrozen(page, "tab-open", {
-    trigger: () => page.locator(".explorer-row", { hasText: /^CHANGELOG.md$/ }).first().click(),
+    trigger: () => page.locator(".explorer-row", { hasText: "CHANGELOG" }).first().click(),
     selectors: [".tabbar__tab.is-active"],
     probe: (target) =>
       target.evaluate(() => {
@@ -417,8 +417,8 @@ const browser = await chromium.launch();
   });
   const terminalCloseHeights = terminalCloseFrames.map((frame) => frame.data?.height ?? 0);
   check(
-    "terminal close: height shrinks, then unmounts",
-    terminalCloseHeights[0] > 200 && terminalCloseHeights[1] < terminalCloseHeights[0] && terminalCloseFrames[3].data.exists === false,
+    "terminal close: height shrinks to 0 and the mounted panel is hidden, not destroyed",
+    terminalCloseHeights[0] > 200 && terminalCloseHeights[1] < terminalCloseHeights[0] && terminalCloseHeights[3] === 0 && terminalCloseFrames[3].data.exists === true,
     JSON.stringify(terminalCloseHeights),
   );
   check("terminal drawer: status bar stays pinned", JSON.stringify(statusbarBefore) === JSON.stringify(await boxOf(page, ".statusbar")), "");

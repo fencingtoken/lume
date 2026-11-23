@@ -409,6 +409,72 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(10));
     }
 
+    fn drain_output(reader: &mut dyn Read) -> Vec<u8> {
+        let started = Instant::now();
+        let mut output = Vec::new();
+        let mut buffer = [0u8; 1024];
+        loop {
+            match reader.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(count) => output.extend_from_slice(&buffer[..count]),
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "a PTY session did not reach EOF"
+            );
+        }
+        output
+    }
+
+    fn send(process: &mut PtyProcess, text: &str) {
+        process
+            .writer
+            .write_all(text.as_bytes())
+            .and_then(|_| process.writer.flush())
+            .expect("write to the PTY");
+    }
+
+    #[test]
+    fn pty_sessions_run_independently() {
+        let cwd = std::env::temp_dir();
+        let mut first = spawn_pty(Path::new("/bin/sh"), &[], &cwd, 80, 24)
+            .expect("first interactive shell");
+        let mut second = spawn_pty(Path::new("/bin/sh"), &[], &cwd, 80, 24)
+            .expect("second interactive shell");
+
+        send(&mut first, "echo first-ok\n");
+        send(&mut second, "echo second-ok\n");
+        send(&mut first, "exit\n");
+        send(&mut second, "exit\n");
+
+        let first_text = String::from_utf8_lossy(&drain_output(&mut first.reader)).to_string();
+        let second_text = String::from_utf8_lossy(&drain_output(&mut second.reader)).to_string();
+
+        assert!(
+            first_text.contains("first-ok"),
+            "first session produced {first_text:?}"
+        );
+        assert!(
+            second_text.contains("second-ok"),
+            "second session produced {second_text:?}"
+        );
+        assert!(
+            !first_text.contains("second-ok"),
+            "output from the second session leaked into the first"
+        );
+        assert!(
+            !second_text.contains("first-ok"),
+            "output from the first session leaked into the second"
+        );
+
+        let first_status = first.child.wait().expect("wait for first shell");
+        let second_status = second.child.wait().expect("wait for second shell");
+        assert_eq!(first_status.exit_code(), 0, "first shell exited with {first_status}");
+        assert_eq!(second_status.exit_code(), 0, "second shell exited with {second_status}");
+    }
+
     #[test]
     fn pty_accepts_input_and_resize() {
         let cwd = std::env::temp_dir();

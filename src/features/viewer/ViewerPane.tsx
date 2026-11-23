@@ -8,6 +8,7 @@ import { NotebookViewer } from "./notebook/NotebookViewer";
 import { PdfViewer } from "./office/PdfViewer";
 import { DocxViewer } from "./office/DocxViewer";
 import { PptxViewer } from "./office/PptxViewer";
+import { XlsxViewer } from "./office/XlsxViewer";
 import { ZipViewer } from "./office/ZipViewer";
 import { MediaViewer } from "./media/MediaViewer";
 import { DiffViewer } from "@/features/git/DiffViewer";
@@ -34,6 +35,7 @@ export function ViewerPane({ tab, workspace }: ViewerPaneProps) {
   if (kind === "pdf") return <PdfViewer {...props} />;
   if (kind === "docx") return <DocxViewer {...props} />;
   if (kind === "pptx") return <PptxViewer {...props} />;
+  if (kind === "xlsx") return <XlsxViewer {...props} />;
   if (kind === "zip") return <ZipViewer {...props} />;
   if (kind === "video" || kind === "audio") return <MediaViewer {...props} />;
   return <CodeViewer {...props} />;

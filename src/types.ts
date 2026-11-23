@@ -20,6 +20,8 @@ export interface AppSettings {
   showIgnored: boolean;
   reduceMotion: boolean;
   terminalHeight: number;
+  /** 0.45–1.0; controls the alpha of title bar / sidebar / panel materials. */
+  materialOpacity: number;
 }
 
 export interface Workspace {

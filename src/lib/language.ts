@@ -8,6 +8,7 @@ export type ViewerKind =
   | "pdf"
   | "docx"
   | "pptx"
+  | "xlsx"
   | "zip"
   | "video"
   | "audio"
@@ -21,6 +22,7 @@ const NOTEBOOK = new Set(["ipynb"]);
 const PDF = new Set(["pdf"]);
 const DOCX = new Set(["docx"]);
 const PPTX = new Set(["pptx"]);
+const XLSX = new Set(["xlsx", "xls", "xlsm", "xlsb", "ods"]);
 const ZIP = new Set(["zip"]);
 const VIDEO = new Set(["mp4", "mov", "m4v", "webm", "mkv", "avi", "wmv", "flv", "mpg", "mpeg", "3gp"]);
 const AUDIO = new Set(["mp3", "wav", "flac", "aac", "ogg", "m4a", "opus", "wma", "aiff"]);
@@ -35,6 +37,7 @@ export function viewerKindForPath(path: string): ViewerKind {
   if (PDF.has(ext)) return "pdf";
   if (DOCX.has(ext)) return "docx";
   if (PPTX.has(ext)) return "pptx";
+  if (XLSX.has(ext)) return "xlsx";
   if (ZIP.has(ext)) return "zip";
   if (VIDEO.has(ext)) return "video";
   if (AUDIO.has(ext)) return "audio";
@@ -89,6 +92,8 @@ const LANGUAGE_LABELS: Record<string, string> = {
   pdf: "PDF",
   docx: "Word",
   pptx: "PowerPoint",
+  xlsx: "Spreadsheet",
+  xls: "Spreadsheet",
   zip: "Archive",
   mp4: "MP4 Video",
   mov: "QuickTime",

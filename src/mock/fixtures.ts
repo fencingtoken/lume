@@ -103,6 +103,7 @@ export const MOCK_ATLAS_FILES: MockFile[] = [
   { "path": "documents/lume-overview.pdf", "kind": "binary" },
   { "path": "documents/spec.docx", "kind": "binary" },
   { "path": "documents/deck.pptx", "kind": "binary" },
+  { "path": "documents/budget.xlsx", "kind": "binary" },
   { "path": "archives/bundle.zip", "kind": "binary" },
   { "path": "media/agent-demo.mp4", "kind": "binary" },
   { "path": "media/ambient.mp3", "kind": "binary" }

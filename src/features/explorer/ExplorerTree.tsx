@@ -146,6 +146,10 @@ export function ExplorerTree({ workspace, onAddFolder }: ExplorerTreeProps) {
   const copiedTimer = useRef<number | null>(null);
   const revealTimers = useRef(new Map<string, number>());
   const collapseTimers = useRef(new Map<string, number>());
+  // Folders the user just expanded whose directory listing is still in flight.
+  // Their reveal runs once, when the real children exist — not on the skeleton.
+  const pendingReveals = useRef(new Set<string>());
+  const markRevealingRef = useRef<(path: string) => void>(() => {});
 
   useEffect(() => {
     const current = generation.current;
@@ -170,6 +174,10 @@ export function ExplorerTree({ workspace, onAddFolder }: ExplorerTreeProps) {
         .then((nodes) => {
           if (generation.current !== gen) return;
           setDirs((previous) => ({ ...previous, [rel]: { status: "ready", nodes: sortFileNodes(nodes) } }));
+          if (pendingReveals.current.delete(rel)) {
+            // Let the real rows commit first, then start their single entrance.
+            window.setTimeout(() => markRevealingRef.current(rel), 0);
+          }
         })
         .catch((error: unknown) => {
           if (generation.current !== gen) return;
@@ -272,6 +280,7 @@ export function ExplorerTree({ workspace, onAddFolder }: ExplorerTreeProps) {
     },
     [reducedMotion],
   );
+  markRevealingRef.current = markRevealing;
 
   const startCollapse = useCallback(
     (path: string) => {
@@ -279,6 +288,7 @@ export function ExplorerTree({ workspace, onAddFolder }: ExplorerTreeProps) {
         commitCollapse(path);
         return;
       }
+      pendingReveals.current.delete(path);
       setCollapsing((previous) => {
         if (previous.has(path)) return previous;
         const next = new Set(previous);
@@ -316,15 +326,23 @@ export function ExplorerTree({ workspace, onAddFolder }: ExplorerTreeProps) {
     });
   }, []);
 
+  const revealWhenReady = useCallback(
+    (path: string) => {
+      if (dirs[path]?.status === "ready") markRevealing(path);
+      else pendingReveals.current.add(path);
+    },
+    [dirs, markRevealing],
+  );
+
   const expand = useCallback(
     (path: string) => {
       const state = useAppStore.getState();
       const current = state.expanded[workspace.id] ?? [];
       if (current.includes(path)) return;
-      markRevealing(path);
+      revealWhenReady(path);
       state.setExpanded(workspace.id, [...current, path]);
     },
-    [markRevealing, workspace.id],
+    [revealWhenReady, workspace.id],
   );
 
   const toggle = useCallback(
@@ -332,7 +350,7 @@ export function ExplorerTree({ workspace, onAddFolder }: ExplorerTreeProps) {
       if (collapsing.has(path)) {
         // The chevron already points closed; a second click means "stay open".
         cancelCollapse(path);
-        markRevealing(path);
+        revealWhenReady(path);
         return;
       }
       const state = useAppStore.getState();
@@ -340,23 +358,23 @@ export function ExplorerTree({ workspace, onAddFolder }: ExplorerTreeProps) {
       if (current.includes(path)) {
         startCollapse(path);
       } else {
-        markRevealing(path);
+        revealWhenReady(path);
         state.setExpanded(workspace.id, [...current, path]);
       }
     },
-    [cancelCollapse, collapsing, markRevealing, startCollapse, workspace.id],
+    [cancelCollapse, collapsing, revealWhenReady, startCollapse, workspace.id],
   );
 
   const ensureExpanded = useCallback(
     (path: string) => {
       if (collapsing.has(path)) {
         cancelCollapse(path);
-        markRevealing(path);
+        revealWhenReady(path);
         return;
       }
       expand(path);
     },
-    [cancelCollapse, collapsing, expand, markRevealing],
+    [cancelCollapse, collapsing, expand, revealWhenReady],
   );
 
   const activate = useCallback(
@@ -557,14 +575,15 @@ export function ExplorerTree({ workspace, onAddFolder }: ExplorerTreeProps) {
           const revealIndex = Math.min(row.index, MOTION.staggerCap);
           const revealStyle = { "--reveal-index": revealIndex } as CSSProperties;
           if (row.type === "loading") {
-            const reveal = revealing.has(row.rel);
+            // The skeleton must not run the entrance stagger: the real children
+            // replace it and run their own reveal, which otherwise reads as a flash.
             const collapse = withinAny(row.rel, collapsing);
             return (
               <div
                 key={row.key}
                 className={clsx(
                   "explorer-skeleton-row",
-                  reveal && "is-revealing",
+                  row.depth > 0 && "explorer-skeleton-row--nested",
                   collapse && "is-collapsing",
                 )}
                 style={{ paddingLeft: 10 + row.depth * GUIDE_WIDTH, ...revealStyle }}

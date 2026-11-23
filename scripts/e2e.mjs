@@ -97,6 +97,25 @@ await step("quick open jumps to code file", async () => {
 });
 await page.screenshot({ path: ".screenshots/e2e-quickopen.png" });
 
+await step("quick open finds common repeated-letter names", async () => {
+  for (const [query, expected] of [
+    ["readme", "README.md"],
+    ["agent-demo", "agent-demo.mp4"],
+  ]) {
+    await page.keyboard.press("Meta+p");
+    const input = page.locator(".quickopen input").first();
+    await input.waitFor({ timeout: 4000 });
+    await input.fill(query);
+    await page.waitForTimeout(350);
+    const text = await page.locator(".quickopen").innerText();
+    if (!text.includes(expected)) {
+      throw new Error(`quick open "${query}" did not find ${expected}: ${text.slice(0, 160)}`);
+    }
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(250);
+  }
+});
+
 await step("full text search returns grouped hits", async () => {
   await page.keyboard.press("Meta+Shift+f");
   await page.locator(".search-input").waitFor({ timeout: 4000 });

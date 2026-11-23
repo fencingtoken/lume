@@ -16,4 +16,11 @@ export const en = {
   "terminal.resizeHint": "Drag to resize",
   "terminal.starting": "Starting…",
   "terminal.session": "Session {n}",
+  "terminal.hide": "Hide panel",
+  "terminal.kill": "Close session",
+  "terminal.newTab": "New terminal",
+  "terminal.tab": "Terminal {n}",
+  "terminal.empty": "No terminal sessions",
+  "terminal.emptyHint": "Create a terminal to start a shell in this workspace.",
+  "terminal.closeHint": "Closing a session ends its shell; hiding the panel keeps them running.",
 } as const;

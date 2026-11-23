@@ -5,7 +5,6 @@ export type BinaryFileState =
   | { status: "loading" }
   | {
       status: "ready";
-      base64: string;
       bytes: Uint8Array;
       size: number;
       mime: string;
@@ -15,13 +14,11 @@ export type BinaryFileState =
 
 /**
  * Reads a workspace file through the scoped Rust binary command.
- * Used by PDF / DOCX / PPTX / ZIP / media previews, which cannot work from text.
+ * Used by PDF / DOCX / PPTX / XLSX / ZIP / media previews, which cannot work from text.
+ * Only the decoded bytes are retained: keeping the base64 string as well doubled
+ * peak memory for large files for no benefit.
  */
-export function useBinaryFile(
-  path: string,
-  maxBytes?: number,
-  options?: { keepBase64?: boolean },
-) {
+export function useBinaryFile(path: string, maxBytes?: number) {
   const [state, setState] = useState<BinaryFileState>({ status: "loading" });
   const [token, setToken] = useState(0);
 
@@ -39,9 +36,6 @@ export function useBinaryFile(
         }
         setState({
           status: "ready",
-          // Office viewers only need the decoded bytes; keeping the base64 string
-          // would double peak memory for large PDFs. Media asks for it explicitly.
-          base64: options?.keepBase64 ? file.dataBase64 : "",
           bytes,
           size: file.size,
           mime: file.mime,
@@ -55,7 +49,7 @@ export function useBinaryFile(
     return () => {
       cancelled = true;
     };
-  }, [path, maxBytes, options?.keepBase64, token]);
+  }, [path, maxBytes, token]);
 
   const reload = useCallback(() => setToken((value) => value + 1), []);
   return { ...state, reload };

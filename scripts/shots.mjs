@@ -18,6 +18,7 @@ const scenes = [
   { name: "pdf-ink", query: "scene=pdf&theme=ink&lang=zh" },
   { name: "docx-ink", query: "scene=docx&theme=ink&lang=zh" },
   { name: "pptx-ink", query: "scene=pptx&theme=ink&lang=zh" },
+  { name: "xlsx-ink", query: "scene=xlsx&theme=ink&lang=zh" },
   { name: "zip-ink", query: "scene=zip&theme=ink&lang=zh" },
   { name: "video-ink", query: "scene=video&theme=ink&lang=zh" },
   { name: "audio-ink", query: "scene=audio&theme=ink&lang=zh" },

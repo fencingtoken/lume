@@ -14,28 +14,28 @@ export function EmptyViewer({ workspace }: { workspace: Workspace }) {
   return (
     <div className="empty-viewer">
       <div className="empty-viewer__mark">
-        <Logo size={44} />
+        <Logo size={54} />
       </div>
       <h1 className="empty-viewer__title">{workspace.name}</h1>
       <p className="empty-viewer__path">{workspace.path}</p>
       <div className="empty-viewer__actions">
         <button type="button" className="empty-viewer__action" onClick={() => setQuickOpenOpen(true)}>
-          <FileSearch size={15} />
+          <FileSearch size={17} />
           <span>{t("cmd.quickOpen")}</span>
           <Kbd keys="mod+p" />
         </button>
         <button type="button" className="empty-viewer__action" onClick={() => setSidebarView("search")}>
-          <Search size={15} />
+          <Search size={17} />
           <span>{t("cmd.search")}</span>
           <Kbd keys="mod+shift+f" />
         </button>
         <button type="button" className="empty-viewer__action" onClick={() => setSidebarView("git")}>
-          <GitBranch size={15} />
+          <GitBranch size={17} />
           <span>{t("cmd.git")}</span>
           <Kbd keys="mod+shift+g" />
         </button>
         <button type="button" className="empty-viewer__action" onClick={() => setPaletteOpen(true)}>
-          <Command size={15} />
+          <Command size={17} />
           <span>{t("cmd.palette")}</span>
           <Kbd keys="mod+k" />
         </button>

@@ -8,7 +8,7 @@ import { viewerKindForPath } from "@/lib/language";
 import { Button } from "@/ui/Button";
 import { IconButton } from "@/ui/IconButton";
 import { Spinner } from "@/ui/Spinner";
-import { base64ToBlob, formatDuration } from "../office/utils";
+import { formatDuration } from "../office/utils";
 import { useBinaryFile } from "../office/useBinaryFile";
 import "../office/office.css";
 import "./media.css";
@@ -109,8 +109,8 @@ export function MediaViewer({ tab }: ViewerProps) {
   const path = tab.target.kind === "file" ? tab.target.path : "";
   const isVideo = viewerKindForPath(path) === "video";
 
-  const file = useBinaryFile(path, undefined, { keepBase64: true });
-  const readyBase64 = file.status === "ready" ? file.base64 : null;
+  const file = useBinaryFile(path);
+  const readyBytes = file.status === "ready" ? file.bytes : null;
   const readyMime = file.status === "ready" ? file.mime : "";
   const readyName = file.status === "ready" ? file.name : "";
   const readySize = file.status === "ready" ? file.size : 0;
@@ -128,12 +128,14 @@ export function MediaViewer({ tab }: ViewerProps) {
   // One Blob URL per read. It is revoked when the file changes and on unmount, so a
   // large video is never kept alive twice.
   useEffect(() => {
-    if (!readyBase64) {
+    if (!readyBytes) {
       setObjectUrl(null);
       return;
     }
     const url = URL.createObjectURL(
-      base64ToBlob(readyBase64, resolveMime(readyName, readyMime, isVideo)),
+      new Blob([readyBytes.buffer as ArrayBuffer], {
+        type: resolveMime(readyName, readyMime, isVideo),
+      }),
     );
     setMeta(null);
     setMetadataReady(false);
@@ -142,7 +144,7 @@ export function MediaViewer({ tab }: ViewerProps) {
     return () => {
       URL.revokeObjectURL(url);
     };
-  }, [readyBase64, readyMime, readyName, isVideo]);
+  }, [readyBytes, readyMime, readyName, isVideo]);
 
   const reload = file.reload;
   const retry = useCallback(() => {

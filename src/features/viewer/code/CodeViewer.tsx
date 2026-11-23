@@ -308,7 +308,9 @@ export function CodeViewer({ tab }: ViewerProps) {
         highlightActiveLine(),
         highlightActiveLineGutter(),
         drawSelection(),
-        highlightSelectionMatches({ highlightWordAroundCursor: true, wholeWords: true, maxMatches: 120 }),
+        // Highlight repeated text only for a real selection. Highlighting the word
+        // under the cursor makes keywords look like they have a coloured shadow.
+        highlightSelectionMatches({ highlightWordAroundCursor: false, wholeWords: true, maxMatches: 120 }),
         bracketMatching(),
         foldGutter(),
         EditorState.readOnly.of(true),

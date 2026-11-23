@@ -72,3 +72,32 @@ canonicalisation.
   overflow.
 - Resize to the 980×620 minimum: no horizontal shell overflow; outline remains
   reachable.
+
+## Settings (two-pane preferences window)
+
+Open with ⌘, or the command palette. The dialog is 940×680 (capped by the
+viewport) with a 220 px icon nav, a sticky search field and one scrolling pane.
+
+- **Focus** — the search field receives focus on open; Tab stays inside the
+  dialog and its focus is restored to the trigger on close. Escape in the search
+  field clears the query before it closes the dialog.
+- **Search** — typing filters rows by label and hint (section titles match the
+  whole section); the nav only lists sections with matches and shows
+  "No matching settings" when nothing matches. The X button uses the same clear
+  action. Escape from the field clears it.
+- **Appearance** — theme cards (Follow system + four themes) apply instantly and
+  persist; language segmented; Reduce motion; Material transparency slider
+  (45–100%) updates `--material-alpha` live and the modal chrome follows it.
+- **Reading / Code** — document size stepper, document width, outline; code font
+  family, code size, wrap and line numbers. Every value survives a relaunch.
+- **Terminal** — height stepper (180–480 px, step 20) changes the drawer height
+  immediately and persists; no shell is spawned from settings.
+- **Privacy** — ignored-folder textarea commits after a 0.5 s debounce and on
+  blur; Show ignored files; read-only note. Check that editing ignored patterns
+  refreshes the explorer and search after closing.
+- **About** — Lume / version / one-line product statement; Reset asks for
+  confirmation, restores defaults, keeps the dialog open and remains usable.
+- **Responsive** — at 980×620 the dialog is 932×548 with no horizontal scrolling
+  in any section; below 820 px the nav collapses to icons only.
+- **Reduced motion** — with "Reduce motion" on, section reveals and theme
+  crossfades become instant.

@@ -181,6 +181,19 @@
 
 /* Expand: children enter with opacity + 3px rise + a hair of scale.
    Stagger is capped at 8 steps (<=96ms) so big directories stay instant. */
+.explorer-skeleton-row--nested {
+  /* Local directories usually resolve in a few frames. Delay the skeleton so a
+     fast expand goes straight to the real rows instead of flashing a loader. */
+  opacity: 0;
+  animation: explorer-skeleton-in 120ms var(--motion-ease-standard) 110ms forwards;
+}
+
+@keyframes explorer-skeleton-in {
+  to {
+    opacity: 1;
+  }
+}
+
 .explorer-row.is-revealing,
 .explorer-skeleton-row.is-revealing {
   animation: explorer-reveal var(--motion-base) var(--motion-ease-emphasized) both;

@@ -1,9 +1,10 @@
-# Lume — icon system
+# Lume — icon system (v3.1)
 
-Lume's icons are one hand-drawn family, not a coloured icon pack. Every file gets a
-refined document silhouette with a single bold type mark; folders share the same
-hairline, wash and optical grid. The goal is Apple-like calm: the tree should read as a
-quiet index where colour *hints* at type and shape *confirms* it.
+Lume's file icons are one hand-drawn family on a shared 16px grid and a restrained
+four-theme palette. v3.1 is the final correction after three rejections: **typographic
+families are the letters themselves — no page, no tile, no box of any kind** — while
+object families keep a silhouette that is the object (worksheet, slide, archive box,
+disk, film/play, note, photo frame, bound notebook, folder).
 
 - Geometry: `src/assets/icons/fileGlyphs.ts` (pure data, 16×16 grid)
 - Renderer: `src/assets/icons/GlyphSvg.tsx` → `src/ui/FileTypeIcon.tsx`
@@ -11,81 +12,58 @@ quiet index where colour *hints* at type and shape *confirms* it.
 - Colour: `src/styles/file-icons.css` (light base + `[data-mode="dark"]` overrides)
 - App icon: `scripts/make-app-icon.py` → `src-tauri/icons/app-icon.png` → `pnpm tauri icon`
 
-Nothing else draws file icons. If a new surface needs one, render `<FileTypeIcon>`; do
-not inline a lucide file icon, or the same file will show two different shapes.
+Nothing else draws file icons. If a new surface needs one, render `<FileTypeIcon>`;
+do not inline a lucide file icon, or the same file will show two different shapes.
 
 ---
 
-## 1. Design principles
+## 1. The v3.1 rule
 
-1. **One canvas, one hairline.** Every glyph is drawn on the same 16×16 grid with a
-   1.4px silhouette stroke, rounded joins, and a 9×12 page body. Nothing is scaled from a
-   24px icon set, so nothing turns to mush at 15px.
-2. **Silhouette + mark.** The page/folder tells you *it is a file/folder*; the mark tells
-   you *which kind*. The mark is the only bold element, in the family colour.
-3. **A wash, not a fill.** The body carries a 7–10% tint of the family colour. It gives
-   the mark mass on both cream and near-black without turning the tree into a bag of
-   stickers.
-4. **Restrained colour.** Hues are grouped by meaning (languages cool, documents warm,
-   data green/violet, web pink/coral). Green/red/blue are reserved for git status and
-   error states, so an icon hue never impersonates a status badge.
-5. **Typography for languages, geometry for formats.** Languages use a single-letter
-   monogram (T, J, R, P, G) set slightly heavier than the format marks; formats use
-   pictograms (`{}`, sliders, `#`, `<>`, `±`, `>_`). Word is the one deliberate
-   exception — a product initial rather than a language mark — while PowerPoint and
-   Excel stay geometric. That split is why the set reads as a system rather than thirty
-   stickers.
-6. **No emoji, no gradients in glyphs, no motion.** Icons never animate; only opacity
-   changes between states.
+| Family | Treatment |
+| --- | --- |
+| Typographic | **Letters alone**, drawn in the tone with no container: TS, JS, RS, PY, GO, CO, MD, W, PDF, Aa, HTML/CSS/shell/patch/JSON/YAML/TOML/config/lock/git/package symbols. |
+| Object | **A silhouette that is the object**: Excel worksheet square, PowerPoint 16:9 slide, ZIP archive box with lid + zipper, DMG disk/drive, installer package box + arrow, video play/film shape, beamed audio note, photo frame, bound notebook, database cylinder, tabbed folder. |
 
-## 2. The 16px grid
+This is why Word is a large blue **W** rather than a blue page with a W: the container
+was the problem. Object families are not letters in boxes either — the proportion and
+outline carry the meaning (wide slide, square worksheet, lidded box, drive, frame).
 
-```
-0                8                16
-┌──────────────────────────────────┐
-│   ╭──────────╮                   │   page body: 9.1 × 12.2, r 1.8
-│   │          ╲                   │   top-right fold: 3.1 chamfer + crease
-│   │           ╲                  │   fold crease at 60/55% opacity
-│   │      mark box                │   mark box: 6.2 × 6.4, centred at (8, 9.8)
-│   │      (6.2 × 6.4)             │   silhouette stroke: 1.4
-│   ╰──────────╯                   │   mark stroke: 1.25–1.7 (per glyph)
-└──────────────────────────────────┘
-```
+The comparison that settled it:
 
-- **Page**: `M5.3 1.9 H9.5 L12.6 5.0 V12.3 …` — 1.8 radius bottom, 3.1 fold, vertically
-  centred on y = 8.
-- **Fold**: one chamfer plus a right-angle crease. At 15px the crease is a whisper; it
-  must never read as a second outline.
-- **Mark box**: x 4.8–11.2, y 6.6–13.0. Marks are authored inside this box so optical
-  weight is comparable across the family.
-- **Monograms** (ts/js/rust/py/go) use stroke 1.6–1.7; **formats** 1.25–1.5.
-- **Solid marks** (notebook cell, svg anchors, git dots, image sun/mountain in folder
-  marks) exist because a 1px hairline disappears at small sizes.
-- **Folder**: 10.3 × 11.4, tab shoulder 1.75. Closed and open share the tab; the open
-  state swaps in a slanted front panel so the silhouette changes, not just a colour.
-- **Optical centring**: pages are centred on x = 8 / y = 8; folders are optically a touch
-  lower and wider so they do not look shrunken next to the taller page.
+![v3 vs v3.1](../.screenshots/icon-v31-vs-v3-ink.png)
 
-### Size grid
+The typographic side lost every page/tile; the object side kept real silhouettes.
 
-| Surface | Size | Container | Notes |
-| --- | --- | --- | --- |
-| Explorer tree (files + folders) | **16 px** | 26px rows, 16px slot | largest surface; marks must be readable at a glance |
-| Tabs | **15 px** | 28px tab | type colour at rest, full opacity on active tab |
-| Search result file headers | **15 px** | 11.5px bold name | must align with the chevron column |
-| Quick open rows | **15 px** | 33px rows | active row keeps the type colour, row background signals selection |
-| Explorer filter (compat `Icon`) | 13.5 px | flat list | legacy call site; inherits the same geometry |
-| Activity rail | **18 px** | 50px rail | lucide, shell-owned (`IconButton iconSize`); sized to stay balanced in the rail |
+## 2. Grid, type and weight
 
-The family is tuned for **15–16 px**. At 13.5 px it still reads; below 13 px the marks
-lose their identity — prefer dropping to the generic `file` glyph rather than shrinking
-further.
+- One 16×16 grid. Typographic marks are Inter at weight **900**, tight tracking,
+  optically centred; the mark fills the icon plane (W ≈ 13.6 units, PDF ≈ 8.8,
+  two-letter monograms ≈ 10.6).
+- Object fields fill 12–15 units with 1.7–2.3 radii and 1.5–2.2 unit internal knocks.
+- Marks on object silhouettes are knocked out through an SVG mask, so they show the
+  surface behind the icon (cream on Paper/Linen, near-black on Ink/Slate). Typographic
+  marks are painted directly in `--file-tone`.
+- Folder fields use `fill-opacity: .88`; nothing else is translucent.
+- No gradients, emoji, shadows or multi-colour glyphs. One tone per file.
 
-## 3. Colour tokens
+## 3. Office, done as product language
 
-Defined in `src/styles/file-icons.css`. Light values are the base; `[data-mode="dark"]`
-lifts and desaturates them for **Ink** and **Slate** so a 1.4px hairline keeps the same
-apparent weight. Paper and Linen share the light set.
+| Type | Shape | Colour |
+| --- | --- | --- |
+| Word `doc/docx/rtf/pages/odt` | large **W** alone, no page | Word blue `#0069a4` / `#69b7f8` |
+| Excel `xls/xlsx/numbers/csv` | green **worksheet square**, header band + 2×2 cells, no page behind | Excel green `#2f7d4d` / `#7fc9a0` |
+| PowerPoint `ppt/pptx/key` | wide **16:9 slide**, large P + small bar chart, no page behind | PPT orange `#b34f2f` / `#e99a75` |
+| PDF | large red **PDF** letters, no page | PDF red `#a8404e` / `#e09a9a` |
+
+Word/PDF are typographic; Excel/PowerPoint are object proportions. That mix is
+intentional: it mirrors the real product icons and keeps the three Office types
+recognisable side by side at 18px.
+
+## 4. Colour tokens
+
+Defined in `src/styles/file-icons.css`. Light is the base; `[data-mode="dark"]` lifts
+the inks for Ink and Slate. Paper and Linen use the light set. Typographic marks use
+the tone directly; object marks are knocked out.
 
 | Tone | Light | Dark | Used for |
 | --- | --- | --- | --- |
@@ -94,179 +72,138 @@ apparent weight. Paper and Linen share the light set.
 | `rust` | `#a8552b` | `#e59c78` | Rust |
 | `py` | `#4f5f9e` | `#a8b0e8` | Python |
 | `go` | `#2c7d72` | `#7fd0c2` | Go |
-| `code` | `#5b6b7a` | `#9fb0c0` | other languages, src folders |
+| `code` | `#5b6b7a` | `#9fb0c0` | other code |
 | `md` | `#b0632c` | `#e3a267` | Markdown, docs folders |
-| `text` | `#7f7669` | `#b6aea2` | plain text, LICENSE |
-| `pdf` | `#a8404e` | `#e09a9a` | PDF |
-| `notebook` | `#4f5f9e` | `#a8b0e8` | Jupyter (shares Python indigo) |
-| `json` | `#64791f` | `#c2cd78` | JSON / JSONC / JSONL |
+| `text` | `#7f7669` | `#b6aea2` | plain text, LICENSE, ebooks |
+| `pdf` | `#a8404e` | `#e09a9a` | PDF, PostScript |
+| `notebook` | `#4f5f9e` | `#a8b0e8` | Jupyter |
+| `json` | `#64791f` | `#c2cd78` | JSON / source maps |
 | `yaml` | `#6c5a96` | `#bcb0e8` | YAML |
 | `toml` | `#96506f` | `#dda5c0` | TOML |
-| `config` | `#776c5f` | `#b3a898` | generic config, Dockerfile, Makefile |
+| `config` | `#776c5f` | `#b3a898` | config, Dockerfile, Makefile |
 | `lock` | `#86765a` | `#c3b394` | lock files |
 | `style` | `#a2407a` | `#dd9ac9` | CSS / SCSS / Less |
 | `html` | `#b04f3d` | `#e8907f` | HTML |
-| `image` | `#6f5aa8` | `#b8b0ee` | raster images |
+| `image` | `#6f5aa8` | `#b8b0ee` | images, design/CAD assets, fonts |
 | `svg` | `#8a4f96` | `#d4a8dd` | SVG |
-| `video` | `#45658a` | `#94b3dc` | MP4 / MOV / WebM video |
-| `audio` | `#8e5160` | `#e892ac` | MP3 / WAV / FLAC audio |
-| `doc` | `#0069a4` | `#69b7f8` | Word: doc / docx / rtf / pages |
-| `slides` | `#8e5848` | `#dd9f8d` | PowerPoint / Keynote: ppt / pptx / key |
-| `sheet` | `#4e6b48` | `#9ab993` | Excel / Numbers: xls / xlsx / numbers |
+| `video` | `#45658a` | `#94b3dc` | movie files |
+| `audio` | `#8e5160` | `#e892ac` | audio files |
+| `doc` | `#0069a4` | `#69b7f8` | Word files |
+| `slides` | `#b34f2f` | `#e99a75` | PowerPoint / Keynote |
+| `sheet` | `#2f7d4d` | `#7fc9a0` | Excel, Numbers, CSV, databases |
 | `patch` | `#3f7a4d` | `#7fbf8f` | `.patch` / `.diff` |
 | `shell` | `#2c7d72` | `#7fd0c2` | shell scripts |
-| `git` | `#8f6b2a` | `#d8b27c` | `.gitignore`, `.gitattributes`, `.git` folder |
-| `archive` | `#86765a` | `#c3b394` | zip / tar / gz |
-| `package` | `#776c5f` | `#b3a898` | package/box mark |
+| `git` | `#8f6b2a` | `#d8b27c` | git files and `.git` |
+| `archive` | `#86765a` | `#c3b394` | ZIP/TAR archives, disk images |
+| `package` | `#776c5f` | `#b3a898` | installers, binaries, package folders |
 | `folder` | `#7f7669` | `#b6aea2` | plain folders |
 | `muted` | `#93897c` | `#9a938a` | unknown files |
 
-Wash alphas: `--fi-wash: .07` (files) / `--fi-wash-folder: .10` light; `.10` / `.14` dark.
-Fold crease: `--fi-fold-opacity: .6` / `.55`.
+## 5. Extension matrix (current)
 
-Contrast on the theme surfaces is 4.1–6.0:1 for family inks (light) and 7.4–10.4:1
-(dark); neutrals sit at 3.3–4.3:1 (light) so they recede behind semantic colours.
-
-**Media pair.** Video takes a cool screen-blue and audio a warmer rosewood. The two share
-one semantic family but stay complementary, so a mixed media folder reads at a glance;
-the glyph — play head versus beamed notes — carries the exact type. Both are nudged a step
-away from the `ts` blue and the `pdf` crimson so a video is not read as code and a note is
-not read as a document.
-
-**Office trio.** Word keeps a product blue, PowerPoint a restrained terracotta and Excel a
-moss green, each one step off the nearest family ink. The marks carry the identification
-at 15px: a W, a presentation screen with a solid bar chart on a stand, and a worksheet
-grid with a header band. Archive files use a box with a solid down arrow so `bundle.zip`
-never falls back to the generic page.
-
-**Never hardcode a colour in a component.** Extend the token table instead.
-
-## 4. Extension → glyph matrix
-
-| Glyph | Extensions / names | Notes |
+| Glyph | Extensions / names | Shape / mark |
 | --- | --- | --- |
-| `ts` | `ts tsx mts cts` | T monogram |
-| `js` | `js jsx mjs cjs` | J monogram |
-| `rust` | `rs` | R monogram |
-| `py` | `py pyi pyw` | P monogram |
-| `go` | `go` | G monogram |
-| `code` | `vue svelte astro rb java kt kts swift c h cc cpp cxx hpp cs php lua dart ex exs erl clj cljs hs scala r jl nim zig sol proto graphql gql prisma tf hcl sql pl pm f90 m` | `</>` |
-| `md` | `md markdown mdx mdown mkd mdoc` + bare `README` (text glyph, md tone) | M↓ |
-| `text` | `txt text log`, `LICENSE*` | three lines |
-| `json` | `json jsonc json5 jsonl ndjson webmanifest`; also CSV/TSV (text glyph, json tone) | `{ }` |
-| `yaml` | `yaml yml` | two-track sliders |
-| `toml` | `toml` | three-track sliders |
-| `config` | `ini env conf cfg properties plist xml editorconfig gitconfig npmrc nvmrc yarnrc prettierrc eslintrc babelrc stylelintrc`, `Dockerfile*`, `Makefile*`, `.editorconfig`, `.npmrc`, `.nvmrc`, `.prettierrc`, `.eslintrc`, `.babelrc`, `.dockerignore`, `.env*` | cog |
-| `lock` | any `.lock`; `package-lock.json pnpm-lock.yaml yarn.lock Cargo.lock Gemfile.lock composer.lock poetry.lock uv.lock flake.lock go.sum` | padlock |
-| `style` | `css scss sass less styl pcss` | `#` |
-| `html` | `html htm xhtml` | `<>` |
-| `image` | `png jpg jpeg gif webp avif bmp ico tif tiff heic raw` | mountain + sun |
-| `svg` | `svg` | bezier + anchors |
-| `video` | `mp4 m4v mov webm mkv avi ogv wmv flv mpeg mpg 3gp m2ts mts` | screen + solid play head |
-| `audio` | `mp3 m4a aac wav flac ogg oga opus aiff aif wma mid midi amr mka` | beamed eighth notes |
-| `doc` | `doc docx docm dot dotx rtf pages odt ott` | W monogram |
-| `slides` | `ppt pptx pptm pps ppsx pot potx key odp otp` | screen + stand + solid bar chart |
-| `sheet` | `xls xlsx xlsm xlsb xlt xltx numbers ods ots` | worksheet grid with header row |
-| `pdf` | `pdf` | stacked pages |
-| `notebook` | `ipynb` | 2×2 cells, one executed |
-| `patch` | `patch diff rej` | stacked + / − |
-| `shell` | `sh bash zsh fish ps1 bat cmd` | `>_` |
-| `git` | `.gitignore .gitattributes .gitmodules .gitkeep .gitconfig CODEOWNERS` | branch |
-| `archive` | `zip tar gz tgz bz2 xz 7z rar zst` | archive box + solid down arrow |
-| `package` | (node_modules folder, reserved for package manifests) | open box |
-| `file` | anything else | blank page, muted |
+| `ts` | `ts tsx mts cts` | TS letters alone |
+| `js` | `js jsx mjs cjs` | JS letters alone |
+| `rust` | `rs` | RS letters alone |
+| `py` | `py pyi pyw` | PY letters alone |
+| `go` | `go` | GO letters alone |
+| `code` | `vue svelte astro rb java kt kts swift c h cc cpp cxx hpp cs php lua dart ex exs erl clj cljs hs scala r jl nim zig sol proto graphql gql prisma tf hcl sql pl pm f90 m vb fs fsx elm v asm groovy tex sty cls mm glsl hlsl wgsl vert frag cmake bzl nix dhall jsonnet libsonnet rego qml xaml` | CO letters alone |
+| `md` | `md markdown mdx mdown mkd mdoc rst adoc qmd rmd`; bare `README` (text glyph, md tone) | MD letters alone |
+| `text` | `txt text log srt vtt nfo epub mobi azw3 ics vcf eml bib strings`, `LICENSE*` | three bold bars alone |
+| `doc` | `doc docx docm dot dotx rtf pages odt ott` | large **W** alone |
+| `pdf` | `pdf ps eps` | large **PDF** letters alone |
+| `sheet` | `xls xlsx xlsm xlsb xlt xltx numbers ods ots csv tsv parquet avro orc` | green worksheet square |
+| `slides` | `ppt pptx pptm pps ppsx pot potx key odp otp` | 16:9 slide with P + chart |
+| `archive` | `zip zipx tar gz tgz bz2 xz 7z rar zst jar war nupkg cab arj lz4 lz lzma asar crx cbz cbr xpi txz tbz2 tzst` | lidded archive box + zipper |
+| `disk` | `dmg iso img vhd vhdx vmdk qcow2` | drive with slot + down arrow |
+| `pkg` | `pkg mpkg exe msi msix msixbundle app appx apk aab ipa deb rpm xip` | package box + down arrow |
+| `db` | `db sqlite sqlite2 sqlite3 mdb accdb duckdb sqlite-wal sqlite-shm` | database cylinder |
+| `font` | `woff woff2 ttf otf ttc otc eot` | Aa letters alone |
+| `video` | `mp4 m4v mov webm mkv avi ogv wmv flv mpeg mpg 3gp m2ts mts` | play/film triangle |
+| `audio` | `mp3 m4a aac wav flac ogg oga opus aiff aif wma mid midi amr mka` | beamed note |
+| `image` | `png jpg jpeg gif webp avif bmp ico tif tiff heic raw psd ai sketch fig xd afdesign indd jxl heif icns cur stl glb gltf fbx blend dwg obj` | photo frame + mountain |
+| `svg` | `svg svgz` | photo frame + vector line |
+| `notebook` | `ipynb` | bound notebook |
+| `json` | `json jsonc json5 jsonl ndjson webmanifest map tsbuildinfo har geojson topojson avsc` | braces alone |
+| `yaml` | `yaml yml` | two sliders alone |
+| `toml` | `toml` | three sliders alone |
+| `config` | `ini env conf cfg properties plist xml editorconfig gitconfig npmrc nvmrc yarnrc prettierrc eslintrc babelrc stylelintrc pem crt cer csr der p12 pfx mobileprovision entitlements xcscheme storyboard xib resx kml gpx desktop cabal mk ninja bazel code-workspace sublime-project pbxproj xcconfig gradle csproj sln iml vbproj props targets nuspec`, `Dockerfile*`, `Makefile*`, `.env*`, `.editorconfig` etc. | gear alone |
+| `lock` | any `.lock` / `.lockb`; package-lock, pnpm-lock, yarn.lock, Cargo.lock, go.sum etc. | padlock alone |
+| `style` | `css scss sass less styl pcss` | # alone |
+| `html` | `html htm xhtml` | <> alone |
+| `patch` | `patch diff rej` | ± alone |
+| `shell` | `sh bash zsh fish ps1 bat cmd` | >_ alone |
+| `git` | `.gitignore .gitattributes .gitmodules .gitkeep .gitconfig CODEOWNERS` | branch alone |
+| `package` | binaries `dll so dylib a lib o class pyc wasm onnx pt pth ckpt safetensors pkl pickle h5 hdf5 tflite mlmodel gguf msgpack`; `node_modules` folder | cube alone / folder cube |
+| `file` | anything else | **?** alone (never a blank page) |
 
 Special names always win over the extension (lock files, git files, README, LICENSE).
-Everything else is extension-driven, so the same file is never two different icons in two
-surfaces.
 
-## 5. Folder rules
+## 6. Audit: types that used to fall through
 
-- Plain folders: closed = tabbed folder; expanded = open folder with a slanted front
-  panel. Both neutral (`folder` tone) so they structure the tree instead of competing
-  with file colours.
-- Special folders keep the neutral silhouette but get a tone + a small mark:
+Fixed with existing archetypes rather than one-off glyphs:
 
-| Folder name | Glyph | Tone | Mark |
-| --- | --- | --- | --- |
-| `src`, `source`, `sources`, `lib` | `folder-src` | code | `<>` |
-| `docs`, `doc`, `documentation` | `folder-docs` | md | three lines |
-| `assets`, `public`, `static`, `images`, `img` | `folder-assets` | image | mountain + sun (solid) |
-| `media`, `videos`, `movies`, `music`, `audio`, `sounds` | `folder-media` | video | solid play head |
-| `node_modules` | `folder-package` | muted | cube |
-| `.git` | `folder-git` | git | branch |
+- **Desktop artifacts**: `.dmg`/`.iso`/`.img`/`.vhd` → disk; `.pkg`/`.mpkg`/`.exe`/`.msi`/`.app`/`.apk`/`.ipa` → installer package; `.zip`, `.tar.gz`, `.7z`, `.rar`, `.jar` → archive box.
+- **Data/dev**: `.db`/`.sqlite`/`.duckdb` → database cylinder; `.csv`/`.tsv`/`.parquet` → worksheet; `.woff2`/`.ttf`/`.otf` → Aa; `.map`/`.tsbuildinfo` → braces; `.ps`/`.eps` → PDF; `.svgz` → SVG; `.psd`/`.ai`/`.indd`/`.stl`/`.glb` → image frame; `.onnx`/`.pt`/`.safetensors` → package.
+- **Config/tooling**: `.pem`/`.crt`/`.p12`, Xcode/VS project files, `.kml`/`.gpx`, `.bazel`/`.ninja` → gear; `.lockb` → padlock; shader/lang files → CO.
+- **Docs/media**: `.rst`/`.qmd`/`.rmd` → MD; `.srt`/`.vtt`/`.epub`/`.mobi` → text; `.ics`/`.vcf` → text; UI strings → text.
 
-Marks sit on the front panel of the open folder and are drawn with solid shapes where a
-hairline would vanish at 16px.
+Remaining fallbacks are intentionally rare/unknown types (e.g. `.DS_Store`, proprietary 3D/creative formats not listed) and render the **?** glyph, never a blank page. Add a mapping when a real file type shows up repeatedly; do not invent a glyph for a one-off.
 
-## 6. Usage rules
+## 7. Usage rules
 
 ```tsx
 import { FileTypeIcon } from "@/ui/FileTypeIcon";
 
-<FileTypeIcon name={node.name} isDir={isDir} expanded={expanded} size={16} />
+<FileTypeIcon name={node.name} isDir={isDir} expanded={expanded} size={18} />
 <FileTypeIcon name="package.json" size={15} />
 ```
 
 - **One API**: `fileIconFor(name, isDir, expanded)` returns `{ glyph, tone }`; the
   component adds the SVG. Do not branch on extensions in feature code.
-- **Accessibility**: the SVG is `aria-hidden` and `focusable="false"`. The row, link or
-  button owns the accessible name, so icons never need alt text.
-- **States are CSS only**: the type colour never changes on hover/selection; only opacity
-  (inactive tab 0.78, quick-open rest 0.90) and the row background do. No icon animates;
-  `prefers-reduced-motion` is safe by construction.
-- **Layout**: the tree reserves a 16px slot (`.explorer-ic`), tabs/search/quick open use
-  the SVG as a flex item. Keep the size prop per the table above so marks stay optically
-  equal across surfaces.
-- **Compat**: `fileIconFor(...).Icon` still renders the bespoke glyph for the one legacy
-  call site (explorer filter). New code must use `<FileTypeIcon />`.
+- **Sizes**: tree 18px; tabs, search headers and quick open 15px; legacy compat `Icon`
+  default 14px. The family is tuned for 15–18px.
+- **Accessibility**: the SVG is `aria-hidden` and `focusable="false"`; the row/link owns
+  the accessible name.
+- **States**: CSS-only opacity changes (inactive tab 0.78, quick-open rest 0.90).
+  Nothing animates; `prefers-reduced-motion` is safe.
+- **Folders**: tabbed silhouette, open variant swaps the front panel; special folders
+  keep a semantic tint + knocked-out mark.
 
-## 7. Adding a new file type
+## 8. Adding a new type
 
-1. Pick the closest family. Prefer adding an extension to an existing family
-   (`src/lib/fileIcons.ts`) over inventing a glyph.
-2. Only if the shape would be ambiguous, add a glyph:
-   - add a `GlyphMark` entry to `GLYPHS` in `src/assets/icons/fileGlyphs.ts`
-     (page base by default; `frame`/`wash` only for silhouette-owning glyphs like `pdf`);
-   - author the mark inside x 4.8–11.2 / y 6.6–13.0, stroke 1.25–1.7, solid shapes for
-     anything under ~1.2px;
-   - add a tone in `file-icons.css` (light + dark) and a `.file-icon--<tone>` rule;
-   - add the tone to `FileTone` and `TONE_IDS` in `fileGlyphs.ts`.
-3. Map the extension/name in `fileIcons.ts` (`*_EXT` set or `NAME_SPECIALS`).
-4. Verify visually at 15px and 16px on Ink **and** Paper (not just dark), then run
-   `pnpm typecheck` and capture a screenshot.
-5. Document the row in the matrix above.
-
-## 8. App icon
-
-`scripts/make-app-icon.py` renders the Dock icon from a distance field at 2048px and
-downsamples to 1024:
-
-- Apple's icon grid: squircle = 80.8% of the artboard, transparent margin around it.
-- Squircle is a superellipse (n = 5) with a baked contact shadow and an inner rim light.
-- Ink palette (top `#1a1e28` → bottom `#0a0c10`), warm glow behind the mark; the
-  crescent is larger than its visual mass suggests on purpose — its body is ~17% of its
-  bounding box, so it survives a 16px Dock render — and it is optically centred on the
-  bounding box.
-- Cream gradient `#fff8ec` → `#f0d1a6`, concave face shaded toward `#d5aa77`, outer edge
-  highlight; no sparkle dot at small sizes.
-
-```bash
-python3 scripts/make-app-icon.py                 # writes src-tauri/icons/app-icon.png
-pnpm tauri icon src-tauri/icons/app-icon.png     # regenerates .icns/.ico/PNG set
-```
-
-Always inspect the result at 16 / 32 / 128 px on both light and dark backgrounds before
-committing.
+1. Prefer mapping the extension to an existing archetype in `src/lib/fileIcons.ts`.
+2. Only add a glyph when identity is genuinely ambiguous:
+   - typographic family → add `marks` only (no field), tone weight 900;
+   - object family → add a filled `field` silhouette + `knock`;
+   - add a tone only if no existing tone fits; add it to `FileTone`/`TONE_IDS` and
+     `file-icons.css` (light + dark).
+3. Verify at 18px **and** 15px on Ink and Paper in the tree and quick open.
+4. `pnpm typecheck`; document the row above.
 
 ## 9. Verification
 
+Captured on the shared mock (1440×900, deviceScaleFactor 2 unless noted):
+
+- `icon-v31-vs-v3-ink.png` — **v3 (boxes) vs v3.1 (letters alone)**, 18px rows side by side.
+- `icon-v31-acceptance-ink.png` / `-paper.png` — 18px, 15px, 2×; includes Word/Excel/PPT/PDF/ZIP/DMG/PKG/TAR.GZ/DB/TTF/CSV/MP4/MP3/TS/RS/MD.
+- `icon-v31-tree-ink-2x.png`, `icon-v31-tree-paper-2x.png`, `-crop.png`, `-1x.png`.
+- `icon-v31-tabs-ink.png`, `icon-v31-tabs-paper.png`.
+- `icon-v31-search-ink.png`, `icon-v31-search-paper.png`.
+- `icon-v31-quickopen-doc-ink.png`, `icon-v31-quickopen-doc-paper.png`, `icon-v31-quickopen-all-*-2x/1x.png`.
+
 ```bash
 pnpm typecheck
-node scripts/shots.mjs docs-ink-zh docs-paper-en   # 1440×900 @2x
+node scripts/shots.mjs docs-ink-zh docs-paper-zh
 ```
 
-Check at 2× (deviceScaleFactor 2): tree mark legibility, folder vs file hierarchy,
-vertical centring in 26px rows, no truncation of the icon slot, quiet hue balance in both
-Ink and Paper, and zero console errors. A rare family is quickest to judge through quick
-open (`mod+p`, type the family name) and a zoomed crop of the tree row at 2×.
+Acceptance check at 18px: Word **W**, Excel **worksheet**, PowerPoint **16:9 slide + P**,
+PDF **letters**, ZIP **box**, DMG **drive**, MP4 **play**, MP3 **note**, TS/RS **letters**
+and MD **letters** are identifiable without reading the filename.
+
+## 10. App icon
+
+Unchanged from the original work: `scripts/make-app-icon.py` renders the Dock icon at
+2048px and downsamples to 1024 using Apple's squircle grid, the ink palette and the
+cream crescent. Regenerate with `pnpm tauri icon src-tauri/icons/app-icon.png`.

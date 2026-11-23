@@ -1,9 +1,9 @@
-import { Files, GitBranch, Search, Settings2, PanelRight, Sun, Moon, Terminal } from "lucide-react";
+import { Files, GitBranch, Search, Settings2, PanelRight, Sun, Moon } from "lucide-react";
 import { useAppStore } from "@/store/appStore";
 import { useT } from "@/i18n";
 import { IconButton } from "@/ui/IconButton";
-import { Logo } from "./Logo";
 import { resolveTheme, THEME_IDS } from "@/app/theme";
+import { TerminalGlyph } from "@/features/terminal/TerminalGlyph";
 
 export function ActivityRail() {
   const t = useT();
@@ -34,9 +34,6 @@ export function ActivityRail() {
 
   return (
     <nav className="activity-rail" aria-label="Activity">
-      <div className="activity-rail__logo" data-tip="Lume" data-tip-pos="right">
-        <Logo size={22} />
-      </div>
       <div className="activity-rail__group">
         <div className={"activity-rail__item" + (sidebarOpen && sidebarView === "files" ? " is-active" : "")}>
           <IconButton
@@ -73,7 +70,7 @@ export function ActivityRail() {
       <div className="activity-rail__group activity-rail__group--bottom">
         <IconButton
           iconSize={20}
-          icon={Terminal}
+          icon={TerminalGlyph}
           label={t("terminal.title")}
           tipPos="right"
           active={terminalOpen}

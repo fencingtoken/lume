@@ -334,8 +334,9 @@
   --bg-rgb: 14 16 21;
   --surface-rgb: 21 24 31;
   --accent-rgb: 227 162 103;
-  --material-bg: rgb(var(--bg-rgb) / 0.74);
-  --material-elevated: rgb(var(--surface-rgb) / 0.84);
+  --material-alpha: 0.82;
+  --material-bg: rgb(var(--bg-rgb) / var(--material-alpha));
+  --material-elevated: rgb(var(--surface-rgb) / calc(var(--material-alpha) + 0.08));
   --material-blur: saturate(180%) blur(24px);
   --hairline: rgb(255 255 255 / 0.07);
 }
@@ -344,8 +345,8 @@
   --bg-rgb: 11 15 20;
   --surface-rgb: 18 24 33;
   --accent-rgb: 106 166 224;
-  --material-bg: rgb(var(--bg-rgb) / 0.74);
-  --material-elevated: rgb(var(--surface-rgb) / 0.84);
+  --material-bg: rgb(var(--bg-rgb) / var(--material-alpha));
+  --material-elevated: rgb(var(--surface-rgb) / calc(var(--material-alpha) + 0.08));
   --hairline: rgb(255 255 255 / 0.07);
 }
 
@@ -353,8 +354,8 @@
   --bg-rgb: 244 239 230;
   --surface-rgb: 255 253 248;
   --accent-rgb: 176 99 44;
-  --material-bg: rgb(var(--bg-rgb) / 0.76);
-  --material-elevated: rgb(var(--surface-rgb) / 0.88);
+  --material-bg: rgb(var(--bg-rgb) / var(--material-alpha));
+  --material-elevated: rgb(var(--surface-rgb) / calc(var(--material-alpha) + 0.08));
   --hairline: rgb(43 38 33 / 0.07);
 }
 
@@ -362,7 +363,7 @@
   --bg-rgb: 241 243 245;
   --surface-rgb: 255 255 255;
   --accent-rgb: 47 125 120;
-  --material-bg: rgb(var(--bg-rgb) / 0.76);
-  --material-elevated: rgb(var(--surface-rgb) / 0.9);
+  --material-bg: rgb(var(--bg-rgb) / var(--material-alpha));
+  --material-elevated: rgb(var(--surface-rgb) / calc(var(--material-alpha) + 0.08));
   --hairline: rgb(30 37 43 / 0.07);
 }

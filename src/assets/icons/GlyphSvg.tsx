@@ -1,14 +1,5 @@
-import {
-  FOLDER_FRAME,
-  FOLDER_OPEN_BACK,
-  FOLDER_OPEN_FRONT,
-  GLYPHS,
-  PAGE_FOLD,
-  PAGE_FRAME,
-  type FileTone,
-  type GlyphDef,
-  type GlyphId,
-} from "./fileGlyphs";
+import { useId } from "react";
+import { GLYPHS, type FileTone, type GlyphDef, type GlyphId, type GlyphKnock } from "./fileGlyphs";
 
 export interface GlyphSvgProps {
   glyph: GlyphId;
@@ -18,34 +9,25 @@ export interface GlyphSvgProps {
   className?: string;
 }
 
-const DEFAULT_WEIGHT = 1.4;
-
-interface Silhouette {
-  frame: readonly string[];
-  wash: readonly string[];
-  fold?: string;
-}
-
-function silhouetteFor(def: GlyphDef, expanded: boolean): Silhouette {
-  if (def.base === "page") {
-    return { frame: [PAGE_FRAME], wash: [PAGE_FRAME], fold: PAGE_FOLD };
-  }
-  if (def.base === "folder") {
-    return expanded
-      ? { frame: [FOLDER_OPEN_BACK, FOLDER_OPEN_FRONT], wash: [FOLDER_OPEN_FRONT] }
-      : { frame: [FOLDER_FRAME], wash: [FOLDER_FRAME] };
-  }
-  const frame = def.frame ?? [];
-  return { frame, wash: def.wash ?? frame };
-}
-
 /**
- * Renders one glyph of the Lume file-type family. Decorative by contract: the
- * surrounding row/link carries the accessible name, so the SVG is aria-hidden.
+ * Renders one glyph of the Lume file-type family.
+ *
+ * v3.1 draw model: object families are a filled silhouette (tone field) with a
+ * masked knock-out; typographic families have no field at all — their marks are
+ * painted directly in the tone. That is why Word is a blue W, not a blue page.
+ *
+ * Decorative by contract: the row/link owns the accessible name, so the SVG is
+ * aria-hidden.
  */
 export function GlyphSvg({ glyph, tone, size = 14, expanded = false, className }: GlyphSvgProps) {
-  const def = GLYPHS[glyph] ?? GLYPHS.file;
-  const { frame, wash, fold } = silhouetteFor(def, expanded);
+  const def: GlyphDef = GLYPHS[glyph] ?? GLYPHS.file;
+  const fields = expanded && def.openField ? def.openField : def.field;
+  const knocks = def.knock ?? [];
+  const marks = def.marks ?? [];
+  const hasMask = knocks.length > 0;
+  const rawId = useId();
+  const maskId = "lume-fi-" + rawId.replace(/[^a-zA-Z0-9_-]/g, "");
+
   return (
     <svg
       className={"file-icon file-icon--" + tone + (className ? " " + className : "")}
@@ -55,24 +37,133 @@ export function GlyphSvg({ glyph, tone, size = 14, expanded = false, className }
       fill="none"
       aria-hidden="true"
       focusable="false"
-      data-base={def.base}
+      data-base={def.openField ? "folder" : "file"}
       data-glyph={glyph}
     >
-      {wash.map((d, index) => (
-        <path key={"wash-" + index} className="file-icon__wash" d={d} />
-      ))}
-      {frame.map((d, index) => (
-        <path key={"frame-" + index} className="file-icon__frame" d={d} />
-      ))}
-      {fold ? <path className="file-icon__frame file-icon__fold" d={fold} /> : null}
-      {(def.marks ?? []).map((part, index) => (
+      {hasMask ? (
+        <defs>
+          <mask id={maskId} maskUnits="userSpaceOnUse" x="0" y="0" width="16" height="16">
+            <rect x="0" y="0" width="16" height="16" fill="#fff" />
+            {knocks.map((knock, index) => renderKnock(knock, index))}
+          </mask>
+        </defs>
+      ) : null}
+      {fields.map((d, index) => (
         <path
-          key={"mark-" + index}
-          className={part.solid ? "file-icon__solid" : "file-icon__mark"}
-          d={part.d}
-          strokeWidth={part.solid ? undefined : (part.weight ?? DEFAULT_WEIGHT)}
+          key={"field-" + index}
+          className="file-icon__field"
+          d={d}
+          fillRule="evenodd"
+          mask={hasMask ? "url(#" + maskId + ")" : undefined}
         />
       ))}
+      {marks.map((mark, index) => renderMark(mark, index))}
     </svg>
   );
+}
+
+/** One tone-coloured mark for fieldless typographic families. */
+function renderMark(mark: GlyphKnock, index: number) {
+  const key = "mark-" + index;
+  if (mark.text) {
+    return (
+      <text
+        key={key}
+        className="file-icon__type"
+        x={mark.x ?? 8}
+        y={mark.y ?? 11.1}
+        textAnchor="middle"
+        fontSize={mark.size ?? 10.4}
+        fill="currentColor"
+      >
+        {mark.text}
+      </text>
+    );
+  }
+  if (mark.rect) {
+    return (
+      <rect
+        key={key}
+        x={mark.rect.x}
+        y={mark.rect.y}
+        width={mark.rect.w}
+        height={mark.rect.h}
+        rx={mark.rect.rx ?? 0}
+        fill="currentColor"
+      />
+    );
+  }
+  if (mark.circle) {
+    return <circle key={key} cx={mark.circle.cx} cy={mark.circle.cy} r={mark.circle.r} fill="currentColor" />;
+  }
+  if (mark.d) {
+    if (mark.weight) {
+      return (
+        <path
+          key={key}
+          d={mark.d}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={mark.weight}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      );
+    }
+    return <path key={key} d={mark.d} fill="currentColor" />;
+  }
+  return null;
+}
+
+/** One knock-out element: text, rect, circle, stroked path or filled path. */
+function renderKnock(knock: GlyphKnock, index: number) {
+  const key = "knock-" + index;
+  if (knock.text) {
+    return (
+      <text
+        key={key}
+        className="file-icon__mono"
+        x={knock.x ?? 8}
+        y={knock.y ?? 10.9}
+        textAnchor="middle"
+        fontSize={knock.size ?? 6.4}
+        fill="#000"
+      >
+        {knock.text}
+      </text>
+    );
+  }
+  if (knock.rect) {
+    return (
+      <rect
+        key={key}
+        x={knock.rect.x}
+        y={knock.rect.y}
+        width={knock.rect.w}
+        height={knock.rect.h}
+        rx={knock.rect.rx ?? 0}
+        fill="#000"
+      />
+    );
+  }
+  if (knock.circle) {
+    return <circle key={key} cx={knock.circle.cx} cy={knock.circle.cy} r={knock.circle.r} fill="#000" />;
+  }
+  if (knock.d) {
+    if (knock.weight) {
+      return (
+        <path
+          key={key}
+          d={knock.d}
+          fill="none"
+          stroke="#000"
+          strokeWidth={knock.weight}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      );
+    }
+    return <path key={key} d={knock.d} fill="#000" />;
+  }
+  return null;
 }

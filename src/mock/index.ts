@@ -122,6 +122,8 @@ function mockTabs(): { workspaceId: string; target: TabTarget; pinned: boolean }
       return [tab({ kind: "file", path: ATLAS + "/documents/spec.docx", relPath: "documents/spec.docx" })];
     case "pptx":
       return [tab({ kind: "file", path: ATLAS + "/documents/deck.pptx", relPath: "documents/deck.pptx" })];
+    case "xlsx":
+      return [tab({ kind: "file", path: ATLAS + "/documents/budget.xlsx", relPath: "documents/budget.xlsx" })];
     case "zip":
       return [tab({ kind: "file", path: ATLAS + "/archives/bundle.zip", relPath: "archives/bundle.zip" })];
     case "video":
@@ -416,6 +418,7 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
         extension === "pdf" ? "application/pdf"
         : extension === "docx" ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
         : extension === "pptx" ? "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+        : extension === "xlsx" ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         : extension === "zip" ? "application/zip"
         : extension === "mp4" ? "video/mp4"
         : extension === "mp3" ? "audio/mpeg"

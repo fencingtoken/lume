@@ -1,96 +1,56 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ITheme, Terminal as XTerm } from "@xterm/xterm";
-import type { FitAddon } from "@xterm/addon-fit";
-import type { UnlistenFn } from "@tauri-apps/api/event";
-import { Eraser, RotateCw, Terminal as TerminalIcon, TriangleAlert, X } from "lucide-react";
-import type { TerminalInfo } from "@/types";
-import { useT } from "@/i18n";
-import { api, openExternal } from "@/lib/ipc";
-import { isTauri, platform } from "@/lib/platform";
+import type { KeyboardEvent as ReactKeyboardEvent } from "react";
+import { ChevronDown, Eraser, Plus, RotateCw, X } from "lucide-react";
+import { useT, type TFn } from "@/i18n";
+import { isTauri } from "@/lib/platform";
 import { useAppStore } from "@/store/appStore";
 import { Button } from "@/ui/Button";
 import { IconButton } from "@/ui/IconButton";
-import { Spinner } from "@/ui/Spinner";
-import "@xterm/xterm/css/xterm.css";
+import { TerminalGlyph } from "./TerminalGlyph";
 import "./terminal.css";
+import { TerminalSessionView } from "./TerminalSessionView";
+import type { TerminalSessionHandle, TerminalSessionMeta } from "./types";
 
-const OUTPUT_EVENT = "lume://terminal-output";
-const EXIT_EVENT = "lume://terminal-exit";
-
-const MONO_STACK =
-  '"JetBrains Mono Variable", "SF Mono", ui-monospace, Menlo, Consolas, monospace';
-
-type TerminalStatus = "idle" | "loading" | "running" | "exited" | "error";
-
-interface TerminalOutputPayload {
-  id: string;
-  data: string;
+interface PanelState {
+  sessions: TerminalSessionMeta[];
+  activeKey: string | null;
 }
 
-interface TerminalExitPayload {
-  id: string;
-  code: number;
-}
-
-function cssVar(name: string, fallback: string): string {
-  if (typeof window === "undefined") return fallback;
-  const value = window.getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-  return value || fallback;
-}
-
-/** xterm theme derived from the active CSS tokens at call time. */
-function terminalTheme(): ITheme {
-  const background = cssVar("--code-bg", "#101218");
-  const foreground = cssVar("--text", "#e9e4db");
-  const selection = cssVar("--selection", foreground);
-  const accent = cssVar("--accent", foreground);
+function createSessionMeta(key: string, ordinal: number, cwd: string | null): TerminalSessionMeta {
   return {
-    background,
-    foreground,
-    cursor: cssVar("--cursor", accent),
-    cursorAccent: background,
-    selectionBackground: selection,
-    selectionForeground: foreground,
-    selectionInactiveBackground: selection,
-    black: cssVar("--text-3", foreground),
-    red: cssVar("--syn-tag", "#e08c82"),
-    green: cssVar("--syn-string", "#a8c98a"),
-    yellow: cssVar("--syn-number", "#e5b179"),
-    blue: cssVar("--syn-function", "#8fc0d8"),
-    magenta: cssVar("--syn-keyword", "#d99ac0"),
-    cyan: cssVar("--syn-type", "#c2a8e0"),
-    white: foreground,
-    brightBlack: cssVar("--text-3", foreground),
-    brightRed: cssVar("--syn-invalid", "#e08c82"),
-    brightGreen: cssVar("--syn-string", "#a8c98a"),
-    brightYellow: cssVar("--syn-attribute", "#e0b36a"),
-    brightBlue: cssVar("--syn-function", "#8fc0d8"),
-    brightMagenta: cssVar("--syn-keyword", "#d99ac0"),
-    brightCyan: cssVar("--syn-type", "#c2a8e0"),
-    brightWhite: foreground,
+    key,
+    ordinal,
+    status: "loading",
+    shell: "",
+    cwd: cwd ?? "",
+    exitCode: null,
+    error: null,
   };
 }
 
-function decodeBase64(data: string): Uint8Array | null {
-  try {
-    const binary = window.atob(data);
-    const bytes = new Uint8Array(binary.length);
-    for (let index = 0; index < binary.length; index += 1) {
-      bytes[index] = binary.charCodeAt(index);
-    }
-    return bytes;
-  } catch {
-    return null;
+function sessionLabel(meta: TerminalSessionMeta | null, t: TFn): string {
+  if (!meta) return t("terminal.title");
+  const shellName = meta.shell ? meta.shell.split("/").pop() ?? meta.shell : "";
+  switch (meta.status) {
+    case "running":
+      return shellName || t("terminal.title");
+    case "loading":
+      return t("terminal.starting");
+    case "exited":
+      return t("terminal.exit");
+    case "error":
+      return t("terminal.error");
+    default:
+      return t("terminal.title");
   }
 }
 
-function errorMessage(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  if (typeof error === "string") return error;
-  return String(error);
-}
-
-export function TerminalPanel() {
+/**
+ * The drawer body. Owns the session list (tabs) and keeps every terminal view
+ * mounted; the App only hides this panel, it never unmounts it. Only a tab's
+ * close button (or app quit) destroys a PTY.
+ */
+export function TerminalPanel({ visible = true }: { visible?: boolean }) {
   const t = useT();
   const setTerminalOpen = useAppStore((state) => state.setTerminalOpen);
   const activeWorkspace = useAppStore(
@@ -98,311 +58,114 @@ export function TerminalPanel() {
   );
   const cwd = activeWorkspace?.path ?? null;
 
-  const hostRef = useRef<HTMLDivElement | null>(null);
-  const termRef = useRef<XTerm | null>(null);
-  const fitRef = useRef<FitAddon | null>(null);
-  const sessionRef = useRef<string | null>(null);
-  const pendingRef = useRef<{ id: string; data: string }[]>([]);
-  const lastSizeRef = useRef({ cols: 0, rows: 0 });
   const cwdRef = useRef<string | null>(cwd);
-  const mountedRef = useRef(true);
-  const generationRef = useRef(0);
+  const nextOrdinalRef = useRef(isTauri ? 2 : 1);
+  const viewHandles = useRef(new Map<string, TerminalSessionHandle>());
 
-  const [status, setStatus] = useState<TerminalStatus>("idle");
-  const [info, setInfo] = useState<TerminalInfo | null>(null);
-  const [exitCode, setExitCode] = useState<number | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [panel, setPanel] = useState<PanelState>(() => {
+    if (!isTauri) return { sessions: [], activeKey: null };
+    const first = createSessionMeta("terminal-1", 1, cwd);
+    return { sessions: [first], activeKey: first.key };
+  });
 
   useEffect(() => {
     cwdRef.current = cwd;
   }, [cwd]);
 
-  const startSession = useCallback(async (options?: { reset?: boolean }) => {
-    if (!isTauri) return;
-    const term = termRef.current;
-    if (!term) return;
-
-    const generation = generationRef.current + 1;
-    generationRef.current = generation;
-
-    const previous = sessionRef.current;
-    sessionRef.current = null;
-    if (previous) {
-      void api.terminalClose(previous).catch(() => undefined);
-    }
-    pendingRef.current = [];
-
-    setStatus("loading");
-    setExitCode(null);
-    setError(null);
-    if (options?.reset) term.reset();
-
-    try {
-      // Make sure JetBrains Mono has loaded before measuring the cell grid.
-      await document.fonts.ready.catch(() => undefined);
-      await new Promise<void>((resolve) => {
-        window.requestAnimationFrame(() => resolve());
-      });
-      if (generationRef.current !== generation || !mountedRef.current || !termRef.current) return;
-
-      const fit = fitRef.current;
-      if (fit) {
-        try {
-          fit.fit();
-        } catch {
-          // Layout may still be settling; ResizeObserver will retry.
-        }
-      }
-      const proposed = fit?.proposeDimensions();
-      const cols = Math.max(2, Math.min(500, proposed?.cols ?? term.cols ?? 80));
-      const rows = Math.max(2, Math.min(500, proposed?.rows ?? term.rows ?? 24));
-
-      const created = await api.terminalCreate(cwdRef.current, cols, rows);
-      if (generationRef.current !== generation || !mountedRef.current) {
-        void api.terminalClose(created.id).catch(() => undefined);
-        return;
-      }
-
-      sessionRef.current = created.id;
-      lastSizeRef.current = { cols: created.cols, rows: created.rows };
-
-      // Flush prompt bytes that arrived before terminal_create resolved.
-      const pending = pendingRef.current;
-      pendingRef.current = [];
-      for (const chunk of pending) {
-        if (chunk.id !== created.id) continue;
-        const bytes = decodeBase64(chunk.data);
-        if (bytes) term.write(bytes);
-      }
-
-      setInfo(created);
-      setStatus("running");
-      window.requestAnimationFrame(() => {
-        if (mountedRef.current && sessionRef.current === created.id) term.focus();
-      });
-    } catch (startError) {
-      if (generationRef.current !== generation || !mountedRef.current) return;
-      pendingRef.current = [];
-      setStatus("error");
-      setError(errorMessage(startError));
-    }
+  const registerHandle = useCallback((key: string, handle: TerminalSessionHandle | null) => {
+    if (handle) viewHandles.current.set(key, handle);
+    else viewHandles.current.delete(key);
   }, []);
 
-  useEffect(() => {
-    if (!isTauri) return;
-    mountedRef.current = true;
-    const host = hostRef.current;
-    if (!host) return;
-
-    let disposed = false;
-    let term: XTerm | null = null;
-    let fit: FitAddon | null = null;
-    let resizeObserver: ResizeObserver | null = null;
-    let themeObserver: MutationObserver | null = null;
-    let resizeTimer: number | undefined;
-    const disposables: { dispose(): void }[] = [];
-    const unlisteners: UnlistenFn[] = [];
-
-    const applyTheme = () => {
-      if (term) term.options.theme = terminalTheme();
-    };
-
-    const scheduleFit = () => {
-      if (resizeTimer !== undefined) window.clearTimeout(resizeTimer);
-      resizeTimer = window.setTimeout(() => {
-        if (disposed || !term || !fit) return;
-        if (!host.isConnected || host.clientWidth < 40 || host.clientHeight < 24) return;
-        try {
-          fit.fit();
-        } catch {
-          return;
-        }
-        const cols = term.cols;
-        const rows = term.rows;
-        if (cols < 2 || rows < 2) return;
-        const id = sessionRef.current;
-        if (!id) return;
-        const last = lastSizeRef.current;
-        if (last.cols === cols && last.rows === rows) return;
-        lastSizeRef.current = { cols, rows };
-        void api.terminalResize(id, cols, rows).catch(() => undefined);
-      }, 90);
-    };
-
-    const teardown = () => {
-      disposed = true;
-      mountedRef.current = false;
-      generationRef.current += 1;
-      if (resizeTimer !== undefined) window.clearTimeout(resizeTimer);
-      resizeObserver?.disconnect();
-      themeObserver?.disconnect();
-      for (const disposable of disposables) disposable.dispose();
-      for (const unlisten of unlisteners) unlisten();
-      const active = sessionRef.current;
-      sessionRef.current = null;
-      pendingRef.current = [];
-      if (active) void api.terminalClose(active).catch(() => undefined);
-      term?.dispose();
-      term = null;
-      fit = null;
-      termRef.current = null;
-      fitRef.current = null;
-    };
-
-    void (async () => {
-      try {
-        const [xterm, fitModule, webLinksModule] = await Promise.all([
-          import("@xterm/xterm"),
-          import("@xterm/addon-fit"),
-          import("@xterm/addon-web-links"),
-        ]);
-        if (disposed || !host.isConnected) return;
-
-        const terminal = new xterm.Terminal({
-          allowProposedApi: false,
-          cursorBlink: true,
-          cursorStyle: "bar",
-          fontFamily: MONO_STACK,
-          fontSize: 12.5,
-          fontWeight: "400",
-          fontWeightBold: "600",
-          lineHeight: 1.32,
-          letterSpacing: 0,
-          macOptionIsMeta: true,
-          rightClickSelectsWord: true,
-          scrollback: 5000,
-          theme: terminalTheme(),
-          convertEol: false,
-        });
-        const fitAddon = new fitModule.FitAddon();
-        terminal.loadAddon(fitAddon);
-        terminal.loadAddon(
-          new webLinksModule.WebLinksAddon((event, uri) => {
-            event.preventDefault();
-            void openExternal(uri);
-          }),
-        );
-        terminal.open(host);
-
-        // macOS: let Lume global shortcuts (and native copy/paste) win over
-        // xterm; Cmd combinations are never legitimate shell input.
-        if (platform === "macos") {
-          terminal.attachCustomKeyEventHandler((event) => {
-            if (event.metaKey && !event.altKey && !event.ctrlKey) return false;
-            return true;
-          });
-        }
-
-        term = terminal;
-        fit = fitAddon;
-        termRef.current = terminal;
-        fitRef.current = fitAddon;
-
-        disposables.push(
-          terminal.onData((data) => {
-            const id = sessionRef.current;
-            if (id) void api.terminalWrite(id, data).catch(() => undefined);
-          }),
-        );
-
-        resizeObserver = new ResizeObserver(() => scheduleFit());
-        resizeObserver.observe(host);
-        themeObserver = new MutationObserver(applyTheme);
-        themeObserver.observe(document.documentElement, {
-          attributes: true,
-          attributeFilter: ["data-theme", "data-mode"],
-        });
-
-        const { listen } = await import("@tauri-apps/api/event");
-        const stopOutput = await listen<TerminalOutputPayload>(OUTPUT_EVENT, (event) => {
-          const payload = event.payload;
-          if (!payload || typeof payload.id !== "string") return;
-          const bytes = decodeBase64(payload.data);
-          if (!bytes) return;
-          if (payload.id === sessionRef.current) {
-            terminal.write(bytes);
-            return;
-          }
-          if (sessionRef.current === null) {
-            const pending = pendingRef.current;
-            pending.push({ id: payload.id, data: payload.data });
-            if (pending.length > 32) pending.shift();
-          }
-        });
-        const stopExit = await listen<TerminalExitPayload>(EXIT_EVENT, (event) => {
-          const payload = event.payload;
-          if (!payload || payload.id !== sessionRef.current) return;
-          sessionRef.current = null;
-          setExitCode(typeof payload.code === "number" ? payload.code : null);
-          setStatus("exited");
-        });
-
-        if (disposed) {
-          stopOutput();
-          stopExit();
-          return;
-        }
-        unlisteners.push(stopOutput, stopExit);
-
-        scheduleFit();
-        await startSession();
-        scheduleFit();
-      } catch (mountError) {
-        if (!disposed) {
-          setStatus("error");
-          setError(errorMessage(mountError));
-        }
+  const updateMeta = useCallback((key: string, meta: TerminalSessionMeta) => {
+    setPanel((prev) => {
+      const index = prev.sessions.findIndex((session) => session.key === key);
+      if (index < 0) return prev;
+      const current = prev.sessions[index];
+      if (
+        current.status === meta.status &&
+        current.shell === meta.shell &&
+        current.cwd === meta.cwd &&
+        current.exitCode === meta.exitCode &&
+        current.error === meta.error &&
+        current.ordinal === meta.ordinal
+      ) {
+        return prev;
       }
-    })();
+      const sessions = prev.sessions.slice();
+      sessions[index] = meta;
+      return { ...prev, sessions };
+    });
+  }, []);
 
-    return teardown;
-  }, [startSession]);
+  const selectSession = useCallback((key: string) => {
+    setPanel((prev) => (prev.activeKey === key ? prev : { ...prev, activeKey: key }));
+  }, []);
 
-  useEffect(() => {
-    if (!isTauri) return;
-    const previous = cwdRef.current;
-    cwdRef.current = cwd;
-    if (previous === cwd) return;
-    if (!termRef.current) return;
-    void startSession({ reset: true });
-  }, [cwd, startSession]);
+  const addSession = useCallback(() => {
+    const ordinal = nextOrdinalRef.current;
+    nextOrdinalRef.current += 1;
+    const meta = createSessionMeta("terminal-" + ordinal, ordinal, cwdRef.current);
+    setPanel((prev) => ({ sessions: [...prev.sessions, meta], activeKey: meta.key }));
+  }, []);
 
-  const displayCwd = info?.cwd ?? cwd ?? "~";
-  const shellName = info?.shell ? info.shell.split("/").pop() ?? info.shell : "";
-  const statusText =
-    status === "running"
-      ? shellName || t("terminal.title")
-      : status === "loading"
-        ? t("terminal.starting")
-        : status === "exited"
-          ? t("terminal.exit")
-          : status === "error"
-            ? t("terminal.error")
-            : t("terminal.title");
+  const closeSession = useCallback((key: string) => {
+    setPanel((prev) => {
+      const index = prev.sessions.findIndex((session) => session.key === key);
+      if (index < 0) return prev;
+      const sessions = prev.sessions.filter((session) => session.key !== key);
+      let activeKey = prev.activeKey;
+      if (activeKey === key) {
+        const neighbour = sessions[Math.min(index, sessions.length - 1)];
+        activeKey = neighbour?.key ?? null;
+      }
+      return { sessions, activeKey };
+    });
+  }, []);
+
+  const onTabsKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    if (panel.sessions.length < 2) return;
+    const index = panel.sessions.findIndex((session) => session.key === panel.activeKey);
+    if (index < 0) return;
+    event.preventDefault();
+    const offset = event.key === "ArrowRight" ? 1 : -1;
+    const next = panel.sessions[(index + offset + panel.sessions.length) % panel.sessions.length];
+    selectSession(next.key);
+  };
+
+  const active = panel.sessions.find((session) => session.key === panel.activeKey) ?? null;
+  const activeHandle = () => (panel.activeKey ? viewHandles.current.get(panel.activeKey) : undefined);
 
   if (!isTauri) {
     return (
-      <div className="terminal-root" data-terminal-mode="desktop-only">
+      <div
+        className="terminal-root"
+        data-terminal-mode="desktop-only"
+        data-panel-visible={visible ? "true" : "false"}
+        data-session-count="0"
+      >
         <header className="terminal-toolbar">
           <div className="terminal-toolbar__title">
-            <TerminalIcon size={14} strokeWidth={1.8} aria-hidden="true" />
+            <TerminalGlyph size={15} strokeWidth={1.7} />
             <span>{t("terminal.title")}</span>
           </div>
           <div className="terminal-toolbar__actions">
             <IconButton
               size="sm"
               iconSize={14}
-              icon={X}
-              label={t("terminal.close")}
-              tip={t("terminal.close")}
+              icon={ChevronDown}
+              label={t("terminal.hide")}
+              tip={t("terminal.hide")}
+              data-terminal-hide="true"
               onClick={() => setTerminalOpen(false)}
             />
           </div>
         </header>
-        <div className="terminal-stage terminal-stage--desktop-only">
+        <div className="terminal-stage terminal-stage--centered">
           <div className="terminal-desktop-only">
             <span className="terminal-desktop-only__icon">
-              <TerminalIcon size={24} strokeWidth={1.5} aria-hidden="true" />
+              <TerminalGlyph size={26} strokeWidth={1.5} />
             </span>
             <div className="terminal-desktop-only__title">{t("terminal.desktopOnly")}</div>
             <p className="terminal-desktop-only__hint">{t("terminal.desktopOnlyHint")}</p>
@@ -413,14 +176,55 @@ export function TerminalPanel() {
   }
 
   return (
-    <div className="terminal-root" data-terminal-mode="pty">
-      <header className="terminal-toolbar">
-        <span className="terminal-status" data-status={status} aria-hidden="true" />
+    <div
+      className="terminal-root"
+      data-terminal-mode="pty"
+      data-panel-visible={visible ? "true" : "false"}
+      data-session-count={panel.sessions.length}
+    >
+      <header className="terminal-toolbar terminal-toolbar--tabs">
+        <div className="terminal-tabs" onKeyDown={onTabsKeyDown}>
+          {panel.sessions.map((session) => {
+            const selected = session.key === panel.activeKey;
+            return (
+              <div key={session.key} className={"terminal-tab" + (selected ? " is-active" : "")}>
+                <button
+                  type="button"
+                  className="terminal-tab__select"
+                  aria-current={selected ? "true" : undefined}
+                  title={session.cwd || undefined}
+                  onClick={() => selectSession(session.key)}
+                >
+                  <span className="terminal-status" data-status={session.status} aria-hidden="true" />
+                  <span className="terminal-tab__label">{t("terminal.tab", { n: session.ordinal })}</span>
+                </button>
+                <button
+                  type="button"
+                  className="terminal-tab__close"
+                  aria-label={t("terminal.kill")}
+                  title={t("terminal.closeHint")}
+                  onClick={() => closeSession(session.key)}
+                >
+                  <X size={11} strokeWidth={2} aria-hidden="true" />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+        <IconButton
+          size="sm"
+          iconSize={14}
+          icon={Plus}
+          label={t("terminal.newTab")}
+          tip={t("terminal.newTab")}
+          className="terminal-new-tab"
+          onClick={addSession}
+        />
         <div className="terminal-meta">
-          <span className="terminal-meta__shell">{statusText}</span>
-          {status === "running" ? (
-            <span className="terminal-meta__cwd" title={displayCwd}>
-              {displayCwd}
+          <span className="terminal-meta__shell">{sessionLabel(active, t)}</span>
+          {active && active.status === "running" && active.cwd ? (
+            <span className="terminal-meta__cwd" title={active.cwd}>
+              {active.cwd}
             </span>
           ) : null}
         </div>
@@ -431,8 +235,8 @@ export function TerminalPanel() {
             icon={RotateCw}
             label={t("terminal.restart")}
             tip={t("terminal.restart")}
-            disabled={status === "loading"}
-            onClick={() => void startSession({ reset: true })}
+            disabled={!active || active.status === "loading"}
+            onClick={() => activeHandle()?.restart()}
           />
           <IconButton
             size="sm"
@@ -440,54 +244,51 @@ export function TerminalPanel() {
             icon={Eraser}
             label={t("terminal.clear")}
             tip={t("terminal.clear")}
-            onClick={() => termRef.current?.clear()}
+            disabled={!active}
+            onClick={() => activeHandle()?.clear()}
           />
           <span className="terminal-toolbar__divider" aria-hidden="true" />
           <IconButton
             size="sm"
             iconSize={14}
-            icon={X}
-            label={t("terminal.close")}
-            tip={t("terminal.close")}
+            icon={ChevronDown}
+            label={t("terminal.hide")}
+            tip={t("terminal.hide")}
+            data-terminal-hide="true"
             onClick={() => setTerminalOpen(false)}
           />
         </div>
       </header>
-      <div className="terminal-stage">
-        <div
-          className="terminal-host"
-          ref={hostRef}
-          onMouseDown={() => termRef.current?.focus()}
-        />
-        {status === "loading" ? (
-          <div className="terminal-overlay" role="status">
-            <Spinner size={16} />
-            <span>{t("terminal.loading")}</span>
-          </div>
-        ) : null}
-        {status === "error" ? (
-          <div className="terminal-overlay terminal-overlay--error" role="alert">
-            <TriangleAlert size={18} strokeWidth={1.7} aria-hidden="true" />
-            <div className="terminal-overlay__title">{t("terminal.error")}</div>
-            {error ? <div className="terminal-overlay__detail">{error}</div> : null}
-            <Button variant="soft" size="sm" onClick={() => void startSession({ reset: true })}>
-              {t("terminal.restart")}
-            </Button>
-          </div>
-        ) : null}
-        {status === "exited" ? (
-          <div className="terminal-banner" role="status">
-            <span className="terminal-status" data-status="exited" aria-hidden="true" />
-            <span className="terminal-banner__text">
-              {t("terminal.exit")}
-              {exitCode !== null ? " · " + t("terminal.exitCode", { code: exitCode }) : ""}
+      {panel.sessions.length === 0 ? (
+        <div className="terminal-stage terminal-stage--centered">
+          <div className="terminal-empty">
+            <span className="terminal-empty__icon">
+              <TerminalGlyph size={26} strokeWidth={1.5} />
             </span>
-            <Button variant="soft" size="sm" onClick={() => void startSession({ reset: true })}>
-              {t("terminal.restart")}
+            <div className="terminal-empty__title">{t("terminal.empty")}</div>
+            <p className="terminal-empty__hint">{t("terminal.emptyHint")}</p>
+            <Button variant="soft" size="sm" onClick={addSession}>
+              <Plus size={13} strokeWidth={2} aria-hidden="true" />
+              {t("terminal.newTab")}
             </Button>
           </div>
-        ) : null}
-      </div>
+        </div>
+      ) : (
+        <div className="terminal-stage terminal-stage--sessions">
+          {panel.sessions.map((session) => (
+            <TerminalSessionView
+              key={session.key}
+              sessionKey={session.key}
+              ordinal={session.ordinal}
+              cwd={session.cwd || cwd}
+              active={session.key === panel.activeKey}
+              visible={visible}
+              onMetaChange={updateMeta}
+              registerHandle={registerHandle}
+            />
+          ))}
+        </div>
+      )}
     </div>
   );
 }

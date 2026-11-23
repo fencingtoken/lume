@@ -100,6 +100,10 @@ function sanitizeSettings(settings: AppSettings): AppSettings {
     docFontSize: clamp(settings.docFontSize, 13, 22, DEFAULT_SETTINGS.docFontSize),
     codeFontFamily: fonts.includes(settings.codeFontFamily) ? settings.codeFontFamily : DEFAULT_SETTINGS.codeFontFamily,
     docWidth: settings.docWidth === "wide" ? "wide" : "narrow",
+    materialOpacity:
+      typeof settings.materialOpacity === "number" && Number.isFinite(settings.materialOpacity)
+        ? Math.min(1, Math.max(0.45, settings.materialOpacity))
+        : DEFAULT_SETTINGS.materialOpacity,
     sidebarWidth: clamp(settings.sidebarWidth, 220, 460, DEFAULT_SETTINGS.sidebarWidth),
     outlineWidth: clamp(settings.outlineWidth, 180, 360, DEFAULT_SETTINGS.outlineWidth),
     ignorePatterns: Array.isArray(settings.ignorePatterns)
