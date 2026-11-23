@@ -118,6 +118,8 @@ export function ExplorerTree({ workspace, onAddFolder }: ExplorerTreeProps) {
   const ignorePatterns = useAppStore((state) => state.settings.ignorePatterns);
   const showIgnored = useAppStore((state) => state.settings.showIgnored);
   const gitEntries = useAppStore((state) => state.gitStatus[workspace.id]);
+  // Bumped by the store whenever this workspace changed on disk.
+  const fsRevision = useAppStore((state) => state.fsRevision[workspace.id]) ?? 0;
   const activePath = useAppStore((state) => {
     const tab = state.tabs.find((item) => item.id === state.activeTabId);
     return tab && tab.target.kind === "file" && tab.workspaceId === workspace.id ? tab.target.path : null;
@@ -131,6 +133,10 @@ export function ExplorerTree({ workspace, onAddFolder }: ExplorerTreeProps) {
   const statusIndex = useMemo(() => buildGitStatusIndex(gitEntries), [gitEntries]);
 
   const [dirs, setDirs] = useState<Record<string, DirEntry>>({});
+  // Latest listings without making the silent-refresh effect depend on `dirs`.
+  const dirsRef = useRef(dirs);
+  dirsRef.current = dirs;
+  const fsRefreshTimer = useRef<number | null>(null);
   const [focusedIndex, setFocusedIndex] = useState(-1);
   const [menu, setMenu] = useState<{ x: number; y: number; node: FileNode } | null>(null);
   const [copied, setCopied] = useState(false);
@@ -196,6 +202,48 @@ export function ExplorerTree({ workspace, onAddFolder }: ExplorerTreeProps) {
     }
     for (const path of needed) loadDir(path);
   }, [dirs, expandedPaths, loadDir]);
+
+  /**
+   * Re-read one already-loaded directory in place. Unlike `loadDir` this never
+   * flips the entry to "loading", so external changes swap rows without a
+   * skeleton flash, and a directory that vanished keeps its last rows until the
+   * user re-opens it.
+   */
+  const refreshDir = useCallback(
+    (rel: string) => {
+      const gen = generation.current;
+      api
+        .listDir(workspace.path, rel, ignore, showIgnored)
+        .then((nodes) => {
+          if (generation.current !== gen) return;
+          setDirs((previous) =>
+            previous[rel]
+              ? { ...previous, [rel]: { status: "ready", nodes: sortFileNodes(nodes) } }
+              : previous,
+          );
+        })
+        .catch(() => undefined);
+    },
+    [workspace.path, ignore, showIgnored],
+  );
+
+  // Silent refresh on external changes: refetch every directory that is already
+  // on screen (root + expanded), keeping expansion, focus and scroll untouched.
+  // A short debounce coalesces bursts (a `git checkout` emits many batches).
+  useEffect(() => {
+    if (fsRevision === 0) return;
+    if (fsRefreshTimer.current !== null) window.clearTimeout(fsRefreshTimer.current);
+    fsRefreshTimer.current = window.setTimeout(() => {
+      fsRefreshTimer.current = null;
+      for (const rel of Object.keys(dirsRef.current)) refreshDir(rel);
+    }, 120);
+    return () => {
+      if (fsRefreshTimer.current !== null) {
+        window.clearTimeout(fsRefreshTimer.current);
+        fsRefreshTimer.current = null;
+      }
+    };
+  }, [fsRevision, refreshDir]);
 
   const retry = useCallback((rel: string) => {
     setDirs((previous) => {

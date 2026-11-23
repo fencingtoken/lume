@@ -22,6 +22,8 @@ export interface AppSettings {
   terminalHeight: number;
   /** 0.45–1.0; controls the alpha of title bar / sidebar / panel materials. */
   materialOpacity: number;
+  /** Reload open files and refresh the tree when they change on disk. */
+  autoRefresh: boolean;
 }
 
 export interface Workspace {
@@ -180,6 +182,18 @@ export interface Tab {
   preview: boolean;
   pinned: boolean;
   revealToken: number;
+  /** Bumped when the file changed on disk; remounts the viewer to re-read it. */
+  reloadToken?: number;
+}
+
+/** Payload of the native `lume://fs-change` event and the browser mock event. */
+export interface FsChangeEvent {
+  /** Canonical workspace root. */
+  workspace: string;
+  /** Workspace-relative, forward-slash, deduped and capped paths. */
+  paths: string[];
+  /** Coarse batch hint: `modified` | `deleted` | `mixed`. */
+  kind: string;
 }
 
 export type SidebarView = "files" | "git" | "search";

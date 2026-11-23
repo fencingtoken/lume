@@ -178,6 +178,7 @@ export function Explorer() {
           <div className="explorer-actions">
             <IconButton
               size="sm"
+              tipPos="right"
               icon={Search}
               label={t("explorer.filter")}
               active={filterOpen}
@@ -186,6 +187,7 @@ export function Explorer() {
             />
             <IconButton
               size="sm"
+              tipPos="right"
               icon={RefreshCw}
               label={t("explorer.refresh")}
               disabled={!workspace || workspaceUnavailable}
@@ -193,6 +195,7 @@ export function Explorer() {
             />
             <IconButton
               size="sm"
+              tipPos="right"
               icon={ListCollapse}
               label={t("explorer.collapseAll")}
               disabled={!workspace || workspaceUnavailable || expandedCount === 0}
@@ -200,6 +203,7 @@ export function Explorer() {
             />
             <IconButton
               size="sm"
+              tipPos="right"
               icon={showIgnored ? EyeOff : Eye}
               label={showIgnored ? t("explorer.hideIgnored") : t("explorer.showIgnored")}
               active={showIgnored}
@@ -208,6 +212,7 @@ export function Explorer() {
             />
             <IconButton
               size="sm"
+              tipPos="right"
               icon={FolderPlus}
               label={t("explorer.addFolder")}
               onClick={addFolder}

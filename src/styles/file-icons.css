@@ -29,7 +29,7 @@
   --fi-code: #5b6b7a;
   --fi-md: #b0632c;
   --fi-text: #7f7669;
-  --fi-pdf: #a8404e;
+  --fi-pdf: #b30b00;
   --fi-notebook: #4f5f9e;
   --fi-json: #64791f;
   --fi-yaml: #6c5a96;
@@ -42,9 +42,9 @@
   --fi-svg: #8a4f96;
   --fi-video: #45658a;
   --fi-audio: #8e5160;
-  --fi-doc: #0069a4;
-  --fi-slides: #b34f2f;
-  --fi-sheet: #2f7d4d;
+  --fi-doc: #185abd;
+  --fi-slides: #c43e1c;
+  --fi-sheet: #107c41;
   --fi-patch: #3f7a4d;
   --fi-shell: #2c7d72;
   --fi-git: #8f6b2a;
@@ -63,7 +63,7 @@
   --fi-code: #9fb0c0;
   --fi-md: #e3a267;
   --fi-text: #b6aea2;
-  --fi-pdf: #e09a9a;
+  --fi-pdf: #c92b20;
   --fi-notebook: #a8b0e8;
   --fi-json: #c2cd78;
   --fi-yaml: #bcb0e8;
@@ -76,9 +76,9 @@
   --fi-svg: #d4a8dd;
   --fi-video: #94b3dc;
   --fi-audio: #e892ac;
-  --fi-doc: #69b7f8;
-  --fi-slides: #e99a75;
-  --fi-sheet: #7fc9a0;
+  --fi-doc: #3e7fd1;
+  --fi-slides: #d75a35;
+  --fi-sheet: #1e9556;
   --fi-patch: #7fbf8f;
   --fi-shell: #7fd0c2;
   --fi-git: #d8b27c;

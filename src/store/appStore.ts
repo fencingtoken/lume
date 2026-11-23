@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import type {
   AppSettings,
+  FsChangeEvent,
   GitInfo,
   GitStatusEntry,
   PersistedSession,
@@ -12,7 +13,7 @@ import type {
 } from "@/types";
 import { api } from "@/lib/ipc";
 import { DEFAULT_SESSION, DEFAULT_SETTINGS } from "@/lib/defaults";
-import { baseName, dirName, relativePath } from "@/lib/path";
+import { baseName, dirName, normalizeSlashes, relativePath } from "@/lib/path";
 
 interface OpenFileOptions {
   line?: number;
@@ -46,6 +47,14 @@ interface AppState {
   gitVersion: number;
   refreshToken: number;
   searchFocusToken: number;
+  /** Monotonic per-workspace filesystem revision; tree/index reload when it changes. */
+  fsRevision: Record<string, number>;
+  /** Last time an external change was observed for a workspace (ms epoch). */
+  fsChangedAt: Record<string, number>;
+  /** Workspace-relative paths from the last batch, for debugging and stale hints. */
+  fsChangedPaths: Record<string, string[]>;
+  /** Timestamp of the last "File updated" toast; null when nothing is showing. */
+  fsNotice: number | null;
 
   init: () => Promise<void>;
   addWorkspace: (path: string) => Promise<Workspace | null>;
@@ -80,6 +89,8 @@ interface AppState {
   setReading: (key: string, value: number) => void;
   getActiveWorkspace: () => Workspace | null;
   setWorkspaceError: (message: string | null) => void;
+  applyFsChange: (event: FsChangeEvent) => void;
+  dismissFsNotice: () => void;
   persistNow: (force?: boolean) => Promise<void>;
 }
 
@@ -197,6 +208,10 @@ export const useAppStore = create<AppState>()((set, get) => ({
   gitVersion: 0,
   refreshToken: 0,
   searchFocusToken: 0,
+  fsRevision: {},
+  fsChangedAt: {},
+  fsChangedPaths: {},
+  fsNotice: null,
 
   async init() {
     try {
@@ -715,6 +730,60 @@ export const useAppStore = create<AppState>()((set, get) => ({
 
   setWorkspaceError(message) {
     set({ workspaceError: message });
+  },
+
+  /**
+   * React to a debounced native filesystem batch (read-only: nothing is written
+   * back). Always refreshes the tree/git revision; reloads open file tabs only
+   * while `settings.autoRefresh` is on, so a reader who pinned a scroll position
+   * is never surprised by content moving under them.
+   */
+  applyFsChange(event) {
+    const state = get();
+    const workspace =
+      state.workspaces.find(
+        (item) => item.path === event.workspace || item.id === event.workspace,
+      ) ?? null;
+    if (!workspace) return;
+
+    const changed = new Set(
+      (Array.isArray(event.paths) ? event.paths : [])
+        .filter((path): path is string => typeof path === "string" && path.length > 0)
+        .map((path) => normalizeSlashes(path)),
+    );
+    if (changed.size === 0) return;
+
+    const autoRefresh = state.settings.autoRefresh;
+    const changedList = Array.from(changed).slice(0, 200);
+
+    set((previous) => {
+      const tabs = autoRefresh
+        ? previous.tabs.map((tab) => {
+            if (tab.workspaceId !== workspace.id || tab.target.kind !== "file") return tab;
+            const relPath = normalizeSlashes(relativePath(workspace.path, tab.target.path));
+            if (!changed.has(relPath) && !changed.has(normalizeSlashes(tab.target.path))) return tab;
+            return { ...tab, reloadToken: (tab.reloadToken ?? 0) + 1 };
+          })
+        : previous.tabs;
+      return {
+        tabs,
+        fsRevision: {
+          ...previous.fsRevision,
+          [workspace.id]: (previous.fsRevision[workspace.id] ?? 0) + 1,
+        },
+        fsChangedAt: { ...previous.fsChangedAt, [workspace.id]: Date.now() },
+        fsChangedPaths: { ...previous.fsChangedPaths, [workspace.id]: changedList },
+        fsNotice: autoRefresh ? Date.now() : previous.fsNotice,
+      };
+    });
+
+    // The tree revision is enough for files; git needs a fresh status pass.
+    if (workspace.isGit) void get().refreshGit(workspace.id);
+  },
+
+  dismissFsNotice() {
+    if (get().fsNotice === null) return;
+    set({ fsNotice: null });
   },
 
   async persistNow(force = false) {

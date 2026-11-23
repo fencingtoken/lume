@@ -19,6 +19,10 @@
    Silhouettes
    ───────────────────────────────────────────────────────────────────────────── */
 
+/** Portrait paper sheet with a folded top-right corner (Office pages, PDF). */
+const PAPER =
+  "M4.6 1.2H9.9L13.6 4.9V13A1.9 1.9 0 0 1 11.7 14.9H4.6A1.9 1.9 0 0 1 2.7 13V3.1A1.9 1.9 0 0 1 4.6 1.2Z";
+
 /** Worksheet grid object — no page, just the sheet of cells. */
 const WORKSHEET =
   "M3 1.8H13A1.7 1.7 0 0 1 14.7 3.5V12.5A1.7 1.7 0 0 1 13 14.2H3A1.7 1.7 0 0 1 1.3 12.5V3.5A1.7 1.7 0 0 1 3 1.8Z";
@@ -86,6 +90,10 @@ export interface GlyphKnock {
   x?: number;
   y?: number;
   weight?: number;
+  /** Render in white (Office/PDF product marks) instead of the tone. */
+  white?: boolean;
+  /** Extra opacity for marks (fold shading). */
+  opacity?: number;
 }
 
 export interface GlyphDef {
@@ -103,8 +111,18 @@ export type GlyphBase = "file" | "folder";
    ───────────────────────────────────────────────────────────────────────────── */
 
 const typeMono = (text: string, size: number, y = 11.1): GlyphKnock => ({ text, size, x: 8, y });
-const bar = (x: number, y: number, w: number, h: number, rx = 0.45): GlyphKnock => ({
+const bar = (
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  rx = 0.45,
+  white = false,
+  opacity?: number,
+): GlyphKnock => ({
   rect: { x, y, w, h, rx },
+  white,
+  opacity,
 });
 const dot = (cx: number, cy: number, r: number): GlyphKnock => ({ circle: { cx, cy, r } });
 const stroke = (d: string, weight: number): GlyphKnock => ({ d, weight });
@@ -129,8 +147,26 @@ const GLYPH_TABLE = {
     field: [],
     marks: [bar(4.2, 5.0, 7.6, 1.9, 0.95), bar(4.2, 8.05, 7.6, 1.9, 0.95), bar(4.2, 11.1, 4.9, 1.9, 0.95)],
   },
-  doc: { field: [], marks: [typeMono("W", 13.6, 12.9)] },
-  pdf: { field: [], marks: [typeMono("PDF", 8.8, 11.3)] },
+  doc: {
+    field: [PAPER],
+    marks: [
+      { d: "M9.9 1.2 13.6 4.9H9.9Z", white: true, opacity: 0.45 },
+      { d: "M9.9 1.2V4.9H13.6", weight: 0.8, white: true, opacity: 0.65 },
+      { text: "W", size: 11.0, x: 8, y: 12.5, white: true },
+      bar(4.4, 13.55, 7.4, 0.55, 0.27, true, 0.7),
+    ],
+  },
+  pdf: {
+    field: [PAPER],
+    marks: [
+      { d: "M9.9 1.2 13.6 4.9H9.9Z", white: true, opacity: 0.45 },
+      { d: "M9.9 1.2V4.9H13.6", weight: 0.8, white: true, opacity: 0.65 },
+      { text: "P", size: 9.8, x: 5.1, y: 12.2, white: true },
+      { text: "DF", size: 4.4, x: 10.5, y: 11.9, white: true },
+      { d: "M4.2 12.8c1.3-1.0 2.5 1.0 3.8 0s2.5 1.0 3.8 0", weight: 1.0, white: true },
+      bar(4.4, 13.55, 7.4, 0.55, 0.27, true, 0.7),
+    ],
+  },
   patch: {
     field: [],
     marks: [stroke("M8 3.4v4.8M5.7 5.8h4.6", 2.2), stroke("M5.7 12.0h4.6", 2.2)],
@@ -189,20 +225,25 @@ const GLYPH_TABLE = {
   font: { field: [], marks: [typeMono("Aa", 8.8, 11.2)] },
 
 
-  /* Worksheet — no page behind the grid. */
+  /* Worksheet — green Excel tablet with white grid and bold X. */
   sheet: {
     field: [WORKSHEET],
-    knock: [bar(1.3, 4.5, 13.4, 0.95, 0), bar(7.5, 4.5, 0.95, 9.7, 0), bar(1.3, 8.85, 13.4, 0.95, 0)],
+    marks: [
+      bar(1.3, 4.25, 13.4, 1.35, 0, true),
+      bar(7.55, 5.6, 0.9, 8.6, 0, true, 0.55),
+      bar(1.3, 8.95, 13.4, 0.9, 0, true, 0.55),
+      { d: "M4.0 10.0 11.4 12.8M11.4 10.0 4.0 12.8", weight: 1.5, white: true },
+    ],
   },
 
-  /* Presentation — wide slide with a large P and a small chart, no page. */
+  /* Presentation — orange 16:9 slide with large white P + small chart. */
   slides: {
     field: [SLIDE],
-    knock: [
-      { text: "P", size: 9.4, x: 5.9, y: 11.2 },
-      bar(9.5, 8.9, 0.9, 2.0, 0.25),
-      bar(10.8, 7.6, 0.9, 3.3, 0.25),
-      bar(12.1, 9.7, 0.9, 1.2, 0.25),
+    marks: [
+      { text: "P", size: 9.6, x: 5.7, y: 11.3, white: true },
+      bar(9.4, 8.7, 1.0, 2.2, 0.3, true),
+      bar(10.8, 7.3, 1.0, 3.6, 0.3, true),
+      bar(12.2, 9.6, 1.0, 1.3, 0.3, true),
     ],
   },
 

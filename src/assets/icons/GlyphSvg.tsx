@@ -65,6 +65,8 @@ export function GlyphSvg({ glyph, tone, size = 14, expanded = false, className }
 /** One tone-coloured mark for fieldless typographic families. */
 function renderMark(mark: GlyphKnock, index: number) {
   const key = "mark-" + index;
+  const ink = mark.white ? "#fff" : "currentColor";
+  const opacity = mark.opacity;
   if (mark.text) {
     return (
       <text
@@ -74,7 +76,8 @@ function renderMark(mark: GlyphKnock, index: number) {
         y={mark.y ?? 11.1}
         textAnchor="middle"
         fontSize={mark.size ?? 10.4}
-        fill="currentColor"
+        fill={ink}
+        opacity={opacity}
       >
         {mark.text}
       </text>
@@ -89,12 +92,13 @@ function renderMark(mark: GlyphKnock, index: number) {
         width={mark.rect.w}
         height={mark.rect.h}
         rx={mark.rect.rx ?? 0}
-        fill="currentColor"
+        fill={ink}
+        opacity={opacity}
       />
     );
   }
   if (mark.circle) {
-    return <circle key={key} cx={mark.circle.cx} cy={mark.circle.cy} r={mark.circle.r} fill="currentColor" />;
+    return <circle key={key} cx={mark.circle.cx} cy={mark.circle.cy} r={mark.circle.r} fill={ink} opacity={opacity} />;
   }
   if (mark.d) {
     if (mark.weight) {
@@ -103,14 +107,15 @@ function renderMark(mark: GlyphKnock, index: number) {
           key={key}
           d={mark.d}
           fill="none"
-          stroke="currentColor"
+          stroke={ink}
           strokeWidth={mark.weight}
           strokeLinecap="round"
           strokeLinejoin="round"
+          opacity={opacity}
         />
       );
     }
-    return <path key={key} d={mark.d} fill="currentColor" />;
+    return <path key={key} d={mark.d} fill={ink} opacity={opacity} />;
   }
   return null;
 }

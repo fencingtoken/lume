@@ -170,4 +170,8 @@ export const zh: Record<keyof typeof en, string> = {
   "settings.terminalHint": "抽屉收起时终端会话保持运行；终端字体跟随代码字体。",
   "settings.resetDesc": "把主题、排版、动效与材质设置恢复为默认值。",
   "settings.searchClear": "清除搜索",
+  "settings.autoRefresh": "外部修改自动刷新",
+  "settings.autoRefresh.desc": "文件在 Lume 外被修改时，自动刷新文件树、Git 状态与已打开的文件。",
+  "watch.updated": "文件已更新",
+  "watch.updatedHint": "已从磁盘重新加载",
 };

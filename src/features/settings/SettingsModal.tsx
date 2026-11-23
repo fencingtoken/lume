@@ -520,6 +520,21 @@ export function SettingsModal() {
           ),
         },
         {
+          key: "auto-refresh",
+          label: t("settings.autoRefresh"),
+          hint: t("settings.autoRefresh.desc"),
+          keywords: [t("watch.updated"), "watch", "refresh", "external"],
+          content: (
+            <Row label={t("settings.autoRefresh")} hint={t("settings.autoRefresh.desc")}>
+              <Switch
+                checked={settings.autoRefresh}
+                onChange={(autoRefresh) => updateSettings({ autoRefresh })}
+                label={t("settings.autoRefresh")}
+              />
+            </Row>
+          ),
+        },
+        {
           key: "read-only-note",
           label: t("status.readOnly"),
           keywords: [t("app.tagline")],

@@ -17,6 +17,7 @@ import { SettingsModal } from "@/features/settings/SettingsModal";
 import { ShortcutsModal } from "@/features/settings/ShortcutsModal";
 import { TerminalPanel } from "@/features/terminal/TerminalPanel";
 import { Logo } from "@/features/shell/Logo";
+import type { FsChangeEvent } from "@/types";
 import { isMarkdownPath } from "@/lib/language";
 import { isTauri } from "@/lib/platform";
 import { useT } from "@/i18n";
@@ -27,6 +28,7 @@ export default function App() {
   const t = useT();
   const init = useAppStore((state) => state.init);
   const booted = useRef(false);
+  const watchedPaths = useRef<Set<string>>(new Set());
   const [sidebarWidth, setSidebarWidth] = useState(288);
   const [resizing, setResizing] = useState(false);
   const [terminalHeight, setTerminalHeight] = useState(260);
@@ -49,6 +51,8 @@ export default function App() {
   const tabs = useAppStore((state) => state.tabs);
   const activeTabId = useAppStore((state) => state.activeTabId);
   const updateSettings = useAppStore((state) => state.updateSettings);
+  const fsNotice = useAppStore((state) => state.fsNotice);
+  const dismissFsNotice = useAppStore((state) => state.dismissFsNotice);
 
   useThemeSync();
   useGlobalShortcuts();
@@ -58,6 +62,76 @@ export default function App() {
     booted.current = true;
     void init();
   }, [init]);
+
+  // Keep one read-only watcher per available workspace. Deriving the desired set
+  // from the workspace list makes init, add, remove and "folder unavailable"
+  // transitions idempotent: only the diff starts or stops a native watcher.
+  useEffect(() => {
+    if (!isTauri || !hydrated) return;
+    const wanted = new Set(
+      workspaces.filter((item) => item.available !== false).map((item) => item.path),
+    );
+    for (const path of Array.from(watchedPaths.current)) {
+      if (wanted.has(path)) continue;
+      watchedPaths.current.delete(path);
+      void api.fsWatchStop(path).catch(() => undefined);
+    }
+    for (const path of wanted) {
+      if (watchedPaths.current.has(path)) continue;
+      watchedPaths.current.add(path);
+      void api.fsWatchStart(path).catch(() => {
+        watchedPaths.current.delete(path);
+      });
+    }
+  }, [workspaces, hydrated]);
+
+  useEffect(() => {
+    const watched = watchedPaths.current;
+    return () => {
+      for (const path of watched) void api.fsWatchStop(path).catch(() => undefined);
+      watched.clear();
+    };
+  }, []);
+
+  // External changes arrive as a native event in the desktop app and as a
+  // CustomEvent in the browser mock, so the e2e suite can drive the same action.
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    const apply = (payload: FsChangeEvent | null | undefined) => {
+      if (!payload || typeof payload.workspace !== "string" || !Array.isArray(payload.paths)) return;
+      useAppStore.getState().applyFsChange(payload);
+    };
+    const onMockEvent = (event: Event) => {
+      apply((event as CustomEvent<FsChangeEvent>).detail);
+    };
+    window.addEventListener("lume:fs-change", onMockEvent as EventListener);
+    if (isTauri) {
+      void (async () => {
+        try {
+          const { listen } = await import("@tauri-apps/api/event");
+          const stop = await listen<FsChangeEvent>("lume://fs-change", (event) =>
+            apply(event.payload),
+          );
+          if (disposed) stop();
+          else unlisten = stop;
+        } catch {
+          // Watching is an enhancement; manual refresh still works.
+        }
+      })();
+    }
+    return () => {
+      disposed = true;
+      unlisten?.();
+      window.removeEventListener("lume:fs-change", onMockEvent as EventListener);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (fsNotice === null) return;
+    const timer = window.setTimeout(() => dismissFsNotice(), 2000);
+    return () => window.clearTimeout(timer);
+  }, [fsNotice, dismissFsNotice]);
 
   useEffect(() => {
     setSidebarWidth(settings.sidebarWidth);
@@ -311,7 +385,13 @@ export default function App() {
             {showWelcome ? (
               <Welcome />
             ) : activeTab ? (
-              <ViewerPane key={activeTab.id} tab={activeTab} workspace={workspace} />
+              // Remount on an external file change so the viewer re-reads from
+              // disk; readers restore their saved position on mount.
+              <ViewerPane
+                key={activeTab.id + ":" + (activeTab.reloadToken ?? 0)}
+                tab={activeTab}
+                workspace={workspace}
+              />
             ) : (
               <EmptyViewer workspace={workspace} />
             )}
@@ -369,6 +449,26 @@ export default function App() {
         <div className="app-toast" role="alert">
           <span className="app-toast__text">{workspaceError}</span>
           <button type="button" className="app-toast__close" onClick={() => setWorkspaceError(null)} aria-label={t("common.close")}>
+            ×
+          </button>
+        </div>
+      ) : null}
+      {fsNotice !== null ? (
+        <div
+          className="app-toast"
+          // Stack above a workspace error toast so a failed read never hides it.
+          style={workspaceError ? { bottom: "calc(var(--statusbar-h) + 58px)" } : undefined}
+          role="status"
+          aria-live="polite"
+          title={t("watch.updatedHint")}
+        >
+          <span className="app-toast__text">{t("watch.updated")}</span>
+          <button
+            type="button"
+            className="app-toast__close"
+            onClick={() => dismissFsNotice()}
+            aria-label={t("common.close")}
+          >
             ×
           </button>
         </div>

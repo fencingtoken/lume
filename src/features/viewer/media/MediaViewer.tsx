@@ -10,6 +10,7 @@ import { IconButton } from "@/ui/IconButton";
 import { Spinner } from "@/ui/Spinner";
 import { formatDuration } from "../office/utils";
 import { useBinaryFile } from "../office/useBinaryFile";
+import { AudioPlayer } from "./AudioPlayer";
 import "../office/office.css";
 import "./media.css";
 
@@ -170,10 +171,17 @@ export function MediaViewer({ tab }: ViewerProps) {
     setFailure(null);
   }, []);
 
-  const onMediaError = useCallback((event: SyntheticEvent<HTMLMediaElement>) => {
-    setFailure({ code: event.currentTarget.error?.code ?? 0 });
+  const reportFailure = useCallback((code: number) => {
+    setFailure({ code });
     setMetadataReady(false);
   }, []);
+
+  const onMediaError = useCallback(
+    (event: SyntheticEvent<HTMLMediaElement>) => {
+      reportFailure(event.currentTarget.error?.code ?? 0);
+    },
+    [reportFailure],
+  );
 
   let phase: MediaPhase = "loading";
   if (file.status === "error" || failure) phase = "failed";
@@ -181,6 +189,7 @@ export function MediaViewer({ tab }: ViewerProps) {
 
   const dimensions = dimensionsLabel(meta);
   const duration = durationLabel(meta?.duration);
+  const sizeLabel = readySize > 0 ? formatBytes(readySize) : "—";
 
   return (
     <div className="media-root office-root" data-media-kind={isVideo ? "video" : "audio"} data-media-state={phase}>
@@ -199,7 +208,7 @@ export function MediaViewer({ tab }: ViewerProps) {
 
         <div className="media-toolbar__facts">
           <span className="office-toolbar__meta" title={t("media.size")}>
-            {readySize > 0 ? formatBytes(readySize) : "—"}
+            {sizeLabel}
           </span>
           <span className="media-dot" aria-hidden="true" />
           <span className="office-toolbar__meta" title={t("media.duration")}>
@@ -279,36 +288,20 @@ export function MediaViewer({ tab }: ViewerProps) {
             )}
           </div>
         ) : (
-          <div className="media-audio">
-            <div className="media-audio-card">
-              <div className="media-audio-card__art" aria-hidden="true">
-                <Music size={27} strokeWidth={1.6} />
-              </div>
-              <div className="media-audio-card__body">
-                <div className="media-audio-card__eyebrow">{t("media.audioCard")}</div>
-                <div className="media-audio-card__title" title={path || name}>
-                  {name}
-                </div>
-                <div className="media-audio-card__meta">
-                  <span>{formatLabel}</span>
-                  <span className="media-dot" aria-hidden="true" />
-                  <span>{readySize > 0 ? formatBytes(readySize) : "—"}</span>
-                  <span className="media-dot" aria-hidden="true" />
-                  <span>{duration}</span>
-                </div>
-                <audio
-                  key={objectUrl}
-                  className="media-audio-card__player"
-                  src={objectUrl}
-                  controls
-                  preload="metadata"
-                  aria-label={name}
-                  onLoadedMetadata={onLoadedMetadata}
-                  onError={onMediaError}
-                />
-              </div>
-            </div>
-          </div>
+          <AudioPlayer
+            key={objectUrl}
+            objectUrl={objectUrl}
+            name={name}
+            path={path}
+            formatLabel={formatLabel}
+            sizeLabel={sizeLabel}
+            durationLabel={duration}
+            durationSeconds={meta?.duration ?? 0}
+            metadataReady={metadataReady}
+            onLoadedMetadata={onLoadedMetadata}
+            onFailure={reportFailure}
+            onOpenExternal={openDefaultApp}
+          />
         )}
       </div>
     </div>

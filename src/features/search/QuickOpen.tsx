@@ -45,7 +45,8 @@ interface QuickSection {
 }
 
 interface IndexCacheEntry {
-  token: number;
+  /** `refreshToken:fsRevision` — the index is stale after either changes. */
+  token: string;
   files: string[];
 }
 
@@ -200,12 +201,23 @@ export function QuickOpen() {
   );
   const ignorePatterns = useAppStore((state) => state.settings.ignorePatterns);
   const refreshToken = useAppStore((state) => state.refreshToken);
+  // External filesystem changes bump this per workspace; refetch the index so
+  // created/deleted files show up in quick open.
+  const fsRevision = useAppStore((state) => (workspace ? (state.fsRevision[workspace.id] ?? 0) : 0));
   const tabs = useAppStore((state) => state.tabs);
   const activeTabId = useAppStore((state) => state.activeTabId);
   const activeWorkspaceId = useAppStore((state) => state.activeWorkspaceId);
 
   const [query, setQuery] = useState("");
   const deferredQuery = useDeferredValue(query);
+  // Debounce the revision so a burst of saves triggers one index walk, not many.
+  const [settledRevision, setSettledRevision] = useState(fsRevision);
+  useEffect(() => {
+    if (settledRevision === fsRevision) return;
+    const timer = window.setTimeout(() => setSettledRevision(fsRevision), 200);
+    return () => window.clearTimeout(timer);
+  }, [fsRevision, settledRevision]);
+  const indexToken = refreshToken + ":" + settledRevision;
   const [files, setFiles] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -240,7 +252,7 @@ export function QuickOpen() {
       return;
     }
     const cached = indexCache.get(cacheKey);
-    if (cached && cached.token === refreshToken) {
+    if (cached && cached.token === indexToken) {
       setFiles(cached.files);
       setLoading(false);
       setLoadError(null);
@@ -256,7 +268,7 @@ export function QuickOpen() {
         const normalized = Array.from(new Set(list.filter((relPath) => Boolean(relPath) && !relPath.endsWith("/")))).sort(
           (a, b) => a.localeCompare(b),
         );
-        indexCache.set(cacheKey, { token: refreshToken, files: normalized });
+        indexCache.set(cacheKey, { token: indexToken, files: normalized });
         setFiles(normalized);
         setLoading(false);
       } catch (failure) {
@@ -268,7 +280,7 @@ export function QuickOpen() {
     return () => {
       cancelled = true;
     };
-  }, [open, cacheKey, ignoreKey, refreshToken, retryToken]);
+  }, [open, cacheKey, ignoreKey, indexToken, retryToken]);
 
   const fileModels = useMemo<QuickFile[]>(() => {
     const root = workspace?.path ?? "";

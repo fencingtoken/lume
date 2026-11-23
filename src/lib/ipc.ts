@@ -32,6 +32,9 @@ export const api = {
   stateSave: (state: PersistedState) => invoke<void>("state_save", { state }),
   workspaceOpen: (path: string) => invoke<Workspace>("workspace_open", { path }),
   workspaceClose: (path: string) => invoke<void>("workspace_close", { path }),
+  // Watching is native-only: the browser mock has no filesystem to observe.
+  fsWatchStart: (path: string) => (isTauri ? invoke<void>("fs_watch_start", { path }) : Promise.resolve()),
+  fsWatchStop: (path: string) => (isTauri ? invoke<void>("fs_watch_stop", { path }) : Promise.resolve()),
   setAppLanguage: (language: Language) => invoke<void>("set_app_language", { language }),
   terminalCreate: (cwd: string | null, cols: number, rows: number) =>
     invoke<TerminalInfo>("terminal_create", { cwd, cols, rows }),

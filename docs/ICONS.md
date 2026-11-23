@@ -1,4 +1,4 @@
-# Lume — icon system (v3.1)
+# Lume — icon system (v3.1 + v4 Office/PDF)
 
 Lume's file icons are one hand-drawn family on a shared 16px grid and a restrained
 four-theme palette. v3.1 is the final correction after three rejections: **typographic
@@ -21,8 +21,8 @@ do not inline a lucide file icon, or the same file will show two different shape
 
 | Family | Treatment |
 | --- | --- |
-| Typographic | **Letters alone**, drawn in the tone with no container: TS, JS, RS, PY, GO, CO, MD, W, PDF, Aa, HTML/CSS/shell/patch/JSON/YAML/TOML/config/lock/git/package symbols. |
-| Object | **A silhouette that is the object**: Excel worksheet square, PowerPoint 16:9 slide, ZIP archive box with lid + zipper, DMG disk/drive, installer package box + arrow, video play/film shape, beamed audio note, photo frame, bound notebook, database cylinder, tabbed folder. |
+| Typographic | **Letters alone**, drawn in the tone with no container: TS, JS, RS, PY, GO, CO, MD, Aa, HTML/CSS/shell/patch/JSON/YAML/TOML/config/lock/git/package symbols. |
+| Object | **A silhouette that is the object**: Word page, Excel worksheet tablet, PowerPoint 16:9 slide, PDF page, ZIP archive box with lid + zipper, DMG disk/drive, installer package box + arrow, video play/film shape, beamed audio note, photo frame, bound notebook, database cylinder, tabbed folder. |
 
 This is why Word is a large blue **W** rather than a blue page with a W: the container
 was the problem. Object families are not letters in boxes either — the proportion and
@@ -50,14 +50,15 @@ The typographic side lost every page/tile; the object side kept real silhouettes
 
 | Type | Shape | Colour |
 | --- | --- | --- |
-| Word `doc/docx/rtf/pages/odt` | large **W** alone, no page | Word blue `#0069a4` / `#69b7f8` |
-| Excel `xls/xlsx/numbers/csv` | green **worksheet square**, header band + 2×2 cells, no page behind | Excel green `#2f7d4d` / `#7fc9a0` |
-| PowerPoint `ppt/pptx/key` | wide **16:9 slide**, large P + small bar chart, no page behind | PPT orange `#b34f2f` / `#e99a75` |
-| PDF | large red **PDF** letters, no page | PDF red `#a8404e` / `#e09a9a` |
+| Word `doc/docx/rtf/pages/odt` | blue portrait page, folded top-right corner with white fold shade + crease, large white W, thin bottom edge | Word blue `#185ABD` / `#3E7FD1` |
+| Excel `xls/xlsx/numbers/csv` | green **worksheet tablet** with white header band, grid and bold white X, no page behind | Excel green `#107C41` / `#1E9556` |
+| PowerPoint `ppt/pptx/key` | wide **16:9 slide**, large white P + small white chart, no page behind | PPT orange `#C43E1C` / `#D75A35` |
+| PDF | red page, folded corner with white fold shade + crease, white P + DF mark + Acrobat wave, thin bottom edge | PDF red `#B30B00` / `#C92B20` |
 
-Word/PDF are typographic; Excel/PowerPoint are object proportions. That mix is
-intentional: it mirrors the real product icons and keeps the three Office types
-recognisable side by side at 18px.
+v4 changed Office/PDF back to **document objects**, not bare letters: Word and PDF are
+blue/red pages with folded corners and white product marks; Excel is a green worksheet
+tablet; PowerPoint is a wide slide. This mirrors the real product icons and keeps the
+four types recognisable side by side at 18px. The rest of the set remains v3.1.
 
 ## 4. Colour tokens
 
@@ -75,7 +76,7 @@ the tone directly; object marks are knocked out.
 | `code` | `#5b6b7a` | `#9fb0c0` | other code |
 | `md` | `#b0632c` | `#e3a267` | Markdown, docs folders |
 | `text` | `#7f7669` | `#b6aea2` | plain text, LICENSE, ebooks |
-| `pdf` | `#a8404e` | `#e09a9a` | PDF, PostScript |
+| `pdf` | `#b30b00` | `#c92b20` | PDF, PostScript |
 | `notebook` | `#4f5f9e` | `#a8b0e8` | Jupyter |
 | `json` | `#64791f` | `#c2cd78` | JSON / source maps |
 | `yaml` | `#6c5a96` | `#bcb0e8` | YAML |
@@ -88,9 +89,9 @@ the tone directly; object marks are knocked out.
 | `svg` | `#8a4f96` | `#d4a8dd` | SVG |
 | `video` | `#45658a` | `#94b3dc` | movie files |
 | `audio` | `#8e5160` | `#e892ac` | audio files |
-| `doc` | `#0069a4` | `#69b7f8` | Word files |
-| `slides` | `#b34f2f` | `#e99a75` | PowerPoint / Keynote |
-| `sheet` | `#2f7d4d` | `#7fc9a0` | Excel, Numbers, CSV, databases |
+| `doc` | `#185abd` | `#3e7fd1` | Word files |
+| `slides` | `#c43e1c` | `#d75a35` | PowerPoint / Keynote |
+| `sheet` | `#107c41` | `#1e9556` | Excel, Numbers, CSV, databases |
 | `patch` | `#3f7a4d` | `#7fbf8f` | `.patch` / `.diff` |
 | `shell` | `#2c7d72` | `#7fd0c2` | shell scripts |
 | `git` | `#8f6b2a` | `#d8b27c` | git files and `.git` |
@@ -111,10 +112,10 @@ the tone directly; object marks are knocked out.
 | `code` | `vue svelte astro rb java kt kts swift c h cc cpp cxx hpp cs php lua dart ex exs erl clj cljs hs scala r jl nim zig sol proto graphql gql prisma tf hcl sql pl pm f90 m vb fs fsx elm v asm groovy tex sty cls mm glsl hlsl wgsl vert frag cmake bzl nix dhall jsonnet libsonnet rego qml xaml` | CO letters alone |
 | `md` | `md markdown mdx mdown mkd mdoc rst adoc qmd rmd`; bare `README` (text glyph, md tone) | MD letters alone |
 | `text` | `txt text log srt vtt nfo epub mobi azw3 ics vcf eml bib strings`, `LICENSE*` | three bold bars alone |
-| `doc` | `doc docx docm dot dotx rtf pages odt ott` | large **W** alone |
-| `pdf` | `pdf ps eps` | large **PDF** letters alone |
-| `sheet` | `xls xlsx xlsm xlsb xlt xltx numbers ods ots csv tsv parquet avro orc` | green worksheet square |
-| `slides` | `ppt pptx pptm pps ppsx pot potx key odp otp` | 16:9 slide with P + chart |
+| `doc` | `doc docx docm dot dotx rtf pages odt ott` | blue page + folded corner + white W |
+| `pdf` | `pdf ps eps` | red page + folded corner + white PDF mark/wave |
+| `sheet` | `xls xlsx xlsm xlsb xlt xltx numbers ods ots csv tsv parquet avro orc` | green worksheet tablet + white grid/X |
+| `slides` | `ppt pptx pptm pps ppsx pot potx key odp otp` | 16:9 orange slide + white P/chart |
 | `archive` | `zip zipx tar gz tgz bz2 xz 7z rar zst jar war nupkg cab arj lz4 lz lzma asar crx cbz cbr xpi txz tbz2 tzst` | lidded archive box + zipper |
 | `disk` | `dmg iso img vhd vhdx vmdk qcow2` | drive with slot + down arrow |
 | `pkg` | `pkg mpkg exe msi msix msixbundle app appx apk aab ipa deb rpm xip` | package box + down arrow |
@@ -186,7 +187,11 @@ import { FileTypeIcon } from "@/ui/FileTypeIcon";
 
 Captured on the shared mock (1440×900, deviceScaleFactor 2 unless noted):
 
-- `icon-v31-vs-v3-ink.png` — **v3 (boxes) vs v3.1 (letters alone)**, 18px rows side by side.
+- `icon-v4-vs-v3-ink.png` — v3 vs v4 acceptance rows (Office/PDF objects now).
+- `icon-v4-office-ink.png` / `-paper.png` — docx/xlsx/pptx/pdf at 18px, 15px and 2×.
+- `icon-v4-acceptance-ink.png` / `-paper.png` — Office/PDF + ZIP/DMG/PKG/TAR.GZ/DB/TTF/CSV/media/TS/RS/MD at 18px, 15px, 2×.
+- `icon-v4-tree-ink-2x.png` / `-paper-2x.png`, `icon-v4-tabs-ink.png`, `icon-v4-quickopen-*-2x.png`.
+- `icon-v31-vs-v3-ink.png` — earlier v3 (boxes) vs v3.1 (letters alone) reference.
 - `icon-v31-acceptance-ink.png` / `-paper.png` — 18px, 15px, 2×; includes Word/Excel/PPT/PDF/ZIP/DMG/PKG/TAR.GZ/DB/TTF/CSV/MP4/MP3/TS/RS/MD.
 - `icon-v31-tree-ink-2x.png`, `icon-v31-tree-paper-2x.png`, `-crop.png`, `-1x.png`.
 - `icon-v31-tabs-ink.png`, `icon-v31-tabs-paper.png`.
@@ -198,9 +203,9 @@ pnpm typecheck
 node scripts/shots.mjs docs-ink-zh docs-paper-zh
 ```
 
-Acceptance check at 18px: Word **W**, Excel **worksheet**, PowerPoint **16:9 slide + P**,
-PDF **letters**, ZIP **box**, DMG **drive**, MP4 **play**, MP3 **note**, TS/RS **letters**
-and MD **letters** are identifiable without reading the filename.
+Acceptance check at 18px: Word **blue page + W**, Excel **green worksheet + grid/X**,
+PowerPoint **orange slide + P**, PDF **red page + PDF mark**, ZIP **box**, DMG **drive**,
+MP4 **play**, MP3 **note**, TS/RS/MD **letters** are identifiable without reading the filename.
 
 ## 10. App icon
 

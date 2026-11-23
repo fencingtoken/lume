@@ -19,7 +19,8 @@ AI 写代码的速度已经超过了人读代码的速度。我们缺的不是�
 - **搜索**：Rust 全文检索（正则 / 大小写 / 全词 / 文件过滤）、⌘P 快速打开
 - **其他预览**：图片（缩放/平移）、本地 HTML（沙箱）、Jupyter Notebook
 - **Office / 归档**：PDF（连续页 + 缩放）、DOCX（分页渲染）、PPTX（逐页幻灯片）、XLSX（工作表/格式化只读表格）、ZIP（条目浏览 + 文本/图片预览）
-- **媒体**：MP4 / WebM / MOV / MP3 / WAV / FLAC 等只读播放
+- **媒体**：MP4 / WebM / MOV / MP3 / WAV / FLAC 等只读播放；音频是黑胶转盘界面（播放旋转、暂停冻结）
+- **实时刷新**：监听已打开工作区，外部修改后自动刷新文件树/Git/已打开标签（只读，不写工作区）
 - **终端**：⌘J 打开内置 PTY 终端，Shell 从当前工作区启动（单会话，关闭即销毁）
 - **阅读体验**：四套主题、跟随系统、中英文切换、阅读位置记忆、命令面板、快捷键面板
 - **设置**：macOS 风格双栏设置，主题/材质透明度/排版/代码/终端/隐私分区，支持搜索与恢复默认
@@ -68,9 +69,11 @@ AI 写代码的速度已经超过了人读代码的速度。我们缺的不是�
 
 ![ZIP](docs/screenshots/zip.jpg)
 
-**视频 / 音频** — 本地媒体只读播放，Blob 内存加载，不写临时文件。
+**视频 / 音频** — 视频本地播放；音频黑胶转盘、播放旋转、自绘控制条。
 
 ![视频](docs/screenshots/video.jpg)
+
+![音频](docs/screenshots/audio.jpg)
 
 **设置** — 双栏分类、设置搜索、材质透明度、终端高度与恢复默认。
 
@@ -78,7 +81,7 @@ AI 写代码的速度已经超过了人读代码的速度。我们缺的不是�
 
 ## 技术栈
 
-Tauri 2 · Rust · React 19 · TypeScript · Vite · Zustand · CodeMirror 6 · markdown-it · Mermaid · KaTeX · highlight.js · libgit2 · pdf.js · docx-preview · pptx-preview · JSZip · xterm.js · portable-pty
+Tauri 2 · Rust · React 19 · TypeScript · Vite · Zustand · CodeMirror 6 · markdown-it · Mermaid · KaTeX · highlight.js · libgit2 · pdf.js · docx-preview · pptx-preview · JSZip · xterm.js · portable-pty · notify
 
 ## 开发
 
@@ -131,6 +134,7 @@ docs/
 - [QA / 真机冒烟清单](docs/QA.md)
 - [独立评审 01](docs/REVIEW-01.md) · [独立评审 02](docs/REVIEW-02.md) · [性能与回归评审 03](docs/REVIEW-03.md)
 - [终端说明](docs/TERMINAL.md) · [图标系统](docs/ICONS.md) · [动效规范](docs/MOTION.md)
+- [实时刷新](docs/WATCH.md) · [媒体预览](docs/MEDIA.md)
 
 ## License
 

@@ -168,4 +168,8 @@ export const en = {
   "settings.terminalHint": "Sessions keep running while the drawer is hidden. The terminal follows the code font.",
   "settings.resetDesc": "Restore theme, typography, motion and material settings to defaults.",
   "settings.searchClear": "Clear search",
+  "settings.autoRefresh": "Auto-refresh external changes",
+  "settings.autoRefresh.desc": "Refresh the tree, git status and open files when they change on disk.",
+  "watch.updated": "File updated",
+  "watch.updatedHint": "Reloaded from disk",
 } as const;

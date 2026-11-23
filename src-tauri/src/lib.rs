@@ -6,6 +6,7 @@ mod scope;
 mod search;
 mod state;
 mod terminal;
+mod watcher;
 mod workspace;
 
 use serde::Serialize;
@@ -36,7 +37,7 @@ fn app_info(app: tauri::AppHandle) -> AppInfo {
 }
 
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_os::init())
@@ -52,6 +53,8 @@ pub fn run() {
         .setup(|app| {
             // Live PTY sessions; the reader threads remove themselves when a shell exits.
             app.manage(terminal::TerminalState::default());
+            // Read-only filesystem watchers, one per opened workspace.
+            app.manage(watcher::WatchState::default());
             // Localized menu; rebuilt by set_app_language when the UI language changes.
             let menu = menu::build(app.handle(), "zh")?;
             app.set_menu(menu)?;
@@ -65,6 +68,8 @@ pub fn run() {
             state::state_save,
             workspace::workspace_open,
             workspace::workspace_close,
+            watcher::fs_watch_start,
+            watcher::fs_watch_stop,
             terminal::terminal_create,
             terminal::terminal_write,
             terminal::terminal_resize,
@@ -82,6 +87,13 @@ pub fn run() {
             git::git_commit_diff,
             git::git_file_history,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running lume");
+        .build(tauri::generate_context!())
+        .expect("error while building lume");
+
+    app.run(|handle, event| {
+        // Stop every watcher thread before the process tears down.
+        if let tauri::RunEvent::Exit = event {
+            handle.state::<watcher::WatchState>().stop_all();
+        }
+    });
 }
