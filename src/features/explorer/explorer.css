@@ -553,8 +553,9 @@
 }
 
 .explorer-dot {
-  position: relative;
-  display: block;
+  display: inline-grid;
+  place-items: center;
+  place-content: center;
   margin-left: auto;
   flex: 0 0 auto;
   box-sizing: border-box;
@@ -566,15 +567,13 @@
   box-shadow: none;
 }
 
-/* Absolute centring avoids the flex/baseline drift that made the dot sit
-   off-centre and the 1.5px ring look uneven at 1x. */
+/* Grid centring keeps the inner dot on the true optical centre at 1x; the
+   previous absolute inset/margin-auto approach drifted by a subpixel. */
 .explorer-dot::after {
   content: "";
-  position: absolute;
-  inset: 0;
+  display: block;
   width: 5px;
   height: 5px;
-  margin: auto;
   border-radius: 50%;
   background: currentColor;
 }
