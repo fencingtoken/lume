@@ -1089,13 +1089,16 @@
 }
 
 .md-mermaid__svg {
-  width: auto;
+  width: 100%;
   max-width: 100%;
 }
 
 .md-mermaid__svg svg {
-  /* Inline max-width from Mermaid would scale diagrams down instead of scrolling. */
-  max-width: none !important;
+  /* width:auto keeps small diagrams at their natural size instead of
+     stretching them; max-width lets wide diagrams scale down to the column.
+     The previous 100%-with-auto-parent fell back to the SVG's 300px default. */
+  width: auto;
+  max-width: 100% !important;
   height: auto;
 }
 
