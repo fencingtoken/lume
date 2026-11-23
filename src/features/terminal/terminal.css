@@ -244,12 +244,27 @@
   overflow: hidden;
 }
 
-.terminal-host .xterm {
-  height: 100%;
+.terminal-host,
+.terminal-stage,
+.terminal-session {
+  background: var(--code-bg);
 }
 
-.terminal-host .xterm-viewport {
+.terminal-host .xterm {
+  height: 100%;
+  background: var(--code-bg);
+}
+
+/* xterm ships a hard-coded black viewport. When the drawer is reopened the
+   viewport can be visible for one frame before fit() runs, which reads as a
+   black flash under the prompt. Keep it on the theme's terminal background. */
+.terminal-host .xterm .xterm-viewport {
+  background-color: var(--code-bg) !important;
   scrollbar-width: thin;
+}
+
+.terminal-host .xterm .xterm-screen {
+  background-color: transparent;
 }
 
 /* ---------- browser desktop-only state ---------- */
