@@ -254,4 +254,6 @@ export const zh: Record<keyof typeof en, string> = {
   "settings.tabBarMode.desc": "保持单行横向滚动，或把多余标签换到下一行。",
   "settings.tabBarMode.scroll": "横向",
   "settings.tabBarMode.wrap": "换行",
+  "settings.tabBarWrap": "多行标签页",
+  "settings.tabBarWrap.desc": "标签过多时换到下一行，而不是横向滚动。",
 };

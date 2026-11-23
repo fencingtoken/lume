@@ -16,6 +16,7 @@ import type { Tab } from "@/types";
 import { shortcut } from "@/lib/platform";
 import { FileTypeIcon } from "@/ui/FileTypeIcon";
 import { MOTION, useReducedMotion } from "@/ui/useMotion";
+import { runViewTransition } from "@/ui/viewTransition";
 import "./tabs.css";
 
 /** Measured once when closing starts; the next frame collapses it to 0. */
@@ -100,6 +101,17 @@ export function TabBar() {
     const element = trackRef.current?.querySelector<HTMLElement>('[data-tab-id="' + activeTabId + '"]');
     element?.scrollIntoView({ inline: "nearest", block: "nearest" });
   }, [activeTabId, tabBarMode]);
+
+  const selectTab = useCallback(
+    (tabId: string) => {
+      if (reducedMotion) {
+        activateTab(tabId);
+        return;
+      }
+      runViewTransition(() => activateTab(tabId));
+    },
+    [activateTab, reducedMotion],
+  );
 
   const handleWheel = useCallback(
     (event: ReactWheelEvent<HTMLDivElement>) => {
@@ -201,7 +213,7 @@ export function TabBar() {
                   return;
                 }
                 if (event.button !== 0) return;
-                activateTab(tab.id);
+                selectTab(tab.id);
               }}
               onDoubleClick={() => pinTab(tab.id)}
               onContextMenu={(event) => {
@@ -211,7 +223,7 @@ export function TabBar() {
               onKeyDown={(event) => {
                 if (event.key === "Enter" || event.key === " ") {
                   event.preventDefault();
-                  activateTab(tab.id);
+                  selectTab(tab.id);
                 }
               }}
               onDragStart={(event) => {

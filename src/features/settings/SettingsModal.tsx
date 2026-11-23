@@ -284,18 +284,16 @@ export function SettingsModal() {
           ),
         },
         {
-          key: "tab-bar-mode",
-          label: t("settings.tabBarMode"),
-          hint: t("settings.tabBarMode.desc"),
+          key: "tab-bar-wrap",
+          label: t("settings.tabBarWrap"),
+          hint: t("settings.tabBarWrap.desc"),
+          keywords: ["tabs", "wrap", "多行", "换行", "标签"],
           content: (
-            <Row label={t("settings.tabBarMode")} hint={t("settings.tabBarMode.desc")}>
-              <Segmented<"scroll" | "wrap">
-                value={settings.tabBarMode}
-                onChange={(tabBarMode) => updateSettings({ tabBarMode })}
-                options={[
-                  { value: "scroll", label: t("settings.tabBarMode.scroll") },
-                  { value: "wrap", label: t("settings.tabBarMode.wrap") },
-                ]}
+            <Row label={t("settings.tabBarWrap")} hint={t("settings.tabBarWrap.desc")}>
+              <Switch
+                checked={settings.tabBarMode === "wrap"}
+                onChange={(wrap) => updateSettings({ tabBarMode: wrap ? "wrap" : "scroll" })}
+                label={t("settings.tabBarWrap")}
               />
             </Row>
           ),

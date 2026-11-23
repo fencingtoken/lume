@@ -4,6 +4,7 @@ import { useT } from "@/i18n";
 import { IconButton } from "@/ui/IconButton";
 import { Kbd } from "@/ui/Kbd";
 import { WorkspaceSwitcher } from "@/features/explorer/WorkspaceSwitcher";
+import { BranchSwitcher } from "@/features/shell/BranchSwitcher";
 import { isMac } from "@/lib/platform";
 import { resolveTheme, THEME_IDS } from "@/app/theme";
 
@@ -26,6 +27,7 @@ export function TitleBar() {
     >
       <div className="titlebar__left no-drag">
         <WorkspaceSwitcher />
+        <BranchSwitcher />
       </div>
       <div className="titlebar__center">
         <button

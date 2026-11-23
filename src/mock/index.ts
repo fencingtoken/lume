@@ -3,6 +3,8 @@ import type {
   AppSettings,
   FileContent,
   FileNode,
+  GitBranch,
+  GitBranches,
   GitCommit,
   GitCommitDetail,
   GitCommitFile,
@@ -128,6 +130,117 @@ declare global {
     __lumeMockTouch?: (path: string) => void;
   }
 }
+
+/**
+ * Branch state for the browser title-bar switcher. The mock keeps one mutable
+ * list per root plus a current branch name; git_checkout mutates both exactly
+ * like the Rust command (including the DIRTY rejection) so Playwright can
+ * drive the whole flow without a repository on disk.
+ */
+interface MockBranchSeed {
+  name: string;
+  remote?: boolean;
+  upstream?: string | null;
+  ahead?: number;
+  behind?: number;
+  minutesAgo: number;
+}
+
+const MOCK_BRANCH_SEEDS: Record<string, MockBranchSeed[]> = {
+  "/Users/demo/atlas": [
+    { name: "feat/lume-v1", upstream: "origin/feat/lume-v1", ahead: 2, minutesAgo: 90 },
+    { name: "hotfix/titlebar", upstream: "origin/hotfix/titlebar", ahead: 1, minutesAgo: 120 },
+    { name: "main", upstream: "origin/main", behind: 1, minutesAgo: 3 * 24 * 60 },
+    { name: "experiment/reading", upstream: null, minutesAgo: 6 * 24 * 60 },
+    { name: "origin/feat/lume-v1", remote: true, minutesAgo: 95 },
+    { name: "origin/hotfix/titlebar", remote: true, minutesAgo: 125 },
+    { name: "origin/release/1.2", remote: true, minutesAgo: 9 * 24 * 60 },
+    { name: "origin/main", remote: true, minutesAgo: 3 * 24 * 60 },
+    { name: "origin/experiment/reading", remote: true, minutesAgo: 6 * 24 * 60 },
+  ],
+  "/Users/demo/research": [
+    { name: "notes-v2", upstream: "origin/notes-v2", behind: 1, minutesAgo: 60 },
+    { name: "main", upstream: "origin/main", minutesAgo: 4 * 24 * 60 },
+    { name: "origin/notes-v2", remote: true, minutesAgo: 65 },
+    { name: "origin/main", remote: true, minutesAgo: 4 * 24 * 60 },
+  ],
+};
+
+const MOCK_DEFAULT_BRANCHES: Record<string, string> = {
+  "/Users/demo/atlas": "feat/lume-v1",
+  "/Users/demo/research": "notes-v2",
+};
+
+const mockBranchLists: Record<string, GitBranch[]> = {};
+const mockCurrentBranches: Record<string, string> = {};
+
+function mockBranchList(root: string): GitBranch[] {
+  const key = gitRootKey(root);
+  if (!mockBranchLists[key]) {
+    const now = Date.now();
+    const seeds = MOCK_BRANCH_SEEDS[key] ?? MOCK_BRANCH_SEEDS["/Users/demo/atlas"];
+    mockBranchLists[key] = seeds.map((seed) => ({
+      name: seed.name,
+      fullName: (seed.remote ? "refs/remotes/" : "refs/heads/") + seed.name,
+      isRemote: Boolean(seed.remote),
+      isCurrent: false,
+      upstream: seed.upstream ?? null,
+      ahead: seed.ahead ?? 0,
+      behind: seed.behind ?? 0,
+      lastCommitTime: now - seed.minutesAgo * 60_000,
+    }));
+  }
+  return mockBranchLists[key];
+}
+
+function mockCurrentBranch(root: string): string {
+  const key = gitRootKey(root);
+  return (
+    mockCurrentBranches[key] ??
+    MOCK_DEFAULT_BRANCHES[key] ??
+    MOCK_DEFAULT_BRANCHES["/Users/demo/atlas"]
+  );
+}
+
+/** Current branch first, then most recent tip, mirrors git_branches. */
+function mockSortedBranches(root: string): GitBranch[] {
+  const current = mockCurrentBranch(root);
+  return mockBranchList(root)
+    .map((branch) => ({
+      ...branch,
+      isCurrent: !branch.isRemote && branch.name === current,
+    }))
+    .sort(
+      (a, b) =>
+        Number(b.isCurrent) - Number(a.isCurrent) ||
+        b.lastCommitTime - a.lastCommitTime ||
+        a.name.localeCompare(b.name),
+    );
+}
+
+/**
+ * e2e seam: make the mock working tree clean so branch checkout can be tested
+ * after the seeded dirty state has proved the DIRTY rejection.
+ */
+function exposeMockCleanWorktree() {
+  if (typeof window === "undefined") return;
+  window.__lumeMockCleanWorktree = (workspacePath?: string) => {
+    if (workspacePath) {
+      mockGitStatuses[gitRootKey(workspacePath)] = [];
+      return;
+    }
+    for (const key of Object.keys(mockGitStatuses)) mockGitStatuses[key] = [];
+  };
+}
+exposeMockCleanWorktree();
+
+declare global {
+  interface Window {
+    /** e2e helper: empty the mock working tree so a branch checkout succeeds. */
+    __lumeMockCleanWorktree?: (workspacePath?: string) => void;
+  }
+}
+
 
 const params = typeof location !== "undefined" ? new URLSearchParams(location.search) : new URLSearchParams();
 const scene = params.get("scene") ?? "docs";
@@ -756,22 +869,23 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
       if (!workspace?.isGit) return delay(null as unknown as T);
       const root = gitRootKey(workspacePath);
       const statuses = mockStatusList(root);
-      const research = workspace.path === "/Users/demo/research";
-      const branch = workspace.gitBranch ?? (research ? "notes-v2" : "feat/lume-v1");
+      const branch = mockCurrentBranch(root);
+      const current = mockSortedBranches(root).find((entry) => entry.isCurrent);
       const headCommit =
         mockCommits.find((commit) => commit.id === mockHeads[root]) ?? mockCommits[0];
       const info: GitInfo = {
         root: workspace.gitRoot ?? workspace.path,
         branch,
-        upstream: "origin/" + branch,
-        ahead: research ? 0 : 2,
-        behind: research ? 1 : 0,
+        upstream: current?.upstream ?? "origin/" + branch,
+        ahead: current?.ahead ?? (workspace.path === "/Users/demo/research" ? 0 : 2),
+        behind: current?.behind ?? (workspace.path === "/Users/demo/research" ? 1 : 0),
         dirty: statuses.length > 0,
         head: headCommit.id,
         headShort: headCommit.shortId,
-        remote: research
-          ? "git@github.com:lume-reader/research.git"
-          : "git@github.com:lume-reader/atlas.git",
+        remote:
+          workspace.path === "/Users/demo/research"
+            ? "git@github.com:lume-reader/research.git"
+            : "git@github.com:lume-reader/atlas.git",
       };
       return delay(info as unknown as T);
     }
@@ -813,7 +927,7 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
       const shortId = id.slice(0, 7);
       const lines = message.split("\n");
       const summary = lines[0];
-      const branch = workspaceForPath(workspacePath)?.gitBranch ?? "feat/lume-v1";
+      const branch = mockCurrentBranch(workspacePath);
       // The local branch moves to the new commit; the old HEAD keeps its tags
       // and remote refs (the mock remote is one push behind).
       const previousHead = mockCommits[0];
@@ -840,6 +954,48 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
         if (index >= 0) list.splice(index, 1);
       }
       return delay({ id, shortId, summary } as unknown as T);
+    }
+    case "git_branches": {
+      const workspacePath = String(a.workspacePath ?? ATLAS);
+      const workspace = workspaceForPath(workspacePath);
+      if (!workspace?.isGit) {
+        return delay({ current: null, branches: [] } as GitBranches as unknown as T);
+      }
+      const root = gitRootKey(workspacePath);
+      return delay({
+        current: mockCurrentBranch(root),
+        branches: mockSortedBranches(root),
+      } as GitBranches as unknown as T);
+    }
+    case "git_checkout": {
+      const workspacePath = String(a.workspacePath ?? ATLAS);
+      const requested = String(a.branchName ?? "").trim();
+      if (!requested) throw new Error("No branch name was given");
+      const root = gitRootKey(workspacePath);
+      const list = mockBranchList(root);
+      const local = list.find((branch) => !branch.isRemote && branch.name === requested);
+      const remote = local ? undefined : list.find((branch) => branch.isRemote && branch.name === requested);
+      const targetLocal = local?.name ?? (remote ? requested.split("/").slice(1).join("/") : null);
+      if (!targetLocal) throw new Error('Branch "' + requested + '" does not exist');
+      if (mockStatusList(root).length > 0) {
+        throw new Error(
+          "DIRTY: The working tree has uncommitted changes. Commit or stash them before switching branches.",
+        );
+      }
+      if (remote && !list.some((branch) => !branch.isRemote && branch.name === targetLocal)) {
+        list.push({
+          name: targetLocal,
+          fullName: "refs/heads/" + targetLocal,
+          isRemote: false,
+          isCurrent: false,
+          upstream: requested,
+          ahead: 0,
+          behind: 0,
+          lastCommitTime: remote.lastCommitTime,
+        });
+      }
+      mockCurrentBranches[root] = targetLocal;
+      return delay({ branch: targetLocal } as unknown as T);
     }
     case "git_log":
       return delay(mockCommits as unknown as T);

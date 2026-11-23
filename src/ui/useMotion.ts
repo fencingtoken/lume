@@ -15,7 +15,7 @@ export const MOTION = {
   /** drawers, palette, larger reveals */
   slow: 280,
   /** folder collapse: children fade before unmount */
-  treeCollapse: 120,
+  treeCollapse: 190,
   /** tree reveal window (longest stagger + animation) */
   treeReveal: 360,
   /** tab close: width + opacity before the store removes the tab */

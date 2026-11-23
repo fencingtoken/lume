@@ -178,6 +178,12 @@ export function ExplorerTree({
   const reducedMotion = useReducedMotion();
   const [revealing, setRevealing] = useState<ReadonlySet<string>>(() => new Set());
   const [collapsing, setCollapsing] = useState<ReadonlySet<string>>(() => new Set());
+  /** Rows being removed one-by-one during a collapse (height stays 30px). */
+  const [hiddenRows, setHiddenRows] = useState<ReadonlySet<string>>(() => new Set());
+  const [leavingRows, setLeavingRows] = useState<ReadonlySet<string>>(() => new Set());
+  const rowHideTimers = useRef<number[]>([]);
+  /** Folders whose sequential collapse is currently running (survives re-renders). */
+  const collapseInFlight = useRef<Set<string>>(new Set());
 
   const containerRef = useRef<HTMLDivElement>(null);
   const generation = useRef(0);
@@ -198,8 +204,11 @@ export function ExplorerTree({
       if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current);
       for (const timer of reveals.values()) window.clearTimeout(timer);
       for (const timer of collapses.values()) window.clearTimeout(timer);
+      for (const timer of rowHideTimers.current) window.clearTimeout(timer);
       reveals.clear();
       collapses.clear();
+      rowHideTimers.current = [];
+      collapseInFlight.current.clear();
     };
   }, []);
 
@@ -291,7 +300,9 @@ export function ExplorerTree({
     const visit = (rel: string, depth: number) => {
       const entry = dirs[rel];
       if (!entry || entry.status === "loading") {
-        output.push({ type: "loading", key: "loading:" + rel, depth, rel, index: 0 });
+        // Nested folders keep their row and show an inline spinner instead of
+        // inserting skeleton rows that get replaced (which read as a flash).
+        if (rel === "") output.push({ type: "loading", key: "loading:" + rel, depth, rel, index: 0 });
         return;
       }
       if (entry.status === "error") {
@@ -362,13 +373,23 @@ export function ExplorerTree({
   );
   markRevealingRef.current = markRevealing;
 
+  const clearRowTimers = useCallback(() => {
+    for (const timer of rowHideTimers.current) window.clearTimeout(timer);
+    rowHideTimers.current = [];
+  }, []);
+
   const startCollapse = useCallback(
     (path: string) => {
+      if (collapseInFlight.current.has(path)) return;
       if (reducedMotion) {
         commitCollapse(path);
         return;
       }
+      collapseInFlight.current.add(path);
       pendingReveals.current.delete(path);
+      clearRowTimers();
+      setHiddenRows(new Set());
+      setLeavingRows(new Set());
       setCollapsing((previous) => {
         if (previous.has(path)) return previous;
         const next = new Set(previous);
@@ -377,8 +398,69 @@ export function ExplorerTree({
       });
       const existing = collapseTimers.current.get(path);
       if (existing !== undefined) window.clearTimeout(existing);
+
+      // Collect the flat rows below this folder. Unmount them back-to-front at
+      // full row height so the visible count drops 10 → 9 → 8 … instead of
+      // squashing every row at once.
+      const start = rows.findIndex((row) => row.type === "node" && row.node.relPath === path);
+      const folderDepth = start >= 0 && rows[start].type === "node" ? rows[start].depth : -1;
+      const keys: string[] = [];
+      if (start >= 0 && folderDepth >= 0) {
+        for (let index = start + 1; index < rows.length; index += 1) {
+          const row = rows[index];
+          if (row.depth <= folderDepth) break;
+          keys.push(row.key);
+        }
+      }
+
+      if (keys.length === 0) {
+        collapseInFlight.current.delete(path);
+        setCollapsing(new Set());
+        commitCollapse(path);
+        return;
+      }
+
+      // Exit animation is 200ms; rows start on an ease-in-out curve so the
+      // cadence accelerates and settles instead of ticking at a constant rate.
+      const exitMs = 110;
+      const spreadMs = 40;
+      const ordered = [...keys].reverse();
+      const count = Math.max(1, ordered.length - 1);
+      const easeInOut = (t: number) =>
+        t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+
+      ordered.forEach((key, index) => {
+        const delay = ordered.length <= 1 ? 0 : easeInOut(index / count) * spreadMs;
+        const leaveTimer = window.setTimeout(() => {
+          setLeavingRows((previous) => {
+            const next = new Set(previous);
+            next.add(key);
+            return next;
+          });
+        }, delay);
+        rowHideTimers.current.push(leaveTimer);
+
+        const hideTimer = window.setTimeout(() => {
+          setLeavingRows((previous) => {
+            const next = new Set(previous);
+            next.delete(key);
+            return next;
+          });
+          setHiddenRows((previous) => {
+            const next = new Set(previous);
+            next.add(key);
+            return next;
+          });
+        }, delay + exitMs);
+        rowHideTimers.current.push(hideTimer);
+      });
+
       const timer = window.setTimeout(() => {
         collapseTimers.current.delete(path);
+        collapseInFlight.current.delete(path);
+        clearRowTimers();
+        setHiddenRows(new Set());
+        setLeavingRows(new Set());
         setCollapsing((previous) => {
           if (!previous.has(path)) return previous;
           const next = new Set(previous);
@@ -386,25 +468,29 @@ export function ExplorerTree({
           return next;
         });
         commitCollapse(path);
-      }, MOTION.treeCollapse);
+      }, spreadMs + exitMs + 20);
       collapseTimers.current.set(path, timer);
     },
-    [commitCollapse, reducedMotion],
+    [clearRowTimers, commitCollapse, reducedMotion, rows],
   );
 
   const cancelCollapse = useCallback((path: string) => {
+    collapseInFlight.current.delete(path);
     const existing = collapseTimers.current.get(path);
     if (existing !== undefined) {
       window.clearTimeout(existing);
       collapseTimers.current.delete(path);
     }
+    clearRowTimers();
+    setHiddenRows(new Set());
+    setLeavingRows(new Set());
     setCollapsing((previous) => {
       if (!previous.has(path)) return previous;
       const next = new Set(previous);
       next.delete(path);
       return next;
     });
-  }, []);
+  }, [clearRowTimers]);
 
   const revealWhenReady = useCallback(
     (path: string) => {
@@ -427,12 +513,10 @@ export function ExplorerTree({
 
   const toggle = useCallback(
     (path: string) => {
-      if (collapsing.has(path)) {
-        // The chevron already points closed; a second click means "stay open".
-        cancelCollapse(path);
-        revealWhenReady(path);
-        return;
-      }
+      // Ignore ordinary clicks while the sequential collapse is running. The
+      // previous behaviour treated them as "cancel + reopen", which looked like
+      // the folder refreshed instead of closing.
+      if (collapseInFlight.current.has(path)) return;
       const state = useAppStore.getState();
       const current = state.expanded[stateKey] ?? [];
       if (current.includes(path)) {
@@ -442,19 +526,20 @@ export function ExplorerTree({
         state.setExpanded(stateKey, [...current, path]);
       }
     },
-    [cancelCollapse, collapsing, revealWhenReady, startCollapse, stateKey],
+    [revealWhenReady, startCollapse, stateKey],
   );
 
   const ensureExpanded = useCallback(
     (path: string) => {
-      if (collapsing.has(path)) {
+      // Double-click is an explicit "keep it open" gesture even mid-collapse.
+      if (collapseInFlight.current.has(path)) {
         cancelCollapse(path);
         revealWhenReady(path);
         return;
       }
       expand(path);
     },
-    [cancelCollapse, collapsing, expand, revealWhenReady],
+    [cancelCollapse, expand, revealWhenReady],
   );
 
   const activate = useCallback(
@@ -596,7 +681,7 @@ export function ExplorerTree({
             <div
               key={index}
               className="explorer-skeleton-row"
-              style={{ paddingLeft: 10 + row.depth * GUIDE_WIDTH }}
+              style={undefined}
             >
               <span className="explorer-skeleton-bar" style={{ width: row.width + "%" }} />
             </div>
@@ -654,6 +739,7 @@ export function ExplorerTree({
         onPointerDown={() => setKeyboardFocus(false)}
       >
         {rows.map((row, index) => {
+          if (hiddenRows.has(row.key)) return null;
           const revealIndex = Math.min(row.index, MOTION.staggerCap);
           const revealStyle = { "--reveal-index": revealIndex } as CSSProperties;
           if (row.type === "loading") {
@@ -667,8 +753,9 @@ export function ExplorerTree({
                   "explorer-skeleton-row",
                   row.depth > 0 && "explorer-skeleton-row--nested",
                   collapse && "is-collapsing",
+                  leavingRows.has(row.key) && "is-leaving",
                 )}
-                style={{ paddingLeft: 10 + row.depth * GUIDE_WIDTH, ...revealStyle }}
+                style={revealStyle}
               >
                 <span className="explorer-skeleton-bar" style={{ width: skeletonWidth(row.depth) }} />
               </div>
@@ -684,8 +771,9 @@ export function ExplorerTree({
                   "explorer-row explorer-row--error",
                   reveal && "is-revealing",
                   collapse && "is-collapsing",
+                  leavingRows.has(row.key) && "is-leaving",
                 )}
-                style={{ paddingLeft: 10 + row.depth * GUIDE_WIDTH, ...revealStyle }}
+                style={revealStyle}
               >
                 <span className="explorer-row__chevron" />
                 <TriangleAlert size={13} strokeWidth={1.8} />
@@ -706,8 +794,9 @@ export function ExplorerTree({
                   "explorer-row explorer-row--empty",
                   reveal && "is-revealing",
                   collapse && "is-collapsing",
+                  leavingRows.has(row.key) && "is-leaving",
                 )}
-                style={{ paddingLeft: 10 + row.depth * GUIDE_WIDTH, ...revealStyle }}
+                style={revealStyle}
               >
                 <span className="explorer-row__chevron" />
                 <span className="explorer-row__label">{t("explorer.empty")}</span>
@@ -743,6 +832,7 @@ export function ExplorerTree({
                 node.hidden && "is-hidden-file",
                 reveal && "is-revealing",
                 collapse && "is-collapsing",
+                leavingRows.has(row.key) && "is-leaving",
               )}
               style={revealStyle}
               onMouseDown={() => containerRef.current?.focus()}
@@ -751,8 +841,10 @@ export function ExplorerTree({
                 activate(node, false);
               }}
               onDoubleClick={() => {
-                if (isDir) ensureExpanded(node.relPath);
-                else activate(node, true);
+                // Folders toggle on single click. Handling dblclick as
+                // "ensure expanded" made a quick second click cancel the
+                // collapse and replay the reveal — perceived as a refresh flash.
+                if (!isDir) activate(node, true);
               }}
               onContextMenu={(event) => {
                 event.preventDefault();
@@ -786,6 +878,9 @@ export function ExplorerTree({
                 </span>
               )}
               <span className="explorer-name">{node.name}</span>
+              {isDir && expanded && dirs[node.relPath]?.status === "loading" ? (
+                <span className="explorer-row__loading" aria-hidden="true" />
+              ) : null}
               {node.isSymlink ? (
                 <span className="explorer-symlink" title={t("explorer.symlink")}>
                   <Link2 size={10.5} strokeWidth={2} />

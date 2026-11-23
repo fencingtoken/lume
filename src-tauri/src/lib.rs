@@ -100,6 +100,8 @@ pub fn run() {
             git::git_unstage,
             git::git_discard,
             git::git_commit,
+            git::git_branches,
+            git::git_checkout,
         ])
         .build(tauri::generate_context!())
         .expect("error while building lume");

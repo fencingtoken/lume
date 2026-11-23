@@ -442,25 +442,28 @@ export default function App() {
       <TitleBar />
       <div className="app-body">
         <ActivityRail />
+        <aside
+          className="app-sidebar"
+          style={{ width: sidebarOpen ? sidebarWidth : 0 }}
+          data-closed={sidebarOpen ? "false" : "true"}
+          aria-hidden={!sidebarOpen}
+        >
+          {workspace?.kind === "file" && workspace.entryFile && sidebarView !== "files" ? (
+            <FileWorkspacePane view={sidebarView} />
+          ) : (
+            <Sidebar />
+          )}
+        </aside>
         {sidebarOpen ? (
-          <>
-            <aside className="app-sidebar" style={{ width: sidebarWidth }}>
-              {workspace?.kind === "file" && workspace.entryFile && sidebarView !== "files" ? (
-                <FileWorkspacePane view={sidebarView} />
-              ) : (
-                <Sidebar />
-              )}
-            </aside>
-            <div
-              className="app-resizer"
-              role="separator"
-              aria-orientation="vertical"
-              onPointerDown={(event) => {
-                event.preventDefault();
-                setResizing(true);
-              }}
-            />
-          </>
+          <div
+            className="app-resizer"
+            role="separator"
+            aria-orientation="vertical"
+            onPointerDown={(event) => {
+              event.preventDefault();
+              setResizing(true);
+            }}
+          />
         ) : null}
         <main className="app-main">
           <TabBar />

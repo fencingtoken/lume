@@ -237,18 +237,6 @@ export function WorkspaceSwitcher({ compact }: WorkspaceSwitcherProps) {
             {currentUnavailable ? (
               <span className="ws-switcher__unavailable" title={t("explorer.unavailable")}>
                 <CircleAlert size={9.5} strokeWidth={2} />
-                {t("explorer.unavailable")}
-              </span>
-            ) : current?.kind === "workspace" ? (
-              <span className="ws-switcher__folders">
-                <FolderTree size={9.5} strokeWidth={2} />
-                {t("workspace.foldersCount", { count: rootsOf(current).length })}
-              </span>
-            ) : current?.isGit && current.gitBranch ? (
-              <span className="ws-switcher__branch">
-                <GitBranch size={9.5} strokeWidth={2} />
-                <span className="ws-switcher__branch-name">{current.gitBranch}</span>
-                {currentDirty ? <span className="ws-switcher__dirty" /> : null}
               </span>
             ) : null}
           </span>

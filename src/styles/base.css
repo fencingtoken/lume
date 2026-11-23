@@ -273,14 +273,44 @@ textarea {
   }
 }
 
+/* Tab-switch cross-dissolve (View Transitions). The snapshot covers only the
+   right-hand viewer, so the shell and tab bar stay completely still. */
+.app-viewer {
+  view-transition-name: lume-viewer;
+}
+
+::view-transition-old(lume-viewer) {
+  animation: lm-viewer-old 160ms var(--motion-ease-exit) both;
+  transform-origin: center top;
+}
+
+::view-transition-new(lume-viewer) {
+  animation: lm-viewer-new 220ms var(--motion-ease-emphasized) both;
+  transform-origin: center top;
+}
+
+@keyframes lm-viewer-old {
+  to {
+    opacity: 0;
+    transform: translateY(-2px) scale(0.998);
+  }
+}
+
+@keyframes lm-viewer-new {
+  from {
+    opacity: 0;
+    transform: translateY(5px) scale(0.997);
+  }
+}
+
 @keyframes lm-viewer-in {
   from {
     opacity: 0;
-    transform: translateY(3px);
+    transform: translateY(7px) scale(0.997);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: translateY(0) scale(1);
   }
 }
 

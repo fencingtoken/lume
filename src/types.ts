@@ -166,6 +166,34 @@ export interface GitInfo {
   remote: string | null;
 }
 
+/** One branch row returned by git_branches for the title-bar switcher. */
+export interface GitBranch {
+  /** Short display name: `main` for local, `origin/main` for remote refs. */
+  name: string;
+  /** Canonical ref name: `refs/heads/main` or `refs/remotes/origin/main`. */
+  fullName: string;
+  isRemote: boolean;
+  isCurrent: boolean;
+  /** Upstream shorthand of a local branch (`origin/main`), when configured. */
+  upstream: string | null;
+  ahead: number;
+  behind: number;
+  /** Author time of the branch tip in milliseconds. */
+  lastCommitTime: number;
+}
+
+/** Result of git_branches. */
+export interface GitBranches {
+  /** Canonical current branch from HEAD shorthand; null for a detached HEAD. */
+  current: string | null;
+  branches: GitBranch[];
+}
+
+/** Result of git_checkout: the local branch that is now checked out. */
+export interface GitCheckoutResult {
+  branch: string;
+}
+
 export type GitCommitRefKind = "branch" | "remote" | "tag";
 
 /** A branch, remote branch or tag pointing at a commit. */

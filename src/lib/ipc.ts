@@ -4,6 +4,8 @@ import type {
   Language,
   FileContent,
   FileNode,
+  GitBranches,
+  GitCheckoutResult,
   GitCommit,
   GitCommitDetail,
   GitCommitResult,
@@ -144,6 +146,15 @@ export const api = {
   /** Commit the staged index and return the new HEAD commit. */
   gitCommit: (workspacePath: string, message: string) =>
     invoke<GitCommitResult>("git_commit", { workspacePath, message }),
+  /** Local + remote branches for the title-bar switcher (current first, capped). */
+  gitBranches: (workspacePath: string) =>
+    invoke<GitBranches>("git_branches", { workspacePath }),
+  /**
+   * Check out a local branch, or a remote branch through its local tracking
+   * branch. Refuses when the working tree has uncommitted changes.
+   */
+  gitCheckout: (workspacePath: string, branchName: string) =>
+    invoke<GitCheckoutResult>("git_checkout", { workspacePath, branchName }),
 };
 
 export async function pickFolder(title = "Open folder"): Promise<string | null> {

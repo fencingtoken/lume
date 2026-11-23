@@ -162,7 +162,7 @@
   gap: 7px;
   height: 30px;
   margin: 0 6px 0 3px;
-  padding: 0 8px 0 6px;
+  padding: 0 8px 0 10px;
   border-radius: var(--radius-sm);
   color: var(--text-2);
   font-size: 13.5px;
@@ -194,23 +194,39 @@
 
 .explorer-row.is-revealing,
 .explorer-skeleton-row.is-revealing {
-  animation: explorer-reveal var(--motion-base) var(--motion-ease-emphasized) both;
-  animation-delay: calc(
-    min(var(--reveal-index, 0), var(--motion-stagger-cap)) * var(--motion-stagger-step)
-  );
+  animation: explorer-reveal 110ms var(--motion-ease-emphasized) both;
+  animation-delay: calc(min(var(--reveal-index, 0), var(--motion-stagger-cap)) * 5ms);
 }
 
 /* Collapse: the transient collapsing set keeps children mounted for ~120ms. */
 .explorer-row.is-collapsing,
 .explorer-skeleton-row.is-collapsing {
-  animation: explorer-collapse var(--motion-fast) var(--motion-ease-exit) both;
+  /* Rows are unmounted sequentially by ExplorerTree; keep each row's height
+     unchanged and only disable interaction while the count drops. */
   pointer-events: none;
+}
+
+.explorer-row.is-leaving,
+.explorer-skeleton-row.is-leaving {
+  pointer-events: none;
+  animation: explorer-row-leave 110ms var(--motion-ease-exit) both;
+}
+
+@keyframes explorer-row-leave {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.998);
+  }
 }
 
 @keyframes explorer-reveal {
   from {
     opacity: 0;
-    transform: translateY(3px) scale(0.995);
+    transform: translateY(5px) scale(0.997);
   }
   to {
     opacity: 1;
@@ -218,14 +234,37 @@
   }
 }
 
+/* Nested folder loading: one quiet spinner on the folder row, never a
+   skeleton row that the real children later replace. */
+.explorer-row__loading {
+  width: 11px;
+  height: 11px;
+  margin-left: auto;
+  flex: 0 0 auto;
+  border: 1.5px solid var(--border-strong);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: explorer-spin 700ms linear infinite;
+}
+
+@keyframes explorer-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 @keyframes explorer-collapse {
   from {
-    opacity: 1;
-    transform: none;
+    height: 30px;
+    min-height: 30px;
+    transform: translateY(0);
   }
   to {
-    opacity: 0;
-    transform: translateY(2px) scale(0.997);
+    height: 0;
+    min-height: 0;
+    padding-top: 0;
+    padding-bottom: 0;
+    transform: translateY(-8px);
   }
 }
 
@@ -278,18 +317,34 @@
   display: flex;
   align-self: stretch;
   flex: 0 0 auto;
+  /* The row's 7px flex gap sits after this block; cancel it so each guide cell
+     advances exactly one chevron pitch (14px), as the line math assumes. */
+  margin-right: -7px;
   pointer-events: none;
 }
 
 .explorer-guide {
+  position: relative;
   width: 14px;
   align-self: stretch;
-  border-left: 1px solid var(--border);
 }
 
-.explorer-row:hover .explorer-guide,
-.explorer-row.is-active .explorer-guide {
-  border-left-color: var(--border-strong);
+/* The line sits on the parent chevron's centre (8px into the 16px chevron),
+   not on the guide cell's left edge. */
+.explorer-guide::before {
+  content: "";
+  position: absolute;
+  left: 8px;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--border-strong);
+  opacity: 0.7;
+}
+
+.explorer-row:hover .explorer-guide::before,
+.explorer-row.is-active .explorer-guide::before {
+  opacity: 1;
 }
 
 .explorer-row__chevron {
@@ -1958,78 +2013,3 @@
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
-
-.explorer-root__unavailable {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  flex: 0 0 auto;
-  padding: 1px 6px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  color: var(--text-3);
-  font-size: 9px;
-  line-height: 14px;
-  white-space: nowrap;
-}
-
-.explorer-root__unavailable svg {
-  color: var(--git-modified);
-  opacity: 0.85;
-}
-
-.explorer-root__path {
-  flex: 0 1 auto;
-  max-width: 42%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--text-3);
-  font-family: var(--font-mono);
-  font-size: 9px;
-  opacity: 0.75;
-}
-
-.explorer-root-warning {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 6px 10px 2px;
-  padding: 6px 8px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-xs);
-  background: var(--surface);
-  color: var(--text-3);
-  font-size: 10.5px;
-  line-height: 1.45;
-}
-
-.explorer-root-warning svg {
-  flex: 0 0 auto;
-  color: var(--git-modified);
-}
-
-.explorer-root__missing {
-  padding: 2px 12px 10px 34px;
-  color: var(--text-3);
-  font-size: 10.5px;
-  line-height: 1.5;
-}
-
-/* The group scrolls as a whole: inner trees grow with their content instead of
-   each owning a nested scrollbar. */
-.explorer-root .explorer-tree-host {
-  flex: 0 0 auto;
-}
-
-.explorer-root .explorer-tree {
-  flex: 0 0 auto;
-  overflow: visible;
-  padding-top: 0;
-  padding-bottom: 6px;
-}
-
-.explorer-root .explorer-state {
-  margin: 4px 12px 10px;
-}
-

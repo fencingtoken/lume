@@ -1,8 +1,9 @@
 # Git working tree — model, safety and QA
 
 Lume is still a reader first, but the Git panel now has an explicit, narrow write
-surface for the working tree: **stage, unstage, discard and commit**. Everything
-else in Git (history, diffs, commit details, patch parsing) stays read-only.
+surface for the working tree: **stage, unstage, discard, commit and branch
+checkout**. Everything else in Git (history, diffs, commit details, patch
+parsing) stays read-only.
 
 ## Model
 
@@ -66,8 +67,9 @@ selector when a group contains more than one repository.
 - Errors are user-safe English strings and are surfaced inline in the composer
   or as a localized toast; no partial write is reported as success.
 
-There is no push, pull, checkout, branch, merge, rebase, amend or history rewrite.
-Those remain deliberately out of scope.
+There is no push, pull, merge, rebase, amend, tag or history rewrite. Branch
+checkout is the one ref-moving command, and it refuses a dirty worktree instead
+of forcing over local changes.
 
 ## Discard semantics
 
@@ -123,6 +125,64 @@ History remains read-only, but each row now carries its Git decorations:
   discard/commit; refresh keeps the previous rows visible until the new page
   arrives, so a new local commit appears with its Local badge without a reload.
 
+## Branch switcher (title bar)
+
+The branch chip in the title bar is now interactive: it opens a portal popover
+anchored under the chip instead of switching the sidebar to the Git panel. The
+workspace chip stays separate.
+
+- The popover has an autofocus search field, **Recent / Local / Remote**
+  sections, a current-branch check, the upstream shorthand, ahead/behind counts,
+  the relative tip time, loading/error states and an inline error area. The list
+  scrolls inside a capped max-height; at 980x620 the popover stays inside the
+  viewport with no horizontal overflow.
+- Keyboard: ArrowUp / ArrowDown move the active row, Enter checks it out,
+  Escape closes and returns focus to the chip; a click outside or a window blur
+  also closes it.
+- IPC:
+
+      api.gitBranches(workspacePath) // -> { current, branches }
+      api.gitCheckout(workspacePath, branchName) // -> { branch }
+
+  `GitBranch` is `{ name, fullName, isRemote, isCurrent, upstream, ahead,
+  behind, lastCommitTime }`. Local branches come from `refs/heads/*`, remotes
+  from `refs/remotes/*` (`origin/HEAD` aliases are skipped). `current` is the
+  canonical HEAD shorthand (null for a detached HEAD); `upstream` and
+  ahead/behind come from `branch.upstream()` + `graph_ahead_behind`. The list is
+  current-first, then most recent tip, capped at 200 entries.
+
+### Checkout safety (Rust, git2)
+
+- A dirty worktree is always refused before any ref moves. The error is tagged
+  `DIRTY:`; the popover maps it to the localized `branch.dirty` message and
+  stays open so the user can go and commit/stash.
+- A local branch is checked out with `CheckoutBuilder::safe()` against the
+  target tree **while HEAD still points at the old branch**, then `set_head`
+  moves HEAD. Doing it the other way round makes the index look staged against
+  the new HEAD and a safe checkout would silently leave the worktree behind.
+  Nothing is forced, and untracked files are never removed.
+- A remote branch is checked out through a local tracking branch: an existing
+  local branch with the stripped name is reused; otherwise one is created at the
+  remote tip (`origin/feat/x` -> `feat/x`), set upstream to the remote branch,
+  and checked out. Branch names are normalised and validated with
+  `Reference::is_valid_name`.
+- Checkout is scope-checked through the workspace like every other write
+  command. A workspace nested inside a repository still checks out the whole
+  enclosing repository worktree (same as stage/commit); this is a documented
+  limitation rather than a silent surprise.
+- On success the component calls `refreshGit` + `refreshWorkspace`, updates the
+  chip and shows a "Switched to <branch>" toast. Recently checked-out branches
+  are remembered in localStorage under `lume.git.recentBranches.v1`.
+- Multi-root groups show the branches of their first available git root and
+  name that root in the popover ("Branches from atlas (first git root)"). Lume
+  does not merge branches across repositories.
+
+i18n keys live in `src/i18n/{en,zh}/git.ts`: `branch.switch`, `branch.search`,
+`branch.recent`, `branch.local`, `branch.remote`, `branch.current`,
+`branch.switched`, `branch.dirty`, `branch.none`, `branch.loadFailed`, plus
+`branch.noMatches`, `branch.noUpstream`, `branch.checkoutFailed`,
+`branch.rootHint`, `branch.navHint` and `branch.openHint`.
+
 ## Browser mock
 
 The browser build keeps an **in-memory working tree** per root, seeded with
@@ -134,6 +194,13 @@ and tag decorations plus `localOnly` flags; a mock commit moves the branch chip
 to the new HEAD and marks it local-only until the next push (which the mock does
 not simulate).
 
+Branches are mocked per root too: `git_branches` returns a mutable
+local/remote list with upstream/ahead/behind hints, and `git_checkout` moves the
+mock current branch (creating a local tracking branch for remote refs) or throws
+the same `DIRTY:` error when the seeded worktree has changes.
+`window.__lumeMockCleanWorktree()` empties those statuses so a Playwright run
+can prove the rejection first and then a successful checkout.
+
 ## QA
 
     pnpm typecheck
@@ -142,11 +209,14 @@ not simulate).
     node scripts/e2e-git-write.mjs   # tree/flat, stage, unstage, discard, delete, commit, menu
     node scripts/e2e-git-menu.mjs    # history menu + diff navigation regression
     node scripts/e2e-git-refs.mjs    # branch/remote/tag/local-only chips, commit flow, ink/paper, 980
+    node scripts/e2e-branch.mjs      # title-bar popover, search, dirty rejection, local/remote checkout, keyboard
     pnpm test:ui
 
 Screenshots are written to .screenshots/e2e-git-write-*.png (ink/paper, 1440/980,
-tree and flat) and .screenshots/e2e-git-refs-*.png (history chips and detail,
-ink/paper, 1440/980, plus the after-commit Local badge). Packaged-app smoke: open a scratch repository, stage a file,
+tree and flat), .screenshots/e2e-git-refs-*.png (history chips and detail,
+ink/paper, 1440/980, plus the after-commit Local badge) and
+.screenshots/e2e-branch-*.png (popover open in ink/paper at 1440/980, dirty
+rejection, switched chip and the multi-root root note). Packaged-app smoke: open a scratch repository, stage a file,
 unstage it, discard a modification, commit with Cmd+Enter, then verify with the
 git CLI that the index/worktree match the UI. Keep a copy of the repo first —
 discard and untracked deletion are irreversible by design.

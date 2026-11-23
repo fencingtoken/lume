@@ -255,4 +255,6 @@ export const en = {
   "settings.tabBarMode.desc": "Keep one scrolling row, or wrap extra tabs onto more rows.",
   "settings.tabBarMode.scroll": "Horizontal",
   "settings.tabBarMode.wrap": "Wrap",
+  "settings.tabBarWrap": "Wrap tabs",
+  "settings.tabBarWrap.desc": "Put extra tabs on new rows instead of scrolling horizontally.",
 } as const;

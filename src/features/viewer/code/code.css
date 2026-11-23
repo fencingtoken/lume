@@ -115,6 +115,16 @@
   overflow: hidden;
   padding: 20px 0 28px;
   background: var(--code-bg);
+  /* Local reads usually finish in a frame or two. Delay the skeleton so a tab
+     switch never flashes a wall of placeholder bars before the real text. */
+  opacity: 0;
+  animation: code-skeleton-in 120ms var(--motion-ease-standard) 120ms forwards;
+}
+
+@keyframes code-skeleton-in {
+  to {
+    opacity: 1;
+  }
 }
 
 .code-skeleton__row {

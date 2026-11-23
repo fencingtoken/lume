@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { Files, GitBranch, Search, Settings2, PanelRight, Sun, Moon } from "lucide-react";
 import { useAppStore } from "@/store/appStore";
 import { useT } from "@/i18n";
@@ -9,6 +10,8 @@ export function ActivityRail() {
   const t = useT();
   const sidebarView = useAppStore((state) => state.sidebarView);
   const setSidebarView = useAppStore((state) => state.setSidebarView);
+  const toggleSidebar = useAppStore((state) => state.toggleSidebar);
+  const lastViewChange = useRef(0);
   const sidebarOpen = useAppStore((state) => state.sidebarOpen);
   const activeWorkspaceId = useAppStore((state) => state.activeWorkspaceId);
   const gitStatus = useAppStore((state) => (state.activeWorkspaceId ? state.gitStatus[state.activeWorkspaceId] : undefined));
@@ -25,9 +28,15 @@ export function ActivityRail() {
   const dark = themeId === "ink" || themeId === "slate";
 
   const activate = (view: "files" | "git" | "search") => {
-    // Always switch/keep the sidebar open. Previously a second click on the
-    // active icon collapsed the sidebar, so a quick double click during the
-    // pane animation looked like the switch had failed.
+    const now = performance.now();
+    if (sidebarOpen && sidebarView === view) {
+      // Deliberate second click collapses the sidebar. Ignore the accidental
+      // second half of a double click right after switching panes.
+      if (now - lastViewChange.current < 350) return;
+      toggleSidebar();
+      return;
+    }
+    lastViewChange.current = now;
     setSidebarView(view);
   };
 

@@ -5,7 +5,8 @@ import clsx from "clsx";
 export interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   icon: LucideIcon;
   label: string;
-  tip?: string;
+  /** Set false for a native title instead of the styled floating tooltip. */
+  tip?: string | false;
   tipPos?: "top" | "right";
   size?: "sm" | "md";
   /** Optional glyph size override, in px. */
@@ -23,8 +24,9 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
       ref={ref}
       type={type}
       aria-label={label}
-      data-tip={tip ?? label}
-      data-tip-pos={tipPos}
+      title={tip === false ? label : undefined}
+      data-tip={tip === false ? undefined : tip ?? label}
+      data-tip-pos={tip === false ? undefined : tipPos}
       className={clsx(
         "lm-icon-btn",
         "lm-icon-btn--" + size,
