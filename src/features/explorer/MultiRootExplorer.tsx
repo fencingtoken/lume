@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
 import {
   ChevronDown,
@@ -6,6 +6,7 @@ import {
   CircleAlert,
   Eye,
   EyeOff,
+  FilePlus2,
   FolderGit2,
   FolderOpen,
   FolderPlus,
@@ -20,8 +21,11 @@ import { compactHomePath } from "@/lib/path";
 import { useAppStore, expandedStateKey, rootsOf } from "@/store/appStore";
 import { Button } from "@/ui/Button";
 import { IconButton } from "@/ui/IconButton";
+import { Menu, type MenuEntry } from "@/ui/Menu";
 import { ExplorerTree } from "./ExplorerTree";
+import { FileOpToast } from "./FileOpToast";
 import { FolderDropOverlay } from "./useFolderDrop";
+import { useFileOps } from "./useFileOps";
 import "./explorer.css";
 
 interface MultiRootExplorerProps {
@@ -48,6 +52,19 @@ export function MultiRootExplorer({ workspace, onAddFolder }: MultiRootExplorerP
   const changesCount = useAppStore((state) => state.gitStatus[workspace.id]?.length ?? 0);
 
   const [collapsedRoots, setCollapsedRoots] = useState<ReadonlySet<string>>(() => new Set());
+  const [newMenu, setNewMenu] = useState<{ x: number; y: number } | null>(null);
+  const newButtonRef = useRef<HTMLButtonElement>(null);
+  const openFile = useAppStore((state) => state.openFile);
+  const openCreatedFile = useCallback(
+    (path: string) => openFile(path, { workspaceId: workspace.id }),
+    [openFile, workspace.id],
+  );
+  const fileOps = useFileOps({ workspace, openCreatedFile });
+  const openNewMenu = useCallback(() => {
+    const rect = newButtonRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    setNewMenu({ x: Math.max(8, rect.right - 196), y: rect.bottom + 6 });
+  }, []);
 
   const availableRoots = useMemo(
     () => roots.filter((root) => root.available !== false),
@@ -112,6 +129,15 @@ export function MultiRootExplorer({ workspace, onAddFolder }: MultiRootExplorerP
               label={showIgnored ? t("explorer.hideIgnored") : t("explorer.showIgnored")}
               active={showIgnored}
               onClick={() => updateSettings({ showIgnored: !showIgnored })}
+            />
+            <IconButton
+              ref={newButtonRef}
+              size="sm"
+              tipPos="right"
+              icon={FilePlus2}
+              label={t("file.new")}
+              disabled={availableRoots.length === 0}
+              onClick={openNewMenu}
             />
             <IconButton
               size="sm"
@@ -237,6 +263,10 @@ export function MultiRootExplorer({ workspace, onAddFolder }: MultiRootExplorerP
                       relPrefix={root.id}
                       rootLabel={root.name}
                       rootPath={root.path}
+                      onCreate={fileOps.createAt}
+                      onRename={fileOps.rename}
+                      onMove={fileOps.move}
+                      onDelete={fileOps.remove}
                     />
                   ) : (
                     <div className="explorer-root__missing">{t("explorer.unavailableDetail")}</div>
@@ -249,6 +279,31 @@ export function MultiRootExplorer({ workspace, onAddFolder }: MultiRootExplorerP
       </div>
 
       <FolderDropOverlay />
+      <FileOpToast />
+      {fileOps.dialogs}
+      {newMenu ? (
+        <Menu
+          x={newMenu.x}
+          y={newMenu.y}
+          items={
+            [
+              {
+                id: "new-file",
+                label: t("file.newFile"),
+                icon: FilePlus2,
+                onSelect: () => fileOps.createAt(null, "file"),
+              },
+              {
+                id: "new-folder",
+                label: t("file.newFolder"),
+                icon: FolderPlus,
+                onSelect: () => fileOps.createAt(null, "dir"),
+              },
+            ] as MenuEntry[]
+          }
+          onClose={() => setNewMenu(null)}
+        />
+      ) : null}
     </div>
   );
 }

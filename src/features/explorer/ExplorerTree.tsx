@@ -14,10 +14,14 @@ import {
   Copy,
   CornerDownLeft,
   Eye,
+  FilePlus2,
+  FolderInput,
   FolderOpen,
   FolderPlus,
   FolderSearch,
   Link2,
+  Pencil,
+  Trash2,
   TriangleAlert,
 } from "lucide-react";
 import type { FileNode, GitStatusEntry, Workspace } from "@/types";
@@ -37,6 +41,8 @@ import {
   GIT_STATUS_KEY,
   sortFileNodes,
 } from "./gitStatus";
+import { requestExplorerFocus, takeExplorerFocus } from "./focus";
+import type { FileOpParent, FileOpTarget } from "./useFileOps";
 
 const EMPTY_PATHS: string[] = [];
 const GUIDE_WIDTH = 14;
@@ -120,6 +126,23 @@ interface ExplorerTreeProps {
   rootLabel?: string;
   /** Root folder to list; defaults to the workspace path (single-root trees). */
   rootPath?: string;
+  /** Create a file/folder inside a directory (the explorer owns the dialog). */
+  onCreate?: (parent: FileOpParent, kind: "file" | "dir") => void;
+  /** Rename a file or folder in place (dialog + native command live in the explorer). */
+  onRename?: (target: FileOpTarget) => void;
+  /** Move a file or folder to another folder of the same workspace root. */
+  onMove?: (target: FileOpTarget) => void;
+  /** Move a file or folder to the system Trash. */
+  onDelete?: (target: FileOpTarget) => void;
+}
+
+function fileOpTargetOf(node: FileNode): FileOpTarget {
+  return {
+    path: node.path,
+    relPath: node.relPath,
+    name: node.name,
+    kind: node.kind === "dir" ? "dir" : "file",
+  };
 }
 
 function skeletonWidth(depth: number): string {
@@ -134,6 +157,10 @@ export function ExplorerTree({
   relPrefix,
   rootLabel,
   rootPath,
+  onCreate,
+  onRename,
+  onMove,
+  onDelete,
 }: ExplorerTreeProps) {
   const t = useT();
   // Multi-root groups render one tree per root; each tree lists its own root.
@@ -322,6 +349,20 @@ export function ExplorerTree({
     visit("", 0);
     return output;
   }, [dirs, expandedSet]);
+
+  // A file operation asks for its new row to be focused once this tree has it.
+  // The request expires so a keyboard user is never yanked to a stale row.
+  useEffect(() => {
+    const target = takeExplorerFocus(treePath);
+    if (!target) return;
+    const index = rows.findIndex((row) => row.type === "node" && row.node.path === target);
+    if (index < 0) {
+      requestExplorerFocus(target);
+      return;
+    }
+    setFocusedIndex(index);
+    setKeyboardFocus(true);
+  }, [rows, treePath]);
 
   useEffect(() => {
     setFocusedIndex((current) => (current >= rows.length ? rows.length - 1 : current));
@@ -633,6 +674,7 @@ export function ExplorerTree({
   const menuItems = useMemo<MenuEntry[]>(() => {
     if (!menu) return [];
     const node = menu.node;
+    const target = fileOpTargetOf(node);
     const items: MenuEntry[] = [];
     if (node.kind === "file") {
       items.push({
@@ -649,6 +691,46 @@ export function ExplorerTree({
       });
       items.push({ id: "separator-1", separator: true });
     }
+    if (node.kind === "dir") {
+      items.push({
+        id: "new-file",
+        label: t("file.newFile"),
+        icon: FilePlus2,
+        disabled: !onCreate,
+        onSelect: () => onCreate?.({ path: node.path, relPath: node.relPath }, "file"),
+      });
+      items.push({
+        id: "new-folder",
+        label: t("file.newFolder"),
+        icon: FolderPlus,
+        disabled: !onCreate,
+        onSelect: () => onCreate?.({ path: node.path, relPath: node.relPath }, "dir"),
+      });
+      items.push({ id: "separator-create", separator: true });
+    }
+    items.push({
+      id: "rename",
+      label: t("file.rename"),
+      icon: Pencil,
+      disabled: !onRename,
+      onSelect: () => onRename?.(target),
+    });
+    items.push({
+      id: "move",
+      label: t("file.move"),
+      icon: FolderInput,
+      disabled: !onMove,
+      onSelect: () => onMove?.(target),
+    });
+    items.push({
+      id: "delete",
+      label: t("file.deleteToTrash"),
+      icon: Trash2,
+      danger: true,
+      disabled: !onDelete,
+      onSelect: () => onDelete?.(target),
+    });
+    items.push({ id: "separator-actions", separator: true });
     items.push({
       id: "reveal",
       label: t("explorer.reveal"),
@@ -669,7 +751,7 @@ export function ExplorerTree({
       onSelect: () => copy(node.relPath),
     });
     return items;
-  }, [menu, t, activate, openFile, copy, openIn]);
+  }, [menu, t, activate, openFile, copy, openIn, onCreate, onRename, onMove, onDelete]);
 
   const root = dirs[""];
 
@@ -731,6 +813,7 @@ export function ExplorerTree({
       <div
         ref={containerRef}
         className={"explorer-tree" + (keyboardFocus ? " is-keyboard" : "")}
+        data-tree-root={treePath}
         role="tree"
         aria-label={rootLabel ? t("explorer.treeLabel") + " · " + rootLabel : t("explorer.treeLabel")}
         aria-activedescendant={focusedIndex >= 0 ? "explorer-row-" + focusedIndex : undefined}
@@ -819,6 +902,7 @@ export function ExplorerTree({
               key={row.key}
               id={"explorer-row-" + index}
               data-index={index}
+              data-rel={node.relPath}
               role="treeitem"
               aria-level={row.depth + 1}
               aria-expanded={isDir ? open : undefined}

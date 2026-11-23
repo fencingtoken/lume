@@ -50,6 +50,35 @@ pub fn require(path: &Path) -> Result<(), String> {
         Err("This file is outside the opened workspaces".into())
     }
 }
+
+/// Canonical root of the deepest registered workspace that contains `path`.
+///
+/// File operations need the owning root to (a) report workspace-relative paths
+/// and (b) reject deleting or renaming a workspace root itself. Read commands do
+/// not need it, so it lives here next to the containment check.
+pub fn root_for(path: &Path) -> Option<PathBuf> {
+    let canonical = path.canonicalize().ok()?;
+    let list = lock_roots();
+    let mut best: Option<&PathBuf> = None;
+    for root in list.iter() {
+        if !canonical.starts_with(root) {
+            continue;
+        }
+        let deeper = best
+            .map(|current| root.components().count() > current.components().count())
+            .unwrap_or(true);
+        if deeper {
+            best = Some(root);
+        }
+    }
+    best.cloned()
+}
+
+/// True when `path` is exactly one of the opened workspace roots.
+pub fn is_root(path: &Path) -> bool {
+    let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    lock_roots().iter().any(|root| root == &canonical)
+}
 #[cfg(test)]
 mod tests {
     use super::*;

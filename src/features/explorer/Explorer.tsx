@@ -1,8 +1,17 @@
-import { useCallback, useEffect, useMemo, useState, type CSSProperties, type KeyboardEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+} from "react";
 import {
   CircleAlert,
   Eye,
   EyeOff,
+  FilePlus2,
   FileText,
   FolderOpen,
   FolderPlus,
@@ -22,10 +31,13 @@ import { EmptyState } from "@/ui/EmptyState";
 import { FileTypeIcon } from "@/ui/FileTypeIcon";
 import { IconButton } from "@/ui/IconButton";
 import { Kbd } from "@/ui/Kbd";
+import { Menu, type MenuEntry } from "@/ui/Menu";
 import { TextField } from "@/ui/TextField";
 import { ExplorerFilter, ExplorerFilterMeta } from "./ExplorerFilter";
 import { ExplorerTree } from "./ExplorerTree";
+import { FileOpToast } from "./FileOpToast";
 import { MultiRootExplorer } from "./MultiRootExplorer";
+import { useFileOps } from "./useFileOps";
 import { fuzzyRank } from "./fuzzy";
 import { useFileIndex } from "./useFileIndex";
 import { FolderDropOverlay } from "./useFolderDrop";
@@ -136,6 +148,18 @@ export function Explorer() {
   const [filterOpen, setFilterOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const [newMenu, setNewMenu] = useState<{ x: number; y: number } | null>(null);
+  const newButtonRef = useRef<HTMLButtonElement>(null);
+  const openCreatedFile = useCallback(
+    (path: string) => openFile(path, { workspaceId: workspace?.id }),
+    [openFile, workspace?.id],
+  );
+  const fileOps = useFileOps({ workspace, openCreatedFile });
+  const openNewMenu = useCallback(() => {
+    const rect = newButtonRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    setNewMenu({ x: Math.max(8, rect.right - 196), y: rect.bottom + 6 });
+  }, []);
 
   const workspaceUnavailable = workspace?.available === false;
   const singleFile = workspace?.kind === "file" ? (workspace.entryFile ?? null) : null;
@@ -306,6 +330,15 @@ export function Explorer() {
                 onClick={() => updateSettings({ showIgnored: !showIgnored })}
               />
               <IconButton
+                ref={newButtonRef}
+                size="sm"
+                tipPos="right"
+                icon={FilePlus2}
+                label={t("file.new")}
+                disabled={!workspace || workspaceUnavailable || Boolean(singleFile)}
+                onClick={openNewMenu}
+              />
+              <IconButton
                 size="sm"
                 tipPos="right"
                 icon={FolderPlus}
@@ -442,11 +475,40 @@ export function Explorer() {
             key={workspace.id + ":" + refreshToken + ":" + (showIgnored ? "ignored" : "visible")}
             workspace={workspace}
             onAddFolder={addFolder}
+            onCreate={fileOps.createAt}
+            onRename={fileOps.rename}
+            onMove={fileOps.move}
+            onDelete={fileOps.remove}
           />
         )}
       </div>
 
       <FolderDropOverlay />
+      <FileOpToast />
+      {fileOps.dialogs}
+      {newMenu ? (
+        <Menu
+          x={newMenu.x}
+          y={newMenu.y}
+          items={
+            [
+              {
+                id: "new-file",
+                label: t("file.newFile"),
+                icon: FilePlus2,
+                onSelect: () => fileOps.createAt(null, "file"),
+              },
+              {
+                id: "new-folder",
+                label: t("file.newFolder"),
+                icon: FolderPlus,
+                onSelect: () => fileOps.createAt(null, "dir"),
+              },
+            ] as MenuEntry[]
+          }
+          onClose={() => setNewMenu(null)}
+        />
+      ) : null}
     </div>
   );
 }

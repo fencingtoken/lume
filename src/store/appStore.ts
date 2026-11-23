@@ -1,6 +1,8 @@
 import { create } from "zustand";
 import type {
   AppSettings,
+  FileNode,
+  FileOpNotice,
   FsChangeEvent,
   GitCommitResult,
   GitInfo,
@@ -137,7 +139,29 @@ interface AppState {
   setWorkspaceError: (message: string | null) => void;
   applyFsChange: (event: FsChangeEvent) => void;
   dismissFsNotice: () => void;
+  /** Create an empty file at `parentPath/name` (scoped, no overwrite). */
+  createFile: (parentPath: string, name: string, options?: FileOpOptions) => Promise<FileNode>;
+  /** Create a folder at `parentPath/name` (scoped, no overwrite). */
+  createFolder: (parentPath: string, name: string, options?: FileOpOptions) => Promise<FileNode>;
+  /**
+   * Rename or move a file/folder. Open file tabs (and nested descendants) are
+   * remapped to the new path, keeping id, active and pinned state; reading
+   * positions and drafts follow the tab id.
+   */
+  renamePath: (path: string, newPath: string, options?: FileOpOptions) => Promise<FileNode>;
+  /** Move an entry into `destinationDir`, keeping its name. */
+  movePath: (path: string, destinationDir: string, options?: FileOpOptions) => Promise<FileNode>;
+  /** Move a file/folder to the system Trash and close the tabs it owned. */
+  deletePath: (path: string, options?: FileOpOptions) => Promise<void>;
+  /** Last create/rename/move/trash notice, rendered by the explorer. */
+  fileOpNotice: FileOpNotice | null;
+  dismissFileOpNotice: () => void;
   persistNow: (force?: boolean) => Promise<void>;
+}
+
+/** Optional routing for an explorer file operation (multi-root needs the group id). */
+export interface FileOpOptions {
+  workspaceId?: string;
 }
 
 const emptySession = (): PersistedSession => ({ ...DEFAULT_SESSION, tabs: [], activeTabByWorkspace: {}, expanded: {}, reading: {} });
@@ -431,6 +455,314 @@ function makeFolderWorkspace(info: Workspace): Workspace {
   return { ...workspace, roots: [rootFromInfo(workspace, info.name)] };
 }
 
+
+type StoreSet = (
+  partial: Partial<AppState> | ((state: AppState) => Partial<AppState>),
+) => void;
+type StoreGet = () => AppState;
+
+/** True when `path` is `base` or one of its descendants. */
+function isSameOrInside(path: string, base: string): boolean {
+  return path === base || path.startsWith(base + "/");
+}
+
+function joinChildPath(parent: string, name: string): string {
+  return parent.replace(/\/+$/, "") + "/" + name;
+}
+
+/** Workspace + root that owns an existing path (file, folder or root itself). */
+function fileOpTarget(
+  state: AppState,
+  path: string,
+  preferredId?: string,
+): { workspace: Workspace; rootPath: string } {
+  const owner = resolvePathOwner(state.workspaces, path, preferredId ?? state.activeWorkspaceId);
+  if (owner) return { workspace: owner.workspace, rootPath: owner.rootPath };
+  const workspace =
+    state.workspaces.find((item) => item.id === (preferredId ?? state.activeWorkspaceId)) ??
+    state.workspaces.find((item) => isSameOrInside(path, item.path));
+  if (!workspace) throw new Error("No workspace is open");
+  return { workspace, rootPath: rootPathForFile(workspace, path) };
+}
+
+function expansionKeyFor(workspace: Workspace, rootId: string): string {
+  return expandedStateKey(workspace.id, workspace.kind === "workspace" ? rootId : undefined);
+}
+
+/** Add `absPath` to the expansion state of its workspace root (never the root row). */
+function expandPathIn(
+  expanded: Record<string, string[]>,
+  workspace: Workspace,
+  absPath: string,
+): Record<string, string[]> {
+  for (const root of rootsOf(workspace)) {
+    if (!isSameOrInside(absPath, root.path)) continue;
+    const rel = relativePath(root.path, absPath);
+    if (!rel) return expanded;
+    const key = expansionKeyFor(workspace, root.id);
+    const current = expanded[key] ?? [];
+    if (current.includes(rel)) return expanded;
+    return { ...expanded, [key]: [...current, rel] };
+  }
+  return expanded;
+}
+
+/** Rewrite expanded folder paths after a rename/move of `oldPath` → `newPath`. */
+function remapExpandedPaths(
+  expanded: Record<string, string[]>,
+  workspaces: Workspace[],
+  oldPath: string,
+  newPath: string,
+): Record<string, string[]> {
+  let next: Record<string, string[]> | null = null;
+  for (const workspace of workspaces) {
+    for (const root of rootsOf(workspace)) {
+      if (!isSameOrInside(oldPath, root.path) || !isSameOrInside(newPath, root.path)) continue;
+      const oldRel = relativePath(root.path, oldPath);
+      if (!oldRel) continue;
+      const newRel = relativePath(root.path, newPath);
+      const key = expansionKeyFor(workspace, root.id);
+      const paths = (next ?? expanded)[key];
+      if (!paths || paths.length === 0) continue;
+      let changed = false;
+      const remapped = paths.map((entry) => {
+        if (!isSameOrInside(entry, oldRel)) return entry;
+        changed = true;
+        return newRel + entry.slice(oldRel.length);
+      });
+      if (!changed) continue;
+      if (!next) next = { ...expanded };
+      next[key] = Array.from(new Set(remapped)).sort();
+    }
+  }
+  return next ?? expanded;
+}
+
+/** Drop expanded folder paths below a deleted folder. */
+function pruneExpandedPaths(
+  expanded: Record<string, string[]>,
+  workspaces: Workspace[],
+  deletedPath: string,
+): Record<string, string[]> {
+  let next: Record<string, string[]> | null = null;
+  for (const workspace of workspaces) {
+    for (const root of rootsOf(workspace)) {
+      if (!isSameOrInside(deletedPath, root.path)) continue;
+      const rel = relativePath(root.path, deletedPath);
+      if (!rel) continue;
+      const key = expansionKeyFor(workspace, root.id);
+      const paths = (next ?? expanded)[key];
+      if (!paths) continue;
+      const filtered = paths.filter((entry) => !isSameOrInside(entry, rel));
+      if (filtered.length === paths.length) continue;
+      if (!next) next = { ...expanded };
+      next[key] = filtered;
+    }
+  }
+  return next ?? expanded;
+}
+
+function bumpWorkspaceRevision(
+  state: Pick<AppState, "fsRevision" | "refreshToken">,
+  workspaceId: string,
+): { fsRevision: Record<string, number>; refreshToken: number } {
+  return {
+    fsRevision: { ...state.fsRevision, [workspaceId]: (state.fsRevision[workspaceId] ?? 0) + 1 },
+    refreshToken: state.refreshToken + 1,
+  };
+}
+
+/** Create an empty file or folder, expand its parent and tell the UI. */
+async function createEntry(
+  get: StoreGet,
+  set: StoreSet,
+  kind: "file" | "dir",
+  parentPath: string,
+  name: string,
+  options?: FileOpOptions,
+): Promise<FileNode> {
+  const trimmed = name.trim();
+  if (!trimmed) throw new Error("EMPTY_NAME");
+  const before = get();
+  const target = fileOpTarget(before, parentPath, options?.workspaceId);
+  const path = joinChildPath(parentPath, trimmed);
+  const node = await api.createPath(path, kind);
+  set((state) => {
+    const workspace =
+      state.workspaces.find((item) => item.id === target.workspace.id) ?? target.workspace;
+    return {
+      expanded: expandPathIn(state.expanded, workspace, parentPath),
+      ...bumpWorkspaceRevision(state, workspace.id),
+      fileOpNotice: { kind: "created", name: node.name, path: node.path },
+    };
+  });
+  const workspace = get().workspaces.find((item) => item.id === target.workspace.id);
+  if (workspace?.isGit || workspace?.kind === "workspace") void get().refreshGit(workspace.id);
+  schedulePersist();
+  return node;
+}
+
+/** Rename or move an entry, remapping open tabs, drafts, reading offsets and expansion. */
+async function renameEntry(
+  get: StoreGet,
+  set: StoreSet,
+  path: string,
+  newPath: string,
+  options?: FileOpOptions,
+): Promise<FileNode> {
+  const before = get();
+  const target = fileOpTarget(before, path, options?.workspaceId);
+  const node = await api.renamePath(path, newPath);
+  set((state) => {
+    const mapping = new Map<string, string>();
+    const tabs = state.tabs.map((tab) => {
+      if (tab.target.kind !== "file" || !isSameOrInside(tab.target.path, path)) return tab;
+      const nextPath = node.path + tab.target.path.slice(path.length);
+      const workspace = state.workspaces.find((item) => item.id === tab.workspaceId);
+      const relPath = workspace
+        ? relativePath(rootPathForFile(workspace, nextPath), nextPath)
+        : tab.target.relPath;
+      const nextId = "file:" + nextPath;
+      mapping.set(tab.id, nextId);
+      return {
+        ...tab,
+        id: nextId,
+        target: { ...tab.target, path: nextPath, relPath },
+        title: baseName(nextPath),
+        subtitle: dirName(relPath) === relPath ? "" : dirName(relPath),
+      };
+    });
+
+    let activeTabId = state.activeTabId;
+    if (activeTabId && mapping.has(activeTabId)) activeTabId = mapping.get(activeTabId) ?? activeTabId;
+    let activeTabByWorkspace = state.activeTabByWorkspace;
+    for (const [workspaceId, tabId] of Object.entries(state.activeTabByWorkspace)) {
+      const remapped = mapping.get(tabId);
+      if (!remapped) continue;
+      if (activeTabByWorkspace === state.activeTabByWorkspace) {
+        activeTabByWorkspace = { ...state.activeTabByWorkspace };
+      }
+      activeTabByWorkspace[workspaceId] = remapped;
+    }
+
+    let drafts = state.drafts;
+    for (const [tabId, text] of Object.entries(state.drafts)) {
+      const remapped = mapping.get(tabId);
+      if (!remapped) continue;
+      if (drafts === state.drafts) drafts = { ...state.drafts };
+      delete drafts[tabId];
+      drafts[remapped] = text;
+    }
+
+    let reading = state.reading;
+    for (const [key, offset] of Object.entries(state.reading)) {
+      if (!key.startsWith("reading:")) continue;
+      const remapped = mapping.get(key.slice("reading:".length));
+      if (!remapped) continue;
+      if (reading === state.reading) reading = { ...state.reading };
+      delete reading[key];
+      reading["reading:" + remapped] = offset;
+    }
+
+    const workspace =
+      state.workspaces.find((item) => item.id === target.workspace.id) ?? target.workspace;
+    const expanded = expandPathIn(
+      remapExpandedPaths(state.expanded, state.workspaces, path, node.path),
+      workspace,
+      dirName(node.path),
+    );
+    return {
+      tabs,
+      activeTabId,
+      activeTabByWorkspace,
+      drafts,
+      reading,
+      expanded,
+      ...bumpWorkspaceRevision(state, workspace.id),
+      fileOpNotice: {
+        kind: dirName(path) === dirName(node.path) ? "renamed" : "moved",
+        name: node.name,
+        path: node.path,
+      },
+    };
+  });
+  const workspace = get().workspaces.find((item) => item.id === target.workspace.id);
+  if (workspace?.isGit || workspace?.kind === "workspace") void get().refreshGit(workspace.id);
+  schedulePersist();
+  return node;
+}
+
+/** Move an entry to the system Trash and close every tab that lived below it. */
+async function deleteEntry(
+  get: StoreGet,
+  set: StoreSet,
+  path: string,
+  options?: FileOpOptions,
+): Promise<void> {
+  const before = get();
+  const target = fileOpTarget(before, path, options?.workspaceId);
+  await api.deleteToTrash(path);
+  const name = baseName(path);
+  set((state) => {
+    const doomed = state.tabs.filter(
+      (tab) => tab.target.kind === "file" && isSameOrInside(tab.target.path, path),
+    );
+    const doomedIds = new Set(doomed.map((tab) => tab.id));
+    const tabs = state.tabs.filter((tab) => !doomedIds.has(tab.id));
+
+    let activeTabId = state.activeTabId;
+    let activeTabByWorkspace = state.activeTabByWorkspace;
+    if (activeTabId && doomedIds.has(activeTabId)) {
+      const closing = state.tabs.find((tab) => tab.id === activeTabId);
+      if (closing) {
+        const workspaceTabs = state.tabs.filter((tab) => tab.workspaceId === closing.workspaceId);
+        const index = workspaceTabs.findIndex((tab) => tab.id === closing.id);
+        const candidates = workspaceTabs.filter((tab) => !doomedIds.has(tab.id));
+        const next =
+          candidates.find((tab) => workspaceTabs.indexOf(tab) > index) ??
+          [...candidates].reverse().find((tab) => workspaceTabs.indexOf(tab) < index) ??
+          null;
+        activeTabId = next?.id ?? null;
+      } else {
+        activeTabId = null;
+      }
+    }
+    for (const [workspaceId, tabId] of Object.entries(state.activeTabByWorkspace)) {
+      if (!doomedIds.has(tabId)) continue;
+      if (activeTabByWorkspace === state.activeTabByWorkspace) {
+        activeTabByWorkspace = { ...state.activeTabByWorkspace };
+      }
+      const remaining = tabs.find((tab) => tab.workspaceId === workspaceId);
+      if (remaining) activeTabByWorkspace[workspaceId] = remaining.id;
+      else delete activeTabByWorkspace[workspaceId];
+    }
+
+    let reading = state.reading;
+    for (const id of doomedIds) {
+      const key = "reading:" + id;
+      if (!(key in state.reading)) continue;
+      if (reading === state.reading) reading = { ...state.reading };
+      delete reading[key];
+    }
+
+    const workspace =
+      state.workspaces.find((item) => item.id === target.workspace.id) ?? target.workspace;
+    return {
+      tabs,
+      activeTabId,
+      activeTabByWorkspace,
+      drafts: withoutDrafts(state.drafts, doomedIds),
+      reading,
+      expanded: pruneExpandedPaths(state.expanded, state.workspaces, path),
+      ...bumpWorkspaceRevision(state, workspace.id),
+      fileOpNotice: { kind: "trashed", name, path },
+    };
+  });
+  const workspace = get().workspaces.find((item) => item.id === target.workspace.id);
+  if (workspace?.isGit || workspace?.kind === "workspace") void get().refreshGit(workspace.id);
+  schedulePersist();
+}
+
 export const useAppStore = create<AppState>()((set, get) => ({
   hydrated: false,
   bootError: null,
@@ -464,6 +796,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
   fsChangedAt: {},
   fsChangedPaths: {},
   fsNotice: null,
+  fileOpNotice: null,
   drafts: {},
 
   async init() {
@@ -1514,6 +1847,31 @@ export const useAppStore = create<AppState>()((set, get) => ({
     await get().refreshGit(target.workspace.id);
     get().refreshWorkspace();
     return result;
+  },
+
+  createFile(parentPath, name, options) {
+    return createEntry(get, set, "file", parentPath, name, options);
+  },
+
+  createFolder(parentPath, name, options) {
+    return createEntry(get, set, "dir", parentPath, name, options);
+  },
+
+  renamePath(path, newPath, options) {
+    return renameEntry(get, set, path, newPath, options);
+  },
+
+  movePath(path, destinationDir, options) {
+    return renameEntry(get, set, path, joinChildPath(destinationDir, baseName(path)), options);
+  },
+
+  deletePath(path, options) {
+    return deleteEntry(get, set, path, options);
+  },
+
+  dismissFileOpNotice() {
+    if (get().fileOpNotice === null) return;
+    set({ fileOpNotice: null });
   },
 
   refreshWorkspace() {

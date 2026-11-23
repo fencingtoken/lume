@@ -14,6 +14,7 @@ AI 写代码的速度已经超过了人读代码的速度。我们缺的不是�
 - **工作区**：多文件夹管理、自动识别 Git、拖拽导入、重启恢复
 - **打开入口**：与 VS Code 对齐的「打开文件 ⌘⇧O / 打开文件夹 ⌘O / 打开工作区文件 ⌘⌥O」；单文件模式使用独立文件卡片侧栏（相对图片仍可加载）；`.code-workspace` 创建一个真正的多根工作区：每根一个侧栏分区与文件树，统一标签集合，跨根搜索/快速打开/Git，逐根 watcher（模型与限制见 [docs/WORKSPACE.md](docs/WORKSPACE.md)）
 - **文件树**：懒加载、高对比 Git 状态徽标（M/A/D/U/R/C 实心徽标 + 目录聚合环）、.gitignore 过滤、文件名 fuzzy 搜索、右键菜单
+- **文件操作**：侧栏「+」与右键菜单新建文件/文件夹、重命名、移动到其他文件夹、移到系统废纸篓（可从访达恢复）；重命名/移动会同步已打开标签的路径、标题与阅读位置，删除会关闭其下标签；全部经工作区范围校验，拒绝覆盖、工作区根目录、`.git` 与越界路径（见 [docs/FILES.md](docs/FILES.md)）
 - **代码查看与编辑**：CodeMirror 6、语法高亮、折叠、文件内查找、行号锚点、大文件保护、编码探测；默认可编辑，脏标记、⌘S 保存、磁盘冲突提示（重新加载 / 覆盖）
 - **Markdown**：GFM、Mermaid、KaTeX、GitHub Alerts、代码高亮、相对图片、内部链接、大纲；渲染预览 + 可编辑源码（编辑/预览切换），窄/宽/通栏三种文档宽度，代码块、表格与图表可突破正文栏宽
 - **Git 审阅与工作区**：Staged/Changes/Untracked 分组、目录树/平铺视图、文件类型图标 + 紧凑状态徽标、文件与文件夹级暂存/取消暂存/放弃（二次确认）、提交输入框（⌘↵）、分栏/统一 Diff、提交历史、提交详情、文件历史、Patch 解析、复制绝对路径/在 Lume 中打开原文件等右键操作（见 [docs/GIT.md](docs/GIT.md)）
@@ -87,7 +88,7 @@ AI 写代码的速度已经超过了人读代码的速度。我们缺的不是�
 
 ## 技术栈
 
-Tauri 2 · Rust · React 19 · TypeScript · Vite · Zustand · CodeMirror 6 · markdown-it · Mermaid · KaTeX · highlight.js · libgit2 · pdf.js · docx-preview · pptx-preview · JSZip · xterm.js · portable-pty · notify
+Tauri 2 · Rust · React 19 · TypeScript · Vite · Zustand · CodeMirror 6 · markdown-it · Mermaid · KaTeX · highlight.js · libgit2 · pdf.js · docx-preview · pptx-preview · JSZip · xterm.js · portable-pty · notify · trash
 
 ## 开发
 
@@ -104,6 +105,7 @@ node scripts/e2e-media.mjs && node scripts/e2e-terminal.mjs
 node scripts/e2e-open.mjs     # 打开文件 / 打开工作区文件 / 单文件侧栏
 node scripts/e2e-multiroot.mjs # 多根工作区：3 个 root、统一标签、跨根搜索/快速打开/Git、水合
 node scripts/e2e-edit.mjs      # 编辑与保存：脏标记、⌘S、冲突、Markdown 编辑/预览、文档宽度
+node scripts/e2e-fileops.mjs   # 文件操作：新建/重命名/移动/废纸篓、标签同步、校验错误、双主题截图
 cd src-tauri && cargo test   # Rust 测试（含 PTY）
 pnpm build:app        # 打包 .app
 ```

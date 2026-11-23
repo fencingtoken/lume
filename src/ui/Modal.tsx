@@ -36,7 +36,16 @@ export function Modal({ open, onClose, title, subtitle, children, footer, size =
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const panel = panelRef.current;
     const focusables = panel ? Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE)) : [];
-    const first = focusables[0] ?? panel;
+    // Prefer the first control inside the body over the header close button:
+    // a dialog whose close button steals focus also steals an immediate Enter,
+    // turning "confirm the form" into "dismiss the dialog".
+    const body = panel?.querySelector<HTMLElement>(".lm-modal__body");
+    const bodyFocusables = body
+      ? Array.from(body.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
+          (element) => element.offsetParent !== null,
+        )
+      : [];
+    const first = bodyFocusables[0] ?? focusables[0] ?? panel;
     window.setTimeout(() => first?.focus(), 10);
 
     const onKeyDown = (event: KeyboardEvent) => {

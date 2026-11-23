@@ -115,6 +115,21 @@ export const api = {
       content,
       expectedMtime: expectedMtime ?? null,
     }),
+  /**
+   * Create an empty file or a folder inside a registered workspace. The parent
+   * must exist, the target must not, and `.git` / path escapes are rejected by
+   * the native side. Returns the new entry in `FileNode` shape.
+   */
+  createPath: (path: string, kind: "file" | "dir") =>
+    invoke<FileNode>("fs_create", { path, kind }),
+  /**
+   * Rename or move an entry inside any opened workspace root. Overwrites,
+   * workspace roots, `.git` and escaping destinations are refused.
+   */
+  renamePath: (path: string, newPath: string) =>
+    invoke<FileNode>("fs_rename", { path, newPath }),
+  /** Move a file or folder to the system Trash (never a permanent delete). */
+  deleteToTrash: (path: string) => invoke<void>("fs_delete_to_trash", { path }),
   fileIndex: (workspacePath: string, ignore: string[], limit?: number) =>
     invoke<string[]>("fs_file_index", { workspacePath, ignore, limit: limit ?? null }),
   searchText: (options: SearchOptions) => invoke<SearchResult>("search_text", { opts: options }),

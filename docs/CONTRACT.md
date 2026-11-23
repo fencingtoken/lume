@@ -16,6 +16,7 @@ node scripts/shots.mjs code-ink   # capture one scene
 node scripts/e2e-multiroot.mjs    # multi-root .code-workspace group coverage
 node scripts/e2e-edit.mjs         # editing: dirty/save/conflict/markdown edit/width modes
 node scripts/e2e-git-write.mjs    # Git tree/flat, stage/unstage/discard/commit, context menu
+node scripts/e2e-fileops.mjs      # create/rename/move/trash, tab remap, dialog validation
 cd src-tauri && cargo check      # Rust compile check
 cd src-tauri && cargo test       # Rust tests
 ```
@@ -88,6 +89,9 @@ api.readWorkspaceSpec(path)                // { folders, skipped, specPath } (na
 api.listDir(workspacePath, relPath, ignore: string[], showIgnored: boolean): FileNode[]
 api.readFile(path, maxBytes?): FileContent           // kind: text|image|pdf|binary
 api.writeFile(path, content, expectedMtime?): WriteResult  // { path, mtime, size }; rejects "CONFLICT: …"
+api.createPath(path, kind): FileNode                       // fs_create; parent must exist, no overwrite, no .git
+api.renamePath(path, newPath): FileNode                    // fs_rename; scoped source + destination parent
+api.deleteToTrash(path): void                              // fs_delete_to_trash; system Trash, never permanent
 api.fileIndex(workspacePath, ignore, limit?): string[]
 api.searchText(options: SearchOptions): SearchResult
 api.gitInfo(path): GitInfo | null
@@ -126,6 +130,13 @@ Actions: `init`, `addWorkspace(path)`, `addWorkspaceInteractive()`, `removeWorks
 `stageGit(paths, { workspaceId?, rootPath? })`, `unstageGit(paths, options?)`,
 `discardGit(paths, includeUntracked, options?)`, `commitGit(message, options?) => GitCommitResult`.
 Each write action refreshes Git status (and the tree) on success; failures reject so the panel can show the error.
+
+File operations: `createFile(parentPath, name)`, `createFolder(parentPath, name)`,
+`renamePath(path, newPath)`, `movePath(path, destinationDir)` and `deletePath(path)`
+(all take `{ workspaceId? }` for multi-root groups). Create/rename bump
+`fsRevision` + `refreshToken` and refresh Git; rename/move remap open file tabs
+(id, target.path, relPath, title, drafts, reading keys); delete closes the tabs
+below the path. See docs/FILES.md.
 
 Reading position key convention: `reading:` + tab.id (value = scrollTop px).
 Editing settings triggers re-render; theme is applied by the lead's hook.
@@ -230,11 +241,14 @@ export function QuickOpen(): JSX.Element;               // portal overlay, visib
 
 ## Security boundary
 
-- The IPC surface is read-only **except** `fs_write(path, content, expectedMtime?)`, which saves UTF-8 text.
+- The IPC surface is read-only **except** `fs_write(path, content, expectedMtime?)` (UTF-8 text saves),
+  `fs_create` / `fs_rename` / `fs_delete_to_trash` (scoped create/rename/move-to-Trash; see
+  docs/FILES.md) and the four Git write commands.
   It rejects paths outside a registered workspace, non-files, binary/UTF-16 targets, NUL bytes and content above
   8 MiB; it writes through a temp file in the same directory and renames atomically (permissions preserved);
   `expectedMtime` older/newer than the file by more than 1 ms returns `CONFLICT: …` without writing.
-- `scope.rs` keeps the set of opened workspace roots. `fs_read_file`, `fs_list_dir`, `fs_file_index`, all `git_*`,
+- `scope.rs` keeps the set of opened workspace roots (`root_for` / `is_root` expose the owning
+  root to file operations). `fs_read_file`, `fs_list_dir`, `fs_file_index`, all `git_*`,
   `search_text`, the `lume://` protocol, `fs_write` and the four Git write commands require the canonical target to be
   inside one of those roots (symlinks are resolved, prefix siblings are rejected). Git write paths must be
   workspace-relative; absolute paths, `..`, any `.git` component and paths resolving outside the workspace are rejected.
@@ -258,8 +272,11 @@ export function QuickOpen(): JSX.Element;               // portal overlay, visib
 - `search.rs`: walk with `ignore::WalkBuilder`, honour workspace ignore patterns + .gitignore, skip binary files and files > 2 MB,
   cap results (default 200, max 500), return line/column/preview/match offsets. Support regex, case sensitivity, whole word,
   include glob. Never panic on invalid regex — return a friendly error.
-- `fsx.rs`: `fs_write` is the only write path. Keep it scoped/atomic/UTF-8-only and return `CONFLICT: …` for stale
-  mtimes. Rust tests cover scoped writes, outside-scope rejection, binary/UTF-16 rejection and mtime conflicts.
+- `fsx.rs`: write paths are `fs_write` (scoped/atomic/UTF-8-only, `CONFLICT: …` for stale mtimes),
+  `fs_create` (canonical parent in scope, `create_new`, no `.git`), `fs_rename` (scoped source and
+  destination parent, no overwrite/roots/`.git`/self-move) and `fs_delete_to_trash` (the `trash` crate;
+  never a permanent delete, no roots/`.git`). Rust tests cover scoped create/rename, duplicate and
+  invalid names, cross-root move, escaping paths and root/`.git` Trash rejection.
 - Both modules are already declared in `lib.rs` and wired to `generate_handler!`; keep the existing `#[tauri::command]` signatures and
   public struct shapes. Add private helpers and `#[cfg(test)]` tests as needed. Run `cargo check` and `cargo test`.
 - Tests: create temporary repositories with git2 in `std::env::temp_dir()`; clean up.

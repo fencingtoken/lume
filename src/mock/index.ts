@@ -276,6 +276,295 @@ function relForPath(path: string): { root: string; rel: string } {
   return { root: workspace.path, rel };
 }
 
+/* ------------------------------------------------------------------ */
+/* In-memory file-operation overlay (create / rename / move / trash)   */
+/* ------------------------------------------------------------------ */
+//
+// The browser build has no filesystem. Created, renamed and trashed entries
+// live in this overlay so the tree, read file, index and search all agree with
+// each other, and e2e can reload the page and still see the result. The shape
+// mirrors the Rust rules: canonical parent required, no overwrite, no ".git",
+// workspace-root protection, Trash instead of a permanent delete.
+
+interface MockOverlayFile {
+  content: string;
+  kind?: "image" | "binary";
+  createdAt: number;
+}
+
+const MOCK_FILEOPS_KEY = "lume.mock.fileops.v1";
+const mockExtraFiles = new Map<string, MockOverlayFile>();
+const mockExtraDirs = new Set<string>();
+const mockRemoved = new Set<string>();
+/** Seed files/dirs that were renamed; keyed old absolute path -> new absolute path. */
+const mockMoves = new Map<string, string>();
+
+interface MockOverlaySnapshot {
+  files: Record<string, MockOverlayFile>;
+  dirs: string[];
+  removed: string[];
+  moves: [string, string][];
+}
+
+try {
+  if (typeof sessionStorage !== "undefined") {
+    const raw = sessionStorage.getItem(MOCK_FILEOPS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as MockOverlaySnapshot;
+      for (const [path, file] of Object.entries(parsed.files ?? {})) {
+        if (typeof file?.content === "string") mockExtraFiles.set(path, file);
+      }
+      for (const dir of parsed.dirs ?? []) mockExtraDirs.add(dir);
+      for (const path of parsed.removed ?? []) mockRemoved.add(path);
+      for (const [from, to] of parsed.moves ?? []) mockMoves.set(from, to);
+    }
+  }
+} catch {
+  // A broken storage must never break the mock.
+}
+
+function persistMockFileOps(): void {
+  try {
+    if (typeof sessionStorage === "undefined") return;
+    const snapshot: MockOverlaySnapshot = {
+      files: Object.fromEntries(mockExtraFiles),
+      dirs: Array.from(mockExtraDirs),
+      removed: Array.from(mockRemoved),
+      moves: Array.from(mockMoves.entries()),
+    };
+    sessionStorage.setItem(MOCK_FILEOPS_KEY, JSON.stringify(snapshot));
+  } catch {
+    // best effort
+  }
+}
+
+function mapMockPath(path: string): string {
+  let current = path;
+  for (const [from, to] of mockMoves) {
+    if (current === from || current.startsWith(from + "/")) {
+      current = to + current.slice(from.length);
+    }
+  }
+  return current;
+}
+
+function isMockRemoved(path: string): boolean {
+  for (const removed of mockRemoved) {
+    if (path === removed || path.startsWith(removed + "/")) return true;
+  }
+  return false;
+}
+
+function mockRootOf(path: string): string {
+  return workspaceForPath(path)?.path ?? MOCK_WORKSPACES[0].path;
+}
+
+interface MockEffectiveFile {
+  abs: string;
+  root: string;
+  rel: string;
+  content?: string;
+  kind?: "image" | "binary";
+}
+
+/** Files the tree/read/search see right now, after edits, moves and deletes. */
+function mockEffectiveFiles(root: string): MockEffectiveFile[] {
+  const out: MockEffectiveFile[] = [];
+  const seen = new Set<string>();
+  const push = (rawAbs: string, content: string | undefined, kind?: "image" | "binary") => {
+    const abs = mapMockPath(rawAbs);
+    if (isMockRemoved(abs) || seen.has(abs)) return;
+    if (!(abs.startsWith(root + "/"))) return;
+    seen.add(abs);
+    const edited = mockEdits.get(abs);
+    out.push({
+      abs,
+      root,
+      rel: abs.slice(root.length + 1),
+      content: edited ? edited.content : content,
+      kind,
+    });
+  };
+  for (const file of listForRoot(root)) {
+    push(root + "/" + file.path, file.content, file.kind);
+  }
+  for (const [abs, file] of mockExtraFiles) {
+    push(abs, file.content, file.kind);
+  }
+  return out;
+}
+
+/** Effective files + every directory implied by them or explicitly created. */
+function mockInventory(root: string): { files: Map<string, MockEffectiveFile>; dirs: Set<string> } {
+  const files = new Map<string, MockEffectiveFile>();
+  const dirs = new Set<string>([root]);
+  const addAncestors = (abs: string) => {
+    let current = dirNameOf(abs);
+    while (current.length >= root.length && current.startsWith(root)) {
+      dirs.add(current);
+      if (current === root) break;
+      const parent = dirNameOf(current);
+      if (parent === current) break;
+      current = parent;
+    }
+  };
+  for (const file of mockEffectiveFiles(root)) {
+    files.set(file.abs, file);
+    addAncestors(file.abs);
+  }
+  for (const rawDir of mockExtraDirs) {
+    const abs = mapMockPath(rawDir);
+    if (!abs.startsWith(root + "/") || isMockRemoved(abs)) continue;
+    dirs.add(abs);
+    addAncestors(abs);
+  }
+  return { files, dirs };
+}
+
+function dirNameOf(path: string): string {
+  const clean = path.replace(/\/+$/, "");
+  const index = clean.lastIndexOf("/");
+  return index > 0 ? clean.slice(0, index) : clean;
+}
+
+function nameOf(path: string): string {
+  const clean = path.replace(/\/+$/, "");
+  return clean.slice(clean.lastIndexOf("/") + 1);
+}
+
+/** Mirrors validate_entry_name in fsx.rs. */
+function mockValidEntryName(name: string): boolean {
+  return Boolean(
+    name &&
+      name !== "." &&
+      name !== ".." &&
+      name !== ".git" &&
+      name.length <= 255 &&
+      !name.includes("/") &&
+      !name.includes("\\") &&
+      !name.includes("\0"),
+  );
+}
+
+function hasGitComponent(path: string): boolean {
+  return path.split("/").includes(".git");
+}
+
+function rekeyOverlay<T>(map: Map<string, T>, from: string, to: string): void {
+  for (const [key, value] of Array.from(map.entries())) {
+    if (key !== from && !key.startsWith(from + "/")) continue;
+    map.delete(key);
+    map.set(to + key.slice(from.length), value);
+  }
+}
+
+function rekeyOverlaySet(set: Set<string>, from: string, to: string): void {
+  for (const key of Array.from(set)) {
+    if (key !== from && !key.startsWith(from + "/")) continue;
+    set.delete(key);
+    set.add(to + key.slice(from.length));
+  }
+}
+
+function mockNodeKind(path: string): "file" | "dir" | null {
+  const root = mockRootOf(path);
+  const { files, dirs } = mockInventory(root);
+  if (files.has(path)) return "file";
+  if (dirs.has(path)) return "dir";
+  return null;
+}
+
+function mockNodeResponse(path: string, kind: "file" | "dir"): FileNode {
+  const root = mockRootOf(path);
+  const rel = path.startsWith(root + "/") ? path.slice(root.length + 1) : nameOf(path);
+  const size = kind === "file" ? new TextEncoder().encode(mockEdits.get(path)?.content ?? "").length : 0;
+  return {
+    name: nameOf(path),
+    path,
+    relPath: rel,
+    kind,
+    size,
+    isSymlink: false,
+    hidden: nameOf(path).startsWith("."),
+  };
+}
+
+function mockCreate(path: string, kind: "file" | "dir"): FileNode {
+  if (!path || path.includes("\0")) throw new Error("需要提供路径");
+  if (!path.startsWith("/")) throw new Error("路径必须是绝对路径");
+  if (hasGitComponent(path)) throw new Error("不能修改 .git 中的内容");
+  const name = nameOf(path);
+  if (!mockValidEntryName(name)) throw new Error("名称不能为空，也不能是 . 或 ..");
+  const parent = dirNameOf(path);
+  const parentKind = mockNodeKind(parent);
+  if (parentKind !== "dir") throw new Error("无法访问该目录");
+  if (!workspaceForPath(path)) throw new Error("This file is outside the opened workspaces");
+  if (mockNodeKind(path) !== null) throw new Error("同名文件或文件夹已存在");
+  // Re-creating a path that used to be a rename source must not inherit the old mapping.
+  mockMoves.delete(path);
+  const mtime = Math.max(Date.now(), mockMtime(path) + 1);
+  if (kind === "dir") {
+    mockExtraDirs.add(path);
+    mockMtimes.set(path, mtime);
+  } else {
+    mockExtraFiles.set(path, { content: "", createdAt: mtime });
+    mockMtimes.set(path, mtime);
+    mockEdits.delete(path);
+  }
+  persistMockFileOps();
+  return mockNodeResponse(path, kind);
+}
+
+function mockRename(path: string, newPath: string): FileNode {
+  if (!workspaceForPath(path)) throw new Error("This file is outside the opened workspaces");
+  const kind = mockNodeKind(path);
+  if (!kind) throw new Error("无法访问该文件或文件夹");
+  const root = workspaceForPath(path)?.path ?? mockRootOf(path);
+  if (path === root) throw new Error("不能重命名或移动工作区根目录");
+  if (hasGitComponent(path) || hasGitComponent(newPath)) throw new Error("不能修改 .git 中的内容");
+  if (!newPath.startsWith("/")) throw new Error("目标路径必须是绝对路径");
+  const name = nameOf(newPath);
+  if (!mockValidEntryName(name)) throw new Error("名称不能为空，也不能是 . 或 ..");
+  const parent = dirNameOf(newPath);
+  if (mockNodeKind(parent) !== "dir") throw new Error("目标文件夹不存在");
+  if (!workspaceForPath(parent)) throw new Error("This file is outside the opened workspaces");
+  if (mockNodeKind(newPath) !== null) throw new Error("目标位置已存在同名文件或文件夹");
+  if (kind === "dir" && (newPath === path || newPath.startsWith(path + "/"))) {
+    throw new Error("不能把文件夹移动到它自身内部");
+  }
+
+  // Overlay-only entries are rekeyed so their identity and content survive the
+  // move. Anything else (fixed fixtures, or a fixture already relocated by an
+  // earlier move) is recorded in the move map so later renames chain correctly.
+  const overlayOnly = mockExtraFiles.has(path) || mockExtraDirs.has(path);
+  if (!overlayOnly) mockMoves.set(path, newPath);
+  rekeyOverlay(mockExtraFiles, path, newPath);
+  rekeyOverlay(mockEdits, path, newPath);
+  rekeyOverlay(mockMtimes, path, newPath);
+  rekeyOverlaySet(mockExtraDirs, path, newPath);
+  // A Trash record stored under the old path follows the move.
+  const movedRemoved = Array.from(mockRemoved).filter(
+    (removed) => removed === path || removed.startsWith(path + "/"),
+  );
+  for (const removed of movedRemoved) {
+    mockRemoved.delete(removed);
+    mockRemoved.add(newPath + removed.slice(path.length));
+  }
+  persistMockFileOps();
+  return mockNodeResponse(newPath, kind);
+}
+
+function mockTrash(path: string): void {
+  if (!workspaceForPath(path)) throw new Error("This file is outside the opened workspaces");
+  const kind = mockNodeKind(path);
+  if (!kind) throw new Error("无法访问该文件或文件夹");
+  const root = workspaceForPath(path)?.path ?? mockRootOf(path);
+  if (path === root) throw new Error("不能删除工作区根目录");
+  if (hasGitComponent(path)) throw new Error("不能删除 .git 中的内容");
+  mockRemoved.add(path);
+  persistMockFileOps();
+}
+
 function tabIdForTarget(target: TabTarget): string {
   if (target.kind === "file") return "file:" + target.path;
   if (target.kind === "commit") return "commit:" + target.commitId;
@@ -369,35 +658,47 @@ function isIgnoredName(name: string, ignore: string[]): boolean {
 }
 
 function buildChildren(workspacePath: string, relPath: string, ignore: string[], showIgnored: boolean): FileNode[] {
-  const files = listForRoot(workspacePath);
+  const root = workspacePath.replace(/\/+$/, "");
+  const { files, dirs } = mockInventory(root);
   const prefix = relPath ? relPath.replace(/\/+$/, "") + "/" : "";
   const directories = new Set<string>();
   const nodes: FileNode[] = [];
-  for (const file of files) {
-    if (!file.path.startsWith(prefix)) continue;
-    const rest = file.path.slice(prefix.length);
+  for (const file of files.values()) {
+    if (!file.rel.startsWith(prefix)) continue;
+    const rest = file.rel.slice(prefix.length);
     if (!rest) continue;
     const slash = rest.indexOf("/");
     if (slash >= 0) {
       directories.add(rest.slice(0, slash));
-    } else {
-      if (!showIgnored && isIgnoredName(rest, ignore)) continue;
-      nodes.push({
-        name: rest,
-        path: workspacePath + "/" + prefix + rest,
-        relPath: prefix + rest,
-        kind: "file",
-        size: file.kind === "image" ? 245_760 : new TextEncoder().encode(file.content ?? "").length,
-        isSymlink: false,
-        hidden: rest.startsWith("."),
-      });
+      continue;
     }
+    if (!showIgnored && isIgnoredName(rest, ignore)) continue;
+    nodes.push({
+      name: rest,
+      path: file.abs,
+      relPath: prefix + rest,
+      kind: "file",
+      size: file.kind === "image" ? 245_760 : new TextEncoder().encode(file.content ?? "").length,
+      isSymlink: false,
+      hidden: rest.startsWith("."),
+    });
+  }
+  // Explicitly created folders are not implied by any file.
+  for (const dir of dirs) {
+    if (dir === root) continue;
+    const rel = dir.startsWith(root + "/") ? dir.slice(root.length + 1) : null;
+    if (!rel || !rel.startsWith(prefix)) continue;
+    const rest = rel.slice(prefix.length);
+    if (!rest) continue;
+    const slash = rest.indexOf("/");
+    if (slash >= 0) continue;
+    directories.add(rest);
   }
   for (const dir of directories) {
     if (!showIgnored && isIgnoredName(dir, ignore)) continue;
     nodes.push({
       name: dir,
-      path: workspacePath + "/" + prefix + dir,
+      path: root + "/" + prefix + dir,
       relPath: prefix + dir,
       kind: "dir",
       size: 0,
@@ -661,7 +962,9 @@ function mockSearch(options: SearchOptions): SearchResult {
   // Search is per root: the renderer fans out for multi-root groups, so the
   // mock must index exactly the requested path (not the fallback atlas root).
   const root = options.workspacePath.replace(/\/+$/, "");
-  const files = listForRoot(root).filter((file) => mockContentFor(root, file) && !file.kind);
+  const files = mockEffectiveFiles(root)
+    .filter((file) => typeof file.content === "string" && !file.kind)
+    .map((file) => ({ path: file.rel, content: file.content as string }));
   let expression: RegExp;
   try {
     const flags = options.caseSensitive ? "g" : "gi";
@@ -695,7 +998,7 @@ function mockSearch(options: SearchOptions): SearchResult {
   const max = options.maxResults ?? 200;
   for (const file of searchFiles) {
     if (hits.length >= max) break;
-    const lines = (mockContentFor(root, file) ?? "").split("\n");
+    const lines = file.content.split("\n");
     for (let index = 0; index < lines.length; index += 1) {
       const line = lines[index];
       expression.lastIndex = 0;
@@ -818,17 +1121,19 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
     }
     case "fs_read_file": {
       const path = String(a.path ?? "");
-      const { root, rel } = relForPath(path);
-      const file = findMockFile(root, rel);
-      if (!file) throw new Error("mock file not found: " + rel);
-      const absolute = root + "/" + file.path;
-      const edit = mockEdits.get(absolute);
-      const result = toFileContent(file, root);
-      result.mtime = mockMtime(absolute);
-      if (edit) {
-        result.content = edit.content;
-        result.size = new TextEncoder().encode(edit.content).length;
-        result.lines = edit.content.split("\n").length;
+      const root = workspaceForPath(path)?.path;
+      if (!root) throw new Error("This file is outside the opened workspaces");
+      const file = mockEffectiveFiles(root).find((entry) => entry.abs === path);
+      if (!file) throw new Error("mock file not found: " + path);
+      const result = toFileContent(
+        { path: file.rel, content: file.content, kind: file.kind },
+        root,
+      );
+      result.path = file.abs;
+      result.mtime = mockMtime(file.abs);
+      if (typeof file.content === "string") {
+        result.size = new TextEncoder().encode(file.content).length;
+        result.lines = file.content.split("\n").length;
       }
       return delay(result as unknown as T);
     }
@@ -837,27 +1142,40 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
       const content = String(a.content ?? "");
       const expected = a.expectedMtime === null || a.expectedMtime === undefined ? null : Number(a.expectedMtime);
       if (content.includes("\u0000")) throw new Error("只能保存 UTF-8 文本文件");
-      const { root, rel } = relForPath(path);
-      const file = findMockFile(root, rel);
-      if (!file) throw new Error("mock file not found: " + rel);
-      const absolute = root + "/" + file.path;
-      const current = mockMtime(absolute);
+      const root = workspaceForPath(path)?.path;
+      if (!root) throw new Error("This file is outside the opened workspaces");
+      const file = mockEffectiveFiles(root).find((entry) => entry.abs === path);
+      if (!file) throw new Error("mock file not found: " + path);
+      const current = mockMtime(path);
       if (expected !== null && Math.abs(current - expected) > 1) {
         throw new Error("CONFLICT: 文件已在磁盘上被修改，请重新加载后再保存");
       }
       const mtime = Math.max(Date.now(), current + 1);
-      mockEdits.set(absolute, { content, mtime });
-      mockMtimes.set(absolute, mtime);
+      mockEdits.set(path, { content, mtime });
+      mockMtimes.set(path, mtime);
       persistMockEdits();
       return delay({
-        path: absolute,
+        path,
         mtime,
         size: new TextEncoder().encode(content).length,
       } as unknown as T);
     }
+    case "fs_create": {
+      const kind = a.kind === "dir" ? "dir" : "file";
+      return delay(mockCreate(String(a.path ?? ""), kind) as unknown as T);
+    }
+    case "fs_rename":
+      return delay(
+        mockRename(String(a.path ?? ""), String(a.newPath ?? "")) as unknown as T,
+      );
+    case "fs_delete_to_trash": {
+      mockTrash(String(a.path ?? ""));
+      return delay(undefined as unknown as T);
+    }
     case "fs_file_index": {
       const workspacePath = String(a.workspacePath ?? ATLAS);
-      return delay(listForRoot(workspacePath).map((file) => file.path) as unknown as T);
+      const root = workspacePath.replace(/\/+$/, "");
+      return delay(mockEffectiveFiles(root).map((file) => file.rel) as unknown as T);
     }
     case "search_text": {
       const searchArgs = ((a as { opts?: SearchOptions }).opts ?? a) as SearchOptions;

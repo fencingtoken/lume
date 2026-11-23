@@ -123,6 +123,18 @@ export interface WriteResult {
   size: number;
 }
 
+/** Kind of a completed explorer file operation, for the sidebar toast. */
+export type FileOpNoticeKind = "created" | "renamed" | "moved" | "trashed";
+
+/** Transient notice raised after create / rename / move / trash in the explorer. */
+export interface FileOpNotice {
+  kind: FileOpNoticeKind;
+  /** Display name of the affected entry (the new name after a rename). */
+  name: string;
+  /** Absolute path of the affected entry (the new path after a rename). */
+  path: string;
+}
+
 export interface TerminalInfo {
   id: string;
   shell: string;

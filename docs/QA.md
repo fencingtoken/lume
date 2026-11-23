@@ -8,6 +8,7 @@ pnpm dev                      # http://127.0.0.1:5183
 pnpm test:ui                  # e2e.mjs + e2e-extras.mjs
 node scripts/e2e-edit.mjs     # editing/save/conflict/markdown edit/width modes
 node scripts/e2e-git-write.mjs # Git tree/flat, stage/unstage/discard/commit, context menu
+node scripts/e2e-fileops.mjs  # create/rename/move/trash, tab remap, validation errors, ink/paper
 pnpm shots                    # all mock scenes -> .screenshots/
 pnpm typecheck
 cd src-tauri && cargo test    # fsx / scope / git / search (incl. 4 fs_write tests)
@@ -65,6 +66,15 @@ Launch `src-tauri/target/release/bundle/macos/Lume.app` (or the debug bundle).
 10. **Quit-time save** — make a change and immediately ⌘Q; the unsaved-changes prompt
     appears; accept or cancel; on accept, relaunch and confirm the saved (not dirty)
     text is what was last written.
+11. **File operations** — "+" → New file/folder in the workspace root; right-click a
+    folder → New file/folder inside it; rename an open file (tab path, title and
+    reading position follow); move it to another folder (tab follows, no duplicate
+    tab); move to Trash (confirmation names the item, tab closes, the entry appears
+    in Finder's Trash and can be restored). Try duplicates, "bad/name", ".." moves,
+    an existing destination, "move folder into itself", deleting a workspace root
+    (must be refused) and renaming inside `.git` (must be refused). Verify the tree,
+    quick open and search all show the same result, and that a multi-root group
+    creates inside the expected root.
 
 ## Security regression (packaged app)
 
