@@ -1,0 +1,15 @@
+{
+  "name": "lume",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Lume — a quiet reading room for code and docs",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "preview": "vite preview",
+    "tauri": "tauri",
+    "shots": "node scripts/shots.mjs"
+  }
+}
