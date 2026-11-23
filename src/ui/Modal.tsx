@@ -1,0 +1,96 @@
+import { useEffect, useId, useRef, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { X } from "lucide-react";
+import clsx from "clsx";
+import { IconButton } from "./IconButton";
+import { useT } from "@/i18n";
+
+interface ModalProps {
+  open: boolean;
+  onClose: () => void;
+  title?: ReactNode;
+  subtitle?: ReactNode;
+  children: ReactNode;
+  footer?: ReactNode;
+  size?: "sm" | "md" | "lg";
+  className?: string;
+  align?: "center" | "top";
+}
+
+const FOCUSABLE =
+  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+export function Modal({ open, onClose, title, subtitle, children, footer, size = "md", className, align = "center" }: ModalProps) {
+  const t = useT();
+  const panelRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    if (!open) return;
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const panel = panelRef.current;
+    const focusables = panel ? Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE)) : [];
+    const first = focusables[0] ?? panel;
+    window.setTimeout(() => first?.focus(), 10);
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        onCloseRef.current();
+        return;
+      }
+      if (event.key !== "Tab" || !panel) return;
+      const items = Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
+        (element) => element.offsetParent !== null,
+      );
+      if (items.length === 0) return;
+      const firstItem = items[0];
+      const lastItem = items[items.length - 1];
+      if (event.shiftKey && document.activeElement === firstItem) {
+        event.preventDefault();
+        lastItem.focus();
+      } else if (!event.shiftKey && document.activeElement === lastItem) {
+        event.preventDefault();
+        firstItem.focus();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+      previous?.focus?.();
+    };
+  }, [open]);
+
+  if (!open) return null;
+
+  return createPortal(
+    <div className={clsx("lm-modal-layer", "lm-modal-layer--" + align)} onMouseDown={onClose}>
+      <div
+        ref={panelRef}
+        className={clsx("lm-modal", "lm-modal--" + size, "lm-slide-up", className)}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={title ? titleId : undefined}
+        tabIndex={-1}
+        onMouseDown={(event) => event.stopPropagation()}
+      >
+        {title ? (
+          <header className="lm-modal__header">
+            <div className="lm-modal__titles">
+              <h2 className="lm-modal__title" id={titleId}>
+                {title}
+              </h2>
+              {subtitle ? <p className="lm-modal__subtitle">{subtitle}</p> : null}
+            </div>
+            <IconButton icon={X} label={t("common.close")} tip={undefined} onClick={onClose} />
+          </header>
+        ) : null}
+        <div className="lm-modal__body">{children}</div>
+        {footer ? <footer className="lm-modal__footer">{footer}</footer> : null}
+      </div>
+    </div>,
+    document.body,
+  );
+}

@@ -1,0 +1,455 @@
+import { DEFAULT_SETTINGS } from "@/lib/defaults";
+import type {
+  AppSettings,
+  FileContent,
+  FileNode,
+  GitCommit,
+  GitCommitDetail,
+  GitCommitFile,
+  GitDiff,
+  GitInfo,
+  GitStatusEntry,
+  PersistedState,
+  SearchHit,
+  SearchOptions,
+  SearchResult,
+  TabTarget,
+  Workspace,
+} from "@/types";
+import {
+  findMockFile,
+  MOCK_ARCH_ORIGINAL,
+  MOCK_ATLAS_FILES,
+  MOCK_NOTES_FILES,
+  MOCK_README_ORIGINAL,
+  MOCK_WORKSPACES,
+  toFileContent,
+  type MockFile,
+} from "./fixtures";
+
+const ATLAS = "/Users/demo/atlas";
+const STORAGE_KEY = "lume.mock.state.v1";
+
+function readSavedState(): PersistedState | null {
+  try {
+    const raw = typeof localStorage !== "undefined" ? localStorage.getItem(STORAGE_KEY) : null;
+    if (!raw) return null;
+    return JSON.parse(raw) as PersistedState;
+  } catch {
+    return null;
+  }
+}
+
+function savedWithOverrides(saved: PersistedState): PersistedState {
+  const theme = params.get("theme");
+  const lang = params.get("lang");
+  return {
+    ...saved,
+    settings: {
+      ...saved.settings,
+      theme: theme === "paper" || theme === "linen" || theme === "ink" || theme === "slate" ? theme : saved.settings.theme,
+      language: lang === "en" ? "en" : lang === "zh" ? "zh" : saved.settings.language,
+    },
+  };
+}
+const NOTES = "/Users/demo/field-notes";
+
+const params = typeof location !== "undefined" ? new URLSearchParams(location.search) : new URLSearchParams();
+const scene = params.get("scene") ?? "docs";
+
+function settingsForScene(): AppSettings {
+  const theme = params.get("theme");
+  const lang = params.get("lang");
+  return {
+    ...DEFAULT_SETTINGS,
+    theme: theme === "paper" || theme === "linen" || theme === "ink" || theme === "slate" ? theme : "system",
+    language: lang === "en" ? "en" : "zh",
+    ignorePatterns: DEFAULT_SETTINGS.ignorePatterns,
+  };
+}
+
+function delay<T>(value: T): Promise<T> {
+  return new Promise((resolve) => setTimeout(() => resolve(value), 25));
+}
+
+function listForRoot(root: string): MockFile[] {
+  if (root === NOTES) return MOCK_NOTES_FILES;
+  return MOCK_ATLAS_FILES;
+}
+
+function workspaceForPath(path: string): Workspace | undefined {
+  return MOCK_WORKSPACES.find((workspace) => path === workspace.path || path.startsWith(workspace.path + "/"));
+}
+
+function relForPath(path: string): { root: string; rel: string } {
+  const workspace = workspaceForPath(path) ?? MOCK_WORKSPACES[0];
+  const rel = path.startsWith(workspace.path + "/") ? path.slice(workspace.path.length + 1) : path;
+  return { root: workspace.path, rel };
+}
+
+function tabIdForTarget(target: TabTarget): string {
+  if (target.kind === "file") return "file:" + target.path;
+  if (target.kind === "commit") return "commit:" + target.commitId;
+  return "diff:" + (target.commitId ?? "wt") + ":" + target.path;
+}
+
+function mockTabs(): { workspaceId: string; target: TabTarget; pinned: boolean }[] {
+  const tab = (target: TabTarget) => ({ workspaceId: ATLAS, target, pinned: true });
+  switch (scene) {
+    case "welcome":
+      return [];
+    case "diff":
+      return [
+        tab({ kind: "git-diff", path: ATLAS + "/README.md", relPath: "README.md", status: "modified" }),
+        tab({ kind: "file", path: ATLAS + "/docs/architecture.md", relPath: "docs/architecture.md" }),
+      ];
+    case "commit":
+      return [
+        tab({ kind: "commit", commitId: "9f2c1a7d3b2e4f6a8c0d1e2f3a4b5c6d7e8f9a0b" }),
+        tab({ kind: "file", path: ATLAS + "/README.md", relPath: "README.md" }),
+      ];
+    case "code":
+      return [tab({ kind: "file", path: ATLAS + "/src/main.rs", relPath: "src/main.rs" })];
+    case "notebook":
+      return [tab({ kind: "file", path: ATLAS + "/examples/demo.ipynb", relPath: "examples/demo.ipynb" })];
+    case "patch":
+      return [tab({ kind: "file", path: ATLAS + "/patches/fix-session.patch", relPath: "patches/fix-session.patch" })];
+    case "html":
+      return [tab({ kind: "file", path: ATLAS + "/playground/preview.html", relPath: "playground/preview.html" })];
+    case "search":
+      return [tab({ kind: "file", path: ATLAS + "/docs/product-notes.md", relPath: "docs/product-notes.md" })];
+    default:
+      return [tab({ kind: "file", path: ATLAS + "/README.md", relPath: "README.md" })];
+  }
+}
+
+function mockSession() {
+  const tabs = mockTabs();
+  return {
+    activeWorkspaceId: scene === "welcome" ? null : ATLAS,
+    tabs,
+    activeTabByWorkspace: tabs.length
+      ? { [tabs[0].workspaceId]: tabIdForTarget(tabs[0].target) }
+      : {},
+    expanded: { [ATLAS]: ["docs", "src", "assets", "docs/guide"] },
+    reading: {},
+    sidebarView: scene === "search" ? "search" : scene === "diff" || scene === "commit" ? "git" : "files",
+    sidebarOpen: true,
+    outlineOpen: true,
+  };
+}
+
+function isIgnoredName(name: string, ignore: string[]): boolean {
+  return ignore.some((pattern) => pattern === name);
+}
+
+function buildChildren(workspacePath: string, relPath: string, ignore: string[], showIgnored: boolean): FileNode[] {
+  const files = listForRoot(workspacePath);
+  const prefix = relPath ? relPath.replace(/\/+$/, "") + "/" : "";
+  const directories = new Set<string>();
+  const nodes: FileNode[] = [];
+  for (const file of files) {
+    if (!file.path.startsWith(prefix)) continue;
+    const rest = file.path.slice(prefix.length);
+    if (!rest) continue;
+    const slash = rest.indexOf("/");
+    if (slash >= 0) {
+      directories.add(rest.slice(0, slash));
+    } else {
+      if (!showIgnored && isIgnoredName(rest, ignore)) continue;
+      nodes.push({
+        name: rest,
+        path: workspacePath + "/" + prefix + rest,
+        relPath: prefix + rest,
+        kind: "file",
+        size: file.kind === "image" ? 245_760 : new TextEncoder().encode(file.content ?? "").length,
+        isSymlink: false,
+        hidden: rest.startsWith("."),
+      });
+    }
+  }
+  for (const dir of directories) {
+    if (!showIgnored && isIgnoredName(dir, ignore)) continue;
+    nodes.push({
+      name: dir,
+      path: workspacePath + "/" + prefix + dir,
+      relPath: prefix + dir,
+      kind: "dir",
+      size: 0,
+      isSymlink: false,
+      hidden: dir.startsWith("."),
+    });
+  }
+  nodes.sort((a, b) => {
+    if (a.kind !== b.kind) return a.kind === "dir" ? -1 : 1;
+    return a.name.toLowerCase().localeCompare(b.name.toLowerCase());
+  });
+  return nodes;
+}
+
+const GIT_STATUSES: { rel: string; status: GitStatusEntry["status"]; staged: boolean }[] = [
+  { rel: "README.md", status: "modified", staged: false },
+  { rel: "docs/architecture.md", status: "modified", staged: true },
+  { rel: "docs/product-notes.md", status: "untracked", staged: false },
+  { rel: "src/app/state.ts", status: "added", staged: true },
+  { rel: "src/components/Button.tsx", status: "modified", staged: false },
+  { rel: "assets/lume-cover.png", status: "untracked", staged: false },
+];
+
+const COMMITS: GitCommit[] = [
+  {
+    id: "9f2c1a7d3b2e4f6a8c0d1e2f3a4b5c6d7e8f9a0b",
+    shortId: "9f2c1a7",
+    summary: "feat: add reading position memory and outline panel",
+    body: "Restores the last scroll position per document. Adds an outline panel that follows the active markdown tab.\n\nRefs: LUME-42",
+    author: "Mira Chen",
+    email: "mira@lume.local",
+    time: Date.now() - 1000 * 60 * 90,
+    parents: ["c3b81d9f2a6e4c0b7d5e8f1a9b3c6d0e2f4a7b9c"],
+  },
+  {
+    id: "c3b81d9f2a6e4c0b7d5e8f1a9b3c6d0e2f4a7b9c",
+    shortId: "c3b81d9",
+    summary: "fix: keep diff view scoped to the active workspace",
+    body: "Git status now walks from the workspace root instead of the repository root, so nested workspaces show the right changes.",
+    author: "Ilya Novak",
+    email: "ilya@lume.local",
+    time: Date.now() - 1000 * 60 * 60 * 5,
+    parents: ["7d4e2b8a1c9f3e6b0a2d5c8f4e7b1a3d6c9f0e2b"],
+  },
+  {
+    id: "7d4e2b8a1c9f3e6b0a2d5c8f4e7b1a3d6c9f0e2b",
+    shortId: "7d4e2b8",
+    summary: "perf: stream large files and cap search results",
+    body: "Files above 2 MB are read as a 512 KB preview. Search stops at 500 hits and reports truncation.",
+    author: "Mira Chen",
+    email: "mira@lume.local",
+    time: Date.now() - 1000 * 60 * 60 * 26,
+    parents: ["1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d"],
+  },
+  {
+    id: "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d",
+    shortId: "1a2b3c4",
+    summary: "feat: markdown renderer with mermaid, katex and alerts",
+    body: "Renders GFM with footnotes and task lists. Mermaid diagrams are lazily imported and re-rendered on theme changes.",
+    author: "Sora Park",
+    email: "sora@lume.local",
+    time: Date.now() - 1000 * 60 * 60 * 50,
+    parents: [],
+  },
+];
+
+const COMMIT_FILES: GitCommitFile[] = [
+  { path: "src/app/reading.ts", oldPath: null, status: "added", additions: 64, deletions: 0, binary: false },
+  { path: "src/features/viewer/markdown/MarkdownViewer.tsx", oldPath: null, status: "modified", additions: 38, deletions: 12, binary: false },
+  { path: "docs/architecture.md", oldPath: null, status: "modified", additions: 7, deletions: 2, binary: false },
+  { path: "assets/outline.png", oldPath: null, status: "added", additions: 0, deletions: 0, binary: true },
+];
+
+function worktreeDiff(relPath: string): GitDiff {
+  const base = relPath.slice(relPath.lastIndexOf("/") + 1);
+  const workspace = MOCK_WORKSPACES[0];
+  const current = findMockFile(workspace.path, relPath);
+  if (relPath === "README.md") {
+    return {
+      path: workspace.path + "/" + relPath,
+      oldPath: null,
+      original: MOCK_README_ORIGINAL,
+      modified: current?.content ?? "",
+      binary: false,
+      status: "modified",
+    };
+  }
+  if (relPath === "docs/architecture.md") {
+    return {
+      path: workspace.path + "/" + relPath,
+      oldPath: null,
+      original: MOCK_ARCH_ORIGINAL,
+      modified: current?.content ?? "",
+      binary: false,
+      status: "modified",
+    };
+  }
+  return {
+    path: workspace.path + "/" + relPath,
+    oldPath: null,
+    original: "// " + base + "\n// previous revision\n",
+    modified: current?.content ?? "",
+    binary: false,
+    status: "modified",
+  };
+}
+
+function mockSearch(options: SearchOptions): SearchResult {
+  const workspace = workspaceForPath(options.workspacePath) ?? MOCK_WORKSPACES[0];
+  const files = listForRoot(workspace.path).filter((file) => file.content && !file.kind);
+  let expression: RegExp;
+  try {
+    const flags = options.caseSensitive ? "g" : "gi";
+    const body = options.regex
+      ? options.query
+      : options.query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    expression = new RegExp(options.wholeWord ? "\\b(?:" + body + ")\\b" : body, flags);
+  } catch {
+    return { hits: [], truncated: false, filesScanned: files.length };
+  }
+  if (!options.query.trim()) return { hits: [], truncated: false, filesScanned: 0 };
+  const hits: SearchHit[] = [];
+  const max = options.maxResults ?? 200;
+  for (const file of files) {
+    if (hits.length >= max) break;
+    const lines = (file.content ?? "").split("\n");
+    for (let index = 0; index < lines.length; index += 1) {
+      const line = lines[index];
+      expression.lastIndex = 0;
+      const match = expression.exec(line);
+      if (!match) continue;
+      const preview = line.trim().slice(0, 220);
+      const offset = Math.max(0, line.indexOf(line.trim()));
+      hits.push({
+        path: workspace.path + "/" + file.path,
+        relPath: file.path,
+        line: index + 1,
+        column: Math.max(1, match.index - offset + 1),
+        preview,
+        matchStart: Math.max(0, match.index - offset),
+        matchEnd: Math.max(0, match.index - offset) + match[0].length,
+      });
+      if (hits.length >= max) break;
+    }
+  }
+  return { hits, truncated: hits.length >= max, filesScanned: files.length };
+}
+
+export async function mockInvoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  const a = (args ?? {}) as Record<string, any>;
+  switch (command) {
+    case "state_load": {
+      // Honor the scene query for deterministic screenshots, but persist interactive reloads.
+      const saved = readSavedState();
+      if (saved && !params.has("scene")) {
+        return delay(savedWithOverrides(saved) as unknown as T);
+      }
+      return delay({
+        settings: settingsForScene(),
+        workspaces: MOCK_WORKSPACES,
+        session: mockSession() as unknown as PersistedState["session"],
+      } as PersistedState) as unknown as T;
+    }
+    case "state_save":
+      try {
+        if (typeof localStorage !== "undefined" && a.state) {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(a.state));
+        }
+      } catch {
+        // best effort
+      }
+      return delay(undefined as unknown as T);
+    case "workspace_close":
+      return delay(undefined as unknown as T);
+    case "workspace_open": {
+      const path = String(a.path ?? ATLAS);
+      const existing = MOCK_WORKSPACES.find((workspace) => workspace.path === path);
+      if (existing) return delay(existing as unknown as T);
+      const name = path.split("/").filter(Boolean).pop() ?? "workspace";
+      return delay({
+        id: path,
+        name,
+        path,
+        isGit: true,
+        gitBranch: "main",
+        gitRoot: path,
+        addedAt: Date.now(),
+        lastOpenedAt: Date.now(),
+        ignore: [],
+      } as unknown as T);
+    }
+    case "fs_list_dir": {
+      const workspacePath = String(a.workspacePath ?? ATLAS);
+      return delay(
+        buildChildren(
+          workspacePath,
+          String(a.relPath ?? ""),
+          (a.ignore as string[]) ?? [],
+          Boolean(a.showIgnored),
+        ) as unknown as T,
+      );
+    }
+    case "fs_read_file": {
+      const path = String(a.path ?? "");
+      const { root, rel } = relForPath(path);
+      const file = findMockFile(root, rel);
+      if (!file) throw new Error("mock file not found: " + rel);
+      return delay(toFileContent(file, root) as unknown as T);
+    }
+    case "fs_file_index": {
+      const workspacePath = String(a.workspacePath ?? ATLAS);
+      return delay(listForRoot(workspacePath).map((file) => file.path) as unknown as T);
+    }
+    case "search_text":
+      return delay(mockSearch(a as SearchOptions) as unknown as T);
+    case "git_info": {
+      const workspace = workspaceForPath(String(a.workspacePath ?? ATLAS));
+      if (!workspace?.isGit) return delay(null as unknown as T);
+      const info: GitInfo = {
+        root: workspace.path,
+        branch: "feat/lume-v1",
+        upstream: "origin/feat/lume-v1",
+        ahead: 2,
+        behind: 0,
+        dirty: true,
+        head: COMMITS[0].id,
+        headShort: COMMITS[0].shortId,
+        remote: "git@github.com:lume-reader/atlas.git",
+      };
+      return delay(info as unknown as T);
+    }
+    case "git_status": {
+      const workspacePath = String(a.workspacePath ?? ATLAS);
+      const workspace = workspaceForPath(workspacePath);
+      if (!workspace?.isGit) return delay([] as unknown as T);
+      return delay(
+        GIT_STATUSES.map((entry) => ({
+          path: workspacePath + "/" + entry.rel,
+          relPath: entry.rel,
+          status: entry.status,
+          staged: entry.staged,
+        })) as unknown as T,
+      );
+    }
+    case "git_log":
+      return delay(COMMITS as unknown as T);
+    case "git_file_history":
+      return delay(COMMITS.slice(0, 3) as unknown as T);
+    case "git_commit_detail": {
+      const id = String(a.commitId ?? COMMITS[0].id);
+      const commit = COMMITS.find((item) => item.id === id) ?? COMMITS[0];
+      const detail: GitCommitDetail = { commit, files: COMMIT_FILES };
+      return delay(detail as unknown as T);
+    }
+    case "git_worktree_diff": {
+      const workspacePath = String(a.workspacePath ?? ATLAS);
+      const rel = String(a.relPath ?? "README.md");
+      const workspace = workspaceForPath(workspacePath) ?? MOCK_WORKSPACES[0];
+      return delay(worktreeDiff(rel) as unknown as T);
+    }
+    case "git_commit_diff": {
+      const rel = String(a.relPath ?? "src/app/reading.ts");
+      const workspace = MOCK_WORKSPACES[0];
+      return delay({
+        path: workspace.path + "/" + rel,
+        oldPath: null,
+        original: "export function saveReadingPosition() {\n  // old implementation\n}\n",
+        modified: "export function saveReadingPosition(tabId: string, offset: number) {\n  const store = useAppStore.getState();\n  store.setReading(tabId, offset);\n}\n",
+        binary: false,
+        status: "modified" as const,
+      } as unknown as T);
+    }
+    default:
+      throw new Error("mock: unknown command " + command);
+  }
+}
+
+export async function mockPickFolder(): Promise<string | null> {
+  return ATLAS;
+}

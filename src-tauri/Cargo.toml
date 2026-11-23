@@ -1,0 +1,39 @@
+[package]
+name = "lume"
+version = "0.1.0"
+description = "Lume - a quiet reading room for code and docs"
+authors = ["Lume"]
+edition = "2021"
+rust-version = "1.77.2"
+
+[lib]
+name = "lume_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-os = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+git2 = { version = "0.20", default-features = false }
+ignore = "0.4"
+globset = "0.4"
+regex = "1"
+chardetng = "0.1"
+encoding_rs = "0.8"
+mime_guess = "2"
+percent-encoding = "2"
+
+[profile.dev]
+incremental = true
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

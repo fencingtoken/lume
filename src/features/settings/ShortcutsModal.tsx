@@ -1,0 +1,60 @@
+import { useAppStore } from "@/store/appStore";
+import { useT, type TKey } from "@/i18n";
+import { Modal } from "@/ui/Modal";
+import { Kbd } from "@/ui/Kbd";
+
+const GROUPS: { titleKey: TKey; items: { labelKey: TKey; keys: string }[] }[] = [
+  {
+    titleKey: "shortcut.navigation",
+    items: [
+      { labelKey: "shortcut.cmdPalette", keys: "mod+k" },
+      { labelKey: "shortcut.quickOpen", keys: "mod+p" },
+      { labelKey: "shortcut.search", keys: "mod+shift+f" },
+      { labelKey: "shortcut.find", keys: "mod+f" },
+      { labelKey: "shortcut.goToLine", keys: "mod+g" },
+    ],
+  },
+  {
+    titleKey: "shortcut.tabs",
+    items: [
+      { labelKey: "shortcut.closeTab", keys: "mod+w" },
+      { labelKey: "shortcut.nextTab", keys: "ctrl+tab" },
+      { labelKey: "shortcut.prevTab", keys: "ctrl+shift+tab" },
+      { labelKey: "shortcut.copyPath", keys: "mod+shift+c" },
+    ],
+  },
+  {
+    titleKey: "shortcut.view",
+    items: [
+      { labelKey: "shortcut.sidebar", keys: "mod+b" },
+      { labelKey: "shortcut.toggleOutline", keys: "mod+shift+o" },
+      { labelKey: "shortcut.settings", keys: "mod+," },
+      { labelKey: "shortcut.refresh", keys: "mod+r" },
+      { labelKey: "shortcut.openFolder", keys: "mod+o" },
+    ],
+  },
+];
+
+export function ShortcutsModal() {
+  const t = useT();
+  const open = useAppStore((state) => state.shortcutsOpen);
+  const setOpen = useAppStore((state) => state.setShortcutsOpen);
+
+  return (
+    <Modal open={open} onClose={() => setOpen(false)} title={t("shortcut.title")} size="md">
+      <div className="shortcuts">
+        {GROUPS.map((group) => (
+          <section className="shortcuts__group" key={group.titleKey}>
+            <h4 className="shortcuts__title">{t(group.titleKey)}</h4>
+            {group.items.map((item) => (
+              <div className="shortcuts__row" key={item.labelKey}>
+                <span>{t(item.labelKey)}</span>
+                <Kbd keys={item.keys} />
+              </div>
+            ))}
+          </section>
+        ))}
+      </div>
+    </Modal>
+  );
+}

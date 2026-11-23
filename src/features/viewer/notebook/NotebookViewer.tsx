@@ -1,0 +1,623 @@
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
+import clsx from "clsx";
+import {
+  AlertCircle,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Code2,
+  Copy,
+  FileCode2,
+  FileWarning,
+  RotateCw,
+} from "lucide-react";
+import katex from "katex";
+import type { FileContent, ViewerProps } from "@/types";
+import { api } from "@/lib/ipc";
+import { formatTime } from "@/lib/format";
+import { baseName } from "@/lib/path";
+import { useAppStore } from "@/store/appStore";
+import { useLanguage, useT } from "@/i18n";
+import { Button } from "@/ui/Button";
+import { EmptyState } from "@/ui/EmptyState";
+import { Spinner } from "@/ui/Spinner";
+import { highlightCode, languageLabelFor } from "@/features/viewer/markdown/highlight";
+import { renderMarkdown, type RenderResult } from "@/features/viewer/markdown/markdown";
+import { attachMermaid } from "@/features/viewer/markdown/mermaid";
+import { sanitizeHtml, sanitizeSvg } from "@/features/viewer/markdown/sanitize";
+import { useMarkdownDom } from "@/features/viewer/markdown/useMarkdownDom";
+import "@/features/viewer/markdown/markdown.css";
+import "./notebook.css";
+
+/**
+ * Read-only .ipynb viewer: markdown cells reuse the document renderer, code
+ * cells use the same highlight.js mapping, outputs are rendered defensively.
+ */
+
+interface NotebookOutput {
+  output_type?: string;
+  name?: string;
+  text?: string | string[];
+  data?: Record<string, string | string[] | undefined>;
+  ename?: string;
+  evalue?: string;
+  traceback?: string[];
+  execution_count?: number | null;
+}
+
+interface NotebookCell {
+  cell_type?: string;
+  source?: string | string[];
+  execution_count?: number | null;
+  outputs?: NotebookOutput[];
+  metadata?: Record<string, unknown>;
+}
+
+interface NotebookDocument {
+  cells?: NotebookCell[];
+  metadata?: {
+    kernelspec?: { display_name?: string; language?: string; name?: string };
+    language_info?: { name?: string; version?: string };
+  };
+  nbformat?: number;
+}
+
+type LoadState =
+  | { status: "loading" }
+  | { status: "error"; message: string }
+  | { status: "ready"; file: FileContent };
+
+type ParsedNotebook =
+  | { status: "empty" }
+  | { status: "parse-error"; message: string }
+  | { status: "ready"; cells: NotebookCell[]; title: string; language: string; kernel: string };
+
+const ANSI_PATTERN = /[\u001B\u009B][[\]()#;?]*(?:(?:(?:[a-zA-Z\d]*(?:;[-a-zA-Z\d/#&.:=?%@~_]*)*)?\u0007)|(?:(?:\d{1,4}(?:;\d{0,4})*)?[\dA-PR-TZcf-nq-uy=><~]))/g;
+
+function stripAnsi(value: string): string {
+  return value.replace(ANSI_PATTERN, "");
+}
+
+function joinText(value: string | string[] | undefined | null): string {
+  if (Array.isArray(value)) return value.join("");
+  return typeof value === "string" ? value : "";
+}
+
+function cssEscape(value: string): string {
+  if (typeof CSS !== "undefined" && typeof CSS.escape === "function") return CSS.escape(value);
+  return value.replace(/["\\]/g, "\\$&");
+}
+
+function renderLatex(value: string): string {
+  try {
+    return katex.renderToString(value.replace(/^\$\$|\$\$$/g, ""), {
+      displayMode: true,
+      throwOnError: false,
+      strict: "ignore",
+      output: "htmlAndMathml",
+    });
+  } catch {
+    return "";
+  }
+}
+
+function CollapsibleText({
+  text,
+  variant,
+}: {
+  text: string;
+  variant: "text" | "stream" | "error";
+}) {
+  const t = useT();
+  const [expanded, setExpanded] = useState(false);
+  const lines = useMemo(() => stripAnsi(text).replace(/\n+$/, "").split("\n"), [text]);
+  const limit = 12;
+  const collapsible = lines.length > limit;
+  const visible = collapsible && !expanded ? lines.slice(0, limit) : lines;
+  return (
+    <div className={clsx("nb-out__text", "nb-out__text--" + variant)}>
+      <pre>
+        <code>{visible.join("\n")}</code>
+      </pre>
+      {collapsible ? (
+        <button
+          type="button"
+          className="nb-out__toggle"
+          onClick={() => setExpanded((value) => !value)}
+        >
+          {expanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+          <span>
+            {expanded
+              ? t("notebook.lessLines")
+              : t("notebook.moreLines", { n: lines.length - limit })}
+          </span>
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+function NotebookOutputView({ output }: { output: NotebookOutput }) {
+  const t = useT();
+  const type = output.output_type;
+
+  if (type === "stream") {
+    const text = joinText(output.text);
+    if (!text.trim()) return null;
+    return (
+      <div className="nb-out">
+        <div className="nb-out__type">
+          <span>{output.name === "stderr" ? "stderr" : t("notebook.stream")}</span>
+        </div>
+        <CollapsibleText text={text} variant={output.name === "stderr" ? "error" : "stream"} />
+      </div>
+    );
+  }
+
+  if (type === "error") {
+    const traceback = Array.isArray(output.traceback) ? output.traceback.join("\n") : "";
+    const text = stripAnsi(traceback || (output.ename ?? "") + ": " + (output.evalue ?? ""));
+    return (
+      <div className="nb-out nb-out--error">
+        <div className="nb-out__type nb-out__type--error">
+          <AlertCircle size={12} />
+          <span>{output.ename ?? t("notebook.errorOutput")}</span>
+          {output.evalue ? <code className="nb-out__evalue">{output.evalue}</code> : null}
+        </div>
+        <CollapsibleText text={text} variant="error" />
+      </div>
+    );
+  }
+
+  if (type === "execute_result" || type === "display_data" || type === "update_display_data") {
+    const data = output.data ?? {};
+    const html = joinText(data["text/html"]);
+    if (html) {
+      return (
+        <div className="nb-out">
+          <div className="nb-out__type">
+            <span>{t("notebook.output")}</span>
+          </div>
+          <div
+            className="nb-out__html"
+            dangerouslySetInnerHTML={{ __html: sanitizeHtml(html) }}
+          />
+        </div>
+      );
+    }
+    const svg = joinText(data["image/svg+xml"]);
+    if (svg) {
+      return (
+        <div className="nb-out">
+          <div
+            className="nb-out__svg"
+            dangerouslySetInnerHTML={{ __html: sanitizeSvg(svg) }}
+          />
+        </div>
+      );
+    }
+    const png = joinText(data["image/png"]);
+    if (png) {
+      return (
+        <div className="nb-out nb-out--image">
+          <img
+            src={"data:image/png;base64," + png.replace(/\s+/g, "")}
+            alt={t("notebook.imageOutput")}
+            loading="lazy"
+          />
+        </div>
+      );
+    }
+    const jpeg = joinText(data["image/jpeg"]);
+    if (jpeg) {
+      return (
+        <div className="nb-out nb-out--image">
+          <img
+            src={"data:image/jpeg;base64," + jpeg.replace(/\s+/g, "")}
+            alt={t("notebook.imageOutput")}
+            loading="lazy"
+          />
+        </div>
+      );
+    }
+    const latex = joinText(data["text/latex"]);
+    if (latex) {
+      const markup = renderLatex(latex);
+      if (markup) {
+        return (
+          <div className="nb-out">
+            <div
+              className="nb-out__html nb-out__html--math"
+              dangerouslySetInnerHTML={{ __html: sanitizeHtml(markup) }}
+            />
+          </div>
+        );
+      }
+    }
+    const plain = joinText(data["text/plain"]);
+    if (plain) {
+      return (
+        <div className="nb-out nb-out--result">
+          <CollapsibleText text={plain} variant="text" />
+        </div>
+      );
+    }
+    const json = data["application/json"];
+    if (json !== undefined) {
+      const text = typeof json === "string" ? json : JSON.stringify(json, null, 2);
+      return (
+        <div className="nb-out nb-out--result">
+          <CollapsibleText text={text} variant="text" />
+        </div>
+      );
+    }
+    return null;
+  }
+
+  return null;
+}
+
+function MarkdownCellView({
+  html,
+  source,
+  index,
+}: {
+  html: string;
+  source: string;
+  index: number;
+}) {
+  const t = useT();
+  const [raw, setRaw] = useState(false);
+  return (
+    <article className="nb-cell nb-cell--markdown">
+      <div className="nb-gutter">
+        <span className="nb-gutter__index">{index + 1}</span>
+      </div>
+      <div className="nb-cell__body">
+        <button
+          type="button"
+          className="nb-cell__action"
+          aria-label={raw ? t("notebook.showRendered") : t("notebook.showSource")}
+          data-tip={raw ? t("notebook.showRendered") : t("notebook.showSource")}
+          data-tip-pos="top"
+          onClick={() => setRaw((value) => !value)}
+        >
+          <Code2 size={13} />
+        </button>
+        {raw ? (
+          <pre className="nb-cell__raw">
+            <code>{source}</code>
+          </pre>
+        ) : (
+          <div className="md-content nb-markdown" dangerouslySetInnerHTML={{ __html: html }} />
+        )}
+      </div>
+    </article>
+  );
+}
+
+function CodeCellView({
+  source,
+  language,
+  languageId,
+  executionCount,
+  outputs,
+}: {
+  source: string;
+  language: string;
+  languageId: string;
+  executionCount: number | null;
+  outputs: NotebookOutput[];
+}) {
+  const t = useT();
+  const label = languageLabelFor(languageId);
+  const highlighted = useMemo(() => highlightCode(source, languageId), [source, languageId]);
+  const count = executionCount === null || executionCount === undefined ? "\u00a0" : String(executionCount);
+  return (
+    <article className="nb-cell nb-cell--code">
+      <div className="nb-gutter">
+        <span className="nb-gutter__exec">[{count}]</span>
+      </div>
+      <div className="nb-cell__body">
+        <div className="nb-code" data-code-block="1">
+          <div className="nb-code__head">
+            <span className="nb-code__lang">{label}</span>
+            <button
+              type="button"
+              className="nb-copy"
+              data-copy-code="1"
+              aria-label={t("markdown.copyCode")}
+            >
+              <Copy size={13} className="nb-copy__icon" />
+              <Check size={13} className="nb-copy__icon nb-copy__icon--check" />
+            </button>
+          </div>
+          <pre className="nb-code__pre">
+            <code className="hljs" dangerouslySetInnerHTML={{ __html: highlighted }} />
+          </pre>
+        </div>
+        {outputs.length > 0 ? (
+          <div className="nb-outputs">
+            {outputs.map((output, outputIndex) => (
+              <NotebookOutputView key={outputIndex} output={output} />
+            ))}
+          </div>
+        ) : null}
+      </div>
+    </article>
+  );
+}
+
+export function NotebookViewer({ tab, workspace }: ViewerProps) {
+  const t = useT();
+  const lang = useLanguage();
+  const settings = useAppStore((state) => state.settings);
+
+  const filePath = tab.target.kind === "file" ? tab.target.path : "";
+  const relPath = tab.target.kind === "file" ? tab.target.relPath : filePath;
+
+  const [load, setLoad] = useState<LoadState>({ status: "loading" });
+  const [reloadToken, setReloadToken] = useState(0);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const [contentNode, setContentNode] = useState<HTMLDivElement | null>(null);
+  const setContentNodeRef = useCallback((node: HTMLDivElement | null) => {
+    setContentNode(node);
+  }, []);
+
+  useEffect(() => {
+    if (!filePath) {
+      setLoad({ status: "error", message: "Missing file path" });
+      return;
+    }
+    let cancelled = false;
+    setLoad({ status: "loading" });
+    api
+      .readFile(filePath, 8 * 1024 * 1024)
+      .then((file) => {
+        if (cancelled) return;
+        if (file.kind !== "text" || file.content === null) {
+          setLoad({ status: "error", message: file.kind + " · " + file.name });
+          return;
+        }
+        setLoad({ status: "ready", file });
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        setLoad({ status: "error", message: error instanceof Error ? error.message : String(error) });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [filePath, reloadToken]);
+
+  const raw = load.status === "ready" ? load.file.content ?? "" : "";
+
+  const parsed = useMemo<ParsedNotebook>(() => {
+    if (!raw.trim()) return { status: "empty" };
+    try {
+      const document = JSON.parse(raw) as NotebookDocument;
+      if (!document || !Array.isArray(document.cells)) {
+        return { status: "parse-error", message: "cells[] missing" };
+      }
+      let cells = document.cells;
+      let title = baseName(filePath).replace(/\.ipynb$/i, "");
+      const first = cells[0];
+      if (first && first.cell_type === "markdown") {
+        const firstSource = joinText(first.source);
+        const match = /^#\s+(.+?)\s*(?:\n|$)/.exec(firstSource);
+        if (match) {
+          title = match[1].trim();
+          cells = [
+            { ...first, source: firstSource.slice(match[0].length).replace(/^\n+/, "") },
+            ...cells.slice(1),
+          ];
+        }
+      }
+      const kernelSpec = document.metadata?.kernelspec;
+      const languageInfo = document.metadata?.language_info;
+      const language = languageInfo?.name ?? kernelSpec?.language ?? "python";
+      const kernelParts = [kernelSpec?.display_name, languageInfo?.version].filter(Boolean) as string[];
+      const kernel = kernelParts.length > 0 ? kernelParts.join(" ") : language;
+      return { status: "ready", cells, title, language, kernel };
+    } catch (error) {
+      return { status: "parse-error", message: error instanceof Error ? error.message : String(error) };
+    }
+  }, [raw, filePath]);
+
+  const markdownCells = useMemo(() => {
+    if (parsed.status !== "ready") return [];
+    return parsed.cells.map((cell, index) =>
+      cell.cell_type === "markdown"
+        ? renderMarkdown(joinText(cell.source), {
+            lang,
+            basePath: filePath,
+            workspacePath: workspace.path,
+            idPrefix: "nb" + index + "-",
+          })
+        : null,
+    );
+  }, [parsed, lang, filePath, workspace.path]);
+
+  const scrollToAnchor = useCallback((anchor: string) => {
+    const container = scrollRef.current;
+    const root = contentNode;
+    if (!container || !root) return;
+    // Notebook cells prefix heading ids ("nb3-result"), so fall back to a
+    // suffix match for links written inside a cell as "#result".
+    const target =
+      root.querySelector<HTMLElement>('[id="' + cssEscape(anchor) + '"]') ??
+      Array.from(root.querySelectorAll<HTMLElement>("[id]")).find((element) =>
+        element.id.endsWith("-" + anchor),
+      );
+    if (!target) return;
+    const top =
+      target.getBoundingClientRect().top -
+      container.getBoundingClientRect().top +
+      container.scrollTop -
+      24;
+    container.scrollTo({
+      top: Math.max(0, top),
+      behavior: settings.reduceMotion ? "auto" : "smooth",
+    });
+  }, [settings.reduceMotion, contentNode]);
+
+  const headingLink = useCallback((slug: string) => relPath + "#" + slug, [relPath]);
+
+  useMarkdownDom(contentNode, parsed.status + ":" + lang + ":" + raw.length, {
+    onAnchor: scrollToAnchor,
+    headingLink,
+  });
+
+  useEffect(() => {
+    if (parsed.status !== "ready" || !contentNode) return;
+    return attachMermaid(contentNode);
+  }, [parsed, markdownCells, contentNode]);
+
+  const docStyle = useMemo<CSSProperties>(() => {
+    const style: Record<string, string | number> = {
+      maxWidth: settings.docWidth === "wide" ? 900 : 720,
+      fontSize: settings.docFontSize,
+      "--md-code-size": settings.codeFontSize + "px",
+    };
+    return style as unknown as CSSProperties;
+  }, [settings.docWidth, settings.docFontSize, settings.codeFontSize]);
+
+  const toolbar = (
+    <div className="nb-toolbar">
+      <span className="nb-toolbar__kind">
+        <FileCode2 size={13} />
+        <span>{t("notebook.title")}</span>
+      </span>
+      <span className="nb-toolbar__title" title={filePath}>
+        {parsed.status === "ready" ? parsed.title : baseName(filePath)}
+      </span>
+      <span className="nb-toolbar__spacer" />
+      {parsed.status === "ready" ? (
+        <span className="nb-toolbar__meta">
+          <span className="nb-chip">{parsed.kernel}</span>
+          <span className="md-meta__dot">·</span>
+          <span>{t("notebook.cells", { n: parsed.cells.length })}</span>
+          {load.status === "ready" ? (
+            <>
+              <span className="md-meta__dot">·</span>
+              <span>{formatTime(load.file.mtime, lang)}</span>
+            </>
+          ) : null}
+        </span>
+      ) : null}
+    </div>
+  );
+
+  const shell = (body: ReactNode) => (
+    <div className="nb-viewer" data-code-font={settings.codeFontFamily}>
+      {toolbar}
+      {body}
+    </div>
+  );
+
+  if (load.status === "loading") {
+    return shell(
+      <div className="md-state">
+        <Spinner size={16} />
+        <span className="md-state__label">{t("notebook.loading")}</span>
+      </div>,
+    );
+  }
+
+  if (load.status === "error") {
+    return shell(
+      <EmptyState
+        icon={FileWarning}
+        title={t("notebook.error")}
+        description={load.message}
+        action={
+          <Button variant="soft" size="sm" onClick={() => setReloadToken((value) => value + 1)}>
+            <RotateCw size={13} />
+            {t("common.retry")}
+          </Button>
+        }
+      />,
+    );
+  }
+
+  if (parsed.status === "empty") {
+    return shell(<EmptyState icon={FileCode2} title={t("notebook.empty")} description={relPath} />);
+  }
+
+  if (parsed.status === "parse-error") {
+    return shell(
+      <EmptyState
+        icon={FileWarning}
+        title={t("notebook.parseError")}
+        description={parsed.message}
+        action={
+          <Button variant="soft" size="sm" onClick={() => setReloadToken((value) => value + 1)}>
+            <RotateCw size={13} />
+            {t("common.retry")}
+          </Button>
+        }
+      />,
+    );
+  }
+
+  return shell(
+    <div ref={scrollRef} className="nb-scroll">
+      <div className="nb-doc" style={docStyle}>
+        <div className="nb-meta">
+          <span className="nb-meta__path" title={filePath}>
+            {relPath}
+          </span>
+          <span className="nb-meta__kind">{parsed.language.toUpperCase()}</span>
+        </div>
+        <div ref={setContentNodeRef} className="nb-cells">
+          {parsed.cells.map((cell, index) => {
+            if (cell.cell_type === "markdown") {
+              const rendered = markdownCells[index] as RenderResult | null;
+              return (
+                <MarkdownCellView
+                  key={index}
+                  index={index}
+                  html={rendered?.html ?? ""}
+                  source={joinText(cell.source)}
+                />
+              );
+            }
+            if (cell.cell_type === "code") {
+              const outputs = Array.isArray(cell.outputs) ? cell.outputs : [];
+              return (
+                <CodeCellView
+                  key={index}
+                  source={joinText(cell.source)}
+                  language={parsed.language}
+                  languageId={parsed.language}
+                  executionCount={cell.execution_count ?? null}
+                  outputs={outputs}
+                />
+              );
+            }
+            return (
+              <article key={index} className="nb-cell nb-cell--raw">
+                <div className="nb-gutter">
+                  <span className="nb-gutter__index">{index + 1}</span>
+                </div>
+                <div className="nb-cell__body">
+                  <pre className="nb-cell__raw">
+                    <code>{joinText(cell.source)}</code>
+                  </pre>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      </div>
+    </div>,
+  );
+}

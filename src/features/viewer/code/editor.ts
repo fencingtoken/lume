@@ -1,0 +1,396 @@
+import {
+  StateEffect,
+  StateField,
+  type EditorState,
+  type Range,
+} from "@codemirror/state";
+import {
+  Decoration,
+  EditorView,
+  type DecorationSet,
+} from "@codemirror/view";
+import {
+  HighlightStyle,
+  LanguageDescription,
+  syntaxHighlighting,
+  type LanguageSupport,
+} from "@codemirror/language";
+import { SearchQuery } from "@codemirror/search";
+import { tags } from "@lezer/highlight";
+import { languages } from "@codemirror/language-data";
+import type { CodeFontId } from "@/types";
+
+/**
+ * Font stacks for the three monospace choices exposed in settings.
+ * "jetbrains" reuses the bundled variable font, the others prefer
+ * platform-native faces so the reader feels at home on every mac.
+ */
+export const CODE_FONT_STACKS: Record<CodeFontId, string> = {
+  jetbrains: "var(--font-mono)",
+  "system-mono": 'ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace',
+  menlo: 'Menlo, "SF Mono", ui-monospace, Consolas, monospace',
+};
+
+export function codeFontStack(id: CodeFontId): string {
+  return CODE_FONT_STACKS[id] ?? CODE_FONT_STACKS.jetbrains;
+}
+
+/**
+ * Highlight style mapped to the --syn-* CSS variables so that syntax
+ * colours follow all four themes (and light/dark) without rebuilding
+ * the editor when the theme changes.
+ */
+export const codeHighlightStyle = HighlightStyle.define([
+  {
+    tag: [
+      tags.keyword,
+      tags.controlKeyword,
+      tags.definitionKeyword,
+      tags.moduleKeyword,
+      tags.operatorKeyword,
+      tags.modifier,
+      tags.self,
+    ],
+    color: "var(--syn-keyword)",
+  },
+  {
+    tag: [
+      tags.string,
+      tags.special(tags.string),
+      tags.docString,
+      tags.character,
+      tags.regexp,
+      tags.escape,
+    ],
+    color: "var(--syn-string)",
+  },
+  {
+    tag: [tags.comment, tags.lineComment, tags.blockComment, tags.docComment],
+    color: "var(--syn-comment)",
+    fontStyle: "italic",
+  },
+  {
+    tag: [
+      tags.number,
+      tags.integer,
+      tags.float,
+      tags.bool,
+      tags.null,
+      tags.atom,
+      tags.unit,
+      tags.constant(tags.name),
+    ],
+    color: "var(--syn-constant)",
+  },
+  {
+    tag: [
+      tags.function(tags.variableName),
+      tags.function(tags.propertyName),
+      tags.definition(tags.function(tags.variableName)),
+      tags.macroName,
+    ],
+    color: "var(--syn-function)",
+  },
+  {
+    tag: [
+      tags.typeName,
+      tags.className,
+      tags.namespace,
+      tags.standard(tags.typeName),
+      tags.definition(tags.typeName),
+      tags.annotation,
+    ],
+    color: "var(--syn-type)",
+  },
+  {
+    tag: [
+      tags.variableName,
+      tags.propertyName,
+      tags.definition(tags.variableName),
+      tags.local(tags.variableName),
+      tags.definition(tags.propertyName),
+    ],
+    color: "var(--syn-variable)",
+  },
+  {
+    tag: [
+      tags.operator,
+      tags.compareOperator,
+      tags.logicOperator,
+      tags.arithmeticOperator,
+      tags.bitwiseOperator,
+      tags.derefOperator,
+      tags.updateOperator,
+    ],
+    color: "var(--syn-operator)",
+  },
+  {
+    tag: [
+      tags.punctuation,
+      tags.separator,
+      tags.bracket,
+      tags.squareBracket,
+      tags.paren,
+      tags.brace,
+      tags.angleBracket,
+    ],
+    color: "var(--syn-punctuation)",
+  },
+  { tag: tags.tagName, color: "var(--syn-tag)" },
+  { tag: tags.attributeName, color: "var(--syn-attribute)" },
+  {
+    tag: [tags.heading, tags.heading1, tags.heading2, tags.heading3, tags.heading4, tags.heading5, tags.heading6],
+    color: "var(--syn-heading)",
+    fontWeight: "600",
+  },
+  { tag: [tags.link, tags.url], color: "var(--syn-function)", textDecoration: "underline" },
+  { tag: tags.invalid, color: "var(--syn-invalid)" },
+  { tag: [tags.meta, tags.documentMeta, tags.processingInstruction], color: "var(--syn-comment)" },
+  { tag: tags.emphasis, fontStyle: "italic" },
+  { tag: tags.strong, fontWeight: "600" },
+  { tag: tags.strikethrough, textDecoration: "line-through" },
+  { tag: tags.inserted, color: "var(--git-added)" },
+  { tag: tags.deleted, color: "var(--git-deleted)" },
+  { tag: tags.changed, color: "var(--git-modified)" },
+]);
+
+export const codeHighlightExtension = syntaxHighlighting(codeHighlightStyle);
+
+/**
+ * Chrome for the read-only editor. All colours are token variables so
+ * switching theme never requires reconfiguring the editor.
+ */
+export function codeTheme(dark: boolean) {
+  return EditorView.theme(
+    {
+      "&": {
+        height: "100%",
+        backgroundColor: "var(--code-bg)",
+        color: "var(--syn-variable)",
+      },
+      "&.cm-focused": { outline: "none" },
+      ".cm-scroller": {
+        fontFamily: "var(--code-font-family)",
+        fontSize: "var(--code-font-size)",
+        lineHeight: "1.65",
+        overflow: "auto",
+        overscrollBehavior: "contain",
+      },
+      ".cm-content": {
+        caretColor: "var(--accent)",
+        padding: "14px 0 32px",
+      },
+      ".cm-line": {
+        padding: "0 28px 0 14px",
+      },
+      ".cm-gutters": {
+        backgroundColor: "var(--code-gutter)",
+        color: "var(--text-3)",
+        border: "none",
+        borderRight: "1px solid var(--border)",
+      },
+      ".cm-gutterElement": {
+        padding: "0 10px 0 16px",
+      },
+      ".cm-lineNumbers .cm-gutterElement": {
+        minWidth: "46px",
+      },
+      ".cm-activeLine": {
+        backgroundColor: "var(--code-active-line)",
+      },
+      ".cm-activeLineGutter": {
+        backgroundColor: "transparent",
+        color: "var(--text-2)",
+      },
+      ".cm-cursor, .cm-dropCursor": {
+        borderLeftColor: "var(--accent)",
+        borderLeftWidth: "1.5px",
+      },
+      "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, &.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection":
+        {
+          backgroundColor: "var(--selection)",
+        },
+      ".cm-selectionMatch": {
+        backgroundColor: "var(--surface-3)",
+      },
+      ".cm-selectionMatch-main": {
+        outline: "1px solid var(--border-strong)",
+      },
+      ".cm-matchingBracket, &.cm-focused .cm-matchingBracket": {
+        backgroundColor: "var(--accent-soft)",
+        outline: "1px solid var(--border-strong)",
+        color: "inherit",
+      },
+      ".cm-nonmatchingBracket": {
+        color: "var(--syn-invalid)",
+      },
+      ".cm-foldGutter .cm-gutterElement": {
+        color: "var(--text-3)",
+        padding: "0 6px",
+      },
+      ".cm-foldGutter .cm-gutterElement:hover": {
+        color: "var(--text)",
+      },
+      ".cm-foldPlaceholder": {
+        backgroundColor: "var(--surface-2)",
+        border: "1px solid var(--border)",
+        color: "var(--text-3)",
+        borderRadius: "var(--radius-xs)",
+        margin: "0 6px",
+        padding: "0 6px",
+      },
+      ".cm-tooltip": {
+        backgroundColor: "var(--surface)",
+        border: "1px solid var(--border)",
+        color: "var(--text)",
+        borderRadius: "var(--radius-sm)",
+        boxShadow: "var(--shadow-2)",
+      },
+      ".cm-panels": {
+        backgroundColor: "var(--surface)",
+        color: "var(--text)",
+      },
+    },
+    { dark },
+  );
+}
+
+/**
+ * Resolves a bundled language package for a filename via
+ * @codemirror/language-data. Loaded dynamically so the viewer stays
+ * light until a code file is actually opened.
+ */
+export async function loadLanguageForPath(path: string): Promise<LanguageSupport | null> {
+  const filename = path.replace(/\\/g, "/").split("/").pop() ?? path;
+  if (!filename) return null;
+  const description = LanguageDescription.matchFilename(languages, filename);
+  if (!description) return null;
+  try {
+    return await description.load();
+  } catch {
+    return null;
+  }
+}
+
+export interface MatchRange {
+  from: number;
+  to: number;
+}
+
+export interface SearchMatchOptions {
+  caseSensitive: boolean;
+  wholeWord: boolean;
+  regexp: boolean;
+}
+
+export interface SearchMatches {
+  matches: MatchRange[];
+  valid: boolean;
+  capped: boolean;
+}
+
+export const SEARCH_MATCH_CAP = 2000;
+
+/**
+ * Collects matches with CodeMirror's own search cursors, so literal
+ * and regular expression searches both behave like the native panel.
+ */
+export function findMatches(
+  state: EditorState,
+  search: string,
+  options: SearchMatchOptions,
+): SearchMatches {
+  if (!search) return { matches: [], valid: true, capped: false };
+  const query = new SearchQuery({
+    search,
+    caseSensitive: options.caseSensitive,
+    wholeWord: options.wholeWord,
+    regexp: options.regexp,
+  });
+  if (!query.valid) return { matches: [], valid: false, capped: false };
+  const matches: MatchRange[] = [];
+  try {
+    const cursor = query.getCursor(state);
+    for (;;) {
+      const next = cursor.next();
+      if (next.done) break;
+      matches.push({ from: next.value.from, to: next.value.to });
+      if (matches.length >= SEARCH_MATCH_CAP) {
+        return { matches, valid: true, capped: true };
+      }
+    }
+  } catch {
+    return { matches: [], valid: false, capped: false };
+  }
+  return { matches, valid: true, capped: false };
+}
+
+export const setSearchHighlights = StateEffect.define<DecorationSet>();
+
+const searchHighlightField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(decorations, transaction) {
+    let next = decorations.map(transaction.changes);
+    for (const effect of transaction.effects) {
+      if (effect.is(setSearchHighlights)) next = effect.value;
+    }
+    return next;
+  },
+  provide: (field) => EditorView.decorations.from(field),
+});
+
+export const setLineAnchor = StateEffect.define<DecorationSet>();
+
+const lineAnchorField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(decorations, transaction) {
+    let next = decorations.map(transaction.changes);
+    for (const effect of transaction.effects) {
+      if (effect.is(setLineAnchor)) next = effect.value;
+    }
+    return next;
+  },
+  provide: (field) => EditorView.decorations.from(field),
+});
+
+export const codeDecorationFields = [searchHighlightField, lineAnchorField];
+
+export function buildSearchDecorations(matches: MatchRange[], currentIndex: number): DecorationSet {
+  const ranges: Range<Decoration>[] = [];
+  for (let index = 0; index < matches.length; index += 1) {
+    const match = matches[index];
+    if (match.from === match.to) continue;
+    ranges.push(
+      Decoration.mark({
+        class: index === currentIndex ? "code-find-match is-current" : "code-find-match",
+      }).range(match.from, match.to),
+    );
+  }
+  return Decoration.set(ranges, true);
+}
+
+export function buildLineAnchorDecorations(lineFrom: number): DecorationSet {
+  return Decoration.set([Decoration.line({ class: "code-line-anchor" }).range(lineFrom)]);
+}
+
+export function clearSearchHighlights(view: EditorView): void {
+  view.dispatch({ effects: setSearchHighlights.of(Decoration.none) });
+}
+
+export function clearLineAnchor(view: EditorView): void {
+  view.dispatch({ effects: setLineAnchor.of(Decoration.none) });
+}
+
+/** Parses a line number from a location hash such as #L42 or #L42-L50. */
+export function lineFromHash(hash: string): number | null {
+  const match = /^#L(\d+)(?:-L?\d+)?$/i.exec(hash.trim());
+  if (!match) return null;
+  const line = Number.parseInt(match[1], 10);
+  return Number.isFinite(line) && line > 0 ? line : null;
+}
+
+/** Resolves a 1-based line number to a clamped document line. */
+export function clampLine(state: EditorState, lineNumber: number): number {
+  const total = state.doc.lines;
+  return Math.min(Math.max(1, lineNumber), total);
+}

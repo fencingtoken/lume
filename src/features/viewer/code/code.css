@@ -1,0 +1,411 @@
+/* Read-only code viewer shell. All surfaces come from tokens.css. */
+
+.code-root {
+  /* Fallback for engines without color-mix (Tauri's WebKit on macOS 11). */
+  --code-active-line: var(--surface-2);
+  --code-active-line: color-mix(in srgb, var(--surface-2) 52%, transparent);
+  --code-toolbar-bg: var(--surface);
+  --code-toolbar-bg: color-mix(in srgb, var(--surface) 92%, transparent);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--code-bg);
+  color: var(--text);
+}
+
+.code-main {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.code-editor {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.code-editor .cm-editor {
+  height: 100%;
+}
+
+.code-editor .cm-line {
+  /* Very long lines scroll horizontally instead of stretching the pane. */
+  white-space: pre;
+}
+
+.code-editor .cm-content {
+  user-select: text;
+}
+
+.code-state {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  padding: 28px;
+  overflow: auto;
+}
+
+.code-state .lm-empty__desc {
+  max-width: 340px;
+  word-break: break-word;
+}
+
+.code-state__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Partial / large file notice */
+.code-notice {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--accent-soft);
+}
+
+.code-notice__icon {
+  flex: none;
+  color: var(--accent);
+}
+
+.code-notice__text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.code-notice__title {
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.code-notice__desc {
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Loading skeleton */
+.code-skeleton {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  padding: 20px 0 28px;
+  background: var(--code-bg);
+}
+
+.code-skeleton__row {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  height: 21px;
+  padding-right: 12%;
+}
+
+.code-skeleton__gutter {
+  flex: none;
+  width: 45px;
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  text-align: right;
+  opacity: 0.55;
+}
+
+.code-skeleton__line {
+  height: 9px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    var(--surface-2) 0%,
+    var(--surface-3) 50%,
+    var(--surface-2) 100%
+  );
+  background-size: 460px 100%;
+  opacity: 0.75;
+  animation: lm-shimmer 1.5s ease-in-out infinite;
+}
+
+/* Floating toolbar */
+.code-toolbar {
+  position: absolute;
+  top: 10px;
+  right: 14px;
+  z-index: 7;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--code-toolbar-bg);
+  box-shadow: var(--shadow-2);
+  opacity: 0;
+  transform: translateY(-3px);
+  pointer-events: none;
+  transition:
+    opacity 150ms var(--ease),
+    transform 150ms var(--ease);
+}
+
+.code-root:hover .code-toolbar,
+.code-toolbar:focus-within,
+.code-toolbar.is-visible {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+
+.code-toolbar__separator {
+  width: 1px;
+  height: 15px;
+  margin: 0 3px;
+  background: var(--border);
+}
+
+/* Keep tooltips inside the pane: right-aligned to their trigger instead of
+   centred, so they never widen the document. */
+.code-toolbar [data-tip]::after,
+.code-find [data-tip]::after {
+  left: auto;
+  right: 0;
+  transform: translateY(-3px);
+}
+
+.code-toolbar [data-tip]:hover::after,
+.code-find [data-tip]:hover::after {
+  transform: translateY(0);
+}
+
+/* In-file find panel */
+.code-find,
+.code-goto {
+  position: absolute;
+  top: 50px;
+  right: 14px;
+  z-index: 8;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-3);
+  animation: lm-fade-in 120ms var(--ease-out);
+}
+
+.code-find {
+  flex-direction: column;
+  align-items: stretch;
+  width: 384px;
+  max-width: calc(100% - 28px);
+}
+
+.code-find__row {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.code-find__field {
+  flex: 1;
+  min-width: 0;
+}
+
+.code-find__count {
+  overflow: hidden;
+  max-width: 112px;
+  color: var(--text-3);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.code-find__count.is-error {
+  color: var(--git-deleted);
+}
+
+.code-find__options {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-left: 1px;
+}
+
+.code-find__hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  padding-right: 2px;
+  opacity: 0.8;
+}
+
+.code-find__hint .lm-kbd {
+  height: 17px;
+  min-width: 17px;
+  padding: 0 4px;
+  font-size: 9.5px;
+}
+
+.code-goto {
+  width: 288px;
+  max-width: calc(100% - 28px);
+}
+
+.code-goto__field {
+  flex: 1;
+  min-width: 0;
+}
+
+.code-goto__field.is-invalid {
+  border-color: var(--git-deleted);
+}
+
+.code-goto__hint {
+  color: var(--text-3);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Search match + line anchor decorations */
+.code-find-match {
+  border-radius: 2px;
+  background: var(--selection);
+}
+
+.code-find-match.is-current {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.code-line-anchor {
+  animation: code-line-anchor 3.6s var(--ease-out) forwards;
+}
+
+@keyframes code-line-anchor {
+  0% {
+    background-color: var(--accent-soft);
+    box-shadow: inset 3px 0 0 0 var(--accent);
+  }
+  58% {
+    background-color: var(--accent-soft);
+    box-shadow: inset 3px 0 0 0 var(--accent);
+  }
+  100% {
+    background-color: transparent;
+    box-shadow: inset 3px 0 0 0 transparent;
+  }
+}
+
+/* "Line N" badge */
+.code-line-badge {
+  position: absolute;
+  right: 18px;
+  bottom: 18px;
+  z-index: 8;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 11px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  box-shadow: var(--shadow-2);
+  color: var(--text-2);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  animation: code-badge-in 180ms var(--ease-out);
+}
+
+.code-line-badge:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.code-line-badge svg {
+  color: var(--text-3);
+}
+
+.code-line-badge:hover svg {
+  color: var(--accent);
+}
+
+@keyframes code-badge-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Inline confirmation toast */
+.code-toast {
+  position: absolute;
+  bottom: 22px;
+  left: 50%;
+  z-index: 9;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 13px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-3);
+  color: var(--text);
+  font-size: 11.5px;
+  animation: code-toast-in 160ms var(--ease-out);
+}
+
+.code-toast svg {
+  color: var(--git-added);
+}
+
+@keyframes code-toast-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 6px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+@media (max-width: 760px) {
+  .code-find {
+    width: 320px;
+  }
+}

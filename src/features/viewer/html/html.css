@@ -1,0 +1,111 @@
+/* Sandboxed local HTML preview. Surfaces come from tokens.css. */
+
+.html-root {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg-elev);
+  color: var(--text);
+}
+
+.html-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  height: 38px;
+  padding: 0 10px 0 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-elev);
+}
+
+.html-bar__right {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.html-bar__right [data-tip]::after {
+  left: auto;
+  right: 0;
+  transform: translateY(-3px);
+}
+
+.html-bar__right [data-tip]:hover::after {
+  transform: translateY(0);
+}
+
+.html-bar__hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  margin-right: 6px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text-3);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.html-source {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.html-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--surface);
+}
+
+.html-frame {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: var(--surface);
+}
+
+.html-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  background: var(--bg-elev);
+  color: var(--text-3);
+  font-size: 12px;
+}
+
+.html-overlay--solid {
+  background: var(--bg-elev);
+}
+
+.html-overlay__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.html-root .lm-empty__desc {
+  max-width: 360px;
+  word-break: break-word;
+}
+
+@media (max-width: 640px) {
+  .html-bar__hint {
+    display: none;
+  }
+}

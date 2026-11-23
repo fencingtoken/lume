@@ -1,0 +1,58 @@
+export function baseName(path: string): string {
+  const clean = path.replace(/[\\/]+$/, "");
+  const index = Math.max(clean.lastIndexOf("/"), clean.lastIndexOf("\\"));
+  return index >= 0 ? clean.slice(index + 1) : clean;
+}
+
+export function dirName(path: string): string {
+  const clean = path.replace(/[\\/]+$/, "");
+  const index = Math.max(clean.lastIndexOf("/"), clean.lastIndexOf("\\"));
+  return index > 0 ? clean.slice(0, index) : clean;
+}
+
+export function extName(path: string): string {
+  const name = baseName(path);
+  const index = name.lastIndexOf(".");
+  return index > 0 ? name.slice(index + 1).toLowerCase() : "";
+}
+
+export function joinPath(dir: string, rel: string): string {
+  const normalizedRel = rel.replace(/^\.\//, "").replace(/\\/g, "/");
+  if (/^(https?:|data:|blob:|lume:|\/)/.test(normalizedRel)) return normalizedRel;
+  const separator = dir.includes("\\") && !dir.includes("/") ? "\\" : "/";
+  const trimmed = dir.replace(/[\\/]+$/, "");
+  return trimmed + separator + normalizedRel;
+}
+
+export function relativePath(root: string, target: string): string {
+  const normalizedRoot = root.replace(/\\/g, "/").replace(/\/+$/, "");
+  const normalizedTarget = target.replace(/\\/g, "/");
+  if (normalizedTarget === normalizedRoot) return "";
+  if (normalizedTarget.startsWith(normalizedRoot + "/")) {
+    return normalizedTarget.slice(normalizedRoot.length + 1);
+  }
+  return normalizedTarget;
+}
+
+export function normalizeSlashes(path: string): string {
+  return path.replace(/\\/g, "/");
+}
+
+export function compactHomePath(path: string): string {
+  const normalized = normalizeSlashes(path);
+  const match = normalized.match(/^\/Users\/[^/]+/);
+  if (match) return normalized.replace(match[0], "~");
+  const winMatch = normalized.match(/^[A-Za-z]:\/Users\/[^/]+/);
+  if (winMatch) return normalized.replace(winMatch[0], "~");
+  return normalized;
+}
+
+export function isWithin(root: string, path: string): boolean {
+  const a = normalizeSlashes(root).replace(/\/+$/, "").toLowerCase();
+  const b = normalizeSlashes(path).toLowerCase();
+  return b === a || b.startsWith(a + "/");
+}
+
+export function isAbsoluteLike(value: string): boolean {
+  return /^(\/|[A-Za-z]:[\\/]|https?:|data:|blob:|lume:|asset:)/.test(value);
+}

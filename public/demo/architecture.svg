@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="520" viewBox="0 0 1200 520">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1a1d26"/>
+      <stop offset="1" stop-color="#0d0f15"/>
+    </linearGradient>
+    <linearGradient id="warm" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f2d3a8"/>
+      <stop offset="1" stop-color="#c98348"/>
+    </linearGradient>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#e3a267" opacity="0.8"/>
+    </marker>
+  </defs>
+  <rect width="1200" height="520" rx="20" fill="url(#bg)"/>
+  <rect x="0.5" y="0.5" width="1199" height="519" rx="20" fill="none" stroke="#333844" opacity="0.6"/>
+  <g font-family="ui-sans-serif, -apple-system, 'Segoe UI', sans-serif">
+    <text x="64" y="76" fill="#f6f0e5" font-size="26" font-weight="600">Lume architecture</text>
+    <text x="64" y="106" fill="#9a968d" font-size="14">Rust owns the filesystem. The WebView owns the reading experience.</text>
+
+    <rect x="64" y="150" width="480" height="290" rx="14" fill="#15181f" stroke="#2b303a"/>
+    <text x="92" y="184" fill="#e3a267" font-size="12" letter-spacing="1.6">WEBVIEW</text>
+    <rect x="92" y="204" width="424" height="52" rx="9" fill="#1b1f27" stroke="#333844"/>
+    <text x="112" y="236" fill="#e9e4db" font-size="15">React 19 · Zustand · Tabs</text>
+    <rect x="92" y="268" width="204" height="52" rx="9" fill="#1b1f27" stroke="#333844"/>
+    <text x="112" y="300" fill="#e9e4db" font-size="14">CodeMirror 6</text>
+    <rect x="312" y="268" width="204" height="52" rx="9" fill="#1b1f27" stroke="#333844"/>
+    <text x="332" y="300" fill="#e9e4db" font-size="14">Markdown · Mermaid</text>
+    <rect x="92" y="332" width="424" height="52" rx="9" fill="#1b1f27" stroke="#333844"/>
+    <text x="112" y="364" fill="#e9e4db" font-size="14">Themes · i18n · Command palette</text>
+    <text x="92" y="416" fill="#6f6a62" font-size="12">No filesystem access. No write APIs.</text>
+
+    <rect x="656" y="150" width="480" height="290" rx="14" fill="#15181f" stroke="#2b303a"/>
+    <text x="684" y="184" fill="#8fc0d8" font-size="12" letter-spacing="1.6">RUST CORE</text>
+    <rect x="684" y="204" width="424" height="52" rx="9" fill="#1b1f27" stroke="#333844"/>
+    <text x="704" y="236" fill="#e9e4db" font-size="15">Tauri commands · lume:// protocol</text>
+    <rect x="684" y="268" width="204" height="52" rx="9" fill="#1b1f27" stroke="#333844"/>
+    <text x="704" y="300" fill="#e9e4db" font-size="14">fsx · encoding</text>
+    <rect x="904" y="268" width="204" height="52" rx="9" fill="#1b1f27" stroke="#333844"/>
+    <text x="924" y="300" fill="#e9e4db" font-size="14">git2</text>
+    <rect x="684" y="332" width="424" height="52" rx="9" fill="#1b1f27" stroke="#333844"/>
+    <text x="704" y="364" fill="#e9e4db" font-size="14">ignore · regex · chardetng</text>
+
+    <line x1="544" y1="295" x2="656" y2="295" stroke="#e3a267" stroke-width="1.5" marker-end="url(#arrow)" opacity="0.8"/>
+    <text x="570" y="284" fill="#9a968d" font-size="11">invoke</text>
+
+    <g transform="translate(64, 470)">
+      <circle cx="6" cy="0" r="4" fill="url(#warm)"/>
+      <text x="20" y="5" fill="#9a968d" font-size="12">read-only · local-first · macOS &amp; Windows</text>
+    </g>
+  </g>
+</svg>

@@ -1,0 +1,208 @@
+import type { LucideIcon } from "lucide-react";
+import {
+  FileSearch,
+  Search,
+  Files,
+  GitBranch,
+  House,
+  PanelLeft,
+  PanelRight,
+  X,
+  FolderOpen,
+  RefreshCw,
+  Settings2,
+  Palette,
+  Languages,
+  Keyboard,
+  Command,
+  SquareStack,
+} from "lucide-react";
+import type { TKey } from "@/i18n";
+import { useAppStore } from "@/store/appStore";
+import { THEME_IDS, resolveTheme } from "@/app/theme";
+import type { ThemeId } from "@/types";
+
+export type CommandGroup = "navigation" | "view" | "workspace" | "appearance" | "help";
+
+export interface CommandDef {
+  id: string;
+  group: CommandGroup;
+  titleKey: TKey;
+  icon: LucideIcon;
+  shortcut?: string;
+  keywords?: string;
+  run: () => void;
+}
+
+const store = () => useAppStore.getState();
+
+const setTheme = (theme: ThemeId | "system") => store().updateSettings({ theme });
+
+export const COMMANDS: CommandDef[] = [
+  {
+    id: "go-to-file",
+    group: "navigation",
+    titleKey: "cmd.quickOpen",
+    icon: FileSearch,
+    shortcut: "mod+p",
+    keywords: "quick open jump file",
+    run: () => store().setQuickOpenOpen(true),
+  },
+  {
+    id: "search-in-files",
+    group: "navigation",
+    titleKey: "cmd.search",
+    icon: Search,
+    shortcut: "mod+shift+f",
+    keywords: "grep find text",
+    run: () => store().setSidebarView("search"),
+  },
+  {
+    id: "show-files",
+    group: "navigation",
+    titleKey: "cmd.files",
+    icon: Files,
+    shortcut: "mod+shift+e",
+    run: () => store().setSidebarView("files"),
+  },
+  {
+    id: "show-changes",
+    group: "navigation",
+    titleKey: "cmd.git",
+    icon: GitBranch,
+    run: () => store().setSidebarView("git"),
+  },
+  {
+    id: "welcome",
+    group: "navigation",
+    titleKey: "cmd.welcome",
+    icon: House,
+    keywords: "home start recent",
+    run: () => store().setWelcomeOpen(true),
+  },
+  {
+    id: "toggle-sidebar",
+    group: "view",
+    titleKey: "cmd.toggleSidebar",
+    icon: PanelLeft,
+    shortcut: "mod+b",
+    run: () => store().toggleSidebar(),
+  },
+  {
+    id: "toggle-outline",
+    group: "view",
+    titleKey: "cmd.toggleOutline",
+    icon: PanelRight,
+    run: () => store().toggleOutline(),
+  },
+  {
+    id: "close-tab",
+    group: "view",
+    titleKey: "cmd.closeTab",
+    icon: X,
+    shortcut: "mod+w",
+    run: () => {
+      const state = store();
+      if (state.activeTabId) state.closeTab(state.activeTabId);
+    },
+  },
+  {
+    id: "close-all-tabs",
+    group: "view",
+    titleKey: "cmd.closeAllTabs",
+    icon: SquareStack,
+    run: () => store().closeAllTabs(),
+  },
+  {
+    id: "open-folder",
+    group: "workspace",
+    titleKey: "cmd.openFolder",
+    icon: FolderOpen,
+    shortcut: "mod+o",
+    run: () => void store().addWorkspaceInteractive(),
+  },
+  {
+    id: "refresh",
+    group: "workspace",
+    titleKey: "cmd.refresh",
+    icon: RefreshCw,
+    shortcut: "mod+r",
+    run: () => store().refreshWorkspace(),
+  },
+  {
+    id: "settings",
+    group: "appearance",
+    titleKey: "cmd.openSettings",
+    icon: Settings2,
+    shortcut: "mod+,",
+    run: () => store().setSettingsOpen(true),
+  },
+  {
+    id: "cycle-theme",
+    group: "appearance",
+    titleKey: "cmd.themeNext",
+    icon: Palette,
+    keywords: "appearance color dark light",
+    run: () => {
+      const current = resolveTheme(store().settings.theme);
+      const index = THEME_IDS.indexOf(current);
+      setTheme(THEME_IDS[(index + 1) % THEME_IDS.length]);
+    },
+  },
+  {
+    id: "theme-paper",
+    group: "appearance",
+    titleKey: "settings.theme.paper",
+    icon: Command,
+    keywords: "light warm theme",
+    run: () => setTheme("paper"),
+  },
+  {
+    id: "theme-linen",
+    group: "appearance",
+    titleKey: "settings.theme.linen",
+    icon: Command,
+    keywords: "light cool theme",
+    run: () => setTheme("linen"),
+  },
+  {
+    id: "theme-ink",
+    group: "appearance",
+    titleKey: "settings.theme.ink",
+    icon: Command,
+    keywords: "dark warm theme",
+    run: () => setTheme("ink"),
+  },
+  {
+    id: "theme-slate",
+    group: "appearance",
+    titleKey: "settings.theme.slate",
+    icon: Command,
+    keywords: "dark cool theme",
+    run: () => setTheme("slate"),
+  },
+  {
+    id: "toggle-language",
+    group: "appearance",
+    titleKey: "cmd.langToggle",
+    icon: Languages,
+    keywords: "chinese english i18n",
+    run: () => store().updateSettings({ language: store().settings.language === "zh" ? "en" : "zh" }),
+  },
+  {
+    id: "shortcuts",
+    group: "help",
+    titleKey: "cmd.shortcuts",
+    icon: Keyboard,
+    shortcut: "mod+/",
+    run: () => store().setShortcutsOpen(true),
+  },
+];
+
+export const COMMAND_GROUPS: { group: CommandGroup; labelKey: TKey }[] = [
+  { group: "navigation", labelKey: "palette.group.navigation" },
+  { group: "view", labelKey: "palette.group.view" },
+  { group: "workspace", labelKey: "palette.group.workspace" },
+  { group: "appearance", labelKey: "palette.group.appearance" },
+  { group: "help", labelKey: "palette.group.help" },
+];

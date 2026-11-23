@@ -1,0 +1,103 @@
+/*
+ * Syntax colours for highlight.js — mapped onto the design tokens so all four
+ * themes work without shipping a highlight.js theme stylesheet.
+ */
+
+.hljs {
+  color: var(--syn-variable);
+  background: transparent;
+}
+
+.hljs-comment,
+.hljs-quote {
+  color: var(--syn-comment);
+  font-style: italic;
+}
+
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-literal,
+.hljs-doctag,
+.hljs-meta .hljs-keyword,
+.hljs-template-tag {
+  color: var(--syn-keyword);
+}
+
+.hljs-string,
+.hljs-regexp,
+.hljs-meta .hljs-string,
+.hljs-template-variable,
+.hljs-attr-value {
+  color: var(--syn-string);
+}
+
+.hljs-number,
+.hljs-symbol,
+.hljs-bullet,
+.hljs-constant,
+.hljs-link {
+  color: var(--syn-number);
+}
+
+.hljs-title,
+.hljs-title.function_,
+.hljs-section,
+.hljs-selector-id,
+.hljs-selector-class,
+.hljs-name {
+  color: var(--syn-function);
+}
+
+.hljs-type,
+.hljs-title.class_,
+.hljs-built_in,
+.hljs-class .hljs-title,
+.hljs-title.class_.inherited__ {
+  color: var(--syn-type);
+}
+
+.hljs-attr,
+.hljs-property,
+.hljs-params,
+.hljs-variable,
+.hljs-selector-attr,
+.hljs-selector-pseudo {
+  color: var(--syn-variable);
+}
+
+.hljs-tag,
+.hljs-deletion {
+  color: var(--syn-tag);
+}
+
+.hljs-attribute,
+.hljs-meta,
+.hljs-keyword.hljs-atrule {
+  color: var(--syn-attribute);
+}
+
+.hljs-operator,
+.hljs-punctuation {
+  color: var(--syn-operator);
+}
+
+.hljs-subst {
+  color: var(--syn-variable);
+}
+
+.hljs-addition {
+  color: var(--syn-string);
+  background: var(--diff-add-bg);
+}
+
+.hljs-deletion {
+  background: var(--diff-del-bg);
+}
+
+.hljs-emphasis {
+  font-style: italic;
+}
+
+.hljs-strong {
+  font-weight: 600;
+}

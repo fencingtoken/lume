@@ -1,0 +1,148 @@
+import { useEffect } from "react";
+import { useAppStore } from "@/store/appStore";
+import { isModPressed } from "@/lib/platform";
+import { resolveTheme, THEME_IDS } from "./theme";
+
+const isTypingTarget = (target: EventTarget | null): boolean => {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
+};
+
+export function useGlobalShortcuts(): void {
+  useEffect(() => {
+    const handler = (event: KeyboardEvent) => {
+      // CodeMirror and inputs get first refusal (Mod-f, Mod-g, arrow keys…).
+      if (event.defaultPrevented) return;
+      const state = useAppStore.getState();
+      const mod = isModPressed(event);
+      const key = event.key.toLowerCase();
+
+      if (event.key === "Escape") {
+        if (state.welcomeOpen && state.workspaces.length > 0) {
+          state.setWelcomeOpen(false);
+          event.preventDefault();
+          return;
+        }
+        if (state.paletteOpen) {
+          state.setPaletteOpen(false);
+          event.preventDefault();
+        } else if (state.quickOpenOpen) {
+          state.setQuickOpenOpen(false);
+          event.preventDefault();
+        } else if (state.settingsOpen) {
+          state.setSettingsOpen(false);
+          event.preventDefault();
+        } else if (state.shortcutsOpen) {
+          state.setShortcutsOpen(false);
+          event.preventDefault();
+        }
+        return;
+      }
+
+      if (event.ctrlKey && !event.metaKey && event.key === "Tab") {
+        event.preventDefault();
+        const tabs = state.tabs.filter((tab) => tab.workspaceId === state.activeWorkspaceId);
+        if (tabs.length < 2) return;
+        const index = tabs.findIndex((tab) => tab.id === state.activeTabId);
+        const next = (index + (event.shiftKey ? -1 : 1) + tabs.length) % tabs.length;
+        state.activateTab(tabs[next].id);
+        return;
+      }
+
+      if (!mod) return;
+
+      if (event.shiftKey) {
+        if (key === "f") {
+          event.preventDefault();
+          state.setSidebarView("search");
+          return;
+        }
+        if (key === "c") {
+          const tab = state.tabs.find((item) => item.id === state.activeTabId);
+          if (tab && (tab.target.kind === "file" || tab.target.kind === "git-diff")) {
+            event.preventDefault();
+            void import("@/lib/ipc").then(({ copyText }) => copyText(tab.target.kind === "commit" ? "" : tab.target.path));
+          }
+          return;
+        }
+        if (key === "o") {
+          event.preventDefault();
+          state.toggleOutline();
+          return;
+        }
+        if (key === "e") {
+          event.preventDefault();
+          state.setSidebarView("files");
+          return;
+        }
+
+      }
+
+      if (key === "k") {
+        event.preventDefault();
+        state.setPaletteOpen(!state.paletteOpen);
+        return;
+      }
+      if (key === "p") {
+        event.preventDefault();
+        state.setQuickOpenOpen(true);
+        return;
+      }
+      if (key === ",") {
+        event.preventDefault();
+        state.setSettingsOpen(true);
+        return;
+      }
+      if (key === "/") {
+        event.preventDefault();
+        state.setShortcutsOpen(true);
+        return;
+      }
+      if (key === "b") {
+        event.preventDefault();
+        state.toggleSidebar();
+        return;
+      }
+      if (key === "w") {
+        event.preventDefault();
+        if (state.activeTabId) state.closeTab(state.activeTabId);
+        return;
+      }
+      if (key === "o") {
+        event.preventDefault();
+        void state.addWorkspaceInteractive();
+        return;
+      }
+      if (key === "r") {
+        event.preventDefault();
+        state.refreshWorkspace();
+        return;
+      }
+      if (key === "l") {
+        event.preventDefault();
+        const current = resolveTheme(state.settings.theme);
+        const index = THEME_IDS.indexOf(current);
+        state.updateSettings({ theme: THEME_IDS[(index + 1) % THEME_IDS.length] });
+        return;
+      }
+      if (/^[1-9]$/.test(event.key)) {
+        const tabs = state.tabs.filter((tab) => tab.workspaceId === state.activeWorkspaceId);
+        const tab = tabs[Number(event.key) - 1];
+        if (tab) {
+          event.preventDefault();
+          state.activateTab(tab.id);
+        }
+        return;
+      }
+
+      // Never let the WebView handle browser-level shortcuts that would reload or navigate.
+      if (!isTypingTarget(event.target) && ["s", "u"].includes(key)) {
+        event.preventDefault();
+      }
+    };
+
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, []);
+}

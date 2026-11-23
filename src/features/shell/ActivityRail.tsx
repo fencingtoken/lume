@@ -1,0 +1,94 @@
+import { Files, GitBranch, Search, Settings2, PanelRight, Sun, Moon } from "lucide-react";
+import { useAppStore } from "@/store/appStore";
+import { useT } from "@/i18n";
+import { IconButton } from "@/ui/IconButton";
+import { Logo } from "./Logo";
+import { resolveTheme, THEME_IDS } from "@/app/theme";
+
+export function ActivityRail() {
+  const t = useT();
+  const sidebarView = useAppStore((state) => state.sidebarView);
+  const setSidebarView = useAppStore((state) => state.setSidebarView);
+  const sidebarOpen = useAppStore((state) => state.sidebarOpen);
+  const activeWorkspaceId = useAppStore((state) => state.activeWorkspaceId);
+  const gitStatus = useAppStore((state) => (state.activeWorkspaceId ? state.gitStatus[state.activeWorkspaceId] : undefined));
+  const outlineOpen = useAppStore((state) => state.outlineOpen);
+  const toggleOutline = useAppStore((state) => state.toggleOutline);
+  const setSettingsOpen = useAppStore((state) => state.setSettingsOpen);
+  const theme = useAppStore((state) => state.settings.theme);
+  const updateSettings = useAppStore((state) => state.updateSettings);
+
+  const changes = gitStatus?.length ?? 0;
+  const themeId = resolveTheme(theme);
+  const dark = themeId === "ink" || themeId === "slate";
+
+  const activate = (view: "files" | "git" | "search") => {
+    if (sidebarOpen && sidebarView === view) {
+      useAppStore.getState().toggleSidebar();
+    } else {
+      setSidebarView(view);
+    }
+  };
+
+  return (
+    <nav className="activity-rail" aria-label="Activity">
+      <div className="activity-rail__logo" data-tip="Lume" data-tip-pos="right">
+        <Logo size={22} />
+      </div>
+      <div className="activity-rail__group">
+        <div className="activity-rail__item">
+          <IconButton
+            icon={Files}
+            label={t("sidebar.files")}
+            tipPos="right"
+            active={sidebarOpen && sidebarView === "files"}
+            onClick={() => activate("files")}
+          />
+        </div>
+        <div className="activity-rail__item">
+          <IconButton
+            icon={GitBranch}
+            label={t("sidebar.git")}
+            tipPos="right"
+            active={sidebarOpen && sidebarView === "git"}
+            onClick={() => activate("git")}
+          />
+          {activeWorkspaceId && changes > 0 ? <span className="activity-rail__dot" /> : null}
+        </div>
+        <div className="activity-rail__item">
+          <IconButton
+            icon={Search}
+            label={t("sidebar.search")}
+            tipPos="right"
+            active={sidebarOpen && sidebarView === "search"}
+            onClick={() => activate("search")}
+          />
+        </div>
+      </div>
+      <div className="activity-rail__group activity-rail__group--bottom">
+        <IconButton
+          icon={PanelRight}
+          label={t("cmd.toggleOutline")}
+          tipPos="right"
+          active={outlineOpen}
+          onClick={toggleOutline}
+        />
+        <IconButton
+          icon={dark ? Moon : Sun}
+          label={t("theme.next")}
+          tipPos="right"
+          onClick={() => {
+            const index = THEME_IDS.indexOf(themeId);
+            updateSettings({ theme: THEME_IDS[(index + 1) % THEME_IDS.length] });
+          }}
+        />
+        <IconButton
+          icon={Settings2}
+          label={t("common.settings")}
+          tipPos="right"
+          onClick={() => setSettingsOpen(true)}
+        />
+      </div>
+    </nav>
+  );
+}
