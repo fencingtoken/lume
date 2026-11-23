@@ -1,0 +1,15 @@
+import { chromium } from "playwright";
+const browser = await chromium.launch();
+const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+await page.goto("http://127.0.0.1:5183/?scene=docs&theme=paper&lang=zh", { waitUntil: "networkidle" });
+await page.waitForTimeout(1400);
+const buttons = page.locator(".md-toolbar__actions .lm-icon-btn");
+console.log("buttons", await buttons.count());
+await buttons.nth(0).hover();
+await page.waitForTimeout(200);
+const tip = page.locator(".lm-portal-tip");
+console.log(JSON.stringify({ count: await tip.count(), text: await tip.textContent().catch(()=>null), box: await tip.boundingBox().catch(()=>null) }));
+await buttons.nth(3).hover();
+await page.waitForTimeout(200);
+console.log(JSON.stringify({ text3: await page.locator(".lm-portal-tip").textContent().catch(()=>null) }));
+await browser.close();

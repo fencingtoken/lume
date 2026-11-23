@@ -1,4 +1,11 @@
-import { forwardRef, type ButtonHTMLAttributes } from "react";
+import {
+  forwardRef,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type ButtonHTMLAttributes,
+} from "react";
+import { createPortal } from "react-dom";
 import type { LucideIcon } from "lucide-react";
 import clsx from "clsx";
 
@@ -8,6 +15,8 @@ export interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement>
   /** Set false for a native title instead of the styled floating tooltip. */
   tip?: string | false;
   tipPos?: "top" | "right";
+  /** Render the tooltip in a body portal so scroll containers cannot clip it. */
+  portalTip?: boolean;
   size?: "sm" | "md";
   /** Optional glyph size override, in px. */
   iconSize?: number;
@@ -15,28 +24,102 @@ export interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement>
   variant?: "ghost" | "soft" | "danger";
 }
 
+interface PortalTipState {
+  left: number;
+  top: number;
+}
+
 export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(function IconButton(
-  { icon: Icon, label, tip, tipPos, size = "md", iconSize, active, variant = "ghost", className, type = "button", ...props },
+  {
+    icon: Icon,
+    label,
+    tip,
+    tipPos,
+    portalTip,
+    size = "md",
+    iconSize,
+    active,
+    variant = "ghost",
+    className,
+    type = "button",
+    ...props
+  },
   ref,
 ) {
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const [portalTipState, setPortalTipState] = useState<PortalTipState | null>(null);
+  useImperativeHandle(ref, () => buttonRef.current as HTMLButtonElement);
+
+  const tipText = tip === false ? null : tip ?? label;
+
+  const showPortalTip = () => {
+    if (!portalTip || !tipText || props.disabled) return;
+    const element = buttonRef.current;
+    if (!element) return;
+    const rect = element.getBoundingClientRect();
+    const left = Math.min(
+      Math.max(rect.left + rect.width / 2, 92),
+      window.innerWidth - 92,
+    );
+    setPortalTipState({ left, top: rect.bottom + 7 });
+  };
+
+  const hidePortalTip = () => {
+    if (portalTip) setPortalTipState(null);
+  };
+
   return (
-    <button
-      ref={ref}
-      type={type}
-      aria-label={label}
-      title={tip === false ? label : undefined}
-      data-tip={tip === false ? undefined : tip ?? label}
-      data-tip-pos={tip === false ? undefined : tipPos}
-      className={clsx(
-        "lm-icon-btn",
-        "lm-icon-btn--" + size,
-        variant !== "ghost" && "lm-icon-btn--" + variant,
-        active && "is-active",
-        className,
-      )}
-      {...props}
-    >
-      <Icon size={iconSize ?? (size === "sm" ? 14 : 15.5)} strokeWidth={1.8} />
-    </button>
+    <>
+      <button
+        ref={buttonRef}
+        type={type}
+        aria-label={label}
+        title={tip === false ? label : undefined}
+        data-tip={portalTip || tip === false ? undefined : tipText}
+        data-tip-pos={portalTip || tip === false ? undefined : tipPos}
+        className={clsx(
+          "lm-icon-btn",
+          "lm-icon-btn--" + size,
+          variant !== "ghost" && "lm-icon-btn--" + variant,
+          active && "is-active",
+          className,
+        )}
+        {...props}
+        onMouseEnter={(event) => {
+          props.onMouseEnter?.(event);
+          showPortalTip();
+        }}
+        onMouseLeave={(event) => {
+          props.onMouseLeave?.(event);
+          hidePortalTip();
+        }}
+        onFocus={(event) => {
+          props.onFocus?.(event);
+          showPortalTip();
+        }}
+        onBlur={(event) => {
+          props.onBlur?.(event);
+          hidePortalTip();
+        }}
+        onClick={(event) => {
+          props.onClick?.(event);
+          hidePortalTip();
+        }}
+      >
+        <Icon size={iconSize ?? (size === "sm" ? 14 : 15.5)} strokeWidth={1.8} />
+      </button>
+      {portalTipState && tipText
+        ? createPortal(
+            <div
+              className="lm-portal-tip"
+              role="tooltip"
+              style={{ left: portalTipState.left, top: portalTipState.top }}
+            >
+              {tipText}
+            </div>,
+            document.body,
+          )
+        : null}
+    </>
   );
 });

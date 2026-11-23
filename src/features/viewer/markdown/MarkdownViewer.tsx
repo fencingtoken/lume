@@ -778,7 +778,8 @@ export function MarkdownViewer({ tab, workspace }: ViewerProps) {
             <IconButton
               icon={Save}
               label={t("edit.save")}
-              tip={false}
+              tip={t("edit.saveHint")}
+              portalTip
               size="sm"
               disabled={!tab.dirty}
               onClick={() => void save.save()}
@@ -788,7 +789,8 @@ export function MarkdownViewer({ tab, workspace }: ViewerProps) {
         <IconButton
           icon={WrapText}
           label={t("markdown.tableWrap")}
-          tip={false}
+          tip={t("markdown.tableWrap")}
+          portalTip
           size="sm"
           active={settings.docTableWrap}
           onClick={() => updateSettings({ docTableWrap: !settings.docTableWrap })}
@@ -796,14 +798,16 @@ export function MarkdownViewer({ tab, workspace }: ViewerProps) {
         <IconButton
           icon={linkCopied ? Check : Link2}
           label={linkCopied ? t("markdown.linkCopied") : t("markdown.copyLink")}
-          tip={false}
+          tip={linkCopied ? t("markdown.linkCopied") : t("markdown.copyLink")}
+          portalTip
           size="sm"
           onClick={() => void handleCopyLink()}
         />
         <IconButton
           icon={ExternalLink}
           label={t("markdown.openExternal")}
-          tip={false}
+          tip={t("markdown.openExternal")}
+          portalTip
           size="sm"
           onClick={() => void openPath(filePath)}
         />
@@ -811,7 +815,8 @@ export function MarkdownViewer({ tab, workspace }: ViewerProps) {
         <IconButton
           icon={ListTree}
           label={t("markdown.toggleOutline")}
-          tip={false}
+          tip={t("markdown.toggleOutline")}
+          portalTip
           size="sm"
           onClick={toggleOutline}
         />

@@ -1101,10 +1101,11 @@
 }
 
 .md-mermaid__svg svg {
-  /* width:auto keeps small diagrams at their natural size instead of
-     stretching them; max-width lets wide diagrams scale down to the column.
-     The previous 100%-with-auto-parent fell back to the SVG's 300px default. */
-  width: auto;
+  /* WebKit does not reliably resolve width:auto for an inline SVG that carries
+     width="100%" + viewBox, and can collapse its height to 0 (blank card).
+     Give it an explicit column width and let the viewBox determine height. */
+  display: block;
+  width: 100%;
   max-width: 100% !important;
   height: auto;
 }

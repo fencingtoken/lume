@@ -179,6 +179,39 @@ kbd {
   transform: translateY(-50%) scale(1);
 }
 
+/* Body-level tooltip used where overflow clips a pseudo-element. */
+.lm-portal-tip {
+  position: fixed;
+  z-index: 1000;
+  transform: translateX(-50%);
+  max-width: min(280px, calc(100vw - 24px));
+  padding: 5px 9px;
+  border: 1px solid var(--hairline);
+  border-radius: 7px;
+  background: rgb(var(--surface-rgb) / 0.94);
+  color: var(--text);
+  box-shadow: var(--shadow-2);
+  backdrop-filter: var(--material-blur);
+  -webkit-backdrop-filter: var(--material-blur);
+  font-size: 11px;
+  line-height: 1.35;
+  letter-spacing: -0.005em;
+  white-space: nowrap;
+  pointer-events: none;
+  animation: lm-portal-tip-in 120ms var(--motion-ease-standard) both;
+}
+
+@keyframes lm-portal-tip-in {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) translateY(-3px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0) scale(1);
+  }
+}
+
 .drag-region {
   -webkit-app-region: drag;
 }
