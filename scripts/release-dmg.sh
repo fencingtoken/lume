@@ -46,7 +46,9 @@ STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 cp -R "$APP" "$STAGE/Lume.app"
 ln -s /Applications "$STAGE/Applications"
-hdiutil create -volname "Lume" -srcfolder "$STAGE" -ov -format UDZO "$DMG" >/dev/null
+# ULMO (LZMA) is noticeably smaller than UDZO/zlib and still mounts on
+# every supported macOS version. Slower to create, smaller to download.
+hdiutil create -volname "Lume" -srcfolder "$STAGE" -ov -format ULMO "$DMG" >/dev/null
 
 if [[ "$NOTARIZE" == "1" ]]; then
   echo "==> notarize"
