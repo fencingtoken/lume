@@ -320,4 +320,6 @@ export const en = {
   "file.renamed": "Renamed to “{name}”",
   "file.moved": "Moved “{name}”",
   "file.trashed": "Moved “{name}” to Trash",
+  "settings.docTableWrap": "Wrap table cells",
+  "settings.docTableWrap.desc": "Wrap long table cells inside the document width; turn off to scroll the table horizontally.",
 } as const;

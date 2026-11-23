@@ -634,6 +634,18 @@
   border-bottom: 0;
 }
 
+/* Opt-out: keep cells on one line and scroll the table horizontally. */
+.md-viewer[data-table-wrap="false"] .md-table {
+  width: max-content;
+  min-width: 100%;
+}
+
+.md-viewer[data-table-wrap="false"] .md-table th,
+.md-viewer[data-table-wrap="false"] .md-table td {
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+
 .md-table tbody tr:nth-child(odd) {
   background: var(--md-table-stripe);
 }

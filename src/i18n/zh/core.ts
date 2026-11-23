@@ -317,4 +317,6 @@ export const zh: Record<keyof typeof en, string> = {
   "file.renamed": "已重命名为「{name}」",
   "file.moved": "已移动「{name}」",
   "file.trashed": "已将「{name}」移到废纸篓",
+  "settings.docTableWrap": "表格自动换行",
+  "settings.docTableWrap.desc": "长表格内容在文档宽度内换行；关闭后改为横向滚动。",
 };

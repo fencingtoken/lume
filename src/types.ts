@@ -13,6 +13,7 @@ export interface AppSettings {
   wordWrap: boolean;
   lineNumbers: boolean;
   docWidth: DocWidth;
+  docTableWrap: boolean;
   showOutline: boolean;
   sidebarWidth: number;
   outlineWidth: number;

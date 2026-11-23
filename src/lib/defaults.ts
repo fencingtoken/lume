@@ -38,6 +38,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   wordWrap: false,
   lineNumbers: true,
   docWidth: "narrow",
+  docTableWrap: true,
   showOutline: true,
   sidebarWidth: 300,
   outlineWidth: 248,

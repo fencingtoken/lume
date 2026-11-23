@@ -777,7 +777,7 @@ export function MarkdownViewer({ tab, workspace }: ViewerProps) {
             <IconButton
               icon={Save}
               label={t("edit.save")}
-              tip={t("edit.saveHint")}
+              tip={false}
               size="sm"
               disabled={!tab.dirty}
               onClick={() => void save.save()}
@@ -786,15 +786,15 @@ export function MarkdownViewer({ tab, workspace }: ViewerProps) {
         ) : null}
         <IconButton
           icon={linkCopied ? Check : Link2}
-          label={t("markdown.copyLink")}
-          tip={linkCopied ? t("markdown.linkCopied") : t("markdown.copyLink")}
+          label={linkCopied ? t("markdown.linkCopied") : t("markdown.copyLink")}
+          tip={false}
           size="sm"
           onClick={() => void handleCopyLink()}
         />
         <IconButton
           icon={ExternalLink}
           label={t("markdown.openExternal")}
-          tip={t("markdown.openExternal")}
+          tip={false}
           size="sm"
           onClick={() => void openPath(filePath)}
         />
@@ -802,7 +802,7 @@ export function MarkdownViewer({ tab, workspace }: ViewerProps) {
         <IconButton
           icon={ListTree}
           label={t("markdown.toggleOutline")}
-          tip={t("markdown.toggleOutline")}
+          tip={false}
           size="sm"
           onClick={toggleOutline}
         />
@@ -816,6 +816,7 @@ export function MarkdownViewer({ tab, workspace }: ViewerProps) {
       data-code-font={settings.codeFontFamily}
       data-mode={mode}
       data-doc-width={settings.docWidth}
+      data-table-wrap={settings.docTableWrap ? "true" : "false"}
     >
       <div className="md-progress" aria-hidden="true">
         {progressBar}
