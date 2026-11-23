@@ -16,6 +16,7 @@ import type { Tab } from "@/types";
 import { shortcut } from "@/lib/platform";
 import { FileTypeIcon } from "@/ui/FileTypeIcon";
 import { MOTION, useReducedMotion } from "@/ui/useMotion";
+import "./tabs.css";
 
 /** Measured once when closing starts; the next frame collapses it to 0. */
 interface ClosingTab {
@@ -227,6 +228,14 @@ export function TabBar() {
                 <GitCommitHorizontal size={15} strokeWidth={1.7} className="tabbar__icon" />
               )}
               <span className="tabbar__label">{tab.title}</span>
+              {tab.dirty ? (
+                <span
+                  className="tabbar__dirty"
+                  role="img"
+                  title={t("edit.unsaved")}
+                  aria-label={t("edit.unsaved")}
+                />
+              ) : null}
               {tab.target.kind === "git-diff" ? <span className="tabbar__diff-dot" /> : null}
               <button
                 type="button"

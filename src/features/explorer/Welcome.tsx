@@ -7,6 +7,7 @@ import {
   FolderGit2,
   FolderInput,
   FolderPlus,
+  FolderTree,
   GitBranch,
   GitCompare,
   Keyboard,
@@ -17,7 +18,7 @@ import type { Workspace } from "@/types";
 import { useLanguage, useT } from "@/i18n";
 import { formatTime } from "@/lib/format";
 import { compactHomePath } from "@/lib/path";
-import { useAppStore } from "@/store/appStore";
+import { rootsOf, useAppStore } from "@/store/appStore";
 import { Button } from "@/ui/Button";
 import { IconButton } from "@/ui/IconButton";
 import { Kbd } from "@/ui/Kbd";
@@ -118,17 +119,23 @@ export function Welcome() {
                       workspace.id === activeWorkspaceId && "is-current",
                       unavailable && "is-unavailable",
                     )}
-                    title={workspace.path}
+                    title={workspace.specPath ?? workspace.path}
                     onClick={() => selectWorkspace(workspace.id)}
                   >
                     <span className="welcome-recent-item__avatar">{initialOf(workspace)}</span>
                     <span className="welcome-recent-item__text">
                       <span className="welcome-recent-item__name">{workspace.name}</span>
                       <span className="welcome-recent-item__path">
-                        {compactHomePath(workspace.path)}
+                        {compactHomePath(workspace.specPath ?? workspace.path)}
                       </span>
                     </span>
                     <span className="welcome-recent-item__meta">
+                      {workspace.kind === "workspace" ? (
+                        <span className="welcome-recent-item__folders">
+                          <FolderTree size={10} strokeWidth={2} />
+                          {t("workspace.foldersCount", { count: rootsOf(workspace).length })}
+                        </span>
+                      ) : null}
                       {unavailable ? (
                         <span
                           className="welcome-recent-item__unavailable"

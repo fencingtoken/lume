@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   Binary,
+  ChevronDown,
+  ChevronUp,
   CircleAlert,
   Columns2,
   FileDiff,
@@ -12,14 +14,14 @@ import {
 } from "lucide-react";
 import type { GitCommit, GitDiff, ViewerProps } from "@/types";
 import { useT } from "@/i18n";
-import { useAppStore } from "@/store/appStore";
+import { rootPathForFile, useAppStore } from "@/store/appStore";
 import { api } from "@/lib/ipc";
 import { EmptyState } from "@/ui/EmptyState";
 import { IconButton } from "@/ui/IconButton";
 import { Menu, type MenuEntry } from "@/ui/Menu";
 import { Segmented } from "@/ui/Segmented";
 import { Spinner } from "@/ui/Spinner";
-import { DiffSurface } from "./DiffSurface";
+import { DiffSurface, type DiffNavState, type DiffSurfaceHandle } from "./DiffSurface";
 import {
   countLineStats,
   fileBase,
@@ -48,6 +50,8 @@ export function DiffViewer({ tab, workspace }: ViewerProps) {
   const relPath = diffTarget?.relPath ?? "";
   const absolutePath = diffTarget?.path ?? "";
   const tabStatus = diffTarget?.status ?? "modified";
+  // A diff tab in a multi-root group belongs to the root that owns its path.
+  const rootPath = rootPathForFile(workspace, absolutePath);
 
   const [diff, setDiff] = useState<GitDiff | null>(null);
   const [loading, setLoading] = useState(true);
@@ -58,6 +62,9 @@ export function DiffViewer({ tab, workspace }: ViewerProps) {
   const [historyMenu, setHistoryMenu] = useState<{ x: number; y: number; items: GitCommit[] } | null>(
     null,
   );
+  const surfaceRef = useRef<DiffSurfaceHandle>(null);
+  const [nav, setNav] = useState<DiffNavState>({ index: -1, count: 0 });
+  const hasChanges = nav.count > 0;
 
   useEffect(() => {
     if (!diffTarget) return;
@@ -65,8 +72,8 @@ export function DiffViewer({ tab, workspace }: ViewerProps) {
     setLoading(true);
     setError(null);
     const request = commitId
-      ? api.gitCommitDiff(workspace.path, commitId, relPath)
-      : api.gitWorktreeDiff(workspace.path, relPath);
+      ? api.gitCommitDiff(rootPath, commitId, relPath)
+      : api.gitWorktreeDiff(rootPath, relPath);
     request
       .then((next) => {
         if (cancelled) return;
@@ -83,7 +90,7 @@ export function DiffViewer({ tab, workspace }: ViewerProps) {
     return () => {
       cancelled = true;
     };
-  }, [workspace.path, relPath, commitId, refreshToken, gitVersion, reload]);
+  }, [rootPath, relPath, commitId, refreshToken, gitVersion, reload]);
 
   const changeMode = (next: DiffMode) => {
     setMode(next);
@@ -104,7 +111,7 @@ export function DiffViewer({ tab, workspace }: ViewerProps) {
     const rect = event.currentTarget.getBoundingClientRect();
     setHistoryLoading(true);
     try {
-      const items = await api.gitFileHistory(workspace.path, relPath, 30);
+      const items = await api.gitFileHistory(rootPath, relPath, 30);
       setHistoryMenu({ x: rect.left, y: rect.bottom + 6, items });
     } catch {
       setHistoryMenu({ x: rect.left, y: rect.bottom + 6, items: [] });
@@ -122,7 +129,8 @@ export function DiffViewer({ tab, workspace }: ViewerProps) {
             commit.summary.length > 52 ? commit.summary.slice(0, 51).trimEnd() + "…" : commit.summary,
           icon: GitCommitHorizontal,
           shortcut: commit.shortId,
-          onSelect: () => openCommit(commit.id),
+          onSelect: () =>
+            openCommit(commit.id, { workspaceId: workspace.id, rootPath }),
         }))
     : [];
 
@@ -156,7 +164,7 @@ export function DiffViewer({ tab, workspace }: ViewerProps) {
             <button
               type="button"
               className="diff-commit-chip"
-              onClick={() => openCommit(commitId)}
+              onClick={() => openCommit(commitId, { workspaceId: workspace.id, rootPath })}
               title={t("git.commit") + " " + commitId.slice(0, 7)}
             >
               <ArrowLeft size={12} strokeWidth={2} aria-hidden="true" />
@@ -164,6 +172,25 @@ export function DiffViewer({ tab, workspace }: ViewerProps) {
               <span className="diff-commit-chip__hash">{commitId.slice(0, 7)}</span>
             </button>
           ) : null}
+          <div className="diff-nav" role="group" aria-label={t("git.changeCount", { current: Math.max(0, nav.index + 1), total: nav.count })}>
+            <IconButton
+              icon={ChevronUp}
+              size="sm"
+              label={t("git.prevChange")}
+              onClick={() => surfaceRef.current?.prevChange()}
+              disabled={!hasChanges || nav.index <= 0}
+            />
+            <span className="diff-nav__count" aria-live="polite">
+              {t("git.changeCount", { current: Math.max(0, nav.index + 1), total: nav.count })}
+            </span>
+            <IconButton
+              icon={ChevronDown}
+              size="sm"
+              label={t("git.nextChange")}
+              onClick={() => surfaceRef.current?.nextChange()}
+              disabled={!hasChanges || nav.index >= nav.count - 1}
+            />
+          </div>
           <IconButton
             icon={History}
             size="sm"
@@ -218,10 +245,12 @@ export function DiffViewer({ tab, workspace }: ViewerProps) {
           <EmptyState icon={FileDiff} title={t("git.diffNoChanges")} description={fileBase(relPath)} />
         ) : (
           <DiffSurface
+            ref={surfaceRef}
             original={diff.original}
             modified={diff.modified}
             path={absolutePath || relPath}
             mode={mode}
+            onNavChange={setNav}
           />
         )}
         {status === "deleted" && diff && !isBinary ? (

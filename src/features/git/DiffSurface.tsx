@@ -1,5 +1,15 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import type { Extension } from "@codemirror/state";
+import type { Chunk, MergeView as MergeViewType } from "@codemirror/merge";
+import type { EditorView as EditorViewType } from "@codemirror/view";
 import { useAppStore } from "@/store/appStore";
 import { useT } from "@/i18n";
 import { Spinner } from "@/ui/Spinner";
@@ -12,15 +22,37 @@ const CODE_FONT_STACKS: Record<string, string> = {
   menlo: 'Menlo, "SF Mono", ui-monospace, Consolas, monospace',
 };
 
+const SPLIT_RATIO_KEY = "lume.git.splitRatio";
+const MIN_SPLIT = 0.25;
+const MAX_SPLIT = 0.75;
+
+export interface DiffNavState {
+  /** Index of the change the user navigated to, or -1 before any navigation. */
+  index: number;
+  count: number;
+}
+
+export interface DiffSurfaceHandle {
+  nextChange: () => void;
+  prevChange: () => void;
+  resetSplit: () => void;
+}
+
 interface DiffSurfaceProps {
   original: string;
   modified: string;
   path: string;
   mode: DiffMode;
   className?: string;
+  /** Reports the current change cursor so the parent toolbar can render prev/next. */
+  onNavChange?: (state: DiffNavState) => void;
 }
 
 type Disposable = { destroy: () => void };
+
+type DiffInstance =
+  | { mode: "split"; view: MergeViewType }
+  | { mode: "unified"; view: EditorViewType };
 
 const SURFACE_STYLE = (size: number, family: string): CSSProperties =>
   ({
@@ -32,11 +64,44 @@ function normalize(text: string): string {
   return text.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
 }
 
-export function DiffSurface({ original, modified, path, mode, className }: DiffSurfaceProps) {
+function clampRatio(value: number): number {
+  return Math.min(MAX_SPLIT, Math.max(MIN_SPLIT, value));
+}
+
+function readSplitRatio(): number {
+  try {
+    const raw = Number.parseFloat(window.localStorage.getItem(SPLIT_RATIO_KEY) ?? "");
+    return Number.isFinite(raw) ? clampRatio(raw) : 0.5;
+  } catch {
+    return 0.5;
+  }
+}
+
+function writeSplitRatio(value: number): void {
+  try {
+    window.localStorage.setItem(SPLIT_RATIO_KEY, String(clampRatio(value)));
+  } catch {
+    // Persisting the preference is best effort.
+  }
+}
+
+export const DiffSurface = forwardRef<DiffSurfaceHandle, DiffSurfaceProps>(function DiffSurface(
+  { original, modified, path, mode, className, onNavChange },
+  ref,
+) {
   const t = useT();
   const hostRef = useRef<HTMLDivElement>(null);
+  const surfaceRef = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [error, setError] = useState<string | null>(null);
+  const [dragging, setDragging] = useState(false);
+
+  const instanceRef = useRef<DiffInstance | null>(null);
+  const chunksRef = useRef<readonly Chunk[]>([]);
+  const navIndexRef = useRef(-1);
+  const viewModuleRef = useRef<typeof import("@codemirror/view") | null>(null);
+  const ratioRef = useRef(0.5);
+
   const showLineNumbers = useAppStore((state) => state.settings.lineNumbers);
   const wordWrap = useAppStore((state) => state.settings.wordWrap);
   const codeFontSize = useAppStore((state) => state.settings.codeFontSize);
@@ -48,9 +113,168 @@ export function DiffSurface({ original, modified, path, mode, className }: DiffS
       : true;
   const dark = themeMode === "ink" || themeMode === "slate" || (themeMode === "system" && systemDark);
 
+  // Keep the latest callback in a ref so rebuilding the editor never depends on
+  // a parent identity and reports stay stable across renders.
+  const onNavChangeRef = useRef(onNavChange);
+  useEffect(() => {
+    onNavChangeRef.current = onNavChange;
+  }, [onNavChange]);
+
+  const emitNav = useCallback(() => {
+    onNavChangeRef.current?.({ index: navIndexRef.current, count: chunksRef.current.length });
+  }, []);
+
+  const syncChunks = useCallback(
+    (chunks: readonly Chunk[]) => {
+      chunksRef.current = chunks;
+      navIndexRef.current = -1;
+      emitNav();
+    },
+    [emitNav],
+  );
+
+  const applyRatio = useCallback((ratio: number) => {
+    ratioRef.current = ratio;
+    surfaceRef.current?.style.setProperty("--diff-split-ratio", String(ratio));
+  }, []);
+
+  const resetSplit = useCallback(() => {
+    applyRatio(0.5);
+    writeSplitRatio(0.5);
+  }, [applyRatio]);
+
+  const scrollToChunk = useCallback((index: number) => {
+    const chunk = chunksRef.current[index];
+    const instance = instanceRef.current;
+    const viewModule = viewModuleRef.current;
+    if (!chunk || !instance || !viewModule) return;
+    const view = instance.mode === "split" ? instance.view.b : instance.view;
+    const pos = Math.min(Math.max(chunk.fromB, 0), view.state.doc.length);
+    view.dispatch({ selection: { anchor: pos } });
+    view.dispatch({
+      effects: viewModule.EditorView.scrollIntoView(pos, { y: "center", yMargin: 72 }),
+    });
+    if (instance.mode === "split") {
+      // Both split editors share the merge view's outer scroller; centre the
+      // change there as well so split mode lands on the same line as unified.
+      window.requestAnimationFrame(() => {
+        const outer = instance.view.dom;
+        const block = view.lineBlockAt(pos);
+        const outerRect = outer.getBoundingClientRect();
+        const viewRect = view.dom.getBoundingClientRect();
+        const viewTopInScroll = viewRect.top - outerRect.top + outer.scrollTop;
+        const target = viewTopInScroll + block.top - outer.clientHeight / 2 + block.height / 2;
+        const max = Math.max(0, outer.scrollHeight - outer.clientHeight);
+        outer.scrollTop = Math.min(max, Math.max(0, target));
+      });
+    }
+  }, []);
+
+  const navigate = useCallback(
+    (delta: number) => {
+      const count = chunksRef.current.length;
+      if (count === 0) return;
+      const next = Math.min(count - 1, Math.max(0, navIndexRef.current + delta));
+      if (next === navIndexRef.current) return;
+      navIndexRef.current = next;
+      scrollToChunk(next);
+      emitNav();
+    },
+    [emitNav, scrollToChunk],
+  );
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      nextChange: () => navigate(1),
+      prevChange: () => navigate(-1),
+      resetSplit,
+    }),
+    [navigate, resetSplit],
+  );
+
+  // Alt+Arrow navigates changes in both modes. Capturing at the window keeps
+  // CodeMirror's own Alt+Arrow line commands (and undo history) untouched.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+      if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+      if (event.defaultPrevented) return;
+      if (document.querySelector(".lm-menu, .lm-modal")) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("input, textarea, select, [contenteditable='true']")) return;
+      event.preventDefault();
+      event.stopPropagation();
+      navigate(event.key === "ArrowDown" ? 1 : -1);
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [navigate]);
+
+  // Restore (and re-apply) the persisted split ratio.
+  useEffect(() => {
+    applyRatio(readSplitRatio());
+  }, [mode, applyRatio]);
+
+  const dragCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      dragCleanupRef.current?.();
+      dragCleanupRef.current = null;
+      document.body.classList.remove("is-resizing-git-split");
+    };
+  }, []);
+
+  const startResize = useCallback(
+    (event: React.PointerEvent<HTMLButtonElement>) => {
+      if (mode !== "split" || event.button !== 0) return;
+      const host = surfaceRef.current;
+      if (!host) return;
+      const rect = host.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      event.preventDefault();
+      setDragging(true);
+      document.body.classList.add("is-resizing-git-split");
+
+      const onMove = (moveEvent: PointerEvent) => {
+        applyRatio(clampRatio((moveEvent.clientX - rect.left) / rect.width));
+      };
+      const finish = () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", finish);
+        window.removeEventListener("pointercancel", finish);
+        dragCleanupRef.current = null;
+        document.body.classList.remove("is-resizing-git-split");
+        setDragging(false);
+        writeSplitRatio(ratioRef.current);
+      };
+      dragCleanupRef.current = finish;
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", finish);
+      window.addEventListener("pointercancel", finish);
+    },
+    [mode, applyRatio],
+  );
+
+  const onHandleKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      resetSplit();
+      return;
+    }
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    event.preventDefault();
+    const next = clampRatio(ratioRef.current + (event.key === "ArrowLeft" ? -0.02 : 0.02));
+    applyRatio(next);
+    writeSplitRatio(next);
+  };
+
   useEffect(() => {
     let cancelled = false;
     let disposable: Disposable | null = null;
+    instanceRef.current = null;
+    syncChunks([]);
     setStatus("loading");
     setError(null);
 
@@ -71,8 +295,9 @@ export function DiffSurface({ original, modified, path, mode, className }: DiffS
         import("@codemirror/language-data"),
       ]);
       if (cancelled) return;
+      viewModuleRef.current = viewMod;
 
-      const { MergeView, unifiedMergeView } = merge;
+      const { MergeView, unifiedMergeView, getChunks } = merge;
       const { EditorState } = stateMod;
       const { EditorView, lineNumbers, highlightSpecialChars, drawSelection } = viewMod;
       const { HighlightStyle, LanguageDescription, syntaxHighlighting } = languageMod;
@@ -197,6 +422,8 @@ export function DiffSurface({ original, modified, path, mode, className }: DiffS
           revertControls: undefined,
         });
         disposable = { destroy: () => view.destroy() };
+        instanceRef.current = { mode: "split", view };
+        syncChunks(view.chunks);
       } else {
         const state = EditorState.create({
           doc: modifiedText,
@@ -214,12 +441,16 @@ export function DiffSurface({ original, modified, path, mode, className }: DiffS
         });
         const view = new EditorView({ state, parent: host });
         disposable = { destroy: () => view.destroy() };
+        instanceRef.current = { mode: "unified", view };
+        syncChunks(getChunks(view.state)?.chunks ?? []);
       }
       if (!cancelled) setStatus("ready");
     };
 
     build().catch((reason: unknown) => {
       if (cancelled) return;
+      instanceRef.current = null;
+      syncChunks([]);
       setError(reason instanceof Error ? reason.message : String(reason));
       setStatus("error");
     });
@@ -227,19 +458,42 @@ export function DiffSurface({ original, modified, path, mode, className }: DiffS
     return () => {
       cancelled = true;
       disposable?.destroy();
+      instanceRef.current = null;
     };
-  }, [original, modified, path, mode, showLineNumbers, wordWrap, dark]);
+  }, [original, modified, path, mode, showLineNumbers, wordWrap, dark, syncChunks]);
 
   const size = clampCodeSize(codeFontSize);
   const family = CODE_FONT_STACKS[codeFontFamily] ?? CODE_FONT_STACKS.jetbrains;
 
   return (
     <div
-      className={"diff-surface" + (mode === "unified" ? " is-unified" : " is-split") + (className ? " " + className : "")}
+      ref={surfaceRef}
+      className={
+        "diff-surface" +
+        (mode === "unified" ? " is-unified" : " is-split") +
+        (dragging ? " is-resizing" : "") +
+        (className ? " " + className : "")
+      }
       style={SURFACE_STYLE(size, family)}
       data-mode={mode}
     >
       <div ref={hostRef} className="diff-surface__host" aria-label={t("git.tabTitle")} />
+      {mode === "split" ? (
+        <button
+          type="button"
+          className="diff-split-handle"
+          aria-label={t("git.resetSplit")}
+          title={t("git.resetSplit")}
+          data-diff-split-handle
+          disabled={status !== "ready"}
+          onPointerDown={startResize}
+          onDoubleClick={(event) => {
+            event.preventDefault();
+            resetSplit();
+          }}
+          onKeyDown={onHandleKeyDown}
+        />
+      ) : null}
       {status === "loading" ? (
         <div className="diff-surface__state">
           <Spinner size={15} />
@@ -254,4 +508,4 @@ export function DiffSurface({ original, modified, path, mode, className }: DiffS
       ) : null}
     </div>
   );
-}
+});

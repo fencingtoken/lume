@@ -12,6 +12,7 @@ import {
   FolderOpen,
   FolderTree,
   RefreshCw,
+  Save,
   Settings2,
   Palette,
   Languages,
@@ -150,6 +151,27 @@ export const COMMANDS: CommandDef[] = [
     icon: FolderOpen,
     shortcut: "mod+o",
     run: () => void store().addWorkspaceInteractive(),
+  },
+  {
+    id: "save-file",
+    group: "workspace",
+    titleKey: "cmd.save",
+    icon: Save,
+    shortcut: "mod+s",
+    keywords: "write save disk editable text",
+    run: () => {
+      const state = store();
+      if (state.activeTabId) state.requestSave(state.activeTabId);
+    },
+  },
+  {
+    id: "save-all",
+    group: "workspace",
+    titleKey: "cmd.saveAll",
+    icon: Save,
+    shortcut: "mod+alt+s",
+    keywords: "write save all disk editable text",
+    run: () => store().requestSaveAll(),
   },
   {
     id: "refresh",

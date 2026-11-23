@@ -25,6 +25,7 @@ import { Kbd } from "@/ui/Kbd";
 import { TextField } from "@/ui/TextField";
 import { ExplorerFilter, ExplorerFilterMeta } from "./ExplorerFilter";
 import { ExplorerTree } from "./ExplorerTree";
+import { MultiRootExplorer } from "./MultiRootExplorer";
 import { fuzzyRank } from "./fuzzy";
 import { useFileIndex } from "./useFileIndex";
 import { FolderDropOverlay } from "./useFolderDrop";
@@ -246,6 +247,12 @@ export function Explorer() {
       if (result) openFile(result.path);
     }
   };
+
+  // A `.code-workspace` group owns several roots: one section per root, with a
+  // shared header, while tabs/search/git stay unified under the group.
+  if (workspace?.kind === "workspace") {
+    return <MultiRootExplorer workspace={workspace} onAddFolder={addFolder} />;
+  }
 
   return (
     <div className="explorer">

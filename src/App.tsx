@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { GitBranch, Search } from "lucide-react";
-import { useAppStore } from "@/store/appStore";
+import { rootsOf, useAppStore } from "@/store/appStore";
 import { useThemeSync } from "@/app/useTheme";
 import { useGlobalShortcuts } from "@/app/shortcuts";
 import { TitleBar } from "@/features/shell/TitleBar";
@@ -21,7 +21,7 @@ import { Logo } from "@/features/shell/Logo";
 import type { FsChangeEvent } from "@/types";
 import { isMarkdownPath } from "@/lib/language";
 import { isTauri } from "@/lib/platform";
-import { useT } from "@/i18n";
+import { translate, useT } from "@/i18n";
 import { api } from "@/lib/ipc";
 import { Button } from "@/ui/Button";
 import { EmptyState } from "@/ui/EmptyState";
@@ -102,9 +102,19 @@ export default function App() {
   // transitions idempotent: only the diff starts or stops a native watcher.
   useEffect(() => {
     if (!isTauri || !hydrated) return;
-    const wanted = new Set(
-      workspaces.filter((item) => item.available !== false).map((item) => item.path),
-    );
+    // One watcher per *root*: a multi-root group watches every folder it owns,
+    // and two workspaces sharing a folder share the same single watcher.
+    const wanted = new Set<string>();
+    for (const item of workspaces) {
+      const roots = rootsOf(item);
+      if (roots.length > 0) {
+        for (const root of roots) {
+          if (root.available !== false) wanted.add(root.path);
+        }
+      } else if (item.available !== false) {
+        wanted.add(item.path);
+      }
+    }
     for (const path of Array.from(watchedPaths.current)) {
       if (wanted.has(path)) continue;
       watchedPaths.current.delete(path);
@@ -239,6 +249,12 @@ export default function App() {
         case "refresh":
           state.refreshWorkspace();
           break;
+        case "save":
+          if (state.activeTabId) state.requestSave(state.activeTabId);
+          break;
+        case "save-all":
+          state.requestSaveAll();
+          break;
         case "toggle-sidebar":
           state.toggleSidebar();
           break;
@@ -297,6 +313,12 @@ export default function App() {
         const current = getCurrentWindow();
         const stop = await current.onCloseRequested(async (event) => {
           event.preventDefault();
+          const state = useAppStore.getState();
+          // Unsaved edits are never dropped silently on quit.
+          if (state.tabs.some((tab) => tab.dirty)) {
+            const confirmed = window.confirm(translate(state.settings.language, "edit.unsavedQuit"));
+            if (!confirmed) return;
+          }
           try {
             await Promise.race([
               useAppStore.getState().persistNow(true),
@@ -522,9 +544,13 @@ export default function App() {
           aria-live="polite"
         >
           <span className="app-toast__text">
-            {notice.skipped > 0
-              ? t("open.openedFoldersSkipped", { count: notice.count, skipped: notice.skipped })
-              : t("open.openedFolders", { count: notice.count })}
+            {notice.kind === "workspace-opened"
+              ? notice.skipped > 0
+                ? t("open.openedWorkspaceSkipped", { count: notice.count, skipped: notice.skipped })
+                : t("open.openedWorkspace", { count: notice.count })
+              : notice.skipped > 0
+                ? t("open.openedFoldersSkipped", { count: notice.count, skipped: notice.skipped })
+                : t("open.openedFolders", { count: notice.count })}
           </span>
           <button
             type="button"

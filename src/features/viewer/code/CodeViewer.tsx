@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+} from "react";
 import { Compartment, EditorState } from "@codemirror/state";
 import {
   EditorView,
@@ -9,6 +16,7 @@ import {
   lineNumbers,
 } from "@codemirror/view";
 import { bracketMatching, foldGutter } from "@codemirror/language";
+import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { highlightSelectionMatches } from "@codemirror/search";
 import clsx from "clsx";
 import {
@@ -22,19 +30,24 @@ import {
   Hash,
   Link2,
   RefreshCw,
+  Save,
   Search,
   WrapText,
+  X,
 } from "lucide-react";
 import type { FileContent, ViewerProps } from "@/types";
 import { useT } from "@/i18n";
-import { api, copyText, openPath } from "@/lib/ipc";
+import { api, copyText, openPath, revealPath } from "@/lib/ipc";
 import { formatBytes } from "@/lib/format";
 import { useAppStore } from "@/store/appStore";
 import { Button } from "@/ui/Button";
 import { EmptyState } from "@/ui/EmptyState";
 import { IconButton } from "@/ui/IconButton";
+import { Menu } from "@/ui/Menu";
 import { TextField } from "@/ui/TextField";
 import { FindPanel } from "./FindPanel";
+import { errorMessage, useDraftPersistence, useFileSave } from "./useFileSave";
+import { readClipboard, viewerMenuItems } from "./contextMenu";
 import {
   buildLineAnchorDecorations,
   clampLine,
@@ -56,12 +69,6 @@ interface EditorCompartments {
   theme: Compartment;
   lineNumbers: Compartment;
   wrap: Compartment;
-}
-
-function errorMessage(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  if (typeof error === "string") return error;
-  return "Unknown error";
 }
 
 /** Follows the resolved theme mode written by the shell's theme hook. */
@@ -171,7 +178,7 @@ function restoreReading(view: EditorView, key: string): void {
   scroller.scrollTop = Math.min(saved, max);
 }
 
-export function CodeViewer({ tab }: ViewerProps) {
+export function CodeViewer({ tab, workspace }: ViewerProps) {
   const t = useT();
   const tRef = useRef(t);
   tRef.current = t;
@@ -204,6 +211,62 @@ export function CodeViewer({ tab }: ViewerProps) {
   const viewRef = useRef<EditorView | null>(null);
   const compartmentsRef = useRef<EditorCompartments | null>(null);
   const anchorNonceRef = useRef(0);
+  const suppressDirtyRef = useRef(false);
+  const lastDocRef = useRef<string | null>(null);
+
+  const editable =
+    settings.editableText &&
+    content?.kind === "text" &&
+    !content.truncated &&
+    content.encoding === "UTF-8" &&
+    typeof content.content === "string" &&
+    content.content.length > 0;
+  const editableRef = useRef(editable);
+  editableRef.current = editable;
+
+  const draft = useDraftPersistence(tab.id);
+
+  const handleReloaded = useCallback((file: FileContent) => {
+    setContent(file);
+    setStatus("ready");
+    setError(null);
+  }, []);
+
+  const save = useFileSave({
+    tab,
+    path,
+    initialMtime: tab.savedMtime ?? content?.mtime,
+    getText: () => {
+      const view = viewRef.current;
+      if (!view || !editableRef.current) return null;
+      return view.state.doc.toString();
+    },
+    onReload: handleReloaded,
+  });
+  const saveRef = useRef(save.save);
+  saveRef.current = save.save;
+
+  const onDocChanged = useCallback(
+    (text: string) => {
+      lastDocRef.current = text;
+      if (suppressDirtyRef.current) return;
+      useAppStore.getState().setTabDirty(tab.id, true);
+      draft.schedule(text);
+    },
+    [tab.id, draft],
+  );
+  const onDocChangedRef = useRef(onDocChanged);
+  onDocChangedRef.current = onDocChanged;
+
+  // Flush the latest text when the viewer unmounts (tab switch); a real close
+  // removes the tab first, so the store ignores the draft in that case.
+  useEffect(() => {
+    return () => {
+      const state = useAppStore.getState();
+      const live = state.tabs.find((item) => item.id === tab.id);
+      if (live?.dirty && lastDocRef.current !== null) state.setTabDraft(tab.id, lastDocRef.current);
+    };
+  }, [tab.id]);
 
   // Load the file whenever the path (or an explicit retry) changes.
   useEffect(() => {
@@ -296,13 +359,17 @@ export function CodeViewer({ tab }: ViewerProps) {
     compartmentsRef.current = compartments;
 
     const initial = settingsRef.current;
+    const storedDraft = useAppStore.getState().drafts[tab.id];
+    const initialDoc = typeof storedDraft === "string" ? storedDraft : content.content;
+    lastDocRef.current = initialDoc;
     const state = EditorState.create({
-      doc: content.content,
+      doc: initialDoc,
       extensions: [
         compartments.lineNumbers.of(initial.lineNumbers ? lineNumbers() : []),
         compartments.wrap.of(initial.wordWrap ? EditorView.lineWrapping : []),
         compartments.theme.of(codeTheme(modeRef.current === "dark")),
         compartments.language.of([]),
+        ...(editable ? [history()] : []),
         codeHighlightExtension,
         codeDecorationFields,
         highlightActiveLine(),
@@ -313,7 +380,12 @@ export function CodeViewer({ tab }: ViewerProps) {
         highlightSelectionMatches({ highlightWordAroundCursor: false, wholeWords: true, maxMatches: 120 }),
         bracketMatching(),
         foldGutter(),
-        EditorState.readOnly.of(true),
+        editable
+          ? EditorView.updateListener.of((update) => {
+              if (!update.docChanged) return;
+              onDocChangedRef.current(update.state.doc.toString());
+            })
+          : [EditorState.readOnly.of(true), EditorView.editable.of(false)],
         EditorView.contentAttributes.of({
           "aria-label": tab.title,
           spellcheck: "false",
@@ -321,6 +393,17 @@ export function CodeViewer({ tab }: ViewerProps) {
           autocapitalize: "off",
         }),
         keymap.of([
+          ...(editable
+            ? [
+                {
+                  key: "Mod-s",
+                  run: () => {
+                    void saveRef.current();
+                    return true;
+                  },
+                },
+              ]
+            : []),
           {
             key: "Mod-f",
             run: () => {
@@ -342,6 +425,7 @@ export function CodeViewer({ tab }: ViewerProps) {
               return true;
             },
           },
+          ...(editable ? [...historyKeymap, ...defaultKeymap, indentWithTab] : []),
         ]),
       ],
     });
@@ -372,7 +456,7 @@ export function CodeViewer({ tab }: ViewerProps) {
       if (viewRef.current === view) viewRef.current = null;
       compartmentsRef.current = null;
     };
-  }, [status, content, path, tab.id, tab.title, targetLine, openFind, openGoToLine, closePanels]);
+  }, [status, content, path, tab.id, tab.title, targetLine, editable, openFind, openGoToLine, closePanels]);
 
   // Persist the reading position, debounced, on every editor instance.
   useEffect(() => {
@@ -487,6 +571,80 @@ export function CodeViewer({ tab }: ViewerProps) {
     updateSettings({ wordWrap: !settingsRef.current.wordWrap });
   }, [updateSettings]);
 
+  // Lume context menu: replaces the WebView's native menu inside the editor.
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+
+  const handleContextMenu = useCallback(
+    (event: ReactMouseEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      setMenu({ x: event.clientX, y: event.clientY });
+    },
+    [],
+  );
+
+  const handleMenuKey = useCallback(
+    (event: ReactKeyboardEvent) => {
+      if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
+      event.preventDefault();
+      const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+      setMenu({ x: rect.left + 28, y: rect.top + 28 });
+    },
+    [],
+  );
+
+  const getSelectionText = useCallback(() => {
+    const view = viewRef.current;
+    if (!view) return "";
+    const { from, to } = view.state.selection.main;
+    return from === to ? "" : view.state.sliceDoc(from, to);
+  }, []);
+
+  const copySelection = useCallback(() => {
+    const text = getSelectionText();
+    if (!text) return;
+    void copyText(text).then(() => setToast(tRef.current("common.copied")));
+  }, [getSelectionText]);
+
+  const cutSelection = useCallback(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    const { from, to } = view.state.selection.main;
+    if (from === to) return;
+    const text = view.state.sliceDoc(from, to);
+    void copyText(text).then(() => {
+      view.dispatch({ changes: { from, to, insert: "" } });
+      view.focus();
+    });
+  }, []);
+
+  const pasteClipboard = useCallback(async () => {
+    const view = viewRef.current;
+    if (!view) return;
+    try {
+      const text = await readClipboard();
+      view.dispatch(view.state.replaceSelection(text));
+      view.focus();
+    } catch {
+      setToast(tRef.current("viewer.clipboardDenied"));
+    }
+  }, []);
+
+  const selectAllText = useCallback(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.focus();
+    view.dispatch({ selection: { anchor: 0, head: view.state.doc.length } });
+  }, []);
+
+  const copyRelativePath = useCallback(() => {
+    if (tab.target.kind === "file") void copyText(tab.target.relPath);
+  }, [tab.target]);
+
+  const revealInFinder = useCallback(() => {
+    if (path) void revealPath(path);
+  }, [path]);
+
   const handleGoToLine = useCallback(
     (line: number) => {
       jumpToLine(line);
@@ -506,6 +664,14 @@ export function CodeViewer({ tab }: ViewerProps) {
     content?.kind === "text" &&
     typeof content.content === "string" &&
     content.content.length > 0;
+  // The floating toolbar sits at the top-right of the pane; a banner lives in
+  // the same strip. Hide the toolbar while a banner is up so its actions are
+  // always clickable (and the banner is not covered).
+  const hasNotice =
+    save.conflict ||
+    save.phase === "error" ||
+    (editable && Boolean(tab.externalChange) && Boolean(tab.dirty)) ||
+    (status === "ready" && content?.kind === "text" && !editable && content.encoding !== "UTF-8");
   const totalLines = content?.lines && content.lines > 0 ? content.lines : 1;
   const fontStyle = {
     "--code-font-size": settings.codeFontSize + "px",
@@ -513,7 +679,7 @@ export function CodeViewer({ tab }: ViewerProps) {
   } as React.CSSProperties;
 
   return (
-    <div className="code-root" style={fontStyle}>
+    <div className="code-root" style={fontStyle} data-notice={hasNotice ? "true" : "false"}>
       {status === "ready" && content?.truncated ? (
         <div className="code-notice">
           <FileWarning size={15} className="code-notice__icon" />
@@ -530,6 +696,81 @@ export function CodeViewer({ tab }: ViewerProps) {
             <ExternalLink size={13} />
             {t("code.openExternal")}
           </Button>
+        </div>
+      ) : null}
+
+      {save.conflict ? (
+        <div className="code-banner is-conflict" role="alert">
+          <AlertTriangle size={15} className="code-banner__icon" />
+          <div className="code-banner__text">
+            <span className="code-banner__title">{t("edit.saveConflict")}</span>
+            <span className="code-banner__desc">{save.error ?? t("edit.conflictDesc")}</span>
+          </div>
+          <div className="code-banner__actions">
+            <Button size="sm" variant="soft" onClick={() => void save.reload()}>
+              <RefreshCw size={13} />
+              {t("edit.reload")}
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => void save.save(true)}>
+              {t("edit.overwrite")}
+            </Button>
+            <IconButton
+              icon={X}
+              size="sm"
+              label={t("edit.keepEditing")}
+              tip={t("edit.keepEditing")}
+              onClick={save.dismiss}
+            />
+          </div>
+        </div>
+      ) : save.phase === "error" ? (
+        <div className="code-banner is-error" role="alert">
+          <AlertTriangle size={15} className="code-banner__icon" />
+          <div className="code-banner__text">
+            <span className="code-banner__title">{t("edit.saveFailed")}</span>
+            <span className="code-banner__desc">{save.error}</span>
+          </div>
+          <div className="code-banner__actions">
+            <Button size="sm" variant="ghost" onClick={() => void save.save()}>
+              {t("common.retry")}
+            </Button>
+            <IconButton
+              icon={X}
+              size="sm"
+              label={t("common.close")}
+              tip={t("common.close")}
+              onClick={save.dismiss}
+            />
+          </div>
+        </div>
+      ) : editable && tab.externalChange && tab.dirty ? (
+        <div className="code-banner is-stale" role="status">
+          <RefreshCw size={15} className="code-banner__icon" />
+          <div className="code-banner__text">
+            <span className="code-banner__title">{t("edit.externalChanged")}</span>
+            <span className="code-banner__desc">{t("edit.externalChangedDesc")}</span>
+          </div>
+          <div className="code-banner__actions">
+            <Button size="sm" variant="soft" onClick={() => void save.reload()}>
+              {t("edit.reload")}
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => useAppStore.getState().setTabExternalChange(tab.id, false)}
+            >
+              {t("edit.keepEditing")}
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
+      {status === "ready" && content?.kind === "text" && !editable && content.encoding !== "UTF-8" ? (
+        <div className="code-banner is-info" role="note">
+          <FileWarning size={15} className="code-banner__icon" />
+          <div className="code-banner__text">
+            <span className="code-banner__desc">{t("edit.readOnlyEncoding")}</span>
+          </div>
         </div>
       ) : null}
 
@@ -562,7 +803,12 @@ export function CodeViewer({ tab }: ViewerProps) {
 
         {status === "ready" && content ? (
           showEditor ? (
-            <div className="code-editor" ref={hostRef} />
+            <div
+              className="code-editor"
+              ref={hostRef}
+              onContextMenu={handleContextMenu}
+              onKeyDown={handleMenuKey}
+            />
           ) : content.kind === "binary" ? (
             <div className="code-state">
               <EmptyState
@@ -617,7 +863,35 @@ export function CodeViewer({ tab }: ViewerProps) {
 
       {showEditor ? (
         <>
-          <div className={clsx("code-toolbar", (findOpen || goLineOpen) && "is-visible")}>
+          <div
+            className={clsx(
+              "code-toolbar",
+              (findOpen || goLineOpen || editable) && "is-visible",
+            )}
+          >
+            {editable ? (
+              <>
+                <IconButton
+                  icon={Save}
+                  size="sm"
+                  label={t("edit.save")}
+                  tip={t("edit.saveHint")}
+                  disabled={!tab.dirty}
+                  onClick={() => void save.save()}
+                />
+                {save.phase === "saving" ? (
+                  <span className="code-save-state" role="status">
+                    {t("edit.saving")}
+                  </span>
+                ) : save.phase === "saved" ? (
+                  <span className="code-save-state is-saved" role="status">
+                    <Check size={11} />
+                    {t("edit.saved")}
+                  </span>
+                ) : null}
+                <span className="code-toolbar__separator" aria-hidden="true" />
+              </>
+            ) : null}
             <IconButton
               icon={Search}
               size="sm"
@@ -690,6 +964,28 @@ export function CodeViewer({ tab }: ViewerProps) {
               <Check size={13} />
               <span>{toast}</span>
             </div>
+          ) : null}
+
+          {menu ? (
+            <Menu
+              x={menu.x}
+              y={menu.y}
+              onClose={() => setMenu(null)}
+              items={viewerMenuItems(t, {
+                canEdit: editable && viewRef.current !== null,
+                selectionText: getSelectionText(),
+                copy: copySelection,
+                cut: cutSelection,
+                paste: () => void pasteClipboard(),
+                selectAll: selectAllText,
+                copyPath: () => void copyPath(),
+                copyRelativePath,
+                reveal: revealInFinder,
+                openExternal: openDefaultApp,
+                find: openFind,
+                goToLine: openGoToLine,
+              })}
+            />
           ) : null}
         </>
       ) : null}

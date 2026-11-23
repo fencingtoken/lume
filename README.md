@@ -1,9 +1,9 @@
 # Lume
 
 > 为代码与文档留一间安静的阅览室。
-> A quiet, read-only reading room for code, docs and AI artifacts.
+> A quiet reading room for code, docs and AI artifacts — text editable, previews read-only.
 
-Lume 是一个 **只读** 的代码查看器与文档浏览器：打开一个文件夹，读它的 Markdown、代码、Git 变更、Office 文档、压缩包与媒体。不做编辑、不做 Git 写操作；内置终端是唯一显式例外（⌘J，你主动打开才会启动 Shell）。
+Lume 是一个代码查看器与文档浏览器：打开一个文件夹，读它的 Markdown、代码、Git 变更、Office 文档、压缩包与媒体。**文本文件可直接编辑并用 ⌘S 保存；图片、PDF、Office、归档与媒体仍是只读预览。** 不做 Git 写操作；内置终端是唯一其他显式例外（⌘J，你主动打开才会启动 Shell）。编辑模型与写入安全见 [docs/EDITING.md](docs/EDITING.md)。
 
 ## 为什么
 
@@ -12,23 +12,24 @@ AI 写代码的速度已经超过了人读代码的速度。我们缺的不是�
 ## 功能
 
 - **工作区**：多文件夹管理、自动识别 Git、拖拽导入、重启恢复
-- **打开入口**：与 VS Code 对齐的「打开文件 ⌘⇧O / 打开文件夹 ⌘O / 打开工作区文件 ⌘⌥O」；单文件模式使用独立文件卡片侧栏（相对图片仍可加载），`.code-workspace` 的 folders 逐个作为工作区打开（多根统一树见 [docs/WORKSPACE.md](docs/WORKSPACE.md)）
-- **文件树**：懒加载、Git 状态着色、.gitignore 过滤、文件名 fuzzy 搜索、右键菜单
-- **代码查看**：CodeMirror 6 只读、语法高亮、折叠、文件内查找、行号锚点、大文件保护、编码探测
-- **Markdown**：GFM、Mermaid、KaTeX、GitHub Alerts、代码高亮、相对图片、内部链接、大纲、渲染/源码切换
+- **打开入口**：与 VS Code 对齐的「打开文件 ⌘⇧O / 打开文件夹 ⌘O / 打开工作区文件 ⌘⌥O」；单文件模式使用独立文件卡片侧栏（相对图片仍可加载）；`.code-workspace` 创建一个真正的多根工作区：每根一个侧栏分区与文件树，统一标签集合，跨根搜索/快速打开/Git，逐根 watcher（模型与限制见 [docs/WORKSPACE.md](docs/WORKSPACE.md)）
+- **文件树**：懒加载、高对比 Git 状态徽标（M/A/D/U/R/C 实心徽标 + 目录聚合环）、.gitignore 过滤、文件名 fuzzy 搜索、右键菜单
+- **代码查看与编辑**：CodeMirror 6、语法高亮、折叠、文件内查找、行号锚点、大文件保护、编码探测；默认可编辑，脏标记、⌘S 保存、磁盘冲突提示（重新加载 / 覆盖）
+- **Markdown**：GFM、Mermaid、KaTeX、GitHub Alerts、代码高亮、相对图片、内部链接、大纲；渲染预览 + 可编辑源码（编辑/预览切换），窄/宽/通栏三种文档宽度，代码块、表格与图表可突破正文栏宽
 - **Git 审阅**：状态分组、分栏/统一 Diff、提交历史、提交详情、文件历史、Patch 解析
 - **搜索**：Rust 全文检索（正则 / 大小写 / 全词 / 文件过滤）、⌘P 快速打开
 - **其他预览**：图片（缩放/平移）、本地 HTML（沙箱）、Jupyter Notebook
 - **Office / 归档**：PDF（连续页 + 缩放）、DOCX（分页渲染）、PPTX（逐页幻灯片）、XLSX（工作表/格式化只读表格）、ZIP（条目浏览 + 文本/图片预览）
 - **媒体**：MP4 / WebM / MOV / MP3 / WAV / FLAC 等只读播放；音频是黑胶转盘界面（播放旋转、暂停冻结）
-- **实时刷新**：监听已打开工作区，外部修改后自动刷新文件树/Git/已打开标签（只读，不写工作区）
+- **实时刷新**：监听已打开工作区，外部修改后自动刷新文件树/Git/已打开标签；有未保存修改的标签不会被静默重载，而是提示「磁盘上的文件已更改」并可重新加载或覆盖保存
 - **终端**：⌘J 打开内置 PTY 终端，Shell 从当前工作区启动（单会话，关闭即销毁）
 - **阅读体验**：四套主题、跟随系统、中英文切换、阅读位置记忆、命令面板、快捷键面板
 - **设置**：macOS 风格双栏设置，主题/材质透明度/排版/代码/终端/隐私分区，支持搜索与恢复默认
 - **文件图标**：按类型定制的字母/物件图标（Office、代码、归档、磁盘镜像、媒体、数据库、字体等），不靠文件名也能识别
-- **原生菜单**：macOS 文件/编辑/显示/窗口/帮助随应用语言实时切换；文件菜单包含打开文件…/打开工作区文件…/打开文件夹…与刷新工作区
+- **原生菜单**：macOS 文件/编辑/显示/窗口/帮助随应用语言实时切换；文件菜单包含打开文件…/打开工作区文件…/打开文件夹…/保存（⌘S）/全部保存（⌘⌥S）与刷新工作区
+- **上下文菜单**：在代码与 Markdown 内容上右键打开 Lume 自绘菜单（复制/剪切/粘贴/全选/查找/跳转/复制路径/复制相对路径/访达显示/默认应用打开），不再弹出 WebView 原生菜单（查询、翻译、拼写等），中英文跟随界面
 - **动效**：文件树展开/折叠、标签页、侧边栏、抽屉与微交互；支持减少动效
-- **只读安全**：无写入 IPC、Markdown HTML 消毒、HTML 沙箱、自定义 `lume://` 协议仅限已打开的工作区、预览页 `connect-src 'none'`
+- **写入安全**：唯一的写命令 `fs_write` 仅限已注册工作区内的已有 UTF-8 文本文件（8 MiB 上限、临时文件 + rename 原子替换、保留权限、mtime 冲突检测）；Markdown HTML 消毒、HTML 沙箱、自定义 `lume://` 协议仅限已打开的工作区、预览页 `connect-src 'none'`
 
 ## 界面
 
@@ -40,9 +41,13 @@ AI 写代码的速度已经超过了人读代码的速度。我们缺的不是�
 
 ![变更审阅](docs/screenshots/diff.jpg)
 
-**代码查看** — CodeMirror 6 只读、语法高亮、折叠、文件内查找、行号锚点、大文件保护。
+**代码查看与编辑** — CodeMirror 6、语法高亮、折叠、文件内查找、行号锚点、大文件保护；文本默认可编辑，⌘S 保存。
 
 ![代码查看](docs/screenshots/code.jpg)
+
+**多根工作区** — 一个工作区包含多个文件夹：逐根分区与分支、统一标签、跨根搜索与 Git。
+
+![多根工作区](docs/screenshots/multiroot.jpg)
 
 **多工作区与欢迎页** — 最近打开、拖拽导入、Git 分支与变更数。
 
@@ -97,6 +102,8 @@ pnpm test:ui          # 浏览器 e2e
 node scripts/e2e-office-pdf.mjs && node scripts/e2e-office-archive.mjs
 node scripts/e2e-media.mjs && node scripts/e2e-terminal.mjs
 node scripts/e2e-open.mjs     # 打开文件 / 打开工作区文件 / 单文件侧栏
+node scripts/e2e-multiroot.mjs # 多根工作区：3 个 root、统一标签、跨根搜索/快速打开/Git、水合
+node scripts/e2e-edit.mjs      # 编辑与保存：脏标记、⌘S、冲突、Markdown 编辑/预览、文档宽度
 cd src-tauri && cargo test   # Rust 测试（含 PTY）
 pnpm build:app        # 打包 .app
 ```
@@ -136,7 +143,7 @@ docs/
 - [QA / 真机冒烟清单](docs/QA.md)
 - [独立评审 01](docs/REVIEW-01.md) · [独立评审 02](docs/REVIEW-02.md) · [性能与回归评审 03](docs/REVIEW-03.md)
 - [终端说明](docs/TERMINAL.md) · [图标系统](docs/ICONS.md) · [动效规范](docs/MOTION.md)
-- [实时刷新](docs/WATCH.md) · [媒体预览](docs/MEDIA.md) · [工作区模型与多根迁移](docs/WORKSPACE.md)
+- [编辑与保存](docs/EDITING.md) · [实时刷新](docs/WATCH.md) · [媒体预览](docs/MEDIA.md) · [工作区模型（多根工作区）](docs/WORKSPACE.md)
 
 ## License
 

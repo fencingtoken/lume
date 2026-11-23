@@ -1,0 +1,39 @@
+/* Unsaved-changes indicator (task-29). Shell.css owns the tab chrome; this
+   file only adds the dirty dot so it can live next to TabBar. */
+.tabbar__dirty {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-left: 1px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 1px var(--surface);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--surface) 70%, transparent);
+  animation: tab-dirty-in 180ms ease-out;
+}
+
+.tabbar__tab:hover .tabbar__dirty,
+.tabbar__tab:focus-visible .tabbar__dirty {
+  opacity: 0.9;
+}
+
+@keyframes tab-dirty-in {
+  from {
+    transform: scale(0.4);
+    opacity: 0;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tabbar__dirty {
+    animation: none;
+  }
+}
+
+:root[data-reduce-motion="true"] .tabbar__dirty {
+  animation: none;
+}

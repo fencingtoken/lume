@@ -14,6 +14,7 @@ import type {
   SearchResult,
   TerminalInfo,
   Workspace,
+  WriteResult,
 } from "@/types";
 import { isTauri, platform } from "./platform";
 import { mockInvoke } from "@/mock";
@@ -37,6 +38,8 @@ export interface WorkspaceSpec {
   folders: WorkspaceSpecFolder[];
   /** Folders that were listed in the file but are missing or not directories. */
   skipped: number;
+  /** Canonical spec path: the multi-root group id and display name derive from it. */
+  specPath?: string;
 }
 
 /**
@@ -62,6 +65,7 @@ const MOCK_WORKSPACE_SPEC: WorkspaceSpec = {
   folders: [
     { path: "/Users/demo/atlas", name: "atlas" },
     { path: "/Users/demo/field-notes", name: "field-notes" },
+    { path: "/Users/demo/research", name: "research" },
   ],
   skipped: 0,
 };
@@ -97,6 +101,17 @@ export const api = {
     invoke<FileContent>("fs_read_file", { path, maxBytes: maxBytes ?? null }),
   readBinary: (path: string, maxBytes?: number) =>
     invoke<BinaryFile>("fs_read_binary", { path, maxBytes: maxBytes ?? null }),
+  /**
+   * Save UTF-8 text to an existing file inside a registered workspace root.
+   * expectedMtime makes the write optimistic: the native side returns a
+   * CONFLICT: error instead of overwriting a file that changed since the read.
+   */
+  writeFile: (path: string, content: string, expectedMtime?: number) =>
+    invoke<WriteResult>("fs_write", {
+      path,
+      content,
+      expectedMtime: expectedMtime ?? null,
+    }),
   fileIndex: (workspacePath: string, ignore: string[], limit?: number) =>
     invoke<string[]>("fs_file_index", { workspacePath, ignore, limit: limit ?? null }),
   searchText: (options: SearchOptions) => invoke<SearchResult>("search_text", options),
@@ -173,9 +188,9 @@ export async function pickWorkspaceFile(title = "Open Workspace File"): Promise<
 export async function readWorkspaceSpec(path: string): Promise<WorkspaceSpec> {
   if (!isTauri) {
     const override = mockDialogValue("workspaceSpec");
-    if (override === undefined) return MOCK_WORKSPACE_SPEC;
     if (override === null) throw new Error("Could not read the workspace file");
-    return override;
+    const spec = override ?? MOCK_WORKSPACE_SPEC;
+    return spec.specPath ? spec : { ...spec, specPath: path };
   }
   return invoke<WorkspaceSpec>("workspace_read_spec", { path });
 }

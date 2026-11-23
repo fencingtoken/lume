@@ -345,6 +345,7 @@ export function SettingsModal() {
                 options={[
                   { value: "narrow", label: t("settings.docWidth.narrow") },
                   { value: "wide", label: t("settings.docWidth.wide") },
+                  { value: "full", label: t("markdown.width.full") },
                 ]}
               />
             </Row>
@@ -427,6 +428,21 @@ export function SettingsModal() {
                 checked={settings.lineNumbers}
                 onChange={(lineNumbers) => updateSettings({ lineNumbers })}
                 label={t("settings.lineNumbers")}
+              />
+            </Row>
+          ),
+        },
+        {
+          key: "editable-text",
+          label: t("edit.editableText"),
+          hint: t("edit.editableTextDesc"),
+          keywords: ["edit", "write", "save", "read-only", "editing", t("edit.save")],
+          content: (
+            <Row label={t("edit.editableText")} hint={t("edit.editableTextDesc")}>
+              <Switch
+                checked={settings.editableText}
+                onChange={(editableText) => updateSettings({ editableText })}
+                label={t("edit.editableText")}
               />
             </Row>
           ),

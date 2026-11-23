@@ -11,6 +11,7 @@ const GROUPS: { titleKey: TKey; items: { labelKey: TKey; keys: string }[] }[] = 
       { labelKey: "shortcut.quickOpen", keys: "mod+p" },
       { labelKey: "shortcut.search", keys: "mod+shift+f" },
       { labelKey: "shortcut.find", keys: "mod+f" },
+      { labelKey: "shortcut.save", keys: "mod+s" },
       { labelKey: "shortcut.goToLine", keys: "mod+g" },
     ],
   },

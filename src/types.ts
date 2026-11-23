@@ -2,7 +2,7 @@ export type ThemeId = "paper" | "linen" | "ink" | "slate";
 export type ThemePreference = "system" | ThemeId;
 export type Language = "zh" | "en";
 export type CodeFontId = "jetbrains" | "system-mono" | "menlo";
-export type DocWidth = "narrow" | "wide";
+export type DocWidth = "narrow" | "wide" | "full";
 
 export interface AppSettings {
   theme: ThemePreference;
@@ -24,20 +24,41 @@ export interface AppSettings {
   materialOpacity: number;
   /** Reload open files and refresh the tree when they change on disk. */
   autoRefresh: boolean;
+  /** Text files open in an editor; images/PDF/Office/media stay read-only previews. */
+  editableText: boolean;
 }
 
 /**
- * A workspace is either a folder the user opened (the original model) or a
- * standalone file opened with "Open File…". Standalone workspaces still register
- * their parent folder as the read scope so relative images and assets resolve.
- * Persisted sessions written before this field existed have no `kind` and are
+ * A workspace is one of three things:
+ *
+ * - `"folder"` — one folder opened with "Open Folder…" (the original model);
+ * - `"file"` — one standalone file opened with "Open File…"; its parent folder
+ *   stays the read scope so relative images and assets resolve;
+ * - `"workspace"` — a multi-root group parsed from a `.code-workspace` file.
+ *   A group owns one unified tab set and one tree section per root.
+ *
+ * Persisted sessions written before these fields existed have no `kind` and are
  * treated as folders.
  */
-export type WorkspaceKind = "folder" | "file";
+export type WorkspaceKind = "folder" | "file" | "workspace";
+
+/** One folder root inside a workspace. Groups own several; folders own one. */
+export interface WorkspaceRoot {
+  /** Stable identity: the canonical root path (unique within a group). */
+  id: string;
+  path: string;
+  name: string;
+  isGit: boolean;
+  gitBranch?: string | null;
+  gitRoot?: string | null;
+  /** False when the folder could not be reopened on the last launch. */
+  available?: boolean;
+}
 
 export interface Workspace {
   id: string;
   name: string;
+  /** First root (or the parent folder for standalone files); kept for compatibility. */
   path: string;
   isGit: boolean;
   gitBranch?: string | null;
@@ -51,11 +72,20 @@ export interface Workspace {
   kind?: WorkspaceKind;
   /** Absolute path of the opened file; only set when `kind === "file"`. */
   entryFile?: string;
+  /**
+   * Folder roots. Folder workspaces have exactly one root (themselves),
+   * multi-root groups have one per `.code-workspace` folder. Absent in sessions
+   * persisted before multi-root workspaces existed.
+   */
+  roots?: WorkspaceRoot[];
+  /** Canonical `.code-workspace` path; only set when `kind === "workspace"`. */
+  specPath?: string;
 }
 
 /** Transient notice raised by a workspace-opening action, translated by the shell. */
 export interface WorkspaceNotice {
-  kind: "folders-opened";
+  /** `folders-opened` kept for older entries; multi-root opens use `workspace-opened`. */
+  kind: "folders-opened" | "workspace-opened";
   count: number;
   skipped: number;
 }
@@ -82,6 +112,13 @@ export interface FileContent {
   eol: "lf" | "crlf" | "mixed";
   lines: number;
   mtime: number;
+}
+
+/** Result of fs_write: canonical path, new mtime (ms) and saved byte size. */
+export interface WriteResult {
+  path: string;
+  mtime: number;
+  size: number;
 }
 
 export interface TerminalInfo {
@@ -191,7 +228,9 @@ export interface SearchResult {
 export type TabTarget =
   | { kind: "file"; path: string; relPath: string; line?: number }
   | { kind: "git-diff"; path: string; relPath: string; status: GitFileStatus; commitId?: string }
-  | { kind: "commit"; commitId: string };
+  // A multi-root workspace can show commits from several repositories, so a
+  // commit tab remembers which root it came from. Older sessions omit it.
+  | { kind: "commit"; commitId: string; rootPath?: string };
 
 export interface Tab {
   id: string;
@@ -204,6 +243,14 @@ export interface Tab {
   revealToken: number;
   /** Bumped when the file changed on disk; remounts the viewer to re-read it. */
   reloadToken?: number;
+  /** The editor has unsaved changes. */
+  dirty?: boolean;
+  /** mtime (ms) of the version the editor last read/saved, for conflict detection. */
+  savedMtime?: number;
+  /** Incremented by save commands (Cmd+S, palette, native menu) to ask the editor to save. */
+  saveToken?: number;
+  /** The file changed on disk while this tab had unsaved edits. */
+  externalChange?: boolean;
 }
 
 /** Payload of the native `lume://fs-change` event and the browser mock event. */

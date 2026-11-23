@@ -14,7 +14,7 @@ import { api } from "@/lib/ipc";
 import { baseName, joinPath } from "@/lib/path";
 import { FileTypeIcon } from "@/ui/FileTypeIcon";
 import { useT } from "@/i18n";
-import { useAppStore } from "@/store/appStore";
+import { rootsOf, useAppStore } from "@/store/appStore";
 import { Button } from "@/ui/Button";
 import { EmptyState } from "@/ui/EmptyState";
 import { Kbd } from "@/ui/Kbd";
@@ -27,9 +27,12 @@ const MAX_RECENT = 8;
 
 interface QuickFile {
   path: string;
+  /** Display path: root-prefixed for multi-root groups, plain relPath otherwise. */
   relPath: string;
   name: string;
   dir: string;
+  /** Workspace that owns the tab when this entry is opened. */
+  workspaceId: string;
 }
 
 interface QuickEntry extends QuickFile {
@@ -47,7 +50,7 @@ interface QuickSection {
 interface IndexCacheEntry {
   /** `refreshToken:fsRevision` — the index is stale after either changes. */
   token: string;
-  files: string[];
+  files: QuickFile[];
 }
 
 const indexCache = new Map<string, IndexCacheEntry>();
@@ -199,6 +202,19 @@ export function QuickOpen() {
   const workspace = useAppStore(
     (state) => state.workspaces.find((item) => item.id === state.activeWorkspaceId) ?? null,
   );
+  // A multi-root group indexes every root and prefixes hits with the root name
+  // so the user can tell two identically named files apart.
+  const roots = useMemo<{ id: string; path: string; name: string }[]>(() => {
+    if (!workspace) return [];
+    if (workspace.kind === "file") {
+      return [{ id: workspace.id, path: workspace.path, name: workspace.name }];
+    }
+    return rootsOf(workspace)
+      .filter((root) => root.available !== false)
+      .map((root) => ({ id: root.id, path: root.path, name: root.name }));
+  }, [workspace]);
+  const rootsKey = useMemo(() => roots.map((root) => root.path).join("\u0000"), [roots]);
+  const isGroup = workspace?.kind === "workspace";
   const ignorePatterns = useAppStore((state) => state.settings.ignorePatterns);
   const refreshToken = useAppStore((state) => state.refreshToken);
   // External filesystem changes bump this per workspace; refetch the index so
@@ -218,7 +234,7 @@ export function QuickOpen() {
     return () => window.clearTimeout(timer);
   }, [fsRevision, settledRevision]);
   const indexToken = refreshToken + ":" + settledRevision;
-  const [files, setFiles] = useState<string[]>([]);
+  const [files, setFiles] = useState<QuickFile[]>([]);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [retryToken, setRetryToken] = useState(0);
@@ -233,7 +249,7 @@ export function QuickOpen() {
   );
   const ignoreKey = useMemo(() => ignore.join("\u0000"), [ignore]);
 
-  const cacheKey = workspace?.path ?? "";
+  const cacheKey = workspace ? workspace.id + "|" + rootsKey : "";
 
   useEffect(() => {
     if (!open) return;
@@ -263,13 +279,43 @@ export function QuickOpen() {
     setLoadError(null);
     void (async () => {
       try {
-        const list = await api.fileIndex(workspace.path, ignore, FILE_INDEX_LIMIT);
-        if (cancelled) return;
-        const normalized = Array.from(new Set(list.filter((relPath) => Boolean(relPath) && !relPath.endsWith("/")))).sort(
-          (a, b) => a.localeCompare(b),
+        // One index per root, merged into one searchable list. A single failing
+        // root must not hide the other roots' files.
+        const results = await Promise.all(
+          roots.map((root) =>
+            api.fileIndex(root.path, ignore, FILE_INDEX_LIMIT).then(
+              (list) => ({ root, list, error: null as unknown }),
+              (error: unknown) => ({ root, list: [] as string[], error }),
+            ),
+          ),
         );
-        indexCache.set(cacheKey, { token: indexToken, files: normalized });
-        setFiles(normalized);
+        if (cancelled) return;
+        if (results.length > 0 && results.every((result) => result.error)) {
+          throw results[0]?.error;
+        }
+        const group = workspace.kind === "workspace";
+        const seen = new Set<string>();
+        const models: QuickFile[] = [];
+        for (const result of results) {
+          const prefix = group ? result.root.name + "/" : "";
+          for (const relPath of result.list) {
+            if (!relPath || relPath.endsWith("/")) continue;
+            const absolute = joinPath(result.root.path, relPath);
+            if (seen.has(absolute)) continue;
+            seen.add(absolute);
+            const name = baseName(relPath);
+            models.push({
+              path: absolute,
+              relPath: prefix + relPath,
+              name,
+              dir: prefix + relPath.slice(0, relPath.length - name.length),
+              workspaceId: workspace.id,
+            });
+          }
+        }
+        models.sort((a, b) => a.relPath.localeCompare(b.relPath));
+        indexCache.set(cacheKey, { token: indexToken, files: models });
+        setFiles(models);
         setLoading(false);
       } catch (failure) {
         if (cancelled) return;
@@ -280,20 +326,9 @@ export function QuickOpen() {
     return () => {
       cancelled = true;
     };
-  }, [open, cacheKey, ignoreKey, indexToken, retryToken]);
+  }, [open, cacheKey, ignoreKey, indexToken, retryToken, roots, workspace]);
 
-  const fileModels = useMemo<QuickFile[]>(() => {
-    const root = workspace?.path ?? "";
-    return files.map((relPath) => {
-      const name = baseName(relPath);
-      return {
-        path: root ? joinPath(root, relPath) : relPath,
-        relPath,
-        name,
-        dir: relPath.slice(0, relPath.length - name.length),
-      };
-    });
-  }, [files, workspace?.path]);
+  const fileModels = files;
 
   const recent = useMemo<QuickEntry[]>(() => {
     if (!activeWorkspaceId) return [];
@@ -309,24 +344,31 @@ export function QuickOpen() {
     const sequence = [...ordered.filter((tab) => tab.id === activeTabId), ...history];
     const seen = new Set<string>();
     const entries: QuickEntry[] = [];
+    const group = workspace?.kind === "workspace";
+    const findRoot = (path: string) =>
+      roots.find((root) => path === root.path || path.startsWith(root.path + "/")) ?? null;
     for (const tab of sequence) {
       if (tab.target.kind !== "file") continue;
-      const relPath = tab.target.relPath;
-      if (!relPath || seen.has(relPath)) continue;
-      seen.add(relPath);
+      const path = tab.target.path;
+      if (!path || seen.has(path)) continue;
+      seen.add(path);
+      const root = group ? findRoot(path) : null;
+      const relPath = root ? root.name + "/" + tab.target.relPath : tab.target.relPath;
+      if (!relPath) continue;
       const name = baseName(relPath);
       entries.push(
         toEntry({
-          path: tab.target.path,
+          path,
           relPath,
           name,
           dir: relPath.slice(0, relPath.length - name.length),
+          workspaceId: activeWorkspaceId,
         }),
       );
       if (entries.length >= MAX_RECENT) break;
     }
     return entries;
-  }, [tabs, activeTabId, activeWorkspaceId]);
+  }, [tabs, activeTabId, activeWorkspaceId, roots, workspace]);
 
   const trimmedQuery = deferredQuery.trim();
 
@@ -389,7 +431,9 @@ export function QuickOpen() {
 
   const openEntry = (entry: QuickEntry, preview: boolean) => {
     const store = useAppStore.getState();
-    store.openFile(entry.path, preview ? { preview: true } : { preview: false });
+    // The explicit workspace id keeps multi-root hits in the group's unified
+    // tab set even when another workspace could also own the path.
+    store.openFile(entry.path, { preview, workspaceId: entry.workspaceId });
     store.setQuickOpenOpen(false);
   };
 
@@ -502,7 +546,7 @@ export function QuickOpen() {
               const flatIndex = sectionStarts[sectionIndex] + entryIndex;
               return (
                 <button
-                  key={section.key + ":" + entry.relPath}
+                  key={section.key + ":" + entry.path}
                   id={"quickopen-option-" + flatIndex}
                   type="button"
                   role="option"
@@ -590,7 +634,10 @@ export function QuickOpen() {
               {t("search.hintClose")}
             </span>
           </span>
-          <span className="quickopen-scope">{workspace ? workspace.name : ""}</span>
+          <span className="quickopen-scope">
+            {workspace ? workspace.name : ""}
+            {isGroup ? " · " + t("workspace.foldersCount", { count: roots.length }) : ""}
+          </span>
         </div>
       </div>
     </div>,

@@ -1,0 +1,136 @@
+import {
+  ClipboardPaste,
+  Copy,
+  ExternalLink,
+  FileText,
+  FolderOpen,
+  Hash,
+  Link2,
+  Scissors,
+  Search,
+  TextSelect,
+} from "lucide-react";
+import type { MenuEntry } from "@/ui/Menu";
+import type { TKey } from "@/i18n";
+import { shortcut } from "@/lib/platform";
+
+type TFn = (key: TKey, params?: Record<string, string | number>) => string;
+
+export interface ViewerMenuActions {
+  /** True when the current surface accepts text input (code editor / Markdown edit). */
+  canEdit: boolean;
+  selectionText: string;
+  copy: () => void;
+  cut?: () => void;
+  paste?: () => void;
+  selectAll: () => void;
+  copyPath: () => void;
+  copyRelativePath: () => void;
+  reveal: () => void;
+  openExternal: () => void;
+  /** Code viewer find panel / Markdown CodeMirror search panel. */
+  find?: () => void;
+  /** Code viewer go-to-line (not offered for Markdown). */
+  goToLine?: () => void;
+}
+
+/**
+ * Lume's replacement for the macOS WebView context menu inside code and
+ * Markdown surfaces. Everything is localized and routed through real actions;
+ * the native menu (Look Up / Translate / spelling…) never appears.
+ */
+export function viewerMenuItems(t: TFn, actions: ViewerMenuActions): MenuEntry[] {
+  const hasSelection = actions.selectionText.trim().length > 0;
+  const items: MenuEntry[] = [
+    {
+      id: "copy",
+      label: t("viewer.copy"),
+      icon: Copy,
+      shortcut: shortcut("mod+c"),
+      disabled: !hasSelection,
+      onSelect: actions.copy,
+    },
+  ];
+  if (actions.canEdit) {
+    items.push({
+      id: "cut",
+      label: t("viewer.cut"),
+      icon: Scissors,
+      shortcut: shortcut("mod+x"),
+      disabled: !hasSelection,
+      onSelect: () => actions.cut?.(),
+    });
+    items.push({
+      id: "paste",
+      label: t("viewer.paste"),
+      icon: ClipboardPaste,
+      shortcut: shortcut("mod+v"),
+      onSelect: () => actions.paste?.(),
+    });
+  }
+  items.push({
+    id: "select-all",
+    label: t("viewer.selectAll"),
+    icon: TextSelect,
+    shortcut: shortcut("mod+a"),
+    onSelect: actions.selectAll,
+  });
+  if (actions.find || actions.goToLine) {
+    items.push({ id: "sep-search", separator: true });
+    if (actions.find) {
+      items.push({
+        id: "find",
+        label: t("viewer.find"),
+        icon: Search,
+        shortcut: shortcut("mod+f"),
+        onSelect: () => actions.find?.(),
+      });
+    }
+    if (actions.goToLine) {
+      items.push({
+        id: "go-to-line",
+        label: t("viewer.goToLine"),
+        icon: Hash,
+        shortcut: shortcut("mod+g"),
+        onSelect: () => actions.goToLine?.(),
+      });
+    }
+  }
+  items.push(
+    { id: "sep-path", separator: true },
+    {
+      id: "copy-path",
+      label: t("viewer.copyPath"),
+      icon: Link2,
+      onSelect: actions.copyPath,
+    },
+    {
+      id: "copy-relative",
+      label: t("viewer.copyRelativePath"),
+      icon: FileText,
+      onSelect: actions.copyRelativePath,
+    },
+    { id: "sep-file", separator: true },
+    {
+      id: "reveal",
+      label: t("viewer.reveal"),
+      icon: FolderOpen,
+      onSelect: actions.reveal,
+    },
+    {
+      id: "open-external",
+      label: t("viewer.openExternal"),
+      icon: ExternalLink,
+      onSelect: actions.openExternal,
+    },
+  );
+  return items;
+}
+
+/** Reads the system clipboard for Paste; rejects when the WebView blocks it. */
+export async function readClipboard(): Promise<string> {
+  if (typeof navigator !== "undefined" && navigator.clipboard?.readText) {
+    return navigator.clipboard.readText();
+  }
+  throw new Error("clipboard unavailable");
+}

@@ -1,6 +1,8 @@
 # Lume — build contract
 
-Lume is a **read-only code & documentation reader** built with Tauri 2 + Rust + React 19 + TypeScript.
+Lume is a **code & documentation reader with editable text** built with Tauri 2 + Rust + React 19 + TypeScript.
+Previews (images, PDF, Office, archives, media, notebook, diff/commit/patch) stay read-only; text files are
+editable and saved through a single scoped write command. See docs/EDITING.md.
 This file is the source of truth for interfaces and file ownership. Read it before writing code.
 
 ## Commands
@@ -11,12 +13,15 @@ pnpm dev               # Vite dev server on http://127.0.0.1:5183 (a shared one 
 pnpm exec playwright ... # Chromium is installed for screenshots
 node scripts/shots.mjs # capture all mock scenes into .screenshots/
 node scripts/shots.mjs code-ink   # capture one scene
+node scripts/e2e-multiroot.mjs    # multi-root .code-workspace group coverage
+node scripts/e2e-edit.mjs         # editing: dirty/save/conflict/markdown edit/width modes
 cd src-tauri && cargo check      # Rust compile check
 cd src-tauri && cargo test       # Rust tests
 ```
 
 The browser build runs with a **mock backend** (`src/mock`) selected by `!isTauri`. Scenes:
-`?scene=docs|diff|code|notebook|patch|commit|welcome|search&theme=paper|linen|ink|slate&lang=zh|en`.
+`?scene=docs|diff|code|notebook|patch|commit|welcome|search|multiroot&theme=paper|linen|ink|slate&lang=zh|en`.
+`?scene=multiroot` hydrates a 3-root `.code-workspace` group with tabs from two roots.
 
 ## Ownership (do not edit files outside your scope)
 
@@ -56,23 +61,32 @@ Be restrained: 1px borders, 6–13px radii, subtle shadows, no decorative gradie
 
 ## Data contract (`src/types.ts`)
 
-`Workspace`, `FileNode`, `FileContent`, `GitInfo`, `GitStatusEntry`, `GitCommit`, `GitCommitDetail`, `GitDiff`,
+`Workspace`, `WorkspaceRoot`, `WorkspaceKind`, `FileNode`, `FileContent`, `GitInfo`, `GitStatusEntry`, `GitCommit`, `GitCommitDetail`, `GitDiff`,
 `SearchOptions`, `SearchHit`, `SearchResult`, `Tab`, `TabTarget`, `ViewerProps`, `AppSettings`.
 
 ```ts
 TabTarget =
   | { kind: "file"; path: string; relPath: string; line?: number }
   | { kind: "git-diff"; path: string; relPath: string; status: GitFileStatus; commitId?: string }
-  | { kind: "commit"; commitId: string };
+  // rootPath: which folder root the commit came from in a multi-root group
+  | { kind: "commit"; commitId: string; rootPath?: string };
 ```
+
+`Workspace.kind` is `"folder" | "file" | "workspace"` (optional, default folder).
+Folder workspaces have `roots = [self]`; a `.code-workspace` group has one
+`WorkspaceRoot { id, path, name, isGit, gitBranch?, gitRoot?, available? }` per
+folder, `path = roots[0].path` and `specPath` set. Standalone files keep `kind:
+"file"` + `entryFile` and own no roots. See docs/WORKSPACE.md.
 
 ## IPC (`src/lib/ipc.ts`) — already implemented, mock-backed in the browser
 
 ```ts
 api.stateLoad() / api.stateSave()
-api.workspaceOpen(path)
+api.workspaceOpen(path)                    // registers one read scope (one root)
+api.readWorkspaceSpec(path)                // { folders, skipped, specPath } (native)
 api.listDir(workspacePath, relPath, ignore: string[], showIgnored: boolean): FileNode[]
 api.readFile(path, maxBytes?): FileContent           // kind: text|image|pdf|binary
+api.writeFile(path, content, expectedMtime?): WriteResult  // { path, mtime, size }; rejects "CONFLICT: …"
 api.fileIndex(workspacePath, ignore, limit?): string[]
 api.searchText(options: SearchOptions): SearchResult
 api.gitInfo(path): GitInfo | null
@@ -95,7 +109,8 @@ State: `workspaces`, `activeWorkspaceId`, `tabs`, `activeTabId`, `activeTabByWor
 `welcomeOpen`, `gitInfo`, `gitStatus`, `gitVersion`, `refreshToken`, `searchFocusToken`, `hydrated`.
 
 Actions: `init`, `addWorkspace(path)`, `addWorkspaceInteractive()`, `removeWorkspace`, `selectWorkspace`,
-`openFile(path, { line?, preview?, workspaceId? })`, `openDiff(path, status, commitId?)`, `openCommit(commitId)`,
+`openFile(path, { line?, preview?, workspaceId? })`, `openDiff(path, status, commitId?, workspaceId?)`,
+`openCommit(commitId, { workspaceId?, rootPath? })`, `openFileInteractive()`, `openWorkspaceFileInteractive()`,
 `closeTab`, `closeOtherTabs`, `closeAllTabs`, `activateTab`, `pinTab`, `reorderTab`,
 `updateSettings(patch)`, `resetSettings`, `setSidebarView`, `toggleSidebar`, `setOutlineOpen`, `toggleOutline`,
 `setPaletteOpen`, `setQuickOpenOpen`, `setSettingsOpen`, `setShortcutsOpen`, `setWelcomeOpen`,
@@ -103,6 +118,20 @@ Actions: `init`, `addWorkspace(path)`, `addWorkspaceInteractive()`, `removeWorks
 
 Reading position key convention: `reading:` + tab.id (value = scrollTop px).
 Editing settings triggers re-render; theme is applied by the lead's hook.
+
+Editing state lives on `Tab`: `dirty?: boolean`, `savedMtime?: number`, `saveToken?: number`,
+`externalChange?: boolean`. Store editing actions: `setTabDirty(tabId, dirty)`, `markTabSaved(tabId, mtime)`,
+`requestSave(tabId)`, `requestSaveAll()`, `setTabExternalChange(tabId, value)`, `setTabDraft(tabId, text)`,
+`clearTabDraft(tabId)`; `drafts: Record<tabId, string>` holds unsaved text in memory only (never persisted).
+`AppSettings.editableText` (default `true`) turns the editors off. `closeTab`/`closeOtherTabs`/`closeAllTabs`
+confirm before discarding dirty tabs; the native close handler confirms before quitting. `applyFsChange` never
+bumps `reloadToken` for a dirty tab — it sets `externalChange` instead.
+
+Multi-root helpers exported from the store (used by explorer/search/git):
+`rootsOf(workspace)`, `isWorkspaceGroup(workspace)`, `expandedStateKey(workspaceId, rootId?)`,
+`rootPathForFile(workspace, path)`. Expansion state for a group root lives under
+`expanded[groupId + "\0" + rootId]`. Git data is kept both merged (`gitInfo` /
+`gitStatus` by workspace id) and per root (`rootGitInfo` / `rootGitStatus` by root id).
 
 ## i18n
 
@@ -116,13 +145,32 @@ Follow the existing naming style. Chinese and English must both read naturally.
 ```tsx
 // src/features/explorer/Explorer.tsx
 export function Explorer(): JSX.Element;                 // sidebar file tree, no props
+// src/features/explorer/MultiRootExplorer.tsx (rendered by Explorer for groups)
+export function MultiRootExplorer({ workspace, onAddFolder }: {
+  workspace: Workspace;
+  onAddFolder: () => void;
+}): JSX.Element;                                          // one header + tree per root
+// src/features/explorer/ExplorerTree.tsx
+export function ExplorerTree(props: {
+  workspace: Workspace;
+  onAddFolder: () => void;
+  openInWorkspaceId?: string;   // group id used for store.openFile
+  gitEntriesOverride?: GitStatusEntry[];
+  relPrefix?: string;           // namespaces expansion + tab relPath collisions
+  rootLabel?: string;
+  rootPath?: string;            // folder this tree lists (default workspace.path)
+}): JSX.Element;
 // src/features/explorer/WorkspaceSwitcher.tsx
 export function WorkspaceSwitcher({ compact }: { compact?: boolean }): JSX.Element; // titlebar chip
 // src/features/explorer/Welcome.tsx
 export function Welcome(): JSX.Element;
 
 // src/features/viewer/code/CodeViewer.tsx
-export function CodeViewer(props: ViewerProps): JSX.Element;      // read-only CodeMirror
+export function CodeViewer(props: ViewerProps): JSX.Element;      // editable CodeMirror (read-only guards)
+// src/features/viewer/code/useFileSave.ts
+export function useFileSave(options): FileSave;                  // optimistic save + CONFLICT + drafts
+// src/features/viewer/markdown/MarkdownViewer.tsx
+export function MarkdownViewer(props: ViewerProps): JSX.Element; // Preview/Edit + width modes
 // src/features/viewer/image/ImageViewer.tsx
 export function ImageViewer(props: ViewerProps): JSX.Element;
 // src/features/viewer/html/HtmlPreview.tsx
@@ -149,7 +197,9 @@ export function QuickOpen(): JSX.Element;               // portal overlay, visib
 
 ## Behaviour rules
 
-1. **Read-only.** No write IPC exists. Do not fake editing. No `dangerouslySetInnerHTML` without DOMPurify.
+1. **Previews are read-only; text is editable.** The only write IPC is `fs_write` (workspace-scoped, UTF-8,
+   atomic, mtime-conflict aware). Never fake a save in the renderer: use `api.writeFile` and the store's
+   dirty/saveToken flow. No `dangerouslySetInnerHTML` without DOMPurify.
 2. **Every asynchronous view** has loading, error and empty states; no layout jump after load.
 3. **Keyboard-first.** Esc closes overlays; Enter opens; arrow keys navigate lists. Do not steal global shortcuts
    (lead owns mod+K/P/F/Shift+F/B/,/W/1-9). In-file search in CodeMirror is `mod+f` while the viewer is focused.
@@ -161,12 +211,19 @@ export function QuickOpen(): JSX.Element;               // portal overlay, visib
 8. **No git commits.** The lead commits. Do not modify `package.json`, lockfiles, or files outside your scope.
 9. If you need a shared change (types/IPC/store/i18n index/UI kit), message the lead with the exact request. Do not
    work around it by duplicating state.
+10. **Viewer context menus.** Code and Markdown surfaces must `preventDefault()` on `contextmenu` and render the
+    shared `Menu` via `src/features/viewer/code/contextMenu.ts` (`viewerMenuItems`), never the WebView's native
+    menu. Actions are localized (`viewer.*` keys) and disabled when they do not apply (Copy without a selection,
+    Cut/Paste on read-only surfaces). `Shift+F10` / the context-menu key opens it from the keyboard.
 
 ## Security boundary
 
-- Rust exposes **read-only** commands only. There is no write command in the IPC surface.
+- The IPC surface is read-only **except** `fs_write(path, content, expectedMtime?)`, which saves UTF-8 text.
+  It rejects paths outside a registered workspace, non-files, binary/UTF-16 targets, NUL bytes and content above
+  8 MiB; it writes through a temp file in the same directory and renames atomically (permissions preserved);
+  `expectedMtime` older/newer than the file by more than 1 ms returns `CONFLICT: …` without writing.
 - `scope.rs` keeps the set of opened workspace roots. `fs_read_file`, `fs_list_dir`, `fs_file_index`, all `git_*`,
-  `search_text` and the `lume://` protocol require the canonical target to be inside one of those roots
+  `search_text`, the `lume://` protocol and `fs_write` require the canonical target to be inside one of those roots
   (symlinks are resolved, prefix siblings are rejected). `workspace_close` unregisters a root when the user removes it.
 - HTML previews are served with `default-src 'none'; connect-src 'none'` and run in an iframe sandbox without
   `allow-same-origin`, so preview content cannot read other local files or phone home.
@@ -182,6 +239,8 @@ export function QuickOpen(): JSX.Element;               // portal overlay, visib
 - `search.rs`: walk with `ignore::WalkBuilder`, honour workspace ignore patterns + .gitignore, skip binary files and files > 2 MB,
   cap results (default 200, max 500), return line/column/preview/match offsets. Support regex, case sensitivity, whole word,
   include glob. Never panic on invalid regex — return a friendly error.
+- `fsx.rs`: `fs_write` is the only write path. Keep it scoped/atomic/UTF-8-only and return `CONFLICT: …` for stale
+  mtimes. Rust tests cover scoped writes, outside-scope rejection, binary/UTF-16 rejection and mtime conflicts.
 - Both modules are already declared in `lib.rs` and wired to `generate_handler!`; keep the existing `#[tauri::command]` signatures and
   public struct shapes. Add private helpers and `#[cfg(test)]` tests as needed. Run `cargo check` and `cargo test`.
 - Tests: create temporary repositories with git2 in `std::env::temp_dir()`; clean up.

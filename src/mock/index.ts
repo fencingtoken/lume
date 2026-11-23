@@ -20,8 +20,11 @@ import {
   findMockFile,
   MOCK_ARCH_ORIGINAL,
   MOCK_ATLAS_FILES,
+  MOCK_GROUP_ID,
+  MOCK_MULTIROOT_GROUP,
   MOCK_NOTES_FILES,
   MOCK_README_ORIGINAL,
+  MOCK_RESEARCH_FILES,
   MOCK_WORKSPACES,
   toFileContent,
   type MockFile,
@@ -54,6 +57,78 @@ function savedWithOverrides(saved: PersistedState): PersistedState {
 }
 const NOTES = "/Users/demo/field-notes";
 
+/**
+ * In-memory filesystem for browser editing tests. fs_write stores text here,
+ * fs_read_file / search / the tree read it back, and a stale expected mtime
+ * produces the same CONFLICT error the Rust command returns.
+ */
+const MOCK_EDITS_KEY = "lume.mock.edits.v1";
+const mockEdits = new Map<string, { content: string; mtime: number }>();
+const mockMtimes = new Map<string, number>();
+
+// sessionStorage keeps saved text across a page reload, so browser e2e can
+// prove that a save really made it back to the "filesystem".
+try {
+  if (typeof sessionStorage !== "undefined") {
+    const raw = sessionStorage.getItem(MOCK_EDITS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Record<string, { content: string; mtime: number }>;
+      for (const [path, value] of Object.entries(parsed)) {
+        if (typeof value?.content === "string" && typeof value?.mtime === "number") {
+          mockEdits.set(path, value);
+          mockMtimes.set(path, value.mtime);
+        }
+      }
+    }
+  }
+} catch {
+  // A broken storage must never break the mock.
+}
+
+function persistMockEdits() {
+  try {
+    if (typeof sessionStorage === "undefined") return;
+    sessionStorage.setItem(MOCK_EDITS_KEY, JSON.stringify(Object.fromEntries(mockEdits)));
+  } catch {
+    // best effort
+  }
+}
+
+function mockMtime(path: string): number {
+  const edit = mockEdits.get(path);
+  if (edit) return edit.mtime;
+  let initial = mockMtimes.get(path);
+  if (initial === undefined) {
+    initial = Date.now() - 1000 * 60 * 42;
+    mockMtimes.set(path, initial);
+  }
+  return initial;
+}
+
+function mockContentFor(root: string, file: MockFile): string | undefined {
+  return mockEdits.get(root + "/" + file.path)?.content ?? file.content;
+}
+
+/** Test seam: pretend another program modified a mock file on disk. */
+function exposeMockTouch() {
+  if (typeof window === "undefined") return;
+  window.__lumeMockTouch = (path: string) => {
+    const next = Math.max(Date.now(), mockMtime(path) + 1000);
+    const edit = mockEdits.get(path);
+    if (edit) mockEdits.set(path, { content: edit.content, mtime: next });
+    mockMtimes.set(path, next);
+    persistMockEdits();
+  };
+}
+exposeMockTouch();
+
+declare global {
+  interface Window {
+    /** e2e helper: bump a mock file's mtime to simulate an external save. */
+    __lumeMockTouch?: (path: string) => void;
+  }
+}
+
 const params = typeof location !== "undefined" ? new URLSearchParams(location.search) : new URLSearchParams();
 const scene = params.get("scene") ?? "docs";
 
@@ -74,6 +149,7 @@ function delay<T>(value: T): Promise<T> {
 
 function listForRoot(root: string): MockFile[] {
   if (root === NOTES) return MOCK_NOTES_FILES;
+  if (root === "/Users/demo/research") return MOCK_RESEARCH_FILES;
   return MOCK_ATLAS_FILES;
 }
 
@@ -96,6 +172,15 @@ function tabIdForTarget(target: TabTarget): string {
 function mockTabs(): { workspaceId: string; target: TabTarget; pinned: boolean }[] {
   const tab = (target: TabTarget) => ({ workspaceId: ATLAS, target, pinned: true });
   switch (scene) {
+    case "multiroot": {
+      // Two roots, one tab set: the scene exists to exercise the unified tabs
+      // and the per-root tree sections.
+      const groupTab = (target: TabTarget) => ({ workspaceId: MOCK_GROUP_ID, target, pinned: true });
+      return [
+        groupTab({ kind: "file", path: ATLAS + "/README.md", relPath: "README.md" }),
+        groupTab({ kind: "file", path: "/Users/demo/research/docs/plan.md", relPath: "docs/plan.md" }),
+      ];
+    }
     case "welcome":
       return [];
     case "diff":
@@ -139,15 +224,28 @@ function mockTabs(): { workspaceId: string; target: TabTarget; pinned: boolean }
 
 function mockSession() {
   const tabs = mockTabs();
+  const multiRoot = scene === "multiroot";
   return {
-    activeWorkspaceId: scene === "welcome" ? null : ATLAS,
+    activeWorkspaceId: scene === "welcome" ? null : multiRoot ? MOCK_GROUP_ID : ATLAS,
     tabs,
     activeTabByWorkspace: tabs.length
       ? { [tabs[0].workspaceId]: tabIdForTarget(tabs[0].target) }
       : {},
-    expanded: { [ATLAS]: ["docs", "src", "assets", "docs/guide", "documents", "archives", "media"] },
+    expanded: multiRoot
+      ? {
+          [MOCK_GROUP_ID + "\u0000" + ATLAS]: ["docs", "src", "assets", "documents"],
+          [MOCK_GROUP_ID + "\u0000/Users/demo/research"]: ["docs", "src"],
+          [MOCK_GROUP_ID + "\u0000" + NOTES]: [],
+        }
+      : { [ATLAS]: ["docs", "src", "assets", "docs/guide", "documents", "archives", "media"] },
     reading: {},
-    sidebarView: scene === "search" ? "search" : scene === "diff" || scene === "commit" ? "git" : "files",
+    sidebarView: multiRoot
+      ? "files"
+      : scene === "search"
+        ? "search"
+        : scene === "diff" || scene === "commit"
+          ? "git"
+          : "files",
     sidebarOpen: true,
     outlineOpen: true,
   };
@@ -208,6 +306,12 @@ const GIT_STATUSES: { rel: string; status: GitStatusEntry["status"]; staged: boo
   { rel: "src/app/state.ts", status: "added", staged: true },
   { rel: "src/components/Button.tsx", status: "modified", staged: false },
   { rel: "assets/lume-cover.png", status: "untracked", staged: false },
+];
+
+const RESEARCH_STATUSES: { rel: string; status: GitStatusEntry["status"]; staged: boolean }[] = [
+  { rel: "docs/plan.md", status: "modified", staged: false },
+  { rel: "docs/findings.md", status: "untracked", staged: false },
+  { rel: "README.md", status: "modified", staged: true },
 ];
 
 const COMMITS: GitCommit[] = [
@@ -295,8 +399,10 @@ function worktreeDiff(relPath: string): GitDiff {
 }
 
 function mockSearch(options: SearchOptions): SearchResult {
-  const workspace = workspaceForPath(options.workspacePath) ?? MOCK_WORKSPACES[0];
-  const files = listForRoot(workspace.path).filter((file) => file.content && !file.kind);
+  // Search is per root: the renderer fans out for multi-root groups, so the
+  // mock must index exactly the requested path (not the fallback atlas root).
+  const root = options.workspacePath.replace(/\/+$/, "");
+  const files = listForRoot(root).filter((file) => mockContentFor(root, file) && !file.kind);
   let expression: RegExp;
   try {
     const flags = options.caseSensitive ? "g" : "gi";
@@ -312,7 +418,7 @@ function mockSearch(options: SearchOptions): SearchResult {
   const max = options.maxResults ?? 200;
   for (const file of files) {
     if (hits.length >= max) break;
-    const lines = (file.content ?? "").split("\n");
+    const lines = (mockContentFor(root, file) ?? "").split("\n");
     for (let index = 0; index < lines.length; index += 1) {
       const line = lines[index];
       expression.lastIndex = 0;
@@ -321,7 +427,7 @@ function mockSearch(options: SearchOptions): SearchResult {
       const preview = line.trim().slice(0, 220);
       const offset = Math.max(0, line.indexOf(line.trim()));
       hits.push({
-        path: workspace.path + "/" + file.path,
+        path: root + "/" + file.path,
         relPath: file.path,
         line: index + 1,
         column: Math.max(1, match.index - offset + 1),
@@ -346,7 +452,9 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
       }
       return delay({
         settings: settingsForScene(),
-        workspaces: MOCK_WORKSPACES,
+        // The multiroot scene opens one group (three roots, one tab set) so it
+        // can be screenshotted and hydrated without a dialog.
+        workspaces: scene === "multiroot" ? [MOCK_MULTIROOT_GROUP] : MOCK_WORKSPACES,
         session: mockSession() as unknown as PersistedState["session"],
       } as PersistedState) as unknown as T;
     }
@@ -436,7 +544,39 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
       const { root, rel } = relForPath(path);
       const file = findMockFile(root, rel);
       if (!file) throw new Error("mock file not found: " + rel);
-      return delay(toFileContent(file, root) as unknown as T);
+      const absolute = root + "/" + file.path;
+      const edit = mockEdits.get(absolute);
+      const result = toFileContent(file, root);
+      result.mtime = mockMtime(absolute);
+      if (edit) {
+        result.content = edit.content;
+        result.size = new TextEncoder().encode(edit.content).length;
+        result.lines = edit.content.split("\n").length;
+      }
+      return delay(result as unknown as T);
+    }
+    case "fs_write": {
+      const path = String(a.path ?? "");
+      const content = String(a.content ?? "");
+      const expected = a.expectedMtime === null || a.expectedMtime === undefined ? null : Number(a.expectedMtime);
+      if (content.includes("\u0000")) throw new Error("只能保存 UTF-8 文本文件");
+      const { root, rel } = relForPath(path);
+      const file = findMockFile(root, rel);
+      if (!file) throw new Error("mock file not found: " + rel);
+      const absolute = root + "/" + file.path;
+      const current = mockMtime(absolute);
+      if (expected !== null && Math.abs(current - expected) > 1) {
+        throw new Error("CONFLICT: 文件已在磁盘上被修改，请重新加载后再保存");
+      }
+      const mtime = Math.max(Date.now(), current + 1);
+      mockEdits.set(absolute, { content, mtime });
+      mockMtimes.set(absolute, mtime);
+      persistMockEdits();
+      return delay({
+        path: absolute,
+        mtime,
+        size: new TextEncoder().encode(content).length,
+      } as unknown as T);
     }
     case "fs_file_index": {
       const workspacePath = String(a.workspacePath ?? ATLAS);
@@ -447,16 +587,20 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
     case "git_info": {
       const workspace = workspaceForPath(String(a.workspacePath ?? ATLAS));
       if (!workspace?.isGit) return delay(null as unknown as T);
+      const research = workspace.path === "/Users/demo/research";
+      const branch = workspace.gitBranch ?? (research ? "notes-v2" : "feat/lume-v1");
       const info: GitInfo = {
-        root: workspace.path,
-        branch: "feat/lume-v1",
-        upstream: "origin/feat/lume-v1",
-        ahead: 2,
-        behind: 0,
+        root: workspace.gitRoot ?? workspace.path,
+        branch,
+        upstream: "origin/" + branch,
+        ahead: research ? 0 : 2,
+        behind: research ? 1 : 0,
         dirty: true,
-        head: COMMITS[0].id,
-        headShort: COMMITS[0].shortId,
-        remote: "git@github.com:lume-reader/atlas.git",
+        head: COMMITS[research ? 2 : 0].id,
+        headShort: COMMITS[research ? 2 : 0].shortId,
+        remote: research
+          ? "git@github.com:lume-reader/research.git"
+          : "git@github.com:lume-reader/atlas.git",
       };
       return delay(info as unknown as T);
     }
@@ -464,8 +608,9 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
       const workspacePath = String(a.workspacePath ?? ATLAS);
       const workspace = workspaceForPath(workspacePath);
       if (!workspace?.isGit) return delay([] as unknown as T);
+      const statuses = workspace.path === "/Users/demo/research" ? RESEARCH_STATUSES : GIT_STATUSES;
       return delay(
-        GIT_STATUSES.map((entry) => ({
+        statuses.map((entry) => ({
           path: workspacePath + "/" + entry.rel,
           relPath: entry.rel,
           status: entry.status,

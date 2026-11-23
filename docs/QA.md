@@ -6,9 +6,10 @@ automated suite (Playwright) runs against the mock backend:
 ```bash
 pnpm dev                      # http://127.0.0.1:5183
 pnpm test:ui                  # e2e.mjs + e2e-extras.mjs
+node scripts/e2e-edit.mjs     # editing/save/conflict/markdown edit/width modes
 pnpm shots                    # all mock scenes -> .screenshots/
 pnpm typecheck
-cd src-tauri && cargo test    # fsx / scope / git / search (27 tests)
+cd src-tauri && cargo test    # fsx / scope / git / search (incl. 4 fs_write tests)
 pnpm build:app                # release .app (macOS)
 ```
 
@@ -31,15 +32,32 @@ Launch `src-tauri/target/release/bundle/macos/Lume.app` (or the debug bundle).
 5. **Markdown** — open a README containing Mermaid + KaTeX + relative images; diagram
    labels visible in all four themes; internal links open tabs; images load via
    `lume://`; external links open the system browser.
+6. **Editing** — type in a code/Markdown file; the tab shows a dirty dot; ⌘S saves and
+   flashes “Saved”; quit and relaunch, the text survives. Modify the file in another
+   editor, type in Lume and ⌘S: a CONFLICT banner offers Reload from disk / Overwrite.
+   With unsaved edits, trigger an external change: the tab is not reloaded and shows
+   “Changed on disk”. Close the dirty tab / quit and cancel the confirmation: the
+   tab/window stays. Markdown Edit → change a heading → ⌘S → Preview re-renders it.
+7. **Document width** — Preview 窄 / 宽 / 通栏; wide fenced code, tables and Mermaid
+   break out of the prose measure and scroll instead of clipping. The Markdown
+   source/edit view spans the whole viewer at 1440 and 980 px (no narrow column).
+8. **Context menu** — right-click inside code and Markdown (preview and source). Only
+   the Lume menu appears (no Look Up / Translate / spellcheck / AutoFill). Copy
+   requires a selection; Cut/Paste only in editable surfaces; Find in file opens the
+   in-file panel (code) or the localized CodeMirror panel (Markdown source); Copy
+   path / Copy relative path / Reveal in Finder / Open in default app work; the menu
+   is keyboard-navigable and follows zh/en. ⌘C/⌘V and normal typing still work.
 6. **Git** — Changes/History lists, split/unified diff toggle, commit detail, patch
    viewer. No Git write operations exist.
 7. **Search** — ⌘⇧F content search returns grouped hits and jumps to the line; ⌘P quick
    open fuzzy-matches files.
 8. **HTML preview** — open a local `.html` with inline CSS/JS; it renders in the
    sandboxed frame, Source toggle works, reload works.
-9. **Copy / paste** — text selection, ⌘C/⌘V inside inputs works (native Edit menu).
-10. **Quit-time save** — make a change and immediately ⌘Q; relaunch and confirm the
-    change survived.
+9. **Copy / paste** — text selection, ⌘C/⌘V inside inputs works (native Edit menu);
+   CodeMirror undo/redo (⌘Z / ⇧⌘Z) works in editable text.
+10. **Quit-time save** — make a change and immediately ⌘Q; the unsaved-changes prompt
+    appears; accept or cancel; on accept, relaunch and confirm the saved (not dirty)
+    text is what was last written.
 
 ## Security regression (packaged app)
 
@@ -62,6 +80,16 @@ Open the file in Lume. Expected:
 
 Also try a symlink inside the workspace pointing outside; it must be rejected after
 canonicalisation.
+
+Write-path security (editing):
+
+- edit a file inside the workspace and save: content changes, mtime is fresh, file
+  permissions are unchanged and no `.lume-*.tmp` file is left behind;
+- edit the same file externally, then save in Lume: `CONFLICT:` banner, file unchanged
+  until the user picks Reload or Overwrite;
+- a symlink inside the workspace pointing to `/etc/hosts`: open it read-only and try
+  to save — `fs_write` must reject it (canonical path outside the workspace);
+- a UTF-16/GBK/binary file opens read-only; there is no Save button.
 
 ## Performance sanity
 
@@ -92,9 +120,12 @@ viewport) with a 220 px icon nav, a sticky search field and one scrolling pane.
   family, code size, wrap and line numbers. Every value survives a relaunch.
 - **Terminal** — height stepper (180–480 px, step 20) changes the drawer height
   immediately and persists; no shell is spawned from settings.
+- **Code** — Enable text editing (default on) turns the editable CodeMirror and the
+  Markdown Edit toggle off/on live; with it off every text file is a read-only view
+  again (no Save button, no dirty dot).
 - **Privacy** — ignored-folder textarea commits after a 0.5 s debounce and on
-  blur; Show ignored files; read-only note. Check that editing ignored patterns
-  refreshes the explorer and search after closing.
+  blur; Show ignored files. Check that editing ignored patterns refreshes the
+  explorer and search after closing.
 - **About** — Lume / version / one-line product statement; Reset asks for
   confirmation, restores defaults, keeps the dialog open and remains usable.
 - **Responsive** — at 980×620 the dialog is 932×548 with no horizontal scrolling

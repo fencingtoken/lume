@@ -11,7 +11,7 @@
 
   --titlebar-h: 46px;
   --statusbar-h: 26px;
-  --rail-w: 54px;
+  --rail-w: 62px;
   /* ---------- motion tokens ----------
      Durations: fast = hover/press feedback, base = small surface enter/exit,
      slow = drawers and larger reveals. Nothing exceeds 340ms.

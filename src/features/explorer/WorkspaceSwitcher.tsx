@@ -14,13 +14,14 @@ import {
   CircleAlert,
   FolderGit2,
   FolderPlus,
+  FolderTree,
   GitBranch,
   Trash2,
 } from "lucide-react";
 import type { Workspace } from "@/types";
 import { useT } from "@/i18n";
 import { compactHomePath } from "@/lib/path";
-import { useAppStore } from "@/store/appStore";
+import { rootsOf, useAppStore } from "@/store/appStore";
 import { Kbd } from "@/ui/Kbd";
 import "./explorer.css";
 
@@ -222,7 +223,7 @@ export function WorkspaceSwitcher({ compact }: WorkspaceSwitcherProps) {
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={t("workspace.switch")}
-        title={current ? current.path : t("titlebar.noWorkspace")}
+        title={current ? current.specPath ?? current.path : t("titlebar.noWorkspace")}
         onClick={toggle}
       >
         <span className="ws-switcher__avatar">
@@ -237,6 +238,11 @@ export function WorkspaceSwitcher({ compact }: WorkspaceSwitcherProps) {
               <span className="ws-switcher__unavailable" title={t("explorer.unavailable")}>
                 <CircleAlert size={9.5} strokeWidth={2} />
                 {t("explorer.unavailable")}
+              </span>
+            ) : current?.kind === "workspace" ? (
+              <span className="ws-switcher__folders">
+                <FolderTree size={9.5} strokeWidth={2} />
+                {t("workspace.foldersCount", { count: rootsOf(current).length })}
               </span>
             ) : current?.isGit && current.gitBranch ? (
               <span className="ws-switcher__branch">
@@ -309,7 +315,7 @@ export function WorkspaceSwitcher({ compact }: WorkspaceSwitcherProps) {
                             ) : null}
                           </span>
                           <span className="ws-switcher-item__path">
-                            {compactHomePath(workspace.path)}
+                            {compactHomePath(workspace.specPath ?? workspace.path)}
                           </span>
                         </span>
                         <span className="ws-switcher-item__meta">
@@ -320,6 +326,11 @@ export function WorkspaceSwitcher({ compact }: WorkspaceSwitcherProps) {
                             >
                               <CircleAlert size={9.5} strokeWidth={2} />
                               {t("explorer.unavailableShort")}
+                            </span>
+                          ) : workspace.kind === "workspace" ? (
+                            <span className="ws-switcher-item__folders">
+                              <FolderTree size={10} strokeWidth={2} />
+                              {t("workspace.foldersCount", { count: rootsOf(workspace).length })}
                             </span>
                           ) : workspace.isGit && workspace.gitBranch ? (
                             <span className="ws-switcher-item__branch" title={t("explorer.branch")}>

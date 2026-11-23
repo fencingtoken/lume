@@ -29,7 +29,69 @@ export const MOCK_WORKSPACES: Workspace[] = [
     lastOpenedAt: Date.now() - 1000 * 60 * 60 * 24,
     ignore: [],
   },
+  {
+    id: "/Users/demo/research",
+    name: "research",
+    path: "/Users/demo/research",
+    isGit: true,
+    gitBranch: "notes-v2",
+    gitRoot: "/Users/demo/research",
+    addedAt: Date.now() - 1000 * 60 * 60 * 48,
+    lastOpenedAt: Date.now() - 1000 * 60 * 60 * 8,
+    ignore: [],
+  },
 ];
+
+/** Id of the mock `.code-workspace` group used by the `?scene=multiroot` fixture. */
+export const MOCK_GROUP_ID = "workspace:/Users/demo/lume.code-workspace";
+
+/**
+ * A hydrated multi-root group with three roots. Used by `?scene=multiroot` and
+ * by the multi-root browser e2e suite (hydration restores it from this shape).
+ */
+export const MOCK_MULTIROOT_GROUP: Workspace = {
+  id: MOCK_GROUP_ID,
+  name: "lume.code-workspace",
+  path: "/Users/demo/atlas",
+  isGit: true,
+  gitBranch: "feat/lume-v1",
+  gitRoot: "/Users/demo/atlas",
+  addedAt: Date.now() - 1000 * 60 * 60 * 26,
+  lastOpenedAt: Date.now() - 1000 * 60 * 2,
+  ignore: [],
+  kind: "workspace",
+  specPath: "/Users/demo/lume.code-workspace",
+  available: true,
+  roots: [
+    {
+      id: "/Users/demo/atlas",
+      path: "/Users/demo/atlas",
+      name: "atlas",
+      isGit: true,
+      gitBranch: "feat/lume-v1",
+      gitRoot: "/Users/demo/atlas",
+      available: true,
+    },
+    {
+      id: "/Users/demo/field-notes",
+      path: "/Users/demo/field-notes",
+      name: "field-notes",
+      isGit: false,
+      gitBranch: null,
+      gitRoot: null,
+      available: true,
+    },
+    {
+      id: "/Users/demo/research",
+      path: "/Users/demo/research",
+      name: "research",
+      isGit: true,
+      gitBranch: "notes-v2",
+      gitRoot: "/Users/demo/research",
+      available: true,
+    },
+  ],
+};
 
 export const MOCK_ATLAS_FILES: MockFile[] = [
   {
@@ -110,6 +172,29 @@ export const MOCK_ATLAS_FILES: MockFile[] = [
 ];
 
 
+export const MOCK_RESEARCH_FILES: MockFile[] = [
+  {
+    path: "README.md",
+    content:
+      "# Research log\n\nNotes that did not fit in the product repository. Every entry links back to a decision.\n\n- [Plan](./docs/plan.md)\n- [Experiment](./src/experiment.ts)\n",
+  },
+  {
+    path: "docs/plan.md",
+    content:
+      "# Reading-surface study · plan\n\n1. Recruit six reviewers.\n2. Measure time-to-understand for a diff plus two docs.\n3. Compare with a full repository dump.\n\n> Hypothesis: context beats volume.\n",
+  },
+  {
+    path: "docs/findings.md",
+    content:
+      "# Findings\n\n- Reviewers read the diff first, then the linked document.\n- The outline was used more often than search.\n- Quick open replaced the tree for known file names.\n",
+  },
+  {
+    path: "src/experiment.ts",
+    content:
+      "export interface Trial {\n  id: string;\n  tokens: number;\n  accuracy: number;\n}\n\nexport function summarize(trials: Trial[]) {\n  const tokens = trials.reduce((total, trial) => total + trial.tokens, 0);\n  const accuracy = trials.reduce((total, trial) => total + trial.accuracy, 0) / trials.length;\n  return { tokens, accuracy };\n}\n",
+  },
+];
+
 export const MOCK_NOTES_FILES: MockFile[] = [
   {
     path: "2026-11-20-reading-surface.md",
@@ -149,6 +234,11 @@ export function toFileContent(file: MockFile, root: string): FileContent {
 }
 
 export function findMockFile(root: string, relative: string): MockFile | undefined {
-  const list = root === "/Users/demo/field-notes" ? MOCK_NOTES_FILES : MOCK_ATLAS_FILES;
+  const list =
+    root === "/Users/demo/field-notes"
+      ? MOCK_NOTES_FILES
+      : root === "/Users/demo/research"
+        ? MOCK_RESEARCH_FILES
+        : MOCK_ATLAS_FILES;
   return list.find((file) => file.path === relative.replace(/^\/+/, ""));
 }

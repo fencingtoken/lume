@@ -82,6 +82,19 @@ pub fn build(app: &AppHandle, lang: &str) -> tauri::Result<Menu<Wry>> {
         .separator()
         .item(&custom(
             app,
+            "save",
+            text(lang, "保存", "Save"),
+            "CmdOrCtrl+S",
+        )?)
+        .item(&custom(
+            app,
+            "save-all",
+            text(lang, "全部保存", "Save All"),
+            "CmdOrCtrl+Alt+S",
+        )?)
+        .separator()
+        .item(&custom(
+            app,
             "refresh",
             text(lang, "刷新工作区", "Refresh Workspace"),
             "CmdOrCtrl+R",

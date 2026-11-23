@@ -1,0 +1,529 @@
+// Editable text files (task-29) — browser mock coverage.
+//
+// Covers: editable code viewer, dirty tab dot, Cmd+S save, disk re-read,
+// CONFLICT banner with Reload/Overwrite, stale external change, close-discard
+// confirmation, Markdown Edit/Preview editing + save, document width modes,
+// wide code/table breakout, the full-width source pane at 980px and the
+// read-only fallback when text editing is disabled.
+//
+// Run with the shared dev server: node scripts/e2e-edit.mjs
+import { chromium } from "playwright";
+
+const base = process.env.LUME_URL ?? "http://127.0.0.1:5183";
+const ATLAS = "/Users/demo/atlas";
+const CODE_FILE = ATLAS + "/src/main.rs";
+const README = ATLAS + "/README.md";
+const results = [];
+const errors = [];
+
+const browser = await chromium.launch();
+const context = await browser.newContext({
+  viewport: { width: 1440, height: 900 },
+  deviceScaleFactor: 2,
+  permissions: ["clipboard-read", "clipboard-write"],
+});
+const page = await context.newPage();
+page.setDefaultTimeout(12000);
+page.on("pageerror", (error) => errors.push("pageerror: " + error));
+page.on("console", (message) => {
+  if (message.type() === "error") errors.push("console: " + message.text());
+});
+
+async function step(name, fn) {
+  try {
+    await fn();
+    results.push({ name, ok: true });
+    console.log("PASS " + name);
+  } catch (error) {
+    results.push({ name, ok: false, error: String(error).split("\n")[0] });
+    console.log("FAIL " + name + " :: " + String(error).split("\n")[0]);
+  }
+}
+
+async function goto(path) {
+  await page.goto(base + path, { waitUntil: "networkidle" });
+}
+
+async function waitCodeEditor() {
+  await page.locator(".cm-content").first().waitFor({ timeout: 15000 });
+  await page.waitForTimeout(500);
+}
+
+async function codeText() {
+  return page.locator(".cm-content").first().innerText();
+}
+
+async function dirtyDots() {
+  return page.locator(".tabbar__dirty").count();
+}
+
+async function typeInCode(text) {
+  await page.locator(".cm-content").first().click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.insertText(text);
+  await page.waitForTimeout(350);
+}
+
+async function saveWithShortcut() {
+  await page.keyboard.press("Meta+s");
+  await page.waitForTimeout(600);
+}
+
+/* ------------------------------------------------------------------ */
+/* 1. Code files are editable by default                              */
+/* ------------------------------------------------------------------ */
+await step("code files open in an editable CodeMirror", async () => {
+  await goto("/?scene=code&theme=ink&lang=zh");
+  await waitCodeEditor();
+  const contenteditable = await page.locator(".cm-content").first().getAttribute("contenteditable");
+  if (contenteditable !== "true") throw new Error("CodeMirror is not editable: " + contenteditable);
+  if ((await page.locator('.code-toolbar button[aria-label="保存"]').count()) !== 1) {
+    throw new Error("save button missing from the code toolbar");
+  }
+});
+
+await step("typing marks the tab dirty and Cmd+S saves it", async () => {
+  await typeInCode("// e2e-save-marker");
+  if ((await dirtyDots()) !== 1) throw new Error("dirty dot missing after typing");
+  await page.screenshot({ path: ".screenshots/edit-code-dirty-ink.png" });
+  await saveWithShortcut();
+  const saved = await page.locator(".code-save-state").first().innerText().catch(() => "");
+  if (!saved.includes("已保存")) throw new Error("no saved status: " + saved);
+  if ((await dirtyDots()) !== 0) throw new Error("tab stayed dirty after save");
+});
+
+await step("saved text is read back from the (mock) disk", async () => {
+  await goto("/?scene=code&theme=ink&lang=zh");
+  await waitCodeEditor();
+  const text = await codeText();
+  if (!text.includes("e2e-save-marker")) throw new Error("saved edit did not survive a reload");
+  if ((await dirtyDots()) !== 0) throw new Error("reloaded tab is dirty");
+});
+
+/* ------------------------------------------------------------------ */
+/* 2. Conflict handling                                               */
+/* ------------------------------------------------------------------ */
+await step("an external change makes Save report CONFLICT instead of overwriting", async () => {
+  await page.evaluate((path) => window.__lumeMockTouch?.(path), CODE_FILE);
+  await typeInCode("// e2e-local-edit");
+  await saveWithShortcut();
+  await page.locator(".code-banner.is-conflict").waitFor({ timeout: 5000 });
+  const text = await codeText();
+  if (!text.includes("e2e-local-edit")) throw new Error("local edit was lost before the user decided");
+  if ((await dirtyDots()) !== 1) throw new Error("conflict cleared the dirty flag");
+  await page.screenshot({ path: ".screenshots/edit-conflict-ink.png" });
+});
+
+await step("Reload from disk discards the local edit", async () => {
+  await page.locator(".code-banner.is-conflict button", { hasText: "从磁盘重新加载" }).click();
+  await page.waitForTimeout(900);
+  if ((await page.locator(".code-banner.is-conflict").count()) !== 0) throw new Error("conflict banner stayed");
+  const text = await codeText();
+  if (text.includes("e2e-local-edit")) throw new Error("reload kept the discarded local text");
+  if (!text.includes("e2e-save-marker")) throw new Error("reload lost the saved disk text");
+  if ((await dirtyDots()) !== 0) throw new Error("reload left the tab dirty");
+});
+
+await step("Overwrite keeps the local text and clears the conflict", async () => {
+  await page.evaluate((path) => window.__lumeMockTouch?.(path), CODE_FILE);
+  await typeInCode("// e2e-overwrite");
+  await saveWithShortcut();
+  await page.locator(".code-banner.is-conflict").waitFor({ timeout: 5000 });
+  await page.locator(".code-banner.is-conflict button", { hasText: "覆盖保存" }).click();
+  await page.waitForTimeout(800);
+  if ((await page.locator(".code-banner.is-conflict").count()) !== 0) throw new Error("conflict banner stayed");
+  if ((await dirtyDots()) !== 0) throw new Error("overwrite did not clear dirty");
+  await goto("/?scene=code&theme=ink&lang=zh");
+  await waitCodeEditor();
+  if (!(await codeText()).includes("e2e-overwrite")) throw new Error("overwrite did not reach the file");
+});
+
+/* ------------------------------------------------------------------ */
+/* 3. Watcher must not reload a dirty tab                             */
+/* ------------------------------------------------------------------ */
+await step("an external watcher event with unsaved edits shows a stale notice", async () => {
+  await typeInCode("// e2e-stale-marker");
+  await page.evaluate(() => {
+    window.dispatchEvent(
+      new CustomEvent("lume:fs-change", {
+        detail: { workspace: "/Users/demo/atlas", paths: ["src/main.rs"], kind: "modified" },
+      }),
+    );
+  });
+  await page.locator(".code-banner.is-stale").waitFor({ timeout: 5000 });
+  const text = await codeText();
+  if (!text.includes("e2e-stale-marker")) throw new Error("dirty tab was reloaded under the writer");
+  await page.screenshot({ path: ".screenshots/edit-stale-ink.png" });
+  await page.locator(".code-banner.is-stale button", { hasText: "继续编辑" }).click();
+  await page.waitForTimeout(300);
+  if ((await page.locator(".code-banner.is-stale").count()) !== 0) throw new Error("stale banner did not dismiss");
+});
+
+/* ------------------------------------------------------------------ */
+/* 4. Close confirmation                                              */
+/* ------------------------------------------------------------------ */
+await step("closing a dirty tab asks before discarding", async () => {
+  if ((await dirtyDots()) === 0) await typeInCode("// e2e-close-dirty");
+  let asked = false;
+  page.once("dialog", (dialog) => {
+    asked = true;
+    void dialog.dismiss();
+  });
+  await page.locator(".tabbar__close").first().click();
+  await page.waitForTimeout(700);
+  if (!asked) throw new Error("no confirm dialog when closing a dirty tab");
+  if ((await page.locator(".tabbar__tab").count()) !== 1) throw new Error("tab closed despite the cancel");
+  page.once("dialog", (dialog) => void dialog.accept());
+  await page.locator(".tabbar__close").first().click();
+  await page.waitForTimeout(800);
+  if ((await page.locator(".tabbar__tab").count()) !== 0) throw new Error("tab did not close after confirming");
+});
+
+/* ------------------------------------------------------------------ */
+/* 4b. Lume context menu replaces the WebView's native menu           */
+/* ------------------------------------------------------------------ */
+await step("right-click in code opens the localized Lume menu", async () => {
+  await goto("/?scene=code&theme=ink&lang=zh");
+  await waitCodeEditor();
+  await page.locator(".cm-content").first().click({ button: "right" });
+  await page.locator(".lm-menu").waitFor({ timeout: 5000 });
+  const labels = (await page.locator(".lm-menu__item").allInnerTexts()).join(" | ");
+  for (const expected of ["复制", "剪切", "粘贴", "全选", "在文件中查找", "跳转到行", "复制路径", "复制相对路径", "在访达中显示", "用默认应用打开"]) {
+    if (!labels.includes(expected)) throw new Error("menu is missing " + expected + ": " + labels);
+  }
+  await page.screenshot({ path: ".screenshots/edit-context-ink.png" });
+});
+
+await step("menu copy path writes the clipboard and typing still works", async () => {
+  await page.locator(".lm-menu__item", { hasText: "复制路径" }).click();
+  await page.waitForTimeout(300);
+  const clipboard = await page.evaluate(() => navigator.clipboard.readText());
+  if (clipboard !== CODE_FILE) throw new Error("clipboard=" + clipboard);
+  await typeInCode("// e2e-after-menu");
+  if ((await dirtyDots()) !== 1) throw new Error("typing stopped working after the context menu");
+  await page.keyboard.press("Meta+a");
+  await page.keyboard.press("Meta+c");
+  await page.waitForTimeout(300);
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  if (!copied.includes("e2e-after-menu")) throw new Error("Meta+C did not copy the selection");
+});
+
+/* ------------------------------------------------------------------ */
+/* 5. Markdown Edit / Preview                                         */
+/* ------------------------------------------------------------------ */
+await step("Markdown offers Preview and Edit, and edit mode is a real editor", async () => {
+  await goto("/?scene=docs&theme=ink&lang=zh");
+  await page.locator(".md-content h1").first().waitFor({ timeout: 15000 });
+  await page.waitForTimeout(700);
+  const edit = page.locator(".md-toolbar .lm-segmented__item", { hasText: "编辑" });
+  if ((await edit.count()) !== 1) throw new Error("Markdown has no Edit toggle");
+  await edit.click();
+  await page.locator(".md-source-editor .cm-content").waitFor({ timeout: 8000 });
+  const contenteditable = await page.locator(".md-source-editor .cm-content").getAttribute("contenteditable");
+  if (contenteditable !== "true") throw new Error("Markdown source editor is not editable");
+  if ((await page.locator(".md-content").count()) !== 0) throw new Error("preview still rendered in edit mode");
+});
+
+await step("Markdown edits save and re-render in Preview", async () => {
+  await page.locator(".md-source-editor .cm-content").click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.insertText("\n\n## E2E markdown heading");
+  await page.waitForTimeout(350);
+  if ((await dirtyDots()) !== 1) throw new Error("Markdown edit did not mark the tab dirty");
+  await saveWithShortcut();
+  const saved = await page.locator(".md-toolbar .code-save-state").first().innerText().catch(() => "");
+  if (!saved.includes("已保存")) throw new Error("no Markdown saved status: " + saved);
+  await page.locator(".md-toolbar .lm-segmented__item", { hasText: "预览" }).click();
+  await page.waitForTimeout(900);
+  const heading = await page.locator(".md-content h2", { hasText: "E2E markdown heading" }).count();
+  if (heading !== 1) throw new Error("saved Markdown heading missing from the preview");
+  if ((await dirtyDots()) !== 0) throw new Error("Markdown tab stayed dirty after save");
+  await page.screenshot({ path: ".screenshots/edit-markdown-preview-ink.png" });
+});
+
+await step("Markdown preview and source expose the Lume menu", async () => {
+  const box = await page.locator(".md-content").first().boundingBox();
+  await page.mouse.click(box.x + 60, box.y + 40, { button: "right" });
+  await page.locator(".lm-menu").waitFor({ timeout: 5000 });
+  const labels = (await page.locator(".lm-menu__item").allInnerTexts()).join(" | ");
+  if (labels.includes("剪切") || labels.includes("粘贴")) {
+    throw new Error("preview menu should be read-only: " + labels);
+  }
+  if (!labels.includes("复制路径")) throw new Error("preview menu missing path actions: " + labels);
+  await page.screenshot({ path: ".screenshots/edit-context-md-ink.png" });
+  await page.locator(".lm-menu__item", { hasText: "复制相对路径" }).click();
+  await page.waitForTimeout(300);
+  const relative = await page.evaluate(() => navigator.clipboard.readText());
+  if (relative !== "README.md") throw new Error("relative path clipboard=" + relative);
+
+  await page.locator(".md-toolbar .lm-segmented__item", { hasText: "编辑" }).click();
+  await page.locator(".md-source-editor .cm-content").waitFor({ timeout: 8000 });
+  await page.waitForTimeout(400);
+  await page.locator(".md-source-editor .cm-content").click({ button: "right" });
+  await page.locator(".lm-menu").waitFor({ timeout: 5000 });
+  const editLabels = (await page.locator(".lm-menu__item").allInnerTexts()).join(" | ");
+  if (!editLabels.includes("在文件中查找") || !editLabels.includes("粘贴")) {
+    throw new Error("source menu missing find/paste: " + editLabels);
+  }
+  await page.locator(".lm-menu__item", { hasText: "在文件中查找" }).click();
+  await page.locator(".md-source-editor .cm-search").waitFor({ timeout: 5000 });
+  const panel = await page.locator(".md-source-editor .cm-search").innerText();
+  if (!panel.includes("下一个") && !panel.includes("区分大小写")) {
+    throw new Error("find panel is not localized: " + panel);
+  }
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: ".screenshots/edit-context-md-edit-ink.png" });
+  await page.locator(".md-toolbar .lm-segmented__item", { hasText: "预览" }).click();
+  await page.waitForTimeout(600);
+});
+
+await step("Markdown conflict banner offers Reload and discards local text", async () => {
+  await page.evaluate((path) => window.__lumeMockTouch?.(path), README);
+  await page.locator(".md-toolbar .lm-segmented__item", { hasText: "编辑" }).click();
+  await page.locator(".md-source-editor .cm-content").waitFor({ timeout: 8000 });
+  await page.waitForTimeout(300);
+  await page.locator(".md-source-editor .cm-content").click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.insertText("\n\n## discarded heading");
+  await page.waitForTimeout(300);
+  await saveWithShortcut();
+  await page.locator(".md-banner.is-conflict").waitFor({ timeout: 5000 });
+  await page.screenshot({ path: ".screenshots/edit-markdown-conflict-ink.png" });
+  await page.locator(".md-banner.is-conflict button", { hasText: "从磁盘重新加载" }).click();
+  await page.waitForTimeout(900);
+  if ((await page.locator(".md-banner.is-conflict").count()) !== 0) throw new Error("Markdown conflict banner stayed");
+  await page.locator(".md-toolbar .lm-segmented__item", { hasText: "预览" }).click();
+  await page.waitForTimeout(700);
+  if ((await page.locator(".md-content h2", { hasText: "discarded heading" }).count()) !== 0) {
+    throw new Error("discarded Markdown edit leaked into the preview");
+  }
+  if ((await page.locator(".md-content h2", { hasText: "E2E markdown heading" }).count()) !== 1) {
+    throw new Error("saved Markdown heading disappeared after reload");
+  }
+});
+
+/* ------------------------------------------------------------------ */
+/* 6. Width modes and wide content breakout                           */
+/* ------------------------------------------------------------------ */
+const width = (selector) =>
+  page.locator(selector).last().evaluate((element) => Math.round(element.getBoundingClientRect().width));
+
+await step("narrow prose keeps the measure while code and tables break out", async () => {
+  const prose = await width(".md-content > p");
+  const code = await width(".md-content > .md-code");
+  const table = await width(".md-content > .md-table-wrap");
+  if (!(code > prose && table > prose)) {
+    throw new Error("wide blocks do not break out: prose=" + prose + " code=" + code + " table=" + table);
+  }
+});
+
+await step("full width mode widens the prose column", async () => {
+  const narrowProse = await width(".md-content > p");
+  await page.locator(".md-toolbar .lm-segmented__item", { hasText: "通栏" }).click();
+  await page.waitForTimeout(500);
+  const fullProse = await width(".md-content > p");
+  if (!(fullProse > narrowProse + 20)) {
+    throw new Error("full width did not widen the prose: " + narrowProse + " -> " + fullProse);
+  }
+  const fullCode = await width(".md-content > .md-code");
+  const scroll = await page.locator(".md-scroll").first().evaluate((element) => element.clientWidth);
+  if (fullCode < scroll - 100) throw new Error("code block is not using the full width: " + fullCode + "/" + scroll);
+  await page.screenshot({ path: ".screenshots/edit-width-full-ink.png" });
+  await page.locator(".md-toolbar .lm-segmented__item", { hasText: "窄" }).click();
+  await page.waitForTimeout(300);
+});
+
+await step("paper theme renders the editor and the new toolbar", async () => {
+  await page.keyboard.press("Meta+l");
+  await page.waitForTimeout(300);
+  await page.keyboard.press("Meta+l");
+  await page.waitForTimeout(900);
+  const theme = await page.evaluate(() => document.documentElement.dataset.theme);
+  if (theme !== "paper") throw new Error("theme=" + theme);
+  await page.screenshot({ path: ".screenshots/edit-markdown-paper.png" });
+  await page.keyboard.press("Meta+l");
+  await page.waitForTimeout(300);
+  await page.keyboard.press("Meta+l");
+  await page.waitForTimeout(800);
+  // A code file in Paper (and English) proves the editable toolbar follows the theme.
+  await goto("/?scene=code&theme=paper&lang=en");
+  await page.locator(".cm-content").first().waitFor({ timeout: 15000 });
+  await page.waitForTimeout(600);
+  await page.locator(".cm-content").first().click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.insertText("// paper theme edit");
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: ".screenshots/edit-code-paper.png" });
+  if ((await page.locator('.code-toolbar button[aria-label="Save"]').count()) !== 1) {
+    throw new Error("English save label missing");
+  }
+  // The context menu follows the UI language too.
+  await page.locator(".cm-content").first().click({ button: "right" });
+  await page.locator(".lm-menu").waitFor({ timeout: 5000 });
+  const labels = (await page.locator(".lm-menu__item").allInnerTexts()).join(" | ");
+  if (!labels.includes("Copy path") || !labels.includes("Find in file")) {
+    throw new Error("English context menu not localized: " + labels);
+  }
+  await page.screenshot({ path: ".screenshots/edit-context-paper.png" });
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(300);
+});
+
+/* ------------------------------------------------------------------ */
+/* 7. 980px: source pane uses the full viewer width                   */
+/* ------------------------------------------------------------------ */
+await context.close();
+const narrowContext = await browser.newContext({
+  viewport: { width: 980, height: 760 },
+  deviceScaleFactor: 2,
+  permissions: ["clipboard-read", "clipboard-write"],
+});
+const narrow = await narrowContext.newPage();
+narrow.setDefaultTimeout(12000);
+narrow.on("pageerror", (error) => errors.push("pageerror(narrow): " + error));
+narrow.on("console", (message) => {
+  if (message.type() === "error") errors.push("console(narrow): " + message.text());
+});
+
+await narrow.goto(base + "/?scene=docs&theme=ink&lang=zh", { waitUntil: "networkidle" });
+await narrow.locator(".md-content h1").first().waitFor({ timeout: 15000 });
+await narrow.waitForTimeout(700);
+
+await step("source/edit pane fills the viewer at 980px with horizontal scrolling", async () => {
+  await narrow.locator(".md-toolbar .lm-segmented__item", { hasText: "编辑" }).click();
+  await narrow.locator(".md-source-editor .cm-content").waitFor({ timeout: 8000 });
+  await narrow.waitForTimeout(400);
+  const pane = await narrow.locator(".md-editor-pane").evaluate((element) => Math.round(element.getBoundingClientRect().width));
+  const viewer = await narrow.locator(".md-viewer").evaluate((element) => Math.round(element.getBoundingClientRect().width));
+  if (Math.abs(pane - viewer) > 2) throw new Error("editor pane is narrower than the viewer: " + pane + "/" + viewer);
+  await narrow.locator(".md-source-editor .cm-content").click();
+  await narrow.keyboard.press("Control+End");
+  await narrow.keyboard.insertText("\nWIDE_SOURCE_LINE_" + "x".repeat(260));
+  await narrow.waitForTimeout(400);
+  const scroller = await narrow.locator(".md-source-editor .cm-scroller").evaluate((element) => ({
+    client: element.clientWidth,
+    scroll: element.scrollWidth,
+  }));
+  if (scroller.scroll <= scroller.client + 40) {
+    throw new Error("long source line does not scroll: " + JSON.stringify(scroller));
+  }
+  await narrow.screenshot({ path: ".screenshots/edit-source-980-ink.png" });
+});
+
+await step("wide code blocks and tables scroll instead of clipping at 980px", async () => {
+  await narrow.keyboard.press("Control+End");
+  await narrow.keyboard.insertText("\n\n```text\n" + "wide_code_token_".repeat(24) + "\n```\n");
+  await narrow.waitForTimeout(300);
+  await narrow.keyboard.press("Meta+s");
+  await narrow.waitForTimeout(700);
+  await narrow.locator(".md-toolbar .lm-segmented__item", { hasText: "预览" }).click();
+  await narrow.waitForTimeout(1200);
+  const metrics = await narrow.evaluate(() => {
+    const codes = Array.from(document.querySelectorAll(".md-content .md-code"));
+    const code = codes.find((item) => (item.textContent ?? "").includes("wide_code_token_")) ?? codes[codes.length - 1];
+    const pre = code?.querySelector(".md-code__pre");
+    const docs = document.querySelector(".md-doc");
+    const prose = document.querySelector(".md-content > p");
+    const mermaid = document.querySelector(".md-content .md-mermaid");
+    return {
+      pre: pre ? { client: pre.clientWidth, scroll: pre.scrollWidth } : null,
+      codeWidth: code ? Math.round(code.getBoundingClientRect().width) : 0,
+      proseWidth: prose ? Math.round(prose.getBoundingClientRect().width) : 0,
+      docWidth: docs ? Math.round(docs.getBoundingClientRect().width) : 0,
+      mermaidWidth: mermaid ? Math.round(mermaid.getBoundingClientRect().width) : 0,
+    };
+  });
+  if (!metrics.pre || metrics.pre.scroll <= metrics.pre.client + 40) {
+    throw new Error("wide code block is clipped instead of scrolling: " + JSON.stringify(metrics.pre));
+  }
+  if (!(metrics.codeWidth >= metrics.docWidth - 100)) {
+    throw new Error("code block did not use the full document width at 980px: " + JSON.stringify(metrics));
+  }
+  if (!(metrics.mermaidWidth >= metrics.docWidth - 100)) {
+    throw new Error("mermaid block did not use the full document width: " + JSON.stringify(metrics));
+  }
+  // Bring the wide fence into view so the screenshot shows the horizontal scroll.
+  await narrow.locator(".md-content .md-code", { hasText: "wide_code_token_" }).scrollIntoViewIfNeeded();
+  await narrow.waitForTimeout(500);
+  await narrow.screenshot({ path: ".screenshots/edit-wide-980-ink.png" });
+});
+
+/* ------------------------------------------------------------------ */
+/* 8. Disabling text editing returns read-only viewers                */
+/* ------------------------------------------------------------------ */
+await step("turning text editing off restores read-only code and source views", async () => {
+  await narrow.keyboard.press("Meta+,");
+  await narrow.locator(".settings-modal").waitFor({ timeout: 6000 });
+  await narrow.locator(".settings-search__field input").fill("文本编辑");
+  await narrow.waitForTimeout(500);
+  const row = narrow.locator(".settings-row", { hasText: "启用文本编辑" }).first();
+  await row.locator("button[role=switch]").click();
+  await narrow.waitForTimeout(400);
+  await narrow.keyboard.press("Escape");
+  await narrow.waitForTimeout(500);
+  if ((await narrow.locator(".md-toolbar .lm-segmented__item", { hasText: "编辑" }).count()) !== 0) {
+    throw new Error("Edit toggle is still offered after disabling editing");
+  }
+  await narrow.locator(".md-toolbar .lm-segmented__item", { hasText: "源码" }).click();
+  await narrow.waitForTimeout(600);
+  const source = await narrow.locator(".md-source__pre").evaluate((element) => ({
+    client: element.clientWidth,
+    scroll: element.scrollWidth,
+  }));
+  if (source.scroll <= source.client + 40) throw new Error("read-only source does not scroll: " + JSON.stringify(source));
+  await narrow.screenshot({ path: ".screenshots/edit-source-readonly-980-ink.png" });
+  // Scenes force default settings, so toggle the setting again on the code scene.
+  await narrow.goto(base + "/?scene=code&theme=ink&lang=zh", { waitUntil: "networkidle" });
+  await narrow.locator(".cm-content").first().waitFor({ timeout: 15000 });
+  await narrow.waitForTimeout(500);
+  await narrow.keyboard.press("Meta+,");
+  await narrow.locator(".settings-modal").waitFor({ timeout: 6000 });
+  await narrow.locator(".settings-search__field input").fill("文本编辑");
+  await narrow.waitForTimeout(500);
+  await narrow
+    .locator(".settings-row", { hasText: "启用文本编辑" })
+    .first()
+    .locator("button[role=switch]")
+    .click();
+  await narrow.waitForTimeout(400);
+  await narrow.keyboard.press("Escape");
+  await narrow.waitForTimeout(600);
+  const contenteditable = await narrow.locator(".cm-content").first().getAttribute("contenteditable");
+  if (contenteditable !== "false") throw new Error("code viewer is still editable after disabling: " + contenteditable);
+  if ((await narrow.locator('.code-toolbar button[aria-label="保存"]').count()) !== 0) {
+    throw new Error("save button still shown in the read-only viewer");
+  }
+  await narrow.screenshot({ path: ".screenshots/edit-readonly-980-ink.png" });
+});
+
+/* ------------------------------------------------------------------ */
+/* 9. Unsaved drafts survive a tab switch                             */
+/* ------------------------------------------------------------------ */
+await step("switching tabs keeps unsaved edits in the editor", async () => {
+  await narrow.goto(base + "/?scene=code&theme=ink&lang=zh", { waitUntil: "networkidle" });
+  await narrow.locator(".cm-content").first().waitFor({ timeout: 15000 });
+  await narrow.waitForTimeout(600);
+  await narrow.locator(".cm-content").first().click();
+  await narrow.keyboard.press("Control+End");
+  await narrow.keyboard.insertText("// e2e-draft-switch");
+  await narrow.waitForTimeout(400);
+  if ((await narrow.locator(".tabbar__dirty").count()) !== 1) throw new Error("draft edit not dirty");
+  await narrow.keyboard.press("Meta+p");
+  await narrow.locator(".quickopen-input").waitFor({ timeout: 5000 });
+  await narrow.locator(".quickopen-input").fill("architecture");
+  await narrow.locator(".quickopen-item").first().waitFor({ timeout: 6000 });
+  await narrow.locator(".quickopen-input").press("Enter");
+  await narrow.waitForTimeout(900);
+  await narrow.locator(".tabbar__tab", { hasText: "main.rs" }).click();
+  await narrow.locator(".cm-content").first().waitFor({ timeout: 8000 });
+  await narrow.waitForTimeout(500);
+  const text = await narrow.locator(".cm-content").first().innerText();
+  if (!text.includes("e2e-draft-switch")) throw new Error("unsaved code edit was lost on a tab switch");
+  if ((await narrow.locator(".tabbar__dirty").count()) !== 1) throw new Error("dirty state was lost on a tab switch");
+  await narrow.screenshot({ path: ".screenshots/edit-draft-restored-980-ink.png" });
+});
+
+console.log("\nSUMMARY " + JSON.stringify({ results, errors: errors.slice(0, 12) }, null, 2));
+await browser.close();
+if (results.some((result) => !result.ok) || errors.length > 0) process.exitCode = 1;

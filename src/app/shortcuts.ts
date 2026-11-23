@@ -96,6 +96,14 @@ export function useGlobalShortcuts(): void {
 
       }
 
+      if (key === "s") {
+        // Save the active editor through the store token; CodeMirror also
+        // handles Mod-s while focused, which prevents this branch.
+        event.preventDefault();
+        if (event.altKey) state.requestSaveAll();
+        else if (state.activeTabId) state.requestSave(state.activeTabId);
+        return;
+      }
       if (key === "k") {
         event.preventDefault();
         state.setPaletteOpen(!state.paletteOpen);
@@ -159,7 +167,7 @@ export function useGlobalShortcuts(): void {
       }
 
       // Never let the WebView handle browser-level shortcuts that would reload or navigate.
-      if (!isTypingTarget(event.target) && ["s", "u"].includes(key)) {
+      if (!isTypingTarget(event.target) && key === "u") {
         event.preventDefault();
       }
     };

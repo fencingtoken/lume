@@ -25,6 +25,8 @@ pub struct WorkspaceSpecInfo {
     pub folders: Vec<WorkspaceFolder>,
     /// Folders listed in the file that were missing, not directories, or malformed.
     pub skipped: usize,
+    /// Canonical spec path; the renderer derives the multi-root group id and name from it.
+    pub spec_path: String,
 }
 
 #[tauri::command]
@@ -157,7 +159,11 @@ pub fn workspace_read_spec(path: String) -> Result<WorkspaceSpecInfo, String> {
     if folders.is_empty() {
         return Err("工作区文件中没有可用的文件夹".into());
     }
-    Ok(WorkspaceSpecInfo { folders, skipped })
+    Ok(WorkspaceSpecInfo {
+        folders,
+        skipped,
+        spec_path: canonical.to_string_lossy().to_string(),
+    })
 }
 
 pub fn canonical_dir(path: &str) -> Result<PathBuf, String> {
@@ -207,6 +213,11 @@ mod tests {
         let info = workspace_read_spec(spec.to_string_lossy().to_string()).unwrap();
         assert_eq!(info.folders.len(), 2);
         assert_eq!(info.skipped, 2);
+        // The group identity in the renderer is the canonical spec path.
+        assert_eq!(
+            info.spec_path,
+            std::fs::canonicalize(&spec).unwrap().to_string_lossy().to_string()
+        );
         assert_eq!(
             info.folders[0].path,
             std::fs::canonicalize(&alpha).unwrap().to_string_lossy().to_string()

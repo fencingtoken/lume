@@ -47,6 +47,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   terminalHeight: 260,
   materialOpacity: 0.82,
   autoRefresh: true,
+  editableText: true,
 };
 
 export const DEFAULT_SESSION = {

@@ -1,9 +1,9 @@
 import { useMemo } from "react";
-import { GitBranch, Lock, Settings2, Languages, ArrowUp, ArrowDown } from "lucide-react";
+import { GitBranch, Lock, Pencil, Settings2, Languages, ArrowUp, ArrowDown } from "lucide-react";
 import type { Tab, Workspace } from "@/types";
-import { useAppStore } from "@/store/appStore";
+import { rootsOf, useAppStore } from "@/store/appStore";
 import { useT } from "@/i18n";
-import { languageLabelForPath } from "@/lib/language";
+import { languageLabelForPath, viewerKindForPath } from "@/lib/language";
 import { compactHomePath } from "@/lib/path";
 import { APP_VERSION } from "@/lib/defaults";
 
@@ -12,10 +12,13 @@ export function StatusBar({ workspace, activeTab }: { workspace: Workspace | nul
   const setSidebarView = useAppStore((state) => state.setSidebarView);
   const setSettingsOpen = useAppStore((state) => state.setSettingsOpen);
   const language = useAppStore((state) => state.settings.language);
+  const editableText = useAppStore((state) => state.settings.editableText);
   const updateSettings = useAppStore((state) => state.updateSettings);
   const git = useAppStore((state) => (workspace ? state.gitInfo[workspace.id] : null));
   const statuses = useAppStore((state) => (workspace ? state.gitStatus[workspace.id] : undefined));
 
+  const roots = useMemo(() => (workspace ? rootsOf(workspace) : []), [workspace]);
+  const isGroup = workspace?.kind === "workspace";
   const changeCount = statuses?.length ?? 0;
   const filePath =
     activeTab?.target.kind === "file"
@@ -24,23 +27,35 @@ export function StatusBar({ workspace, activeTab }: { workspace: Workspace | nul
         ? activeTab.target.path
         : null;
   const languageLabel = useMemo(() => (filePath ? languageLabelForPath(filePath) : ""), [filePath]);
+  const textKind = filePath ? viewerKindForPath(filePath) : null;
+  const editableTab = Boolean(
+    activeTab?.target.kind === "file" && editableText && (textKind === "code" || textKind === "markdown"),
+  );
 
   return (
     <footer className="statusbar">
       <div className="statusbar__left">
-        <span className="statusbar__readonly">
-          <Lock size={10.5} strokeWidth={2} />
-          {t("status.readOnly")}
-        </span>
-        {workspace?.isGit ? (
+        {editableTab ? (
+          <span className="statusbar__readonly statusbar__editable">
+            <Pencil size={10.5} strokeWidth={2} />
+            {t("status.editable")}
+            {activeTab?.dirty ? <span className="statusbar__unsaved">{t("status.unsaved")}</span> : null}
+          </span>
+        ) : (
+          <span className="statusbar__readonly">
+            <Lock size={10.5} strokeWidth={2} />
+            {t("status.readOnly")}
+          </span>
+        )}
+        {workspace?.isGit || isGroup ? (
           <button
             type="button"
             className="statusbar__item statusbar__branch"
             onClick={() => setSidebarView("git")}
-            title={t("sidebar.git")}
+            title={workspace?.specPath ?? workspace?.path}
           >
             <GitBranch size={11.5} />
-            <span className="statusbar__branch-name">{git?.branch ?? workspace.gitBranch ?? "—"}</span>
+            <span className="statusbar__branch-name">{git?.branch ?? workspace?.gitBranch ?? "—"}</span>
             {git && git.ahead > 0 ? (
               <span className="statusbar__ahead">
                 <ArrowUp size={9} />
@@ -55,6 +70,11 @@ export function StatusBar({ workspace, activeTab }: { workspace: Workspace | nul
             ) : null}
             {changeCount > 0 ? <span className="statusbar__changes">{changeCount}</span> : null}
           </button>
+        ) : null}
+        {isGroup ? (
+          <span className="statusbar__item statusbar__roots" title={workspace?.specPath ?? workspace?.path}>
+            {t("workspace.foldersCount", { count: roots.length })}
+          </span>
         ) : null}
         {filePath ? (
           <span className="statusbar__item statusbar__path" title={filePath}>

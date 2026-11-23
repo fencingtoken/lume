@@ -20,7 +20,7 @@ import {
   Link2,
   TriangleAlert,
 } from "lucide-react";
-import type { FileNode, Workspace } from "@/types";
+import type { FileNode, GitStatusEntry, Workspace } from "@/types";
 import { useT } from "@/i18n";
 import { api, copyText, revealPath } from "@/lib/ipc";
 import { isTauri } from "@/lib/platform";
@@ -104,25 +104,56 @@ const ROOT_SKELETON = [
 interface ExplorerTreeProps {
   workspace: Workspace;
   onAddFolder: () => void;
+  /**
+   * Workspace id used when a file is opened. Multi-root groups pass the group id
+   * so every root's tree feeds the same unified tab set.
+   */
+  openInWorkspaceId?: string;
+  /** Per-root git status (multi-root groups fetch one set per root). */
+  gitEntriesOverride?: GitStatusEntry[];
+  /**
+   * Namespaces the persisted expansion state. Multi-root groups pass the root
+   * id so two roots with identical relative paths ("src") do not collide.
+   */
+  relPrefix?: string;
+  /** Root name, used for the tree's accessible label. */
+  rootLabel?: string;
+  /** Root folder to list; defaults to the workspace path (single-root trees). */
+  rootPath?: string;
 }
 
 function skeletonWidth(depth: number): string {
   return 34 + ((depth * 9 + 17) % 26) + "%";
 }
 
-export function ExplorerTree({ workspace, onAddFolder }: ExplorerTreeProps) {
+export function ExplorerTree({
+  workspace,
+  onAddFolder,
+  openInWorkspaceId,
+  gitEntriesOverride,
+  relPrefix,
+  rootLabel,
+  rootPath,
+}: ExplorerTreeProps) {
   const t = useT();
-  const expandedPaths = useAppStore((state) => state.expanded[workspace.id]) ?? EMPTY_PATHS;
+  // Multi-root groups render one tree per root; each tree lists its own root.
+  const treePath = rootPath ?? workspace.path;
+  const stateKey = relPrefix ? workspace.id + "\u0000" + relPrefix : workspace.id;
+  const openIn = openInWorkspaceId ?? workspace.id;
+  const expandedPaths = useAppStore((state) => state.expanded[stateKey]) ?? EMPTY_PATHS;
   const setExpanded = useAppStore((state) => state.setExpanded);
   const openFile = useAppStore((state) => state.openFile);
   const ignorePatterns = useAppStore((state) => state.settings.ignorePatterns);
   const showIgnored = useAppStore((state) => state.settings.showIgnored);
-  const gitEntries = useAppStore((state) => state.gitStatus[workspace.id]);
-  // Bumped by the store whenever this workspace changed on disk.
+  const storedEntries = useAppStore((state) => state.gitStatus[workspace.id]);
+  const gitEntries = gitEntriesOverride ?? storedEntries;
+  // Bumped by the store whenever this workspace (or any root of the group)
+  // changed on disk.
   const fsRevision = useAppStore((state) => state.fsRevision[workspace.id]) ?? 0;
   const activePath = useAppStore((state) => {
     const tab = state.tabs.find((item) => item.id === state.activeTabId);
-    return tab && tab.target.kind === "file" && tab.workspaceId === workspace.id ? tab.target.path : null;
+    // Paths are absolute, so the active row can be matched without a root check.
+    return tab && tab.target.kind === "file" ? tab.target.path : null;
   });
 
   const ignore = useMemo(
@@ -176,7 +207,7 @@ export function ExplorerTree({ workspace, onAddFolder }: ExplorerTreeProps) {
       const gen = generation.current;
       setDirs((previous) => (previous[rel] ? previous : { ...previous, [rel]: { status: "loading" } }));
       api
-        .listDir(workspace.path, rel, ignore, showIgnored)
+        .listDir(treePath, rel, ignore, showIgnored)
         .then((nodes) => {
           if (generation.current !== gen) return;
           setDirs((previous) => ({ ...previous, [rel]: { status: "ready", nodes: sortFileNodes(nodes) } }));
@@ -191,7 +222,7 @@ export function ExplorerTree({ workspace, onAddFolder }: ExplorerTreeProps) {
           setDirs((previous) => ({ ...previous, [rel]: { status: "error", message } }));
         });
     },
-    [workspace.path, ignore, showIgnored],
+    [treePath, ignore, showIgnored],
   );
 
   useEffect(() => {
@@ -213,7 +244,7 @@ export function ExplorerTree({ workspace, onAddFolder }: ExplorerTreeProps) {
     (rel: string) => {
       const gen = generation.current;
       api
-        .listDir(workspace.path, rel, ignore, showIgnored)
+        .listDir(treePath, rel, ignore, showIgnored)
         .then((nodes) => {
           if (generation.current !== gen) return;
           setDirs((previous) =>
@@ -224,7 +255,7 @@ export function ExplorerTree({ workspace, onAddFolder }: ExplorerTreeProps) {
         })
         .catch(() => undefined);
     },
-    [workspace.path, ignore, showIgnored],
+    [treePath, ignore, showIgnored],
   );
 
   // Silent refresh on external changes: refetch every directory that is already
@@ -295,13 +326,13 @@ export function ExplorerTree({ workspace, onAddFolder }: ExplorerTreeProps) {
   const commitCollapse = useCallback(
     (path: string) => {
       const state = useAppStore.getState();
-      const current = state.expanded[workspace.id] ?? [];
+      const current = state.expanded[stateKey] ?? [];
       state.setExpanded(
-        workspace.id,
+        stateKey,
         current.filter((item) => item !== path),
       );
     },
-    [workspace.id],
+    [stateKey],
   );
 
   const markRevealing = useCallback(
@@ -385,12 +416,12 @@ export function ExplorerTree({ workspace, onAddFolder }: ExplorerTreeProps) {
   const expand = useCallback(
     (path: string) => {
       const state = useAppStore.getState();
-      const current = state.expanded[workspace.id] ?? [];
+      const current = state.expanded[stateKey] ?? [];
       if (current.includes(path)) return;
       revealWhenReady(path);
-      state.setExpanded(workspace.id, [...current, path]);
+      state.setExpanded(stateKey, [...current, path]);
     },
-    [revealWhenReady, workspace.id],
+    [revealWhenReady, stateKey],
   );
 
   const toggle = useCallback(
@@ -402,15 +433,15 @@ export function ExplorerTree({ workspace, onAddFolder }: ExplorerTreeProps) {
         return;
       }
       const state = useAppStore.getState();
-      const current = state.expanded[workspace.id] ?? [];
+      const current = state.expanded[stateKey] ?? [];
       if (current.includes(path)) {
         startCollapse(path);
       } else {
         revealWhenReady(path);
-        state.setExpanded(workspace.id, [...current, path]);
+        state.setExpanded(stateKey, [...current, path]);
       }
     },
-    [cancelCollapse, collapsing, revealWhenReady, startCollapse, workspace.id],
+    [cancelCollapse, collapsing, revealWhenReady, startCollapse, stateKey],
   );
 
   const ensureExpanded = useCallback(
@@ -432,10 +463,10 @@ export function ExplorerTree({ workspace, onAddFolder }: ExplorerTreeProps) {
         return;
       }
       if (!permanent) {
-        openFile(node.path, { preview: true });
+        openFile(node.path, { preview: true, workspaceId: openIn });
         return;
       }
-      openFile(node.path);
+      openFile(node.path, { workspaceId: openIn });
       // A preview tab that was already open must be promoted, not replaced.
       const state = useAppStore.getState();
       const tab = state.tabs.find(
@@ -443,7 +474,7 @@ export function ExplorerTree({ workspace, onAddFolder }: ExplorerTreeProps) {
       );
       if (tab?.preview) state.pinTab(tab.id);
     },
-    [openFile, toggle],
+    [openFile, openIn, toggle],
   );
 
   const copy = useCallback((value: string) => {
@@ -527,7 +558,7 @@ export function ExplorerTree({ workspace, onAddFolder }: ExplorerTreeProps) {
         id: "preview",
         label: t("explorer.openPreview"),
         icon: Eye,
-        onSelect: () => openFile(node.path, { preview: true }),
+        onSelect: () => openFile(node.path, { preview: true, workspaceId: openIn }),
       });
       items.push({ id: "separator-1", separator: true });
     }
@@ -551,7 +582,7 @@ export function ExplorerTree({ workspace, onAddFolder }: ExplorerTreeProps) {
       onSelect: () => copy(node.relPath),
     });
     return items;
-  }, [menu, t, activate, openFile, copy]);
+  }, [menu, t, activate, openFile, copy, openIn]);
 
   const root = dirs[""];
 
@@ -614,7 +645,7 @@ export function ExplorerTree({ workspace, onAddFolder }: ExplorerTreeProps) {
         ref={containerRef}
         className="explorer-tree"
         role="tree"
-        aria-label={t("explorer.treeLabel")}
+        aria-label={rootLabel ? t("explorer.treeLabel") + " · " + rootLabel : t("explorer.treeLabel")}
         aria-activedescendant={focusedIndex >= 0 ? "explorer-row-" + focusedIndex : undefined}
         tabIndex={0}
         onKeyDown={handleKeyDown}
@@ -760,6 +791,8 @@ export function ExplorerTree({ workspace, onAddFolder }: ExplorerTreeProps) {
               {fileStatus ? (
                 <span
                   className={clsx("explorer-badge", GIT_STATUS_CLASS[fileStatus.status])}
+                  role="img"
+                  aria-label={t(GIT_STATUS_KEY[fileStatus.status])}
                   title={t(GIT_STATUS_KEY[fileStatus.status])}
                 >
                   {GIT_STATUS_BADGE[fileStatus.status]}
@@ -768,6 +801,8 @@ export function ExplorerTree({ workspace, onAddFolder }: ExplorerTreeProps) {
               {!fileStatus && dirStatus ? (
                 <span
                   className={clsx("explorer-dot", GIT_STATUS_CLASS[dirStatus.status])}
+                  role="img"
+                  aria-label={t("explorer.changeCount", { count: dirStatus.count })}
                   title={t("explorer.changeCount", { count: dirStatus.count })}
                 />
               ) : null}

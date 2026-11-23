@@ -18,7 +18,7 @@ export const GIT_STATUS_BADGE: Record<GitFileStatus, string> = {
   deleted: "D",
   untracked: "U",
   renamed: "R",
-  conflicted: "!",
+  conflicted: "C",
 };
 
 export const GIT_STATUS_KEY: Record<GitFileStatus, TKey> = {

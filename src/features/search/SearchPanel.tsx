@@ -18,7 +18,7 @@ import { api } from "@/lib/ipc";
 import { baseName, dirName } from "@/lib/path";
 import { FileTypeIcon } from "@/ui/FileTypeIcon";
 import { useT } from "@/i18n";
-import { useAppStore } from "@/store/appStore";
+import { rootsOf, useAppStore } from "@/store/appStore";
 import { Button } from "@/ui/Button";
 import { EmptyState } from "@/ui/EmptyState";
 import { IconButton } from "@/ui/IconButton";
@@ -35,8 +35,17 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** A merged multi-root result is truncated when any root truncated or the cap hit. */
+function satisfiedTruncated(results: SearchResult[], totalHits: number): boolean {
+  return results.some((result) => result.truncated) || totalHits > MAX_RESULTS;
+}
+
 interface HitGroup {
+  /** Group identity: the absolute path for multi-root, the relPath otherwise. */
+  key: string;
   relPath: string;
+  /** Root that produced the hits (multi-root groups only). */
+  rootName: string;
   hits: SearchHit[];
 }
 
@@ -45,6 +54,16 @@ export function SearchPanel() {
   const workspace = useAppStore(
     (state) => state.workspaces.find((item) => item.id === state.activeWorkspaceId) ?? null,
   );
+  // Full-text search fans out over every available root of a multi-root group
+  // and merges the results; a single folder is the one-root fast path.
+  const roots = useMemo(() => {
+    if (!workspace) return [] as { id: string; path: string; name: string }[];
+    return rootsOf(workspace)
+      .filter((root) => root.available !== false)
+      .map((root) => ({ id: root.id, path: root.path, name: root.name }));
+  }, [workspace]);
+  const rootsKey = useMemo(() => roots.map((root) => root.path).join("\u0000"), [roots]);
+  const isGroup = workspace?.kind === "workspace";
   const ignorePatterns = useAppStore((state) => state.settings.ignorePatterns);
   const refreshToken = useAppStore((state) => state.refreshToken);
   const searchFocusToken = useAppStore((state) => state.searchFocusToken);
@@ -85,9 +104,9 @@ export function SearchPanel() {
     return () => window.clearTimeout(handle);
   }, [searchFocusToken]);
 
-  // Debounced content search.
+  // Debounced content search across the workspace roots.
   useEffect(() => {
-    if (!workspace) {
+    if (!workspace || roots.length === 0) {
       requestRef.current += 1;
       setResult(null);
       setError(null);
@@ -108,18 +127,38 @@ export function SearchPanel() {
     const timer = window.setTimeout(() => {
       void (async () => {
         try {
-          const response = await api.searchText({
-            workspacePath: workspace.path,
-            query: text,
-            regex,
-            caseSensitive,
-            wholeWord,
-            include: include.trim() ? include.trim() : null,
-            ignore,
-            maxResults: MAX_RESULTS,
-          });
+          const perRoot = Math.max(1, Math.ceil(MAX_RESULTS / Math.max(1, roots.length)));
+          const settled = await Promise.allSettled(
+            roots.map((root) =>
+              api.searchText({
+                workspacePath: root.path,
+                query: text,
+                regex,
+                caseSensitive,
+                wholeWord,
+                include: include.trim() ? include.trim() : null,
+                ignore,
+                maxResults: roots.length > 1 ? perRoot : MAX_RESULTS,
+              }),
+            ),
+          );
           if (requestRef.current !== requestId) return;
-          setResult(response);
+          const fulfilled = settled.filter(
+            (item): item is PromiseFulfilledResult<SearchResult> => item.status === "fulfilled",
+          );
+          if (fulfilled.length === 0) {
+            const failed = settled.find(
+              (item): item is PromiseRejectedResult => item.status === "rejected",
+            );
+            throw failed?.reason ?? new Error("Search failed");
+          }
+          const allHits = fulfilled.flatMap((item) => item.value.hits);
+          const hits = allHits.slice(0, MAX_RESULTS);
+          setResult({
+            hits,
+            truncated: satisfiedTruncated(fulfilled.map((item) => item.value), allHits.length),
+            filesScanned: fulfilled.reduce((total, item) => total + item.value.filesScanned, 0),
+          });
           setError(null);
           setActiveIndex(0);
         } catch (failure) {
@@ -132,22 +171,38 @@ export function SearchPanel() {
       })();
     }, SEARCH_DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
-  }, [query, regex, caseSensitive, wholeWord, include, workspace?.path, ignoreKey, refreshToken, retryToken]);
+  }, [query, regex, caseSensitive, wholeWord, include, workspace?.path, rootsKey, ignoreKey, refreshToken, retryToken]);
 
   const groups = useMemo<HitGroup[]>(() => {
-    const map = new Map<string, SearchHit[]>();
+    const multiRoot = workspace?.kind === "workspace";
+    const findRoot = (path: string) =>
+      roots.find((root) => path === root.path || path.startsWith(root.path + "/")) ?? null;
+    const map = new Map<string, { relPath: string; rootName: string; hits: SearchHit[] }>();
     for (const hit of result?.hits ?? []) {
-      const bucket = map.get(hit.relPath);
-      if (bucket) bucket.push(hit);
-      else map.set(hit.relPath, [hit]);
+      // Absolute paths key multi-root groups so equal relPaths in two roots do
+      // not collapse into one file group.
+      const key = multiRoot ? hit.path : hit.relPath;
+      const root = multiRoot ? findRoot(hit.path) : null;
+      const bucket = map.get(key);
+      if (bucket) bucket.hits.push(hit);
+      else map.set(key, { relPath: hit.relPath, rootName: root?.name ?? "", hits: [hit] });
     }
-    const list = Array.from(map, ([relPath, hits]) => ({
-      relPath,
-      hits: hits.slice().sort((a, b) => a.line - b.line || a.column - b.column),
+    const list = Array.from(map, ([key, value]) => ({
+      key,
+      relPath: value.relPath,
+      rootName: value.rootName,
+      hits: value.hits.slice().sort((a, b) => a.line - b.line || a.column - b.column),
     }));
-    list.sort((a, b) => a.relPath.localeCompare(b.relPath));
+    list.sort(
+      (a, b) => a.rootName.localeCompare(b.rootName) || a.relPath.localeCompare(b.relPath),
+    );
     return list;
-  }, [result]);
+  }, [result, roots, workspace]);
+
+  const groupKeyForHit = useCallback(
+    (hit: SearchHit) => (workspace?.kind === "workspace" ? hit.path : hit.relPath),
+    [workspace],
+  );
 
   const flatHits = useMemo(() => groups.flatMap((group) => group.hits), [groups]);
 
@@ -164,17 +219,23 @@ export function SearchPanel() {
     });
   }, [groups]);
 
-  const openHit = useCallback((hit: SearchHit) => {
-    useAppStore.getState().openFile(hit.path, { line: hit.line });
-    const active = document.activeElement;
-    if (active instanceof HTMLElement) active.blur();
-  }, []);
+  const openHit = useCallback(
+    (hit: SearchHit) => {
+      useAppStore.getState().openFile(hit.path, {
+        line: hit.line,
+        workspaceId: useAppStore.getState().activeWorkspaceId ?? undefined,
+      });
+      const active = document.activeElement;
+      if (active instanceof HTMLElement) active.blur();
+    },
+    [],
+  );
 
-  const expandGroup = useCallback((relPath: string) => {
+  const expandGroup = useCallback((key: string) => {
     setCollapsed((current) => {
-      if (!current.has(relPath)) return current;
+      if (!current.has(key)) return current;
       const next = new Set(current);
-      next.delete(relPath);
+      next.delete(key);
       return next;
     });
   }, []);
@@ -185,9 +246,9 @@ export function SearchPanel() {
       const next = Math.min(flatHits.length - 1, Math.max(0, activeIndex + delta));
       setActiveIndex(next);
       const hit = flatHits[next];
-      if (hit) expandGroup(hit.relPath);
+      if (hit) expandGroup(groupKeyForHit(hit));
     },
-    [activeIndex, expandGroup, flatHits],
+    [activeIndex, expandGroup, flatHits, groupKeyForHit],
   );
 
   const clearQuery = useCallback(() => {
@@ -246,11 +307,11 @@ export function SearchPanel() {
     [activeIndex, flatHits, handleEscape, moveActive, openHit],
   );
 
-  const toggleCollapsed = useCallback((relPath: string) => {
+  const toggleCollapsed = useCallback((key: string) => {
     setCollapsed((current) => {
       const next = new Set(current);
-      if (next.has(relPath)) next.delete(relPath);
-      else next.add(relPath);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
       return next;
     });
   }, []);
@@ -261,14 +322,16 @@ export function SearchPanel() {
     if (!result || flatHits.length === 0) return;
     const index = Math.min(activeIndex, flatHits.length - 1);
     const hit = flatHits[index];
-    if (hit && collapsed.has(hit.relPath)) {
-      const firstVisible = flatHits.findIndex((item) => !collapsed.has(item.relPath));
+    if (hit && collapsed.has(groupKeyForHit(hit))) {
+      const firstVisible = flatHits.findIndex(
+        (item) => !collapsed.has(groupKeyForHit(item)),
+      );
       if (firstVisible >= 0) setActiveIndex(firstVisible);
       return;
     }
     const node = bodyRef.current?.querySelector<HTMLElement>('[data-hit-index="' + index + '"]');
     node?.scrollIntoView({ block: "nearest" });
-  }, [activeIndex, collapsedKey, flatHits, result]);
+  }, [activeIndex, collapsedKey, flatHits, groupKeyForHit, result]);
 
   const filtersActive = caseSensitive || wholeWord || regex || Boolean(include.trim());
   const isRegexError = Boolean(error && error.toLowerCase().startsWith("invalid regular expression"));
@@ -366,16 +429,16 @@ export function SearchPanel() {
         ) : null}
         <div className={clsx("search-groups", pending && "is-pending")}>
           {groups.map((group, groupIndex) => {
-            const isCollapsed = collapsed.has(group.relPath);
+            const isCollapsed = collapsed.has(group.key);
             const dir = dirName(group.relPath);
             const showDir = dir !== group.relPath && dir !== "." && dir !== "";
             return (
-              <section className="search-group" key={group.relPath}>
+              <section className="search-group" key={group.key}>
                 <button
                   type="button"
                   className="search-group-head"
                   aria-expanded={!isCollapsed}
-                  onClick={() => toggleCollapsed(group.relPath)}
+                  onClick={() => toggleCollapsed(group.key)}
                 >
                   <span className="search-chevron">
                     {isCollapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
@@ -386,6 +449,11 @@ export function SearchPanel() {
                     className="search-file-icon"
                   />
                   <span className="search-file-name">{baseName(group.relPath)}</span>
+                  {group.rootName ? (
+                    <span className="search-file-root" title={group.rootName}>
+                      {group.rootName}
+                    </span>
+                  ) : null}
                   {showDir ? <span className="search-file-dir">{dir}</span> : null}
                   <span className="search-file-count">{group.hits.length}</span>
                 </button>
@@ -518,9 +586,14 @@ export function SearchPanel() {
           />
         ) : null}
         {workspace ? (
-          <div className="search-scope" title={workspace.path}>
+          <div className="search-scope" title={workspace.specPath ?? workspace.path}>
             <FolderSearch size={11} strokeWidth={1.8} />
             <span className="search-scope-name">{t("search.scope", { name: workspace.name })}</span>
+            {isGroup ? (
+              <span className="search-scope-count">
+                {t("workspace.foldersCount", { count: roots.length })}
+              </span>
+            ) : null}
           </div>
         ) : null}
       </div>

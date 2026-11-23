@@ -8,16 +8,21 @@ import {
   CircleCheck,
   Copy,
   FileDiff,
+  FileDigit,
   FileText,
   FolderOpen,
   GitBranch,
   GitCommitHorizontal,
+  Hash,
+  MessageSquare,
+  MoreHorizontal,
   RefreshCw,
   Search,
+  UserRound,
 } from "lucide-react";
 import type { GitCommit, GitStatusEntry } from "@/types";
 import { useLanguage, useT } from "@/i18n";
-import { useAppStore } from "@/store/appStore";
+import { rootsOf, useAppStore } from "@/store/appStore";
 import { api, copyText, revealPath } from "@/lib/ipc";
 import { formatTime } from "@/lib/format";
 import { compactHomePath } from "@/lib/path";
@@ -33,6 +38,8 @@ import {
   STATUS_LABEL_KEY,
   STATUS_LETTER,
 } from "./diffModel";
+import { buildCommitPatch, commitAuthorTime, shortCommitHash } from "./commitActions";
+import { useGitCopy } from "./useGitCopy";
 import "./git.css";
 
 type PanelTab = "changes" | "history";
@@ -41,6 +48,13 @@ interface ContextState {
   x: number;
   y: number;
   entry: GitStatusEntry;
+}
+
+interface CommitContextState {
+  x: number;
+  y: number;
+  commit: GitCommit;
+  rootPath: string;
 }
 
 function normalizeTime(value: number): number {
@@ -53,6 +67,19 @@ function errorMessage(error: unknown): string {
   return String(error);
 }
 
+/** Bucket a status list into the four Changes sections (per root for groups). */
+function groupStatuses(all: GitStatusEntry[]) {
+  return {
+    staged: all.filter((entry) => entry.staged && entry.status !== "conflicted"),
+    changed: all.filter(
+      (entry) => !entry.staged && entry.status !== "untracked" && entry.status !== "conflicted",
+    ),
+    untracked: all.filter((entry) => !entry.staged && entry.status === "untracked"),
+    conflicted: all.filter((entry) => entry.status === "conflicted"),
+    total: all.length,
+  };
+}
+
 export function GitPanel() {
   const t = useT();
   const language = useLanguage();
@@ -61,8 +88,14 @@ export function GitPanel() {
   );
   const workspaceId = workspace?.id ?? null;
   const workspacePath = workspace?.path ?? null;
+  // A multi-root group shows one Changes section per root and lets History pick
+  // which repository it is reading.
+  const roots = useMemo(() => (workspace ? rootsOf(workspace).filter((root) => root.available !== false) : []), [workspace]);
+  const isMulti = workspace?.kind === "workspace";
   const info = useAppStore((state) => (workspaceId ? state.gitInfo[workspaceId] : null));
   const entries = useAppStore((state) => (workspaceId ? state.gitStatus[workspaceId] : undefined));
+  const rootGitInfo = useAppStore((state) => state.rootGitInfo);
+  const rootGitStatus = useAppStore((state) => state.rootGitStatus);
   const refreshGit = useAppStore((state) => state.refreshGit);
   const refreshToken = useAppStore((state) => state.refreshToken);
   const gitVersion = useAppStore((state) => state.gitVersion);
@@ -74,24 +107,42 @@ export function GitPanel() {
   const [refreshing, setRefreshing] = useState(false);
   const [filter, setFilter] = useState("");
   const [history, setHistory] = useState<GitCommit[]>([]);
+  const [historyRootPath, setHistoryRootPath] = useState<string | null>(null);
   const [historyLimit, setHistoryLimit] = useState(100);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [historyNonce, setHistoryNonce] = useState(0);
   const [menu, setMenu] = useState<ContextState | null>(null);
+  const [commitMenu, setCommitMenu] = useState<CommitContextState | null>(null);
+  const [diffCopying, setDiffCopying] = useState(false);
+  const { toast, show, copy } = useGitCopy();
   const requestId = useRef(0);
 
+  const gitRoots = useMemo(() => roots.filter((root) => root.isGit), [roots]);
+  const primaryGitRoot = gitRoots[0] ?? null;
+  const primaryRootInfo = primaryGitRoot ? (rootGitInfo[primaryGitRoot.id] ?? null) : null;
+  const activeHistoryRoot = useMemo(
+    () => roots.find((root) => root.path === historyRootPath) ?? gitRoots[0] ?? null,
+    [roots, historyRootPath, gitRoots],
+  );
+  const historyWorkspacePath = isMulti ? (activeHistoryRoot?.path ?? null) : workspacePath;
+  const historyIsRepo = isMulti ? Boolean(activeHistoryRoot?.isGit) : Boolean(workspace?.isGit);
+
   const hasWorkspace = Boolean(workspace && workspacePath);
-  const isRepo = Boolean(workspace?.isGit) && info !== null;
+  const isRepo = isMulti ? gitRoots.length > 0 : Boolean(workspace?.isGit) && info !== null;
   const loadingStatus = hasWorkspace && workspace?.isGit && entries === undefined;
-  const branchLabel =
-    info === undefined
+  const branchLabel = isMulti
+    ? primaryGitRoot
+      ? primaryRootInfo?.branch ?? primaryGitRoot.gitBranch ?? t("git.detached")
+      : t("git.noRepo")
+    : info === undefined
       ? "…"
       : info === null
         ? workspace?.isGit
           ? t("git.error")
           : t("git.noRepo")
         : info.branch || t("git.detached");
+
 
   useEffect(() => {
     if (!workspaceId) return;
@@ -106,14 +157,15 @@ export function GitPanel() {
   }, [workspaceId, refreshToken, refreshGit]);
 
   useEffect(() => {
-    if (tab !== "history" || !workspacePath) return;
+    if (tab !== "history" || !historyWorkspacePath || !historyIsRepo) return;
     let cancelled = false;
     const current = requestId.current + 1;
     requestId.current = current;
     setHistoryLoading(true);
     setHistoryError(null);
+    setHistory([]);
     api
-      .gitLog(workspacePath, null, historyLimit)
+      .gitLog(historyWorkspacePath, null, historyLimit)
       .then((list) => {
         if (cancelled || requestId.current !== current) return;
         setHistory(list);
@@ -129,20 +181,10 @@ export function GitPanel() {
     return () => {
       cancelled = true;
     };
-  }, [tab, workspacePath, historyLimit, gitVersion, historyNonce]);
+  }, [tab, historyWorkspacePath, historyIsRepo, historyLimit, gitVersion, historyNonce]);
 
-  const grouped = useMemo(() => {
-    const all = entries ?? [];
-    return {
-      staged: all.filter((entry) => entry.staged && entry.status !== "conflicted"),
-      changed: all.filter(
-        (entry) => !entry.staged && entry.status !== "untracked" && entry.status !== "conflicted",
-      ),
-      untracked: all.filter((entry) => !entry.staged && entry.status === "untracked"),
-      conflicted: all.filter((entry) => entry.status === "conflicted"),
-      total: all.length,
-    };
-  }, [entries]);
+  const grouped = useMemo(() => groupStatuses(entries ?? []), [entries]);
+
 
   const filteredHistory = useMemo(() => {
     const query = filter.trim().toLowerCase();
@@ -166,7 +208,9 @@ export function GitPanel() {
   };
 
   const openEntry = (entry: GitStatusEntry) => {
-    openDiff(entry.path, entry.status);
+    // Passing the active workspace id keeps multi-root diffs in the group's tab
+    // set; the store resolves the owning root for the relative path.
+    openDiff(entry.path, entry.status, undefined, workspace?.id);
   };
 
   const handleContext = (event: React.MouseEvent, entry: GitStatusEntry) => {
@@ -186,7 +230,7 @@ export function GitPanel() {
           id: "file",
           label: t("git.openFile"),
           icon: FileText,
-          onSelect: () => openFile(menu.entry.path),
+          onSelect: () => openFile(menu.entry.path, { workspaceId: workspace?.id }),
         },
         {
           id: "reveal",
@@ -204,9 +248,116 @@ export function GitPanel() {
       ]
     : [];
 
+  const openCommitMenu = (event: React.MouseEvent, commit: GitCommit) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setCommitMenu({
+      x: event.clientX,
+      y: event.clientY,
+      commit,
+      rootPath: historyWorkspacePath ?? workspacePath ?? "",
+    });
+  };
+
+  const openCommitMenuAtButton = (
+    event: React.MouseEvent<HTMLButtonElement>,
+    commit: GitCommit,
+  ) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const rect = event.currentTarget.getBoundingClientRect();
+    setCommitMenu({
+      x: rect.right,
+      y: rect.bottom + 4,
+      commit,
+      rootPath: historyWorkspacePath ?? workspacePath ?? "",
+    });
+  };
+
+  const copyCommitDiff = async (target: CommitContextState) => {
+    if (diffCopying) return;
+    if (!target.rootPath) {
+      show(t("git.copyFailed"), "error");
+      return;
+    }
+    setDiffCopying(true);
+    try {
+      const patch = await buildCommitPatch(target.rootPath, target.commit.id);
+      await copy(patch, t("git.copied"), t("git.copyFailed"));
+    } catch (reason: unknown) {
+      show(t("git.copyFailed") + " · " + errorMessage(reason), "error");
+    } finally {
+      setDiffCopying(false);
+    }
+  };
+
+  const commitMenuItems: MenuEntry[] = commitMenu
+    ? [
+        {
+          id: "open",
+          label: t("git.openCommit"),
+          icon: GitCommitHorizontal,
+          onSelect: () =>
+            openCommit(commitMenu.commit.id, {
+              workspaceId: workspace?.id,
+              rootPath: commitMenu.rootPath || undefined,
+            }),
+        },
+        { id: "sep-hash", separator: true },
+        {
+          id: "copy-hash",
+          label: t("git.copyHash"),
+          icon: Hash,
+          onSelect: () =>
+            void copy(commitMenu.commit.id, t("git.hashCopied"), t("git.copyFailed")),
+        },
+        {
+          id: "copy-short-hash",
+          label: t("git.copyShortHash"),
+          icon: FileDigit,
+          onSelect: () =>
+            void copy(
+              shortCommitHash(commitMenu.commit),
+              t("git.copied"),
+              t("git.copyFailed"),
+            ),
+        },
+        {
+          id: "copy-message",
+          label: t("git.copyMessage"),
+          icon: MessageSquare,
+          disabled: !commitMenu.commit.summary.trim(),
+          onSelect: () =>
+            void copy(commitMenu.commit.summary, t("git.copied"), t("git.copyFailed")),
+        },
+        {
+          id: "copy-author",
+          label: t("git.copyAuthorTime"),
+          icon: UserRound,
+          onSelect: () =>
+            void copy(
+              commitAuthorTime(commitMenu.commit, language),
+              t("git.copied"),
+              t("git.copyFailed"),
+            ),
+        },
+        { id: "sep-diff", separator: true },
+        {
+          id: "copy-diff",
+          label: t("git.copyDiff"),
+          icon: FileDiff,
+          disabled: diffCopying,
+          onSelect: () => void copyCommitDiff(commitMenu),
+        },
+      ]
+    : [];
+
   const focusSibling = (event: React.KeyboardEvent<HTMLButtonElement>) => {
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    const container = event.currentTarget.parentElement;
+    const container =
+      event.currentTarget.closest(".git-commits") ??
+      event.currentTarget.closest(".git-group__rows") ??
+      event.currentTarget.parentElement;
     if (!container) return;
     const rows = Array.from(container.querySelectorAll<HTMLButtonElement>("[data-git-row]"));
     const index = rows.indexOf(event.currentTarget);
@@ -266,7 +417,57 @@ export function GitPanel() {
     );
   };
 
+  const renderMultiChanges = () => {
+    return (
+      <div className="git-roots">
+        {roots.map((root) => {
+          const rootInfo = rootGitInfo[root.id];
+          const statuses = rootGitStatus[root.id] ?? [];
+          const rootGrouped = groupStatuses(statuses);
+          return (
+            <section className="git-root-section" key={root.id} aria-label={root.name}>
+              <header className="git-root-head">
+                <GitBranch size={11} strokeWidth={1.9} aria-hidden="true" />
+                <span className="git-root-name" title={root.path}>
+                  {root.name}
+                </span>
+                {root.isGit ? (
+                  <span className="git-root-branch">{rootInfo?.branch ?? root.gitBranch ?? "…"}</span>
+                ) : null}
+                {statuses.length > 0 ? (
+                  <span className="git-root-count">{statuses.length}</span>
+                ) : null}
+              </header>
+              <div className="git-root-body">
+                {!root.isGit ? (
+                  <div className="git-root-empty">{t("git.noRepo")}</div>
+                ) : rootInfo === undefined ? (
+                  <div className="git-loading">
+                    <Spinner size={13} />
+                    <span>{t("git.loading")}</span>
+                  </div>
+                ) : rootInfo === null ? (
+                  <div className="git-root-empty">{t("git.error")}</div>
+                ) : rootGrouped.total === 0 ? (
+                  <div className="git-root-empty">{t("git.clean")}</div>
+                ) : (
+                  <>
+                    {renderGroup(t("git.staged"), rootGrouped.staged, "added")}
+                    {renderGroup(t("git.unstaged"), rootGrouped.changed, "modified")}
+                    {renderGroup(t("git.untracked"), rootGrouped.untracked, "untracked")}
+                    {renderGroup(t("git.conflicted"), rootGrouped.conflicted, "conflicted")}
+                  </>
+                )}
+              </div>
+            </section>
+          );
+        })}
+      </div>
+    );
+  };
+
   const renderChanges = () => {
+    if (isMulti) return renderMultiChanges();
     if (!workspace) {
       return <EmptyState icon={GitBranch} title={t("git.noRepo")} description={t("git.cleanHint")} compact />;
     }
@@ -327,11 +528,33 @@ export function GitPanel() {
     if (!hasWorkspace) {
       return <EmptyState icon={GitBranch} title={t("git.noRepo")} compact />;
     }
-    if (!workspace?.isGit) {
+    if (isMulti) {
+      if (!activeHistoryRoot || !activeHistoryRoot.isGit) {
+        return <EmptyState icon={GitBranch} title={t("git.noRepo")} compact />;
+      }
+    } else if (!workspace?.isGit) {
       return <EmptyState icon={GitBranch} title={t("git.noRepo")} compact />;
     }
     return (
       <div className="git-history">
+        {isMulti && gitRoots.length > 1 ? (
+          <div className="git-root-selector" role="tablist" aria-label={t("sidebar.git")}>
+            {gitRoots.map((root) => (
+              <button
+                key={root.id}
+                type="button"
+                role="tab"
+                aria-selected={root.id === activeHistoryRoot?.id}
+                className={clsx("git-root-chip", root.id === activeHistoryRoot?.id && "is-active")}
+                title={root.path}
+                onClick={() => setHistoryRootPath(root.path)}
+              >
+                <GitBranch size={10} strokeWidth={2} aria-hidden="true" />
+                <span className="git-root-chip__name">{root.name}</span>
+              </button>
+            ))}
+          </div>
+        ) : null}
         <TextField
           className="git-history__filter"
           inputSize="sm"
@@ -367,30 +590,50 @@ export function GitPanel() {
           {filteredHistory.map((commit) => {
             const initial = (commit.author.trim()[0] ?? "?").toUpperCase();
             return (
-              <button
-                key={commit.id}
-                type="button"
-                data-git-row
-                className="git-commit"
-                title={commit.summary}
-                onClick={() => openCommit(commit.id)}
-                onKeyDown={focusSibling}
-              >
-                <span className="git-commit__avatar" aria-hidden="true">
-                  {initial}
-                </span>
-                <span className="git-commit__text">
-                  <span className="git-commit__summary">{commit.summary || commit.shortId}</span>
-                  <span className="git-commit__meta">
-                    <span className="git-commit__author">{commit.author}</span>
-                    <span className="git-commit__dot" aria-hidden="true">
-                      ·
-                    </span>
-                    <span>{formatTime(normalizeTime(commit.time), language)}</span>
-                    <span className="git-commit__hash">{commit.shortId}</span>
+              <div className="git-commit-wrap" key={commit.id}>
+                <button
+                  type="button"
+                  data-git-row
+                  data-commit-id={commit.id}
+                  className="git-commit"
+                  title={commit.summary}
+                  onClick={() =>
+                    openCommit(commit.id, {
+                      workspaceId: workspace?.id,
+                      rootPath: historyWorkspacePath ?? undefined,
+                    })
+                  }
+                  onContextMenu={(event) => openCommitMenu(event, commit)}
+                  onKeyDown={focusSibling}
+                >
+                  <span className="git-commit__avatar" aria-hidden="true">
+                    {initial}
                   </span>
-                </span>
-              </button>
+                  <span className="git-commit__text">
+                    <span className="git-commit__summary">{commit.summary || commit.shortId}</span>
+                    <span className="git-commit__meta">
+                      <span className="git-commit__author">{commit.author}</span>
+                      <span className="git-commit__dot" aria-hidden="true">
+                        ·
+                      </span>
+                      <span>{formatTime(normalizeTime(commit.time), language)}</span>
+                      <span className="git-commit__hash">{commit.shortId}</span>
+                    </span>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="git-commit__more"
+                  aria-label={t("git.commitActions")}
+                  data-tip={t("git.moreActions")}
+                  data-tip-pos="left"
+                  data-commit-more
+                  onClick={(event) => openCommitMenuAtButton(event, commit)}
+                  onContextMenu={(event) => openCommitMenu(event, commit)}
+                >
+                  <MoreHorizontal size={13} strokeWidth={2} aria-hidden="true" />
+                </button>
+              </div>
             );
           })}
         </div>
@@ -421,6 +664,14 @@ export function GitPanel() {
           <div className="git-head__repo">
             <GitBranch size={12} strokeWidth={1.8} aria-hidden="true" />
             <span className="git-head__branch">{branchLabel}</span>
+            {isMulti ? (
+              <span
+                className="git-root-total"
+                title={workspace?.specPath ?? workspace?.path}
+              >
+                {t("workspace.foldersCount", { count: roots.length })}
+              </span>
+            ) : null}
             {isRepo && info && info.ahead > 0 ? (
               <span className="git-pill git-pill--ahead" title={t("git.ahead", { n: info.ahead })}>
                 <ArrowUp size={10} strokeWidth={2.2} aria-hidden="true" />
@@ -478,6 +729,25 @@ export function GitPanel() {
 
       {menu ? (
         <Menu x={menu.x} y={menu.y} items={menuItems} onClose={() => setMenu(null)} />
+      ) : null}
+      {commitMenu ? (
+        <Menu
+          x={commitMenu.x}
+          y={commitMenu.y}
+          items={commitMenuItems}
+          minWidth={224}
+          onClose={() => setCommitMenu(null)}
+        />
+      ) : null}
+      {toast ? (
+        <div
+          className={"git-toast git-toast--" + toast.tone}
+          role={toast.tone === "error" ? "alert" : "status"}
+          aria-live="polite"
+        >
+          {toast.tone === "error" ? <CircleAlert size={14} /> : <Check size={14} />}
+          <span>{toast.message}</span>
+        </div>
       ) : null}
     </div>
   );

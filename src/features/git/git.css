@@ -77,6 +77,124 @@
   background: var(--surface-2);
 }
 
+.git-root-total {
+  flex: 0 0 auto;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text-3);
+  font-size: 9px;
+  line-height: 14px;
+  white-space: nowrap;
+}
+
+/* Multi-root Changes: one bordered section per folder root. */
+.git-roots {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 2px 10px 12px;
+}
+
+.git-root-section {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.git-root-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 8px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+  color: var(--text-3);
+}
+
+.git-root-name {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 620;
+}
+
+.git-root-branch {
+  flex: 0 0 auto;
+  max-width: 42%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-3);
+  font-size: 9.5px;
+}
+
+.git-root-count {
+  flex: 0 0 auto;
+  margin-left: auto;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  color: var(--text-2);
+  font-size: 9.5px;
+  line-height: 15px;
+  font-variant-numeric: tabular-nums;
+}
+
+.git-root-body {
+  padding: 2px 0;
+}
+
+.git-root-empty {
+  padding: 7px 10px;
+  color: var(--text-3);
+  font-size: 10.5px;
+}
+
+.git-root-selector {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 0 0 8px;
+}
+
+.git-root-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-3);
+  font: inherit;
+  font-size: 10.5px;
+  cursor: pointer;
+  transition: color 120ms var(--ease), background 120ms var(--ease), border-color 120ms var(--ease);
+}
+
+.git-root-chip:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.git-root-chip.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.git-root-chip__name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 .git-tabs {
   padding: 0 12px 9px;
 }
@@ -328,6 +446,54 @@
   border-color: var(--git-conflicted);
 }
 
+/* The Changes row uses the same solid status language as the file tree. */
+.git-row__badge {
+  width: 16px;
+  height: 16px;
+  border: none;
+  border-radius: 5px;
+  background: var(--surface-3);
+  color: var(--text-2);
+  font-family: var(--font-ui);
+  font-size: 10.5px;
+  font-weight: 750;
+  box-shadow: inset 0 0 0 1.5px currentColor;
+}
+
+.git-row__badge--modified,
+.git-row__badge--added,
+.git-row__badge--deleted,
+.git-row__badge--untracked,
+.git-row__badge--renamed,
+.git-row__badge--conflicted {
+  color: var(--bg);
+  box-shadow: none;
+}
+
+.git-row__badge--modified {
+  background: var(--git-modified);
+}
+
+.git-row__badge--added {
+  background: var(--git-added);
+}
+
+.git-row__badge--deleted {
+  background: var(--git-deleted);
+}
+
+.git-row__badge--untracked {
+  background: var(--git-untracked);
+}
+
+.git-row__badge--renamed {
+  background: var(--syn-type);
+}
+
+.git-row__badge--conflicted {
+  background: var(--git-conflicted);
+}
+
 .git-row__text {
   flex: 1;
   min-width: 0;
@@ -520,6 +686,51 @@
   color: var(--text-3);
 }
 
+/* A commit row is a wrapper so the hover kebab can live beside the row button
+   (nested buttons are invalid HTML). */
+.git-commit-wrap {
+  position: relative;
+}
+
+.git-commit-wrap .git-commit {
+  padding-right: 28px;
+}
+
+.git-commit__more {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: var(--radius-sm);
+  color: var(--text-3);
+  opacity: 0;
+  transition:
+    opacity 110ms var(--ease),
+    background 110ms var(--ease),
+    color 110ms var(--ease);
+}
+
+.git-commit-wrap:hover .git-commit__more,
+.git-commit-wrap:focus-within .git-commit__more,
+.git-commit__more:focus-visible {
+  opacity: 1;
+}
+
+.git-commit__more:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.git-commit__more:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
 .git-history__more {
   display: flex;
   justify-content: center;
@@ -681,6 +892,40 @@
   margin-left: auto;
 }
 
+/* Previous/next change control shared by the diff and commit toolbars. */
+.diff-nav {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding: 1px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+
+.diff-nav__count {
+  min-width: 38px;
+  padding: 0 3px;
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  white-space: nowrap;
+}
+
+/* Keep the mode switch on one line even in the narrow commit diff toolbar. */
+.diff-head__actions .lm-segmented,
+.commit-diff__actions .lm-segmented {
+  flex: 0 0 auto;
+}
+
+.diff-head__actions .lm-segmented__item,
+.commit-diff__actions .lm-segmented__item {
+  white-space: nowrap;
+}
+
 .diff-head__actions .is-busy svg,
 .commit-diff__actions .is-busy svg {
   animation: lm-spin 800ms linear infinite;
@@ -806,6 +1051,98 @@
   overflow: auto;
 }
 
+/* Split mode uses an explicit two-column grid so the divider can set a custom
+   left/right ratio (persisted in localStorage) instead of a fixed 50/50. */
+.diff-surface.is-split .cm-mergeViewEditors {
+  display: grid;
+  grid-template-columns: calc(var(--diff-split-ratio, 0.5) * 100%) minmax(0, 1fr);
+  align-items: stretch;
+}
+
+.diff-surface.is-split .cm-mergeViewEditor {
+  flex: initial;
+  min-width: 0;
+}
+
+.diff-split-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--diff-split-ratio, 0.5) * 100%);
+  z-index: 6;
+  width: 11px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  transform: translateX(-50%);
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.diff-split-handle::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  background: var(--border);
+  transform: translateX(-50%);
+  transition:
+    width 120ms var(--ease),
+    background 120ms var(--ease);
+}
+
+.diff-split-handle:hover::before,
+.diff-split-handle:focus-visible::before,
+.diff-surface.is-resizing .diff-split-handle::before {
+  width: 2px;
+  background: var(--accent);
+}
+
+.diff-split-handle::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--text-3);
+  transform: translate(-50%, -50%);
+  box-shadow:
+    0 -7px 0 var(--text-3),
+    0 7px 0 var(--text-3);
+  opacity: 0;
+  transition: opacity 120ms var(--ease);
+}
+
+.diff-split-handle:hover::after,
+.diff-split-handle:focus-visible::after,
+.diff-surface.is-resizing .diff-split-handle::after {
+  opacity: 0.55;
+}
+
+.diff-split-handle:focus-visible {
+  outline: none;
+}
+
+.diff-split-handle:disabled {
+  cursor: default;
+}
+
+.diff-split-handle:disabled::before {
+  background: var(--border);
+}
+
+/* While dragging the divider the whole window is in resize mode: no text
+   selection, no text cursor flicker over the editors. */
+body.is-resizing-git-split,
+body.is-resizing-git-split * {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+
 .diff-surface .cm-mergeViewEditor > .cm-editor {
   height: auto;
   min-width: 0;
@@ -822,7 +1159,9 @@
   overflow-y: visible !important;
 }
 
-.diff-surface.is-unified > .cm-editor {
+/* The unified editor mounts inside .diff-surface__host, so constrain it there
+   (a direct-child selector never matched and left the whole page scrolling). */
+.diff-surface.is-unified .diff-surface__host > .cm-editor {
   height: 100%;
 }
 
@@ -933,7 +1272,17 @@
   display: flex;
   align-items: center;
   gap: 10px;
+  flex-wrap: wrap;
   margin-left: auto;
+}
+
+.commit-head__actions {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  margin-left: 2px;
+  padding-left: 6px;
+  border-left: 1px solid var(--border);
 }
 
 .commit-head__count {
@@ -1518,4 +1867,44 @@
   max-width: 420px;
   font-family: var(--font-ui);
   font-size: 11.8px;
+}
+
+/* ---------- copy feedback toast ---------- */
+
+.git-toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--statusbar-h) + 14px);
+  z-index: 165;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  max-width: min(480px, calc(100vw - 40px));
+  padding: 7px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  box-shadow: var(--shadow-2);
+  color: var(--text);
+  font-size: 11.8px;
+  line-height: 1.4;
+  transform: translateX(-50%);
+  animation: lm-pop-in 220ms var(--ease-spring) both;
+  pointer-events: none;
+}
+
+.git-toast svg {
+  flex: 0 0 auto;
+}
+
+.git-toast--ok svg {
+  color: var(--git-added);
+}
+
+.git-toast--error {
+  border-color: var(--git-deleted);
+}
+
+.git-toast--error svg {
+  color: var(--git-deleted);
 }

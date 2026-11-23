@@ -49,6 +49,8 @@ pub fn run() {
                     | "open-workspace-file"
                     | "open-folder"
                     | "refresh"
+                    | "save"
+                    | "save-all"
                     | "toggle-sidebar"
                     | "toggle-outline"
                     | "shortcuts"
@@ -85,6 +87,7 @@ pub fn run() {
             fsx::fs_read_file,
             fsx::fs_read_binary,
             fsx::fs_file_index,
+            fsx::fs_write,
             search::search_text,
             git::git_info,
             git::git_status,

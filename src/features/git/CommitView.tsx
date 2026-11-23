@@ -3,24 +3,29 @@ import {
   Binary,
   Calendar,
   Check,
+  ChevronDown,
+  ChevronUp,
   CircleAlert,
   Columns2,
   Copy,
   FileDiff,
   GitCommitHorizontal,
   Hash,
+  MessageSquare,
   RefreshCw,
   Rows2,
 } from "lucide-react";
 import type { GitCommitDetail, GitDiff, ViewerProps } from "@/types";
 import { useLanguage, useT } from "@/i18n";
-import { api, copyText } from "@/lib/ipc";
+import { api } from "@/lib/ipc";
 import { formatDateTime, formatTime } from "@/lib/format";
 import { EmptyState } from "@/ui/EmptyState";
 import { IconButton } from "@/ui/IconButton";
 import { Segmented } from "@/ui/Segmented";
 import { Spinner } from "@/ui/Spinner";
-import { DiffSurface } from "./DiffSurface";
+import { DiffSurface, type DiffNavState, type DiffSurfaceHandle } from "./DiffSurface";
+import { buildCommitPatch } from "./commitActions";
+import { useGitCopy } from "./useGitCopy";
 import {
   countLineStats,
   fileBase,
@@ -51,6 +56,12 @@ export function CommitView({ tab, workspace }: ViewerProps) {
   const t = useT();
   const language = useLanguage();
   const commitId = tab.target.kind === "commit" ? tab.target.commitId : "";
+  // Commit tabs opened from a multi-root Changes/History pane remember the
+  // repository root; older tabs fall back to the workspace's primary root.
+  const rootPath =
+    tab.target.kind === "commit" && tab.target.rootPath
+      ? tab.target.rootPath
+      : workspace.path;
 
   const [detail, setDetail] = useState<GitCommitDetail | null>(null);
   const [loading, setLoading] = useState(true);
@@ -64,8 +75,11 @@ export function CommitView({ tab, workspace }: ViewerProps) {
   const [diffReload, setDiffReload] = useState(0);
 
   const [mode, setMode] = useState<DiffMode>(readDiffMode);
-  const [copied, setCopied] = useState(false);
-  const copyTimer = useRef<number | null>(null);
+  const [diffCopying, setDiffCopying] = useState(false);
+  const surfaceRef = useRef<DiffSurfaceHandle>(null);
+  const [nav, setNav] = useState<DiffNavState>({ index: -1, count: 0 });
+  const { toast, show, copy } = useGitCopy();
+  const hasChanges = nav.count > 0;
 
   useEffect(() => {
     if (!commitId) return;
@@ -73,7 +87,7 @@ export function CommitView({ tab, workspace }: ViewerProps) {
     setLoading(true);
     setError(null);
     api
-      .gitCommitDetail(workspace.path, commitId)
+      .gitCommitDetail(rootPath, commitId)
       .then((next) => {
         if (!cancelled) setDetail(next);
       })
@@ -88,7 +102,7 @@ export function CommitView({ tab, workspace }: ViewerProps) {
     return () => {
       cancelled = true;
     };
-  }, [workspace.path, commitId, reload]);
+  }, [rootPath, commitId, reload]);
 
   useEffect(() => {
     if (!detail) return;
@@ -108,7 +122,7 @@ export function CommitView({ tab, workspace }: ViewerProps) {
     setDiffLoading(true);
     setDiffError(null);
     api
-      .gitCommitDiff(workspace.path, commitId, selected)
+      .gitCommitDiff(rootPath, commitId, selected)
       .then((next) => {
         if (!cancelled) setDiff(next);
       })
@@ -123,13 +137,7 @@ export function CommitView({ tab, workspace }: ViewerProps) {
     return () => {
       cancelled = true;
     };
-  }, [detail, selected, workspace.path, commitId, diffReload]);
-
-  useEffect(() => {
-    return () => {
-      if (copyTimer.current !== null) window.clearTimeout(copyTimer.current);
-    };
-  }, []);
+  }, [detail, selected, rootPath, commitId, diffReload]);
 
   const selectedFile = detail?.files.find((file) => file.path === selected) ?? null;
 
@@ -156,10 +164,25 @@ export function CommitView({ tab, workspace }: ViewerProps) {
 
   const copyCommitHash = () => {
     if (!detail) return;
-    void copyText(detail.commit.id);
-    setCopied(true);
-    if (copyTimer.current !== null) window.clearTimeout(copyTimer.current);
-    copyTimer.current = window.setTimeout(() => setCopied(false), 1800);
+    void copy(detail.commit.id, t("git.hashCopied"), t("git.copyFailed"));
+  };
+
+  const copyCommitMessage = () => {
+    if (!detail || !detail.commit.summary.trim()) return;
+    void copy(detail.commit.summary, t("git.copied"), t("git.copyFailed"));
+  };
+
+  const copyCommitDiff = async () => {
+    if (!detail || diffCopying) return;
+    setDiffCopying(true);
+    try {
+      const patch = await buildCommitPatch(rootPath, detail.commit.id);
+      await copy(patch, t("git.copied"), t("git.copyFailed"));
+    } catch (reason: unknown) {
+      show(t("git.copyFailed") + " · " + errorMessage(reason), "error");
+    } finally {
+      setDiffCopying(false);
+    }
   };
 
   const focusFileRow = (event: React.KeyboardEvent<HTMLButtonElement>) => {
@@ -220,6 +243,29 @@ export function CommitView({ tab, workspace }: ViewerProps) {
               <span className="commit-stats__add">{t("git.additions", { n: stats.additions })}</span>
               <span className="commit-stats__del">{t("git.deletions", { n: stats.deletions })}</span>
             </span>
+            <div className="commit-head__actions">
+              <IconButton
+                icon={Copy}
+                size="sm"
+                label={t("git.copyHash")}
+                onClick={copyCommitHash}
+              />
+              <IconButton
+                icon={MessageSquare}
+                size="sm"
+                label={t("git.copyMessage")}
+                onClick={copyCommitMessage}
+                disabled={!commit.summary.trim()}
+              />
+              <IconButton
+                icon={FileDiff}
+                size="sm"
+                label={t("git.copyDiff")}
+                onClick={() => void copyCommitDiff()}
+                disabled={diffCopying}
+                className={diffCopying ? "is-busy" : undefined}
+              />
+            </div>
           </div>
         </div>
         {body ? <pre className="commit-head__body">{body}</pre> : null}
@@ -255,12 +301,6 @@ export function CommitView({ tab, workspace }: ViewerProps) {
               <code className="commit-meta__sha" title={commit.id}>
                 {commit.id}
               </code>
-              <IconButton
-                icon={copied ? Check : Copy}
-                size="sm"
-                label={copied ? t("git.hashCopied") : t("git.copyHash")}
-                onClick={copyCommitHash}
-              />
             </div>
           </section>
 
@@ -341,6 +381,32 @@ export function CommitView({ tab, workspace }: ViewerProps) {
                   </span>
                 ) : null}
                 <div className="commit-diff__actions">
+                  <div
+                    className="diff-nav"
+                    role="group"
+                    aria-label={t("git.changeCount", {
+                      current: Math.max(0, nav.index + 1),
+                      total: nav.count,
+                    })}
+                  >
+                    <IconButton
+                      icon={ChevronUp}
+                      size="sm"
+                      label={t("git.prevChange")}
+                      onClick={() => surfaceRef.current?.prevChange()}
+                      disabled={!hasChanges || nav.index <= 0}
+                    />
+                    <span className="diff-nav__count" aria-live="polite">
+                      {t("git.changeCount", { current: Math.max(0, nav.index + 1), total: nav.count })}
+                    </span>
+                    <IconButton
+                      icon={ChevronDown}
+                      size="sm"
+                      label={t("git.nextChange")}
+                      onClick={() => surfaceRef.current?.nextChange()}
+                      disabled={!hasChanges || nav.index >= nav.count - 1}
+                    />
+                  </div>
                   <Segmented
                     size="sm"
                     value={mode}
@@ -386,10 +452,12 @@ export function CommitView({ tab, workspace }: ViewerProps) {
                   <EmptyState icon={FileDiff} title={t("git.diffNoChanges")} description={selectedFile.path} />
                 ) : (
                   <DiffSurface
+                    ref={surfaceRef}
                     original={diff.original}
                     modified={diff.modified}
                     path={selectedFile.path}
                     mode={mode}
+                    onNavChange={setNav}
                   />
                 )}
               </div>
@@ -397,6 +465,17 @@ export function CommitView({ tab, workspace }: ViewerProps) {
           )}
         </section>
       </div>
+
+      {toast ? (
+        <div
+          className={"git-toast git-toast--" + toast.tone}
+          role={toast.tone === "error" ? "alert" : "status"}
+          aria-live="polite"
+        >
+          {toast.tone === "error" ? <CircleAlert size={14} /> : <Check size={14} />}
+          <span>{toast.message}</span>
+        </div>
+      ) : null}
     </div>
   );
 }

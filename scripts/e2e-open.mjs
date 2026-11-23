@@ -189,7 +189,7 @@ await step("a cancelled file dialog changes nothing", async () => {
 /* ------------------------------------------------------------------ */
 /* 6. Native menu event: Open Workspace File…                          */
 /* ------------------------------------------------------------------ */
-await step("menu Open Workspace File opens folders, reuses duplicates and reports skips", async () => {
+await step("menu Open Workspace File creates ONE multi-root group and reports skips", async () => {
   await setMockOpen({
     workspaceSpec: {
       folders: [
@@ -203,25 +203,44 @@ await step("menu Open Workspace File opens folders, reuses duplicates and report
   await clearToasts();
   const before = await workspaceCount();
   await menu("open-workspace-file");
-  await waitToast("已打开 3 个文件夹");
+  await waitToast("已打开工作区");
   const toast = await page.locator(".app-toast__text").first().innerText();
+  if (!toast.includes("包含 2 个文件夹")) throw new Error("duplicate roots were not deduped: " + toast);
   if (!toast.includes("跳过 1 个不可用路径")) throw new Error("skip count missing: " + toast);
-  if ((await activeWorkspaceName()) !== "atlas") throw new Error("first folder was not activated");
+  if ((await activeWorkspaceName()) !== "lume.code-workspace") {
+    throw new Error("multi-root group was not activated");
+  }
   const after = await workspaceCount();
-  if (after !== before + 1) throw new Error("duplicate folders were added twice: " + before + " -> " + after);
+  // Opening a workspace file never adds one entry per folder; it replaces the
+  // plain folder workspace it absorbed and adds a single group.
+  if (after > before + 1) throw new Error("folders were added as separate entries: " + before + " -> " + after);
+  if (after < before - 1) throw new Error("too many workspaces were absorbed: " + before + " -> " + after);
   await page.screenshot({ path: ".screenshots/open-workspace-toast-ink.png" });
 });
 
 /* ------------------------------------------------------------------ */
 /* 7. Shortcut: ⌘⌥O                                                    */
 /* ------------------------------------------------------------------ */
-await step("⌘⌥O opens a workspace file through the shortcut", async () => {
+await step("⌘⌥O reopens the same workspace file as one group without duplicating roots", async () => {
   await setMockOpen(undefined);
   await clearToasts();
   await page.keyboard.press("Meta+Alt+O");
-  await waitToast("已打开 2 个文件夹");
+  await waitToast("已打开工作区");
   const text = await page.locator(".app-toast__text").first().innerText();
+  if (!text.includes("包含 3 个文件夹")) throw new Error("expected three roots: " + text);
   if (text.includes("跳过")) throw new Error("unexpected skip warning: " + text);
+  if ((await activeWorkspaceName()) !== "lume.code-workspace") {
+    throw new Error("reopened spec did not activate the existing group");
+  }
+  // The group is listed once, with a folder-count hint.
+  await page.locator(".ws-switcher").click();
+  await page.locator(".ws-switcher-pop").waitFor({ timeout: 3000 });
+  const groupItems = page.locator(".ws-switcher-item", { hasText: "lume.code-workspace" });
+  if ((await groupItems.count()) !== 1) throw new Error("workspace group is listed more than once");
+  const groupText = await groupItems.first().innerText();
+  if (!groupText.includes("3 个文件夹")) throw new Error("folder hint missing: " + groupText);
+  await page.keyboard.press("Escape");
+  await page.locator(".ws-switcher-pop").waitFor({ state: "detached", timeout: 3000 });
 });
 
 /* ------------------------------------------------------------------ */

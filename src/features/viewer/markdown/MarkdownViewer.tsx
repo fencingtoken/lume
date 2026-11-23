@@ -6,6 +6,8 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
 import {
@@ -17,16 +19,33 @@ import {
   FileWarning,
   Link2,
   ListTree,
+  RefreshCw,
   RotateCw,
+  Save,
+  X,
 } from "lucide-react";
-import type { FileContent, ViewerProps } from "@/types";
-import { api, copyText, openPath } from "@/lib/ipc";
+import type { DocWidth, FileContent, ViewerProps } from "@/types";
+import { api, copyText, openPath, revealPath } from "@/lib/ipc";
+import { Compartment, EditorState } from "@codemirror/state";
+import { EditorView, drawSelection, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from "@codemirror/view";
+import { bracketMatching, foldGutter } from "@codemirror/language";
+import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { openSearchPanel, search } from "@codemirror/search";
+import {
+  codeFontStack,
+  codeHighlightExtension,
+  codeTheme,
+  loadLanguageForPath,
+} from "@/features/viewer/code/editor";
+import { useDraftPersistence, useFileSave } from "@/features/viewer/code/useFileSave";
+import { readClipboard, viewerMenuItems } from "@/features/viewer/code/contextMenu";
 import { formatTime } from "@/lib/format";
 import { useAppStore } from "@/store/appStore";
 import { useLanguage, useT } from "@/i18n";
 import { Button } from "@/ui/Button";
 import { EmptyState } from "@/ui/EmptyState";
 import { IconButton } from "@/ui/IconButton";
+import { Menu } from "@/ui/Menu";
 import { Segmented } from "@/ui/Segmented";
 import { Spinner } from "@/ui/Spinner";
 import { highlightMarkdownSource } from "./highlight";
@@ -41,7 +60,181 @@ import {
 import { useMarkdownDom } from "./useMarkdownDom";
 import "./markdown.css";
 
-type Mode = "rendered" | "source";
+type Mode = "rendered" | "source" | "edit";
+
+interface SourceEditorProps {
+  filePath: string;
+  initialText: string;
+  dark: boolean;
+  lineNumbers: boolean;
+  wordWrap: boolean;
+  onChange: (text: string) => void;
+  onSave: () => void;
+  onViewReady?: (view: EditorView | null) => void;
+}
+
+/**
+ * Editable CodeMirror source for Markdown. The viewer owns saving; this is only
+ * the document surface, so it stays small and reuses the code viewer's theme,
+ * highlight style and language loader.
+ */
+function MarkdownSourceEditor({
+  filePath,
+  initialText,
+  dark,
+  lineNumbers: showLineNumbers,
+  wordWrap,
+  onChange,
+  onSave,
+  onViewReady,
+}: SourceEditorProps) {
+  const t = useT();
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const viewRef = useRef<EditorView | null>(null);
+  const compartmentsRef = useRef<{
+    theme: Compartment;
+    wrap: Compartment;
+    lineNumbers: Compartment;
+    language: Compartment;
+  } | null>(null);
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+  const onSaveRef = useRef(onSave);
+  onSaveRef.current = onSave;
+  const onViewReadyRef = useRef(onViewReady);
+  onViewReadyRef.current = onViewReady;
+
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+    const compartments = {
+      theme: new Compartment(),
+      wrap: new Compartment(),
+      lineNumbers: new Compartment(),
+      language: new Compartment(),
+    };
+    compartmentsRef.current = compartments;
+    const state = EditorState.create({
+      doc: initialText,
+      extensions: [
+        compartments.lineNumbers.of(showLineNumbers ? lineNumbers() : []),
+        compartments.wrap.of(wordWrap ? EditorView.lineWrapping : []),
+        compartments.theme.of(codeTheme(dark)),
+        compartments.language.of([]),
+        history(),
+        search({ top: true }),
+        EditorState.phrases.of({
+          Find: t("viewer.find"),
+          Replace: t("viewer.replace"),
+          next: t("viewer.next"),
+          previous: t("viewer.previous"),
+          all: t("viewer.findAll"),
+          "match case": t("viewer.matchCase"),
+          regexp: t("viewer.regexp"),
+          "by word": t("viewer.byWord"),
+          replace: t("viewer.replace"),
+          "replace all": t("viewer.replaceAll"),
+          close: t("common.close"),
+          "current match": t("viewer.currentMatch"),
+        }),
+        codeHighlightExtension,
+        highlightActiveLine(),
+        highlightActiveLineGutter(),
+        drawSelection(),
+        bracketMatching(),
+        foldGutter(),
+        EditorView.contentAttributes.of({
+          "aria-label": filePath.split("/").pop() ?? filePath,
+          spellcheck: "false",
+          autocorrect: "off",
+          autocapitalize: "off",
+        }),
+        EditorView.updateListener.of((update) => {
+          if (update.docChanged) onChangeRef.current(update.state.doc.toString());
+        }),
+        keymap.of([
+          {
+            key: "Mod-s",
+            run: () => {
+              onSaveRef.current();
+              return true;
+            },
+          },
+          {
+            key: "Mod-f",
+            run: (view) => {
+              openSearchPanel(view);
+              return true;
+            },
+          },
+          ...historyKeymap,
+          ...defaultKeymap,
+          indentWithTab,
+        ]),
+      ],
+    });
+    const view = new EditorView({ state, parent: host });
+    viewRef.current = view;
+    onViewReadyRef.current?.(view);
+    view.focus();
+    void loadLanguageForPath(filePath).then((language) => {
+      if (language && viewRef.current === view) {
+        view.dispatch({ effects: compartments.language.reconfigure(language) });
+      }
+    });
+    return () => {
+      view.destroy();
+      if (viewRef.current === view) viewRef.current = null;
+      compartmentsRef.current = null;
+      onViewReadyRef.current?.(null);
+    };
+    // The editor is created once per mount; theme/options reconfigure below.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filePath]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    const compartments = compartmentsRef.current;
+    if (!view || !compartments) return;
+    view.dispatch({ effects: compartments.theme.reconfigure(codeTheme(dark)) });
+  }, [dark]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    const compartments = compartmentsRef.current;
+    if (!view || !compartments) return;
+    view.dispatch({
+      effects: compartments.lineNumbers.reconfigure(showLineNumbers ? lineNumbers() : []),
+    });
+  }, [showLineNumbers]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    const compartments = compartmentsRef.current;
+    if (!view || !compartments) return;
+    view.dispatch({
+      effects: compartments.wrap.reconfigure(wordWrap ? EditorView.lineWrapping : []),
+    });
+  }, [wordWrap]);
+
+  return <div className="md-source-editor" ref={hostRef} />;
+}
+
+/** Follows the resolved theme mode written by the shell's theme hook. */
+function useDocumentDark(): boolean {
+  const [dark, setDark] = useState<boolean>(
+    () => typeof document === "undefined" || document.documentElement.dataset.mode !== "light",
+  );
+  useEffect(() => {
+    const root = document.documentElement;
+    const read = () => setDark(root.dataset.mode !== "light");
+    read();
+    const observer = new MutationObserver(read);
+    observer.observe(root, { attributes: true, attributeFilter: ["data-mode"] });
+    return () => observer.disconnect();
+  }, []);
+  return dark;
+}
 
 type LoadState =
   | { status: "loading" }
@@ -58,7 +251,9 @@ export function MarkdownViewer({ tab, workspace }: ViewerProps) {
   const lang = useLanguage();
   const settings = useAppStore((state) => state.settings);
   const toggleOutline = useAppStore((state) => state.toggleOutline);
+  const updateSettings = useAppStore((state) => state.updateSettings);
   const reduceMotion = useAppStore((state) => state.settings.reduceMotion);
+  const dark = useDocumentDark();
 
   const filePath = tab.target.kind === "file" ? tab.target.path : "";
   const relPath = tab.target.kind === "file" ? tab.target.relPath : filePath;
@@ -68,6 +263,30 @@ export function MarkdownViewer({ tab, workspace }: ViewerProps) {
   const [mode, setMode] = useState<Mode>("rendered");
   const modeRef = useRef<Mode>("rendered");
   const [linkCopied, setLinkCopied] = useState(false);
+  const [editorText, setEditorText] = useState<string | null>(null);
+  const [editorEpoch, setEditorEpoch] = useState(0);
+  const latestTextRef = useRef<string | null>(null);
+  const contentRef = useRef<string | null>(null);
+  const draft = useDraftPersistence(tab.id);
+  const sourceViewRef = useRef<EditorView | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [menuToast, setMenuToast] = useState<string | null>(null);
+  const menuToastTimer = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!menuToast) return;
+    if (menuToastTimer.current !== null) window.clearTimeout(menuToastTimer.current);
+    menuToastTimer.current = window.setTimeout(() => {
+      menuToastTimer.current = null;
+      setMenuToast(null);
+    }, 1800);
+    return () => {
+      if (menuToastTimer.current !== null) {
+        window.clearTimeout(menuToastTimer.current);
+        menuToastTimer.current = null;
+      }
+    };
+  }, [menuToast]);
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [contentNode, setContentNode] = useState<HTMLDivElement | null>(null);
@@ -95,6 +314,11 @@ export function MarkdownViewer({ tab, workspace }: ViewerProps) {
           setLoad({ status: "error", message: file.kind + " · " + file.name });
           return;
         }
+        const storedDraft = useAppStore.getState().drafts[tab.id];
+        const initialText = typeof storedDraft === "string" ? storedDraft : file.content;
+        latestTextRef.current = initialText;
+        contentRef.current = file.content;
+        setEditorText(initialText);
         setLoad({ status: "ready", file });
       })
       .catch((error: unknown) => {
@@ -107,22 +331,212 @@ export function MarkdownViewer({ tab, workspace }: ViewerProps) {
   }, [filePath, reloadToken]);
 
   const content = load.status === "ready" ? load.file.content ?? "" : null;
-  const isEmpty = content !== null && content.trim().length === 0;
+  const displayText = editorText ?? content;
+  const isEmpty = displayText !== null && displayText.trim().length === 0;
   const truncated = load.status === "ready" && load.file.truncated;
+  const editable =
+    settings.editableText &&
+    load.status === "ready" &&
+    load.file.encoding === "UTF-8" &&
+    !load.file.truncated;
 
   const rendered = useMemo(() => {
-    if (!content || isEmpty) return null;
-    return renderMarkdown(content, {
+    if (!displayText || isEmpty) return null;
+    return renderMarkdown(displayText, {
       lang,
       basePath: filePath,
       workspacePath: workspace.path,
     });
-  }, [content, isEmpty, lang, filePath, workspace.path]);
+  }, [displayText, isEmpty, lang, filePath, workspace.path]);
 
   const sourceHtml = useMemo(() => {
-    if (!content || isEmpty) return "";
-    return highlightMarkdownSource(content);
-  }, [content, isEmpty]);
+    if (!displayText || isEmpty) return "";
+    return highlightMarkdownSource(displayText);
+  }, [displayText, isEmpty]);
+
+  const handleReloaded = useCallback(
+    (file: FileContent) => {
+      setLoad({ status: "ready", file });
+      setEditorText(file.content ?? "");
+      latestTextRef.current = file.content ?? "";
+      contentRef.current = file.content ?? "";
+      setEditorEpoch((value) => value + 1);
+      draft.cancel();
+    },
+    [draft],
+  );
+
+  const save = useFileSave({
+    tab,
+    path: filePath,
+    initialMtime: tab.savedMtime ?? (load.status === "ready" ? load.file.mtime : undefined),
+    getText: () => latestTextRef.current ?? contentRef.current,
+    onReload: handleReloaded,
+  });
+
+  const handleEditorChange = useCallback(
+    (text: string) => {
+      latestTextRef.current = text;
+      useAppStore.getState().setTabDirty(tab.id, true);
+      draft.schedule(text);
+    },
+    [tab.id, draft],
+  );
+
+  const handleEditorSave = useCallback(() => {
+    void save.save();
+  }, [save.save]);
+
+  // Lume context menu: replaces the WebView's native menu over Markdown content.
+  const handleViewerContextMenu = useCallback((event: ReactMouseEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setMenu({ x: event.clientX, y: event.clientY });
+  }, []);
+
+  const handleViewerMenuKey = useCallback((event: ReactKeyboardEvent) => {
+    if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
+    event.preventDefault();
+    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    setMenu({ x: rect.left + 28, y: rect.top + 28 });
+  }, []);
+
+  const domSelection = useCallback(
+    () => (typeof window === "undefined" ? "" : window.getSelection()?.toString() ?? ""),
+    [],
+  );
+
+  const editorSelection = useCallback(() => {
+    const view = sourceViewRef.current;
+    if (!view) return "";
+    const { from, to } = view.state.selection.main;
+    return from === to ? "" : view.state.sliceDoc(from, to);
+  }, []);
+
+  const selectionText = mode === "edit" && sourceViewRef.current ? editorSelection() : domSelection();
+
+  const copySelection = useCallback(() => {
+    const text =
+      mode === "edit" && sourceViewRef.current ? editorSelection() : domSelection();
+    if (!text) return;
+    void copyText(text).then(() => setMenuToast(t("common.copied")));
+  }, [mode, editorSelection, domSelection, t]);
+
+  const cutSelection = useCallback(() => {
+    const view = sourceViewRef.current;
+    if (!view) return;
+    const { from, to } = view.state.selection.main;
+    if (from === to) return;
+    const text = view.state.sliceDoc(from, to);
+    void copyText(text).then(() => {
+      view.dispatch({ changes: { from, to, insert: "" } });
+      view.focus();
+    });
+  }, []);
+
+  const pasteClipboard = useCallback(async () => {
+    const view = sourceViewRef.current;
+    if (!view) return;
+    try {
+      const text = await readClipboard();
+      view.dispatch(view.state.replaceSelection(text));
+      view.focus();
+    } catch {
+      setMenuToast(t("viewer.clipboardDenied"));
+    }
+  }, [t]);
+
+  const selectAllText = useCallback(() => {
+    const view = mode === "edit" ? sourceViewRef.current : null;
+    if (view) {
+      view.focus();
+      view.dispatch({ selection: { anchor: 0, head: view.state.doc.length } });
+      return;
+    }
+    const root =
+      contentNode ??
+      scrollRef.current?.querySelector<HTMLElement>(".md-source__pre") ??
+      null;
+    if (!root) return;
+    const range = document.createRange();
+    range.selectNodeContents(root);
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+  }, [mode, contentNode]);
+
+  const menuFind = useCallback(() => {
+    const view = sourceViewRef.current;
+    if (view) openSearchPanel(view);
+  }, []);
+
+  const contextMenu = menu ? (
+    <Menu
+      x={menu.x}
+      y={menu.y}
+      onClose={() => setMenu(null)}
+      items={viewerMenuItems(t, {
+        canEdit: mode === "edit" && editable,
+        selectionText,
+        copy: copySelection,
+        cut: cutSelection,
+        paste: () => void pasteClipboard(),
+        selectAll: selectAllText,
+        copyPath: () => {
+          if (filePath) void copyText(filePath);
+        },
+        copyRelativePath: () => {
+          if (relPath) void copyText(relPath);
+        },
+        reveal: () => {
+          if (filePath) void revealPath(filePath);
+        },
+        openExternal: () => {
+          if (filePath) void openPath(filePath);
+        },
+        find: mode === "edit" && editable ? menuFind : undefined,
+      })}
+    />
+  ) : null;
+
+  const menuToastNode = menuToast ? (
+    <div className="md-toast" role="status">
+      {menuToast}
+    </div>
+  ) : null;
+
+  const switchMode = useCallback((next: Mode) => {
+    const previous = modeRef.current;
+    modeRef.current = next;
+    // Leaving the editor commits the text for the preview/source view (and for
+    // the outline) without re-rendering Markdown on every keystroke.
+    if (previous === "edit" && latestTextRef.current !== null) setEditorText(latestTextRef.current);
+    setMode(next);
+  }, []);
+
+  // Coming back to a tab with unsaved Markdown edits re-opens the editor.
+  const restoredDirtyRef = useRef(false);
+  useEffect(() => {
+    if (restoredDirtyRef.current) return;
+    if (load.status !== "ready" || !editable) return;
+    restoredDirtyRef.current = true;
+    if (tab.dirty && tab.target.kind === "file") switchMode("edit");
+  }, [load.status, editable, tab.dirty, tab.target.kind, switchMode]);
+
+  // Turning the setting off while editing falls back to the read-only source.
+  useEffect(() => {
+    if (!settings.editableText && modeRef.current === "edit") switchMode("source");
+  }, [settings.editableText, editable, switchMode]);
+
+  // Flush unflushed text when the viewer unmounts (tab switch); closing the tab
+  // removes it first, so the store ignores the draft in that case.
+  useEffect(() => {
+    return () => {
+      const state = useAppStore.getState();
+      const live = state.tabs.find((item) => item.id === tab.id);
+      if (live?.dirty && latestTextRef.current !== null) state.setTabDraft(tab.id, latestTextRef.current);
+    };
+  }, [tab.id]);
 
   // Outline ----------------------------------------------------------------
   useLayoutEffect(() => {
@@ -301,14 +715,18 @@ export function MarkdownViewer({ tab, workspace }: ViewerProps) {
     linkTimer.current = window.setTimeout(() => setLinkCopied(false), 1500);
   }, [headingLink, relPath]);
 
+  const measure =
+    settings.docWidth === "full" ? "100%" : settings.docWidth === "wide" ? "900px" : "720px";
   const docStyle = useMemo<CSSProperties>(() => {
     const style: Record<string, string | number> = {
-      maxWidth: settings.docWidth === "wide" ? 900 : 720,
+      "--md-measure": measure,
       fontSize: settings.docFontSize,
       "--md-code-size": settings.codeFontSize + "px",
+      "--code-font-size": settings.codeFontSize + "px",
+      "--code-font-family": codeFontStack(settings.codeFontFamily),
     };
     return style as unknown as CSSProperties;
-  }, [settings.docWidth, settings.docFontSize, settings.codeFontSize]);
+  }, [measure, settings.docFontSize, settings.codeFontSize, settings.codeFontFamily]);
 
   const progressBar = <span ref={progressRef} className="md-progress__bar" />;
 
@@ -317,14 +735,55 @@ export function MarkdownViewer({ tab, workspace }: ViewerProps) {
       <Segmented<Mode>
         size="sm"
         value={mode}
-        onChange={setMode}
-        options={[
-          { value: "rendered", label: t("markdown.rendered"), icon: FileText },
-          { value: "source", label: t("markdown.source"), icon: Code },
-        ]}
+        onChange={switchMode}
+        options={
+          editable
+            ? [
+                { value: "rendered", label: t("edit.preview"), icon: FileText },
+                { value: "edit", label: t("edit.edit"), icon: Code },
+              ]
+            : [
+                { value: "rendered", label: t("markdown.rendered"), icon: FileText },
+                { value: "source", label: t("markdown.source"), icon: Code },
+              ]
+        }
       />
+      {mode === "rendered" ? (
+        <Segmented<DocWidth>
+          size="sm"
+          value={settings.docWidth}
+          onChange={(docWidth) => updateSettings({ docWidth })}
+          options={[
+            { value: "narrow", label: t("markdown.width.narrow") },
+            { value: "wide", label: t("markdown.width.wide") },
+            { value: "full", label: t("markdown.width.full") },
+          ]}
+        />
+      ) : null}
       <span className="md-toolbar__spacer" />
       <div className="md-toolbar__actions">
+        {editable ? (
+          <>
+            {save.phase === "saving" ? (
+              <span className="code-save-state" role="status">
+                {t("edit.saving")}
+              </span>
+            ) : save.phase === "saved" ? (
+              <span className="code-save-state is-saved" role="status">
+                <Check size={11} />
+                {t("edit.saved")}
+              </span>
+            ) : null}
+            <IconButton
+              icon={Save}
+              label={t("edit.save")}
+              tip={t("edit.saveHint")}
+              size="sm"
+              disabled={!tab.dirty}
+              onClick={() => void save.save()}
+            />
+          </>
+        ) : null}
         <IconButton
           icon={linkCopied ? Check : Link2}
           label={t("markdown.copyLink")}
@@ -398,47 +857,175 @@ export function MarkdownViewer({ tab, workspace }: ViewerProps) {
   }
 
   const meta = rendered?.stats;
-  const docPage = (
-    <div className="md-doc" style={docStyle}>
-      <div className="md-meta">
-        <span className="md-meta__path" title={filePath}>
-          {relPath}
+  const metaRow = (
+    <div className="md-meta">
+      <span className="md-meta__path" title={filePath}>
+        {relPath}
+      </span>
+      {meta ? (
+        <span className="md-meta__stats">
+          <span>{t("markdown.wordCount", { n: meta.words.toLocaleString(lang === "zh" ? "zh-CN" : "en-US") })}</span>
+          <span className="md-meta__dot">·</span>
+          <span>{t("markdown.readingTime", { n: meta.minutes })}</span>
+          <span className="md-meta__dot">·</span>
+          <span>{t("markdown.updated", { time: formatTime(load.file.mtime, lang) })}</span>
         </span>
-        {meta ? (
-          <span className="md-meta__stats">
-            <span>{t("markdown.wordCount", { n: meta.words.toLocaleString(lang === "zh" ? "zh-CN" : "en-US") })}</span>
-            <span className="md-meta__dot">·</span>
-            <span>{t("markdown.readingTime", { n: meta.minutes })}</span>
-            <span className="md-meta__dot">·</span>
-            <span>{t("markdown.updated", { time: formatTime(load.file.mtime, lang) })}</span>
-          </span>
-        ) : null}
-      </div>
-      {truncated ? (
-        <div className="md-notice">
+      ) : null}
+    </div>
+  );
+
+  const saveNotice = (
+    <>
+      {save.conflict ? (
+        <div className="md-banner is-conflict" role="alert">
           <AlertTriangle size={14} />
-          <span>{t("markdown.truncated")}</span>
+          <div className="md-banner__text">
+            <strong>{t("edit.saveConflict")}</strong>
+            <span>{save.error ?? t("edit.conflictDesc")}</span>
+          </div>
+          <Button size="sm" variant="soft" onClick={() => void save.reload()}>
+            <RefreshCw size={13} />
+            {t("edit.reload")}
+          </Button>
+          <Button size="sm" variant="ghost" onClick={() => void save.save(true)}>
+            {t("edit.overwrite")}
+          </Button>
+          <IconButton
+            icon={X}
+            size="sm"
+            label={t("edit.keepEditing")}
+            tip={t("edit.keepEditing")}
+            onClick={save.dismiss}
+          />
+        </div>
+      ) : save.phase === "error" ? (
+        <div className="md-banner is-error" role="alert">
+          <AlertTriangle size={14} />
+          <div className="md-banner__text">
+            <strong>{t("edit.saveFailed")}</strong>
+            <span>{save.error}</span>
+          </div>
+          <Button size="sm" variant="ghost" onClick={() => void save.save()}>
+            {t("common.retry")}
+          </Button>
+          <IconButton icon={X} size="sm" label={t("common.close")} tip={t("common.close")} onClick={save.dismiss} />
+        </div>
+      ) : editable && tab.externalChange && tab.dirty ? (
+        <div className="md-banner is-stale" role="status">
+          <RefreshCw size={14} />
+          <div className="md-banner__text">
+            <strong>{t("edit.externalChanged")}</strong>
+            <span>{t("edit.externalChangedDesc")}</span>
+          </div>
+          <Button size="sm" variant="soft" onClick={() => void save.reload()}>
+            {t("edit.reload")}
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => useAppStore.getState().setTabExternalChange(tab.id, false)}
+          >
+            {t("edit.keepEditing")}
+          </Button>
         </div>
       ) : null}
-      {mode === "rendered" && rendered ? (
-        <div
-          ref={setContentNodeRef}
-          className="md-content"
-          dangerouslySetInnerHTML={{ __html: rendered.html }}
+    </>
+  );
+
+  if (mode === "rendered") {
+    return shell(
+      <div
+        ref={scrollRef}
+        className="md-scroll"
+        onScroll={onScroll}
+        onContextMenu={handleViewerContextMenu}
+        onKeyDown={handleViewerMenuKey}
+      >
+        <div className="md-doc" style={docStyle} data-width={settings.docWidth}>
+          {metaRow}
+          {saveNotice}
+          {truncated ? (
+            <div className="md-notice">
+              <AlertTriangle size={14} />
+              <span>{t("markdown.truncated")}</span>
+            </div>
+          ) : null}
+          {rendered ? (
+            <div
+              ref={setContentNodeRef}
+              className="md-content"
+              dangerouslySetInnerHTML={{ __html: rendered.html }}
+            />
+          ) : null}
+        </div>
+        {contextMenu}
+        {menuToastNode}
+      </div>,
+    );
+  }
+
+  // Source (read-only) and edit share a full-width pane: the old source view
+  // was squeezed into the prose measure, which cut long lines on both sides.
+  const editorInitial =
+    mode === "edit"
+      ? useAppStore.getState().drafts[tab.id] ?? latestTextRef.current ?? displayText ?? ""
+      : "";
+  return shell(
+    <div
+      className="md-editor-pane"
+      style={docStyle}
+      onContextMenu={handleViewerContextMenu}
+      onKeyDown={handleViewerMenuKey}
+    >
+      {saveNotice}
+      <div className="md-editor-bar">
+        <span className="md-editor-bar__path" title={filePath}>
+          {relPath}
+        </span>
+        {tab.dirty ? <span className="md-editor-bar__dirty">{t("edit.unsaved")}</span> : null}
+        <span className="md-toolbar__spacer" />
+        {editable && mode === "edit" ? (
+          <>
+            {save.phase === "saving" ? (
+              <span className="code-save-state" role="status">
+                {t("edit.saving")}
+              </span>
+            ) : save.phase === "saved" ? (
+              <span className="code-save-state is-saved" role="status">
+                <Check size={11} />
+                {t("edit.saved")}
+              </span>
+            ) : null}
+            <Button size="sm" variant="soft" disabled={!tab.dirty} onClick={() => void save.save()}>
+              <Save size={13} />
+              {t("edit.save")}
+            </Button>
+          </>
+        ) : null}
+      </div>
+      {mode === "edit" && editable ? (
+        <MarkdownSourceEditor
+          key={editorEpoch}
+          filePath={filePath}
+          initialText={editorInitial}
+          dark={dark}
+          lineNumbers={settings.lineNumbers}
+          wordWrap={settings.wordWrap}
+          onChange={handleEditorChange}
+          onSave={handleEditorSave}
+          onViewReady={(view) => {
+            sourceViewRef.current = view;
+          }}
         />
       ) : (
-        <div className="md-source">
+        <div className="md-source md-source--full">
           <pre className="md-source__pre">
             <code className="hljs" dangerouslySetInnerHTML={{ __html: sourceHtml }} />
           </pre>
         </div>
       )}
-    </div>
-  );
-
-  return shell(
-    <div ref={scrollRef} className="md-scroll" onScroll={onScroll}>
-      {docPage}
+      {contextMenu}
+      {menuToastNode}
     </div>,
   );
 }
