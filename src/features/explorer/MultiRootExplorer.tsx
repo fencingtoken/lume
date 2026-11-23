@@ -1,6 +1,14 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+} from "react";
 import clsx from "clsx";
 import {
+  Check,
   ChevronDown,
   ChevronRight,
   CircleAlert,
@@ -12,16 +20,20 @@ import {
   FolderPlus,
   GitBranch,
   ListCollapse,
+  MoreHorizontal,
   RefreshCw,
   Trash2,
+  X,
 } from "lucide-react";
-import type { Workspace } from "@/types";
-import { useT } from "@/i18n";
+import type { Workspace, WorkspaceManageNotice, WorkspaceRoot } from "@/types";
+import { useT, type TFn } from "@/i18n";
+import { revealPath } from "@/lib/ipc";
 import { compactHomePath } from "@/lib/path";
 import { useAppStore, expandedStateKey, rootsOf } from "@/store/appStore";
 import { Button } from "@/ui/Button";
 import { IconButton } from "@/ui/IconButton";
 import { Menu, type MenuEntry } from "@/ui/Menu";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { ExplorerTree } from "./ExplorerTree";
 import { FileOpToast } from "./FileOpToast";
 import { FolderDropOverlay } from "./useFolderDrop";
@@ -33,13 +45,56 @@ interface MultiRootExplorerProps {
   onAddFolder: () => void;
 }
 
+interface MenuAnchor {
+  x: number;
+  y: number;
+}
+
+/** Place a menu under the button that opened it, clamped to a narrow sidebar. */
+function menuAt(button: HTMLElement, width = 224): MenuAnchor {
+  const rect = button.getBoundingClientRect();
+  return { x: Math.max(8, rect.right - width), y: rect.bottom + 6 };
+}
+
+function manageMessage(notice: WorkspaceManageNotice, t: TFn): string {
+  switch (notice.kind) {
+    case "root-added":
+      return t("workspace.rootAdded", { name: notice.name ?? "" });
+    case "root-removed":
+      return t("workspace.rootRemoved", { name: notice.name ?? "" });
+    case "reloaded": {
+      const base =
+        (notice.skipped ?? 0) > 0
+          ? t("workspace.reloadedSkipped", {
+              count: notice.count,
+              skipped: notice.skipped ?? 0,
+            })
+          : t("workspace.reloaded", { count: notice.count });
+      const changes: string[] = [];
+      if ((notice.added ?? 0) > 0) {
+        changes.push(t("workspace.reloadedAdded", { count: notice.added ?? 0 }));
+      }
+      if ((notice.removed ?? 0) > 0) {
+        changes.push(t("workspace.reloadedRemoved", { count: notice.removed ?? 0 }));
+      }
+      return changes.length > 0 ? base + " · " + changes.join(" · ") : base;
+    }
+    default:
+      return notice.message ?? "";
+  }
+}
+
 /**
  * Sidebar body for a `.code-workspace` group: one header per root and one
  * ExplorerTree per root. Every tree opens files into the group's unified tab
  * set and reads its own git status, so the sections stay independent while the
  * tabs, search, quick open and watchers stay shared.
+ *
+ * Root management lives in two overflow menus (group and per root): add a
+ * folder, reload the .code-workspace file, reveal in Finder, refresh, and remove
+ * a single root with a confirmation that names it and states files stay on disk.
  */
-export function MultiRootExplorer({ workspace, onAddFolder }: MultiRootExplorerProps) {
+export function MultiRootExplorer({ workspace }: MultiRootExplorerProps) {
   const t = useT();
   const roots = rootsOf(workspace);
   const refreshToken = useAppStore((state) => state.refreshToken);
@@ -48,11 +103,19 @@ export function MultiRootExplorer({ workspace, onAddFolder }: MultiRootExplorerP
   const refreshWorkspace = useAppStore((state) => state.refreshWorkspace);
   const setExpanded = useAppStore((state) => state.setExpanded);
   const removeWorkspace = useAppStore((state) => state.removeWorkspace);
+  const addRootToWorkspace = useAppStore((state) => state.addRootToWorkspace);
+  const removeRootFromWorkspace = useAppStore((state) => state.removeRootFromWorkspace);
+  const reloadWorkspaceSpec = useAppStore((state) => state.reloadWorkspaceSpec);
+  const workspaceManage = useAppStore((state) => state.workspaceManage);
+  const dismissWorkspaceManage = useAppStore((state) => state.dismissWorkspaceManage);
   const rootGitStatus = useAppStore((state) => state.rootGitStatus);
   const changesCount = useAppStore((state) => state.gitStatus[workspace.id]?.length ?? 0);
 
   const [collapsedRoots, setCollapsedRoots] = useState<ReadonlySet<string>>(() => new Set());
-  const [newMenu, setNewMenu] = useState<{ x: number; y: number } | null>(null);
+  const [newMenu, setNewMenu] = useState<MenuAnchor | null>(null);
+  const [groupMenu, setGroupMenu] = useState<MenuAnchor | null>(null);
+  const [rootMenu, setRootMenu] = useState<{ anchor: MenuAnchor; rootId: string } | null>(null);
+  const [pendingRemove, setPendingRemove] = useState<WorkspaceRoot | null>(null);
   const newButtonRef = useRef<HTMLButtonElement>(null);
   const openFile = useAppStore((state) => state.openFile);
   const openCreatedFile = useCallback(
@@ -90,10 +153,118 @@ export function MultiRootExplorer({ workspace, onAddFolder }: MultiRootExplorerP
     }
   }, [roots, setExpanded, workspace.id]);
 
+  const addRoot = useCallback(() => {
+    void addRootToWorkspace(workspace.id);
+  }, [addRootToWorkspace, workspace.id]);
+
+  const reloadSpec = useCallback(() => {
+    void reloadWorkspaceSpec(workspace.id);
+  }, [reloadWorkspaceSpec, workspace.id]);
+
   const remove = useCallback(() => {
     if (!window.confirm(t("explorer.workspaceRemoveConfirm"))) return;
     removeWorkspace(workspace.id);
   }, [removeWorkspace, t, workspace.id]);
+
+  // A notice belongs to the group that raised it; never render it on another one.
+  const manage =
+    workspaceManage &&
+    (!workspaceManage.workspaceId || workspaceManage.workspaceId === workspace.id)
+      ? workspaceManage
+      : null;
+
+  // Success feedback is a short sidebar toast; errors stay until dismissed.
+  useEffect(() => {
+    if (!manage || manage.kind === "error") return;
+    const timer = window.setTimeout(() => dismissWorkspaceManage(), 2800);
+    return () => window.clearTimeout(timer);
+  }, [manage, dismissWorkspaceManage]);
+
+  const openGroupMenu = useCallback((event: ReactMouseEvent<HTMLButtonElement>) => {
+    setGroupMenu(menuAt(event.currentTarget));
+  }, []);
+
+  const openRootMenu = useCallback(
+    (event: ReactMouseEvent<HTMLButtonElement>, rootId: string) => {
+      setRootMenu({ anchor: menuAt(event.currentTarget), rootId });
+    },
+    [],
+  );
+
+  const groupMenuItems: MenuEntry[] = [
+    {
+      id: "add-folder",
+      label: t("workspace.addRoot"),
+      icon: FolderPlus,
+      onSelect: addRoot,
+    },
+    {
+      id: "reload-spec",
+      label: t("workspace.reloadSpec"),
+      icon: RefreshCw,
+      disabled: !workspace.specPath,
+      onSelect: reloadSpec,
+    },
+    { id: "group-sep-1", separator: true },
+    {
+      id: "reveal-spec",
+      label: t("workspace.revealSpec"),
+      icon: FolderOpen,
+      disabled: !workspace.specPath,
+      onSelect: () => {
+        if (workspace.specPath) void revealPath(workspace.specPath);
+      },
+    },
+    {
+      id: "refresh-group",
+      label: t("explorer.refresh"),
+      icon: RefreshCw,
+      onSelect: refresh,
+    },
+  ];
+
+  const rootMenuRoot = rootMenu ? roots.find((root) => root.id === rootMenu.rootId) ?? null : null;
+  const rootMenuItems: MenuEntry[] = rootMenuRoot
+    ? [
+        {
+          id: "add-folder",
+          label: t("workspace.addRoot"),
+          icon: FolderPlus,
+          onSelect: addRoot,
+        },
+        {
+          id: "reload-spec",
+          label: t("workspace.reloadSpec"),
+          icon: RefreshCw,
+          disabled: !workspace.specPath,
+          onSelect: reloadSpec,
+        },
+        { id: "root-sep-1", separator: true },
+        {
+          id: "reveal-root",
+          label: t("workspace.reveal"),
+          icon: FolderOpen,
+          onSelect: () => void revealPath(rootMenuRoot.path),
+        },
+        {
+          id: "refresh-root",
+          label: t("explorer.refresh"),
+          icon: RefreshCw,
+          onSelect: refresh,
+        },
+        { id: "root-sep-2", separator: true },
+        {
+          id: "remove-root",
+          label: t("workspace.removeRoot"),
+          icon: Trash2,
+          danger: true,
+          onSelect: () => setPendingRemove(rootMenuRoot),
+        },
+      ]
+    : [];
+
+  const manageError = manage?.kind === "error" ? manage : null;
+  const manageToast = manage && manage.kind !== "error" ? manage : null;
 
   return (
     <div className="explorer explorer--multiroot">
@@ -142,20 +313,39 @@ export function MultiRootExplorer({ workspace, onAddFolder }: MultiRootExplorerP
             <IconButton
               size="sm"
               tipPos="right"
-              icon={FolderPlus}
-              label={t("explorer.addFolder")}
-              onClick={onAddFolder}
+              icon={MoreHorizontal}
+              label={t("workspace.manage")}
+              tip={t("workspace.manageHint")}
+              aria-haspopup="menu"
+              aria-expanded={groupMenu !== null}
+              data-workspace-menu="group"
+              onClick={openGroupMenu}
             />
           </div>
         </div>
         <div className="explorer-multiroot__meta" title={workspace.specPath ?? workspace.path}>
           <FolderGit2 size={11} strokeWidth={1.8} aria-hidden="true" />
           <span className="explorer-multiroot__name">{workspace.name}</span>
-          <span className="explorer-multiroot__count">
+          <span className="explorer-multiroot__count" data-root-count={roots.length}>
             {t("workspace.foldersCount", { count: roots.length })}
           </span>
         </div>
       </header>
+
+      {manageError ? (
+        <div className="explorer-manage-error" role="alert" data-workspace-error>
+          <CircleAlert size={12.5} strokeWidth={2} aria-hidden="true" />
+          <span className="explorer-manage-error__text">{manageError.message}</span>
+          <button
+            type="button"
+            className="explorer-manage-error__close"
+            aria-label={t("common.close")}
+            onClick={dismissWorkspaceManage}
+          >
+            <X size={12} strokeWidth={2.1} />
+          </button>
+        </div>
+      ) : null}
 
       <div className="explorer-body">
         {availableRoots.length === 0 ? (
@@ -168,7 +358,17 @@ export function MultiRootExplorer({ workspace, onAddFolder }: MultiRootExplorerP
               <div className="explorer-state__path">{workspace.specPath ?? workspace.path}</div>
               <div className="explorer-state__detail">{t("explorer.unavailableDetail")}</div>
               <div className="explorer-state__actions">
-                <Button variant="soft" size="sm" onClick={remove}>
+                <Button variant="soft" size="sm" onClick={addRoot}>
+                  <FolderPlus size={13} strokeWidth={1.8} />
+                  {t("workspace.addRoot")}
+                </Button>
+                {workspace.specPath ? (
+                  <Button variant="ghost" size="sm" onClick={reloadSpec}>
+                    <RefreshCw size={13} strokeWidth={1.8} />
+                    {t("workspace.reloadSpec")}
+                  </Button>
+                ) : null}
+                <Button variant="ghost" size="sm" onClick={remove}>
                   <Trash2 size={13} strokeWidth={1.8} />
                   {t("workspace.remove")}
                 </Button>
@@ -244,6 +444,16 @@ export function MultiRootExplorer({ workspace, onAddFolder }: MultiRootExplorerP
                     <span className="explorer-root__path" title={root.path}>
                       {compactHomePath(root.path)}
                     </span>
+                    <IconButton
+                      size="sm"
+                      icon={MoreHorizontal}
+                      label={t("workspace.rootActions", { name: root.name })}
+                      className="explorer-root__menu"
+                      aria-haspopup="menu"
+                      aria-expanded={rootMenu?.rootId === root.id}
+                      data-root-menu={root.id}
+                      onClick={(event) => openRootMenu(event, root.id)}
+                    />
                   </div>
                   {collapsed ? null : available ? (
                     <ExplorerTree
@@ -257,7 +467,7 @@ export function MultiRootExplorer({ workspace, onAddFolder }: MultiRootExplorerP
                         (showIgnored ? "ignored" : "visible")
                       }
                       workspace={workspace}
-                      onAddFolder={onAddFolder}
+                      onAddFolder={addRoot}
                       openInWorkspaceId={workspace.id}
                       gitEntriesOverride={rootGitStatus[root.id]}
                       relPrefix={root.id}
@@ -280,6 +490,17 @@ export function MultiRootExplorer({ workspace, onAddFolder }: MultiRootExplorerP
 
       <FolderDropOverlay />
       <FileOpToast />
+      {manageToast ? (
+        <div
+          className="explorer-toast explorer-toast--manage"
+          role="status"
+          aria-live="polite"
+          data-workspace-notice={manageToast.kind}
+        >
+          <Check size={12} strokeWidth={2.2} aria-hidden="true" />
+          <span className="explorer-toast__text">{manageMessage(manageToast, t)}</span>
+        </div>
+      ) : null}
       {fileOps.dialogs}
       {newMenu ? (
         <Menu
@@ -304,6 +525,42 @@ export function MultiRootExplorer({ workspace, onAddFolder }: MultiRootExplorerP
           onClose={() => setNewMenu(null)}
         />
       ) : null}
+      {groupMenu ? (
+        <Menu
+          x={groupMenu.x}
+          y={groupMenu.y}
+          items={groupMenuItems}
+          onClose={() => setGroupMenu(null)}
+        />
+      ) : null}
+      {rootMenu ? (
+        <Menu
+          x={rootMenu.anchor.x}
+          y={rootMenu.anchor.y}
+          items={rootMenuItems}
+          onClose={() => setRootMenu(null)}
+        />
+      ) : null}
+      <ConfirmDialog
+        open={pendingRemove !== null}
+        title={t("workspace.removeRootTitle", { name: pendingRemove?.name ?? "" })}
+        description={
+          pendingRemove
+            ? roots.length <= 1
+              ? t("workspace.removeLastRootDesc")
+              : t("workspace.removeRootDesc")
+            : undefined
+        }
+        warning={t("workspace.filesKept")}
+        confirmLabel={t("workspace.removeRoot")}
+        danger
+        onConfirm={async () => {
+          const root = pendingRemove;
+          if (!root) return;
+          await removeRootFromWorkspace(workspace.id, root.id);
+        }}
+        onClose={() => setPendingRemove(null)}
+      />
     </div>
   );
 }

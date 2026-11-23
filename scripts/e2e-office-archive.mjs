@@ -228,36 +228,44 @@ await step("PPTX paper: light theme keeps slide surface and readable text", asyn
   await page.screenshot({ path: outDir + "/office-pptx-paper-3.png" });
 });
 
-await step("ZIP ink: split list, sizes and in-memory image preview", async () => {
+await step("ZIP ink: tree starts collapsed, header counts and text preview", async () => {
   await go("zip", "ink", "zh");
   const rows = await page.locator(".zip-row").count();
-  assert(rows >= 9, "row count=" + rows);
-  const meta = await page.locator(".office-toolbar__meta").textContent();
-  assert(meta && meta.includes("5") && meta.includes("4"), "entry count=" + meta);
+  assert(rows === 5, "root row count=" + rows);
+  const meta = (await page.locator(".office-toolbar__meta").textContent()) ?? "";
+  assert(meta.includes("9") && meta.includes("10"), "entry count=" + meta);
+  const collapsed = await page.locator('.zip-row--dir[aria-expanded="false"]').count();
+  assert(collapsed === 4, "collapsed folders=" + collapsed);
+  assert((await page.locator('.zip-row[data-path="docs/notes.md"]').count()) === 0, "nested row visible while collapsed");
   const selected = await page.locator(".zip-row.is-selected").getAttribute("data-path");
-  assert(selected === "assets/cover.png", "default selection=" + selected);
-  const blobUrl = await page.locator(".zip-image").getAttribute("src");
-  assert(blobUrl && blobUrl.startsWith("blob:"), "image src=" + blobUrl);
-  await page.locator(".zip-image").waitFor({ state: "visible" });
-  await page.screenshot({ path: outDir + "/office-zip-ink-image.png" });
-  coverBlobUrl = blobUrl;
-});
-
-await step("ZIP ink: text preview and blob URL revocation on entry change", async () => {
-  const oldUrl = coverBlobUrl;
-  await page.locator('.zip-row[data-path="README.md"]').click();
+  assert(selected === "README.md", "default selection=" + selected);
   await page.locator(".zip-text").waitFor({ timeout: 4000 });
   const text = await page.locator(".zip-text").textContent();
   assert(text.includes("Lume review bundle"), "README text missing");
+  await page.screenshot({ path: outDir + "/office-zip-ink-tree.png" });
+});
+
+await step("ZIP ink: expand a folder, preview an image and revoke its blob on entry change", async () => {
+  await page.locator('.zip-row[data-path="assets"]').click();
+  await page.waitForTimeout(280);
+  assert((await page.locator('.zip-row[data-path="assets"]').getAttribute("aria-expanded")) === "true", "assets did not expand");
+  await page.locator('.zip-row[data-path="assets/cover.png"]').click();
+  await page.locator(".zip-image").waitFor({ state: "visible" });
+  const blobUrl = await page.locator(".zip-image").getAttribute("src");
+  assert(blobUrl && blobUrl.startsWith("blob:"), "image src=" + blobUrl);
+  await page.screenshot({ path: outDir + "/office-zip-ink-image.png" });
+  coverBlobUrl = blobUrl;
+  await page.locator('.zip-row[data-path="README.md"]').click();
+  await page.locator(".zip-text").waitFor({ timeout: 4000 });
   await page.waitForFunction(
     (url) => (window.__revokedBlobUrls || []).includes(url),
-    oldUrl,
+    coverBlobUrl,
     { timeout: 4000 },
   );
   await page.screenshot({ path: outDir + "/office-zip-ink-text.png" });
 });
 
-await step("ZIP ink: filter, folder drill-down and keyboard selection", async () => {
+await step("ZIP ink: filter, folder expansion and keyboard focus", async () => {
   const filter = page.locator(".zip-list input");
   await filter.fill("notes");
   await page.waitForTimeout(300);
@@ -272,27 +280,32 @@ await step("ZIP ink: filter, folder drill-down and keyboard selection", async ()
   await filter.fill("");
   await page.waitForTimeout(300);
   await page.locator('.zip-row[data-path="docs"]').click();
-  await page.waitForTimeout(300);
-  assert((await filter.inputValue()) === "docs/", "folder filter not applied");
-  await page.locator(".zip-filter-clear").click();
-  await page.waitForTimeout(300);
+  await page.waitForTimeout(280);
+  assert((await filter.inputValue()) === "", "folder click should expand, not rewrite the filter");
+  assert((await page.locator('.zip-row[data-path="docs"]').getAttribute("aria-expanded")) === "true", "docs did not expand");
+  await page.locator('.zip-row[data-path="src"]').click();
+  await page.waitForTimeout(280);
   await page.locator('.zip-row[data-path="src/demo.ts"]').click();
   await page.locator(".zip-text").waitFor({ timeout: 4000 });
-  const before = await page.locator(".zip-row.is-selected").getAttribute("data-path");
+  const before = await page.locator(".zip-row.is-focused").getAttribute("data-path");
   await page.locator(".zip-list__scroll").focus();
   await page.keyboard.press("ArrowUp");
   await page.waitForTimeout(300);
-  const after = await page.locator(".zip-row.is-selected").getAttribute("data-path");
-  assert(before !== after, "ArrowUp did not move selection");
+  const after = await page.locator(".zip-row.is-focused").getAttribute("data-path");
+  assert(before !== after, "ArrowUp did not move tree focus");
+  const stillSelected = await page.locator(".zip-row.is-selected").getAttribute("data-path");
+  assert(stillSelected === "src/demo.ts", "file preview changed while focusing a folder: " + stillSelected);
 });
 
-await step("ZIP paper: text entry renders with theme chrome", async () => {
+await step("ZIP paper: text and image previews keep the tree chrome", async () => {
   await go("zip", "paper", "en");
   await page.locator('.zip-row[data-path="README.md"]').click();
   await page.locator(".zip-text").waitFor({ timeout: 4000 });
   const text = await page.locator(".zip-text").textContent();
   assert(text.includes("Lume review bundle"), "paper README text missing");
   await page.screenshot({ path: outDir + "/office-zip-paper-text.png" });
+  await page.locator('.zip-row[data-path="assets"]').click();
+  await page.waitForTimeout(280);
   await page.locator('.zip-row[data-path="assets/cover.png"]').click();
   await page.locator(".zip-image").waitFor({ state: "visible" });
   await page.screenshot({ path: outDir + "/office-zip-paper-image.png" });

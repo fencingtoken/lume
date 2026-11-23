@@ -617,13 +617,17 @@
   font-weight: 620;
   letter-spacing: 0.015em;
   text-align: left;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .md-table td {
   padding: 9px 14px;
   border-bottom: 1px solid var(--border);
   vertical-align: top;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: normal;
 }
 
 .md-table tbody tr:last-child td {
@@ -1040,7 +1044,6 @@
 }
 
 .md-content > .md-code,
-.md-content > .md-table-wrap,
 .md-content > .md-mermaid,
 .md-content > .katex-display,
 .md-content > .md-figure {
@@ -1056,13 +1059,11 @@
   max-width: 100%;
 }
 
-.md-doc[data-width="wide"] .md-content > * {
-  max-width: var(--md-measure);
-}
-
-/* Tables grow with their content and scroll inside the full-width wrapper. */
+/* Tables follow the same measure as prose, so “narrow” is never wider than
+   “wide”; they wrap inside the column and only scroll for a minimum width
+   that truly cannot fit (many unbreakable columns). */
 .md-table {
-  width: max-content;
+  width: 100%;
   min-width: 100%;
 }
 

@@ -1,13 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties } from "react";
 import clsx from "clsx";
 import {
+  ChevronRight,
   ExternalLink,
-  File,
   FileArchive,
-  FileImage,
-  FileText,
   FileWarning,
-  Folder,
   Lock,
   RefreshCw,
   Search,
@@ -19,149 +16,45 @@ import { openPath } from "@/lib/ipc";
 import { languageLabelForPath } from "@/lib/language";
 import { Button } from "@/ui/Button";
 import { EmptyState } from "@/ui/EmptyState";
+import { FileTypeIcon } from "@/ui/FileTypeIcon";
 import { IconButton } from "@/ui/IconButton";
 import { Spinner } from "@/ui/Spinner";
 import { TextField } from "@/ui/TextField";
 import { useBinaryFile } from "./useBinaryFile";
 import {
-  basenameOf,
   formatBytes,
   humanizeError,
   isProbablyBinary,
-  kindForPath,
   mimeForImage,
-  normalizeEntryPath,
-  type ZipEntryKind,
 } from "./zip/format";
+import {
+  MAX_ARCHIVE_ENTRIES,
+  MAX_VISIBLE_ROWS,
+  buildArchiveTree,
+  filterTreeRows,
+  firstFilePath,
+  visibleTreeRows,
+  type ArchiveNode,
+  type ArchiveRow,
+  type ArchiveTree,
+  type ZipEntryHandle,
+} from "./zip/tree";
 import "./office.css";
 import "./zip.css";
 
-const MAX_ARCHIVE_ENTRIES = 5000;
-const MAX_VISIBLE_ROWS = 3000;
 const TEXT_PREVIEW_LIMIT = 512 * 1024;
 const IMAGE_PREVIEW_LIMIT = 24 * 1024 * 1024;
 
 type ArchiveStatus = "loading" | "ready" | "encrypted" | "error";
 
-/** The smallest surface of a JSZip entry this viewer needs (JSZip keeps these private). */
-interface ZipEntryHandle {
-  name: string;
-  dir: boolean;
-  date: Date;
-  async(type: "uint8array"): Promise<Uint8Array>;
-  _data?: {
-    compressedSize?: number;
-    uncompressedSize?: number;
-  };
-}
-
-interface ArchiveEntryView {
-  path: string;
-  name: string;
-  dir: boolean;
-  depth: number;
-  size: number;
-  compressed: number;
-  date: Date | null;
-  kind: ZipEntryKind;
-}
-
-interface ArchiveCounts {
-  files: number;
-  folders: number;
-  bytes: number;
-}
-
 type PreviewState =
   | { status: "idle" }
   | { status: "loading" }
-  | { status: "text"; entry: ArchiveEntryView; text: string }
-  | { status: "image"; entry: ArchiveEntryView; url: string }
-  | { status: "binary"; entry: ArchiveEntryView }
-  | { status: "unsupported"; entry: ArchiveEntryView; reason: "size" | "type" }
-  | { status: "error"; entry: ArchiveEntryView; message: string };
-
-interface ArchiveTree {
-  entries: ArchiveEntryView[];
-  handles: Map<string, ZipEntryHandle>;
-  counts: ArchiveCounts;
-  truncated: boolean;
-}
-
-function buildArchiveTree(files: Record<string, ZipEntryHandle>, limit: number): ArchiveTree {
-  const folders = new Map<string, ArchiveEntryView>();
-  const list: ArchiveEntryView[] = [];
-  const handles = new Map<string, ZipEntryHandle>();
-  let fileCount = 0;
-  let totalBytes = 0;
-  let truncated = false;
-
-  const ensureFolder = (path: string) => {
-    if (!path || folders.has(path)) return;
-    folders.set(path, {
-      path,
-      name: basenameOf(path),
-      dir: true,
-      depth: path.split("/").length - 1,
-      size: 0,
-      compressed: 0,
-      date: null,
-      kind: "binary",
-    });
-    const slash = path.lastIndexOf("/");
-    if (slash > 0) ensureFolder(path.slice(0, slash));
-  };
-
-  for (const entry of Object.values(files)) {
-    if (folders.size + list.length >= limit) {
-      truncated = true;
-      break;
-    }
-    const normalized = normalizeEntryPath(entry.name);
-    if (!normalized) continue;
-    if (entry.dir || /[/]$/.test(entry.name.trim()) || normalized.endsWith("/")) {
-      ensureFolder(normalized);
-      continue;
-    }
-    if (fileCount >= limit) {
-      truncated = true;
-      break;
-    }
-    const uncompressed = entry._data?.uncompressedSize;
-    const compressed = entry._data?.compressedSize;
-    const size = typeof uncompressed === "number" && uncompressed >= 0 ? uncompressed : 0;
-    const compressedSize = typeof compressed === "number" && compressed >= 0 ? compressed : 0;
-    const date = entry.date instanceof Date && !Number.isNaN(entry.date.getTime()) ? entry.date : null;
-    list.push({
-      path: normalized,
-      name: basenameOf(normalized),
-      dir: false,
-      depth: normalized.split("/").length - 1,
-      size,
-      compressed: compressedSize,
-      date,
-      kind: kindForPath(normalized),
-    });
-    handles.set(normalized, entry);
-    fileCount += 1;
-    totalBytes += size;
-    const segments = normalized.split("/");
-    for (let index = 1; index < segments.length; index += 1) {
-      ensureFolder(segments.slice(0, index).join("/"));
-    }
-  }
-
-  const entries = [...folders.values(), ...list].sort((left, right) =>
-    left.path.localeCompare(right.path, undefined, { numeric: true, sensitivity: "base" }),
-  );
-
-  return {
-    entries,
-    handles,
-    counts: { files: fileCount, folders: folders.size, bytes: totalBytes },
-    truncated,
-  };
-}
+  | { status: "text"; entry: ArchiveNode; text: string }
+  | { status: "image"; entry: ArchiveNode; url: string }
+  | { status: "binary"; entry: ArchiveNode }
+  | { status: "unsupported"; entry: ArchiveNode; reason: "size" | "type" }
+  | { status: "error"; entry: ArchiveNode; message: string };
 
 export function ZipViewer({ tab }: ViewerProps) {
   const t = useT();
@@ -172,16 +65,19 @@ export function ZipViewer({ tab }: ViewerProps) {
 
   const [status, setStatus] = useState<ArchiveStatus>("loading");
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [entries, setEntries] = useState<ArchiveEntryView[]>([]);
-  const [counts, setCounts] = useState<ArchiveCounts>({ files: 0, folders: 0, bytes: 0 });
-  const [archiveTruncated, setArchiveTruncated] = useState(false);
+  const [tree, setTree] = useState<ArchiveTree | null>(null);
   const [filter, setFilter] = useState("");
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const [focusedPath, setFocusedPath] = useState<string | null>(null);
+  const [keyboardFocus, setKeyboardFocus] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [preview, setPreview] = useState<PreviewState>({ status: "idle" });
   const [retryToken, setRetryToken] = useState(0);
 
-  const handlesRef = useRef<Map<string, ZipEntryHandle>>(new Map());
+  const expansionByArchiveRef = useRef<Map<string, Set<string>>>(new Map());
   const listRef = useRef<HTMLDivElement>(null);
+  const rawId = useId();
+  const rowIdPrefix = "zip-" + rawId.replace(/[^a-zA-Z0-9_-]/g, "");
 
   const dateFormatter = useMemo(() => {
     try {
@@ -194,16 +90,39 @@ export function ZipViewer({ tab }: ViewerProps) {
     }
   }, [language]);
 
+  const shortDateFormatter = useMemo(() => {
+    try {
+      return new Intl.DateTimeFormat(language === "zh" ? "zh-CN" : "en-US", {
+        month: "short",
+        day: "numeric",
+      });
+    } catch {
+      return null;
+    }
+  }, [language]);
+
   const formatDate = useCallback(
     (date: Date | null) => {
-      if (!date || !dateFormatter) return "—";
+      if (!date || !dateFormatter) return "";
       try {
         return dateFormatter.format(date);
       } catch {
-        return "—";
+        return "";
       }
     },
     [dateFormatter],
+  );
+
+  const formatShortDate = useCallback(
+    (date: Date | null) => {
+      if (!date || !shortDateFormatter) return "";
+      try {
+        return shortDateFormatter.format(date);
+      } catch {
+        return "";
+      }
+    },
+    [shortDateFormatter],
   );
 
   // Parse the archive once per binary payload. Nothing is written to disk.
@@ -211,16 +130,16 @@ export function ZipViewer({ tab }: ViewerProps) {
     let cancelled = false;
     setStatus("loading");
     setLoadError(null);
-    setEntries([]);
-    setCounts({ files: 0, folders: 0, bytes: 0 });
-    setArchiveTruncated(false);
+    setTree(null);
     setFilter("");
     setSelected(null);
+    setFocusedPath(null);
     setPreview({ status: "idle" });
-    handlesRef.current = new Map();
+    setExpanded(new Set());
 
     if (!bytes) return;
 
+    const savedExpansion = expansionByArchiveRef.current.get(path) ?? new Set<string>();
     const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
     void (async () => {
       try {
@@ -228,17 +147,17 @@ export function ZipViewer({ tab }: ViewerProps) {
         if (cancelled) return;
         const zip = await JSZip.loadAsync(buffer);
         if (cancelled) return;
-        const tree = buildArchiveTree(
+        const built = buildArchiveTree(
           zip.files as unknown as Record<string, ZipEntryHandle>,
           MAX_ARCHIVE_ENTRIES,
         );
-        handlesRef.current = tree.handles;
-        setEntries(tree.entries);
-        setCounts(tree.counts);
-        setArchiveTruncated(tree.truncated);
+        if (cancelled) return;
+        setTree(built);
+        setExpanded(new Set(savedExpansion));
+        const initial = firstFilePath(built.root);
+        setSelected(initial);
+        setFocusedPath(initial);
         setStatus("ready");
-        const first = tree.entries.find((entry) => !entry.dir);
-        if (first) setSelected(first.path);
       } catch (error) {
         if (cancelled) return;
         const message = humanizeError(error);
@@ -250,17 +169,57 @@ export function ZipViewer({ tab }: ViewerProps) {
     return () => {
       cancelled = true;
     };
-  }, [bytes, retryToken]);
+  }, [bytes, retryToken, path]);
+
+  const filterTerm = filter.trim();
+  const treeRows = useMemo(() => {
+    if (!tree) return { rows: [] as ArchiveRow[], hidden: 0 };
+    return visibleTreeRows(tree, expanded);
+  }, [tree, expanded]);
+  const filteredRows = useMemo(() => {
+    if (!tree || !filterTerm) return null;
+    return filterTreeRows(tree, filterTerm);
+  }, [tree, filterTerm]);
+
+  const renderedRows = useMemo(() => {
+    if (filteredRows) return filteredRows.slice(0, MAX_VISIBLE_ROWS);
+    return treeRows.rows;
+  }, [filteredRows, treeRows]);
+
+  const hiddenRowCount = filteredRows
+    ? Math.max(0, filteredRows.length - renderedRows.length)
+    : treeRows.hidden;
+
+  const activeIndex = useMemo(() => {
+    if (!renderedRows.length) return -1;
+    if (focusedPath) {
+      const focused = renderedRows.findIndex((row) => row.node.path === focusedPath);
+      if (focused >= 0) return focused;
+    }
+    if (selected) {
+      const selectedIndex = renderedRows.findIndex((row) => row.node.path === selected);
+      if (selectedIndex >= 0) return selectedIndex;
+    }
+    return 0;
+  }, [renderedRows, focusedPath, selected]);
+
+  // Only folders that are actually visible in the tree count towards the summary:
+  // a nested folder stays remembered when its parent collapses, but it is not
+  // "expanded" on screen until the parent opens again.
+  const expandedFolderCount = useMemo(
+    () => treeRows.rows.filter((row) => row.node.dir && expanded.has(row.node.path)).length,
+    [treeRows, expanded],
+  );
 
   // Prepare an in-memory preview for the selected entry; blob URLs are revoked on change and unmount.
   useEffect(() => {
-    if (status !== "ready" || !selected) {
+    if (status !== "ready" || !tree || !selected) {
       setPreview({ status: "idle" });
       return;
     }
-    const entry = entries.find((item) => !item.dir && item.path === selected);
-    const handle = handlesRef.current.get(selected);
-    if (!entry || !handle) {
+    const entry = tree.nodesByPath.get(selected);
+    const handle = tree.handles.get(selected);
+    if (!entry || entry.dir || !handle) {
       setPreview({ status: "idle" });
       return;
     }
@@ -330,7 +289,7 @@ export function ZipViewer({ tab }: ViewerProps) {
     return () => {
       cancelled = true;
     };
-  }, [status, selected, entries]);
+  }, [status, selected, tree]);
 
   useEffect(() => {
     if (preview.status !== "image") return;
@@ -338,23 +297,14 @@ export function ZipViewer({ tab }: ViewerProps) {
     return () => URL.revokeObjectURL(url);
   }, [preview]);
 
-  const filterTerm = filter.trim().toLowerCase();
-  const filteredEntries = useMemo(() => {
-    if (!filterTerm) return entries;
-    return entries.filter((entry) => entry.path.toLowerCase().includes(filterTerm));
-  }, [entries, filterTerm]);
-  const visibleRows = filteredEntries.length > MAX_VISIBLE_ROWS
-    ? filteredEntries.slice(0, MAX_VISIBLE_ROWS)
-    : filteredEntries;
-  const rowsHidden = filteredEntries.length - visibleRows.length;
-
-  const selectedEntry = useMemo(
-    () => (selected ? entries.find((entry) => !entry.dir && entry.path === selected) ?? null : null),
-    [entries, selected],
-  );
+  const selectedEntry = useMemo(() => {
+    if (!tree || !selected) return null;
+    const entry = tree.nodesByPath.get(selected);
+    return entry && !entry.dir ? entry : null;
+  }, [tree, selected]);
 
   const ready = status === "ready";
-  const isEmpty = ready && counts.files === 0;
+  const isEmpty = ready && !!tree && tree.counts.files === 0 && tree.counts.folders === 0;
   const fileError = file.status === "error" ? humanizeError(file.error) : null;
   const displayError = fileError ?? loadError;
 
@@ -368,44 +318,138 @@ export function ZipViewer({ tab }: ViewerProps) {
     file.reload();
   }, [file]);
 
-  const moveSelection = useCallback(
-    (direction: 1 | -1) => {
-      const fileRows = visibleRows.filter((entry) => !entry.dir);
-      if (!fileRows.length) return;
-      const current = fileRows.findIndex((entry) => entry.path === selected);
-      const nextIndex = Math.min(
-        fileRows.length - 1,
-        Math.max(0, current < 0 ? 0 : current + direction),
-      );
-      const next = fileRows[nextIndex];
-      if (!next) return;
-      setSelected(next.path);
-      requestAnimationFrame(() => {
-        const node = listRef.current?.querySelector<HTMLElement>(
-          '[data-path="' + CSS.escape(next.path) + '"]',
-        );
-        node?.scrollIntoView({ block: "nearest" });
-      });
+  const rememberExpansion = useCallback(
+    (next: Set<string>) => {
+      expansionByArchiveRef.current.set(path, next);
+      return next;
     },
-    [visibleRows, selected],
+    [path],
   );
 
-  const onListKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      event.preventDefault();
-      moveSelection(event.key === "ArrowDown" ? 1 : -1);
-    } else if (event.key === "Home") {
-      event.preventDefault();
-      const first = visibleRows.find((entry) => !entry.dir);
-      if (first) setSelected(first.path);
-    } else if (event.key === "End") {
-      event.preventDefault();
-      const files = visibleRows.filter((entry) => !entry.dir);
-      const last = files[files.length - 1];
-      if (last) setSelected(last.path);
-    } else if (event.key === "Escape" && filterTerm) {
-      event.preventDefault();
-      setFilter("");
+  const setFolderExpanded = useCallback(
+    (folderPath: string, open: boolean) => {
+      setExpanded((previous) => {
+        if (previous.has(folderPath) === open) return previous;
+        const next = new Set(previous);
+        if (open) next.add(folderPath);
+        else next.delete(folderPath);
+        return rememberExpansion(next);
+      });
+      if (!open) {
+        setFocusedPath((current) =>
+          current && current.startsWith(folderPath + "/") ? folderPath : current,
+        );
+      }
+    },
+    [rememberExpansion],
+  );
+
+  const toggleFolder = useCallback(
+    (folderPath: string) => {
+      setFolderExpanded(folderPath, !expanded.has(folderPath));
+    },
+    [expanded, setFolderExpanded],
+  );
+
+  const scrollPathIntoView = useCallback((nodePath: string) => {
+    requestAnimationFrame(() => {
+      const node = listRef.current?.querySelector<HTMLElement>(
+        '[data-path="' + CSS.escape(nodePath) + '"]',
+      );
+      node?.scrollIntoView({ block: "nearest" });
+    });
+  }, []);
+
+  const focusRowAt = useCallback(
+    (index: number) => {
+      const row = renderedRows[index];
+      if (!row) return;
+      setFocusedPath(row.node.path);
+      if (!row.node.dir) setSelected(row.node.path);
+      scrollPathIntoView(row.node.path);
+    },
+    [renderedRows, scrollPathIntoView],
+  );
+
+  const activateRow = useCallback(
+    (row: ArchiveRow) => {
+      if (!row.node.dir) {
+        setSelected(row.node.path);
+        return;
+      }
+      if (filterTerm) {
+        setFilter(row.node.path + "/");
+        return;
+      }
+      toggleFolder(row.node.path);
+    },
+    [filterTerm, toggleFolder],
+  );
+
+  const clearFilter = useCallback(() => {
+    setFilter("");
+    listRef.current?.focus();
+  }, []);
+
+  const onTreeKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    setKeyboardFocus(true);
+    const row = activeIndex >= 0 ? renderedRows[activeIndex] : undefined;
+    switch (event.key) {
+      case "ArrowDown":
+        event.preventDefault();
+        focusRowAt(Math.min(renderedRows.length - 1, activeIndex + 1));
+        return;
+      case "ArrowUp":
+        event.preventDefault();
+        focusRowAt(Math.max(0, activeIndex - 1));
+        return;
+      case "Home":
+        event.preventDefault();
+        focusRowAt(0);
+        return;
+      case "End":
+        event.preventDefault();
+        focusRowAt(renderedRows.length - 1);
+        return;
+      case "ArrowRight": {
+        if (!row) return;
+        event.preventDefault();
+        if (row.node.dir) {
+          if (!expanded.has(row.node.path)) setFolderExpanded(row.node.path, true);
+          else if (row.node.children.length > 0) focusRowAt(activeIndex + 1);
+        }
+        return;
+      }
+      case "ArrowLeft": {
+        if (!row) return;
+        event.preventDefault();
+        if (row.node.dir && expanded.has(row.node.path)) {
+          setFolderExpanded(row.node.path, false);
+          return;
+        }
+        if (row.node.depth > 0) {
+          const parentPath = row.node.path.slice(0, row.node.path.lastIndexOf("/"));
+          const parentIndex = renderedRows.findIndex((item) => item.node.path === parentPath);
+          if (parentIndex >= 0) focusRowAt(parentIndex);
+        }
+        return;
+      }
+      case "Enter":
+      case " ":
+        if (!row) return;
+        event.preventDefault();
+        setFocusedPath(row.node.path);
+        activateRow(row);
+        return;
+      case "Escape":
+        if (filterTerm) {
+          event.preventDefault();
+          clearFilter();
+        }
+        return;
+      default:
+        return;
     }
   };
 
@@ -416,12 +460,17 @@ export function ZipViewer({ tab }: ViewerProps) {
         ? t("office.zip.text")
         : t("office.zip.binary");
 
-  const rowsTruncated = archiveTruncated || rowsHidden > 0;
-  const truncationLabel = rowsHidden > 0
-    ? t("office.zip.truncated", { n: visibleRows.length })
-    : archiveTruncated
-      ? t("office.zip.truncated", { n: entries.length })
+  const parseTruncated = !!tree?.truncated;
+  const visibleCapNotice =
+    hiddenRowCount > 0
+      ? t("office.zip.visibleCap", {
+          n: renderedRows.length,
+          m: renderedRows.length + hiddenRowCount,
+        })
       : null;
+  const truncationLabel = parseTruncated
+    ? t("office.zip.truncated", { n: (tree?.counts.files ?? 0) + (tree?.counts.folders ?? 0) })
+    : null;
 
   const renderPreview = () => {
     if (preview.status === "idle") {
@@ -477,16 +526,17 @@ export function ZipViewer({ tab }: ViewerProps) {
   };
 
   return (
-    <div className="office-root zip-root">
+    <div className="office-root zip-root" data-archive={path}>
       <div className="office-toolbar">
         <div className="office-toolbar__title">
           <FileArchive size={14} className="office-toolbar__icon" aria-hidden="true" />
           <span className="office-toolbar__name" title={tab.title}>
             {tab.title}
           </span>
-          {ready ? (
+          {ready && tree ? (
             <span className="office-toolbar__meta">
-              {t("office.zip.entryCount", { n: counts.files, m: counts.folders })}
+              {t("office.zip.entryCount", { n: tree.counts.files, m: tree.counts.folders })}
+              <span className="zip-toolbar-size">{formatBytes(tree.counts.bytes)}</span>
             </span>
           ) : null}
         </div>
@@ -568,11 +618,12 @@ export function ZipViewer({ tab }: ViewerProps) {
                 onKeyDown={(event) => {
                   if (event.key === "Escape") {
                     event.preventDefault();
-                    setFilter("");
+                    clearFilter();
                   } else if (event.key === "ArrowDown") {
                     event.preventDefault();
+                    setKeyboardFocus(true);
                     listRef.current?.focus();
-                    moveSelection(1);
+                    focusRowAt(0);
                   }
                 }}
                 trailing={
@@ -581,7 +632,7 @@ export function ZipViewer({ tab }: ViewerProps) {
                       type="button"
                       className="zip-filter-clear"
                       aria-label={t("common.close")}
-                      onClick={() => setFilter("")}
+                      onClick={clearFilter}
                     >
                       <X size={12} />
                     </button>
@@ -591,59 +642,113 @@ export function ZipViewer({ tab }: ViewerProps) {
             </div>
             <div
               ref={listRef}
-              className="zip-list__scroll"
-              role="listbox"
+              className={clsx(
+                "zip-list__scroll",
+                filteredRows && "is-filtering",
+                keyboardFocus && "is-keyboard",
+              )}
+              role="tree"
               aria-label={t("office.zip.title")}
+              aria-activedescendant={
+                activeIndex >= 0 ? rowIdPrefix + "-row-" + activeIndex : undefined
+              }
               tabIndex={0}
-              onKeyDown={onListKeyDown}
+              onKeyDown={onTreeKeyDown}
+              onPointerDown={() => {
+                setKeyboardFocus(false);
+                listRef.current?.focus();
+              }}
+              onFocus={(event) => {
+                setKeyboardFocus(event.currentTarget.matches(":focus-visible"));
+              }}
             >
-              {visibleRows.map((entry) => {
-                const isSelected = !entry.dir && entry.path === selected;
-                const Icon = entry.dir
-                  ? Folder
-                  : entry.kind === "image"
-                    ? FileImage
-                    : entry.kind === "text"
-                      ? FileText
-                      : File;
+              {renderedRows.map((row, index) => {
+                const node = row.node;
+                const isDir = node.dir;
+                const isOpen = isDir && !filteredRows && expanded.has(node.path);
+                const isSelected = !isDir && node.path === selected;
+                const label = filteredRows && (isDir || node.path.includes("/")) ? node.path : node.name;
+                const rowLabel = isDir
+                  ? label + ", " + t("office.zip.folderItems", { n: node.itemCount })
+                  : label + ", " + formatBytes(node.size) + (node.date ? ", " + formatDate(node.date) : "");
                 return (
-                  <button
-                    key={entry.path}
-                    type="button"
-                    role="option"
-                    aria-selected={isSelected}
-                    data-path={entry.path}
-                    title={entry.path}
+                  <div
+                    key={node.path}
+                    id={rowIdPrefix + "-row-" + index}
+                    role="treeitem"
+                    aria-level={filteredRows ? 1 : row.depth + 1}
+                    aria-expanded={isDir && !filteredRows ? isOpen : undefined}
+                    aria-selected={!isDir ? isSelected : undefined}
+                    aria-label={rowLabel}
+                    data-path={node.path}
+                    data-dir={isDir ? "true" : undefined}
+                    data-depth={row.depth}
+                    title={node.path}
                     className={clsx(
                       "zip-row",
-                      entry.dir && "zip-row--dir",
-                      "zip-row--" + entry.kind,
+                      isDir && "zip-row--dir",
+                      !isDir && "zip-row--" + node.kind,
+                      isOpen && "is-open",
                       isSelected && "is-selected",
+                      index === activeIndex && "is-focused",
+                      filteredRows && "zip-row--flat",
                     )}
-                    style={{ paddingLeft: 7 + entry.depth * 14 }}
+                    style={{ "--zip-depth": row.depth } as CSSProperties}
                     onClick={() => {
-                      if (entry.dir) {
-                        setFilter(entry.path + "/");
-                        return;
-                      }
-                      setSelected(entry.path);
+                      setFocusedPath(node.path);
+                      activateRow(row);
                     }}
                   >
-                    <Icon size={13} strokeWidth={1.7} className="zip-row__icon" aria-hidden="true" />
-                    <span className="zip-row__name">{entry.name}</span>
-                    {!entry.dir ? (
-                      <span className="zip-row__size">{formatBytes(entry.size)}</span>
-                    ) : null}
-                  </button>
+                    <span className={clsx("zip-chevron", isOpen && "is-open")} aria-hidden="true">
+                      {isDir ? <ChevronRight size={12} strokeWidth={2.2} /> : null}
+                    </span>
+                    <FileTypeIcon
+                      name={node.name}
+                      isDir={isDir}
+                      expanded={isOpen}
+                      size={15}
+                      className="zip-row__icon"
+                    />
+                    <span className="zip-row__name">{label}</span>
+                    {isDir ? (
+                      <span
+                        className="zip-row__count"
+                        title={t("office.zip.folderItems", { n: node.itemCount })}
+                      >
+                        {node.itemCount}
+                      </span>
+                    ) : (
+                      <span className="zip-row__meta">
+                        {node.date ? (
+                          <span
+                            className="zip-row__date"
+                            title={formatDate(node.date)}
+                          >
+                            {formatShortDate(node.date)}
+                          </span>
+                        ) : null}
+                        <span className="zip-row__size">{formatBytes(node.size)}</span>
+                      </span>
+                    )}
+                  </div>
                 );
               })}
             </div>
-            {truncationLabel || filterTerm ? (
-              <div className="zip-list__foot">
-                <span>{t("office.zip.entries", { n: filteredEntries.length })}</span>
+            <div className="zip-list__foot">
+              <div className="zip-list__foot-line">
+                <span>{t("office.zip.entryCount", { n: tree?.counts.files ?? 0, m: tree?.counts.folders ?? 0 })}</span>
+                <span className="zip-list__foot-size">
+                  {t("office.zip.totalSize", { size: formatBytes(tree?.counts.bytes ?? 0) })}
+                </span>
+              </div>
+              <div className="zip-list__foot-line">
+                <span>{t("office.zip.expanded", { n: expandedFolderCount })}</span>
                 {truncationLabel ? <span>{truncationLabel}</span> : null}
               </div>
-            ) : null}
+              {visibleCapNotice ? (
+                <div className="zip-list__foot-notice">{visibleCapNotice}</div>
+              ) : null}
+            </div>
           </aside>
 
           <section className="zip-preview" aria-label={t("office.zip.preview")}>
@@ -660,7 +765,7 @@ export function ZipViewer({ tab }: ViewerProps) {
                       {t("office.zip.compressed")} {formatBytes(selectedEntry.compressed)}
                     </span>
                   ) : null}
-                  {selectedEntry.date ? (
+                  {formatDate(selectedEntry.date) ? (
                     <span className="zip-chip">{formatDate(selectedEntry.date)}</span>
                   ) : null}
                   <span className="zip-chip">{languageLabelForPath(selectedEntry.path)}</span>

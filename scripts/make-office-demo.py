@@ -254,11 +254,26 @@ prs.save(os.path.join(OUT, "deck.pptx"))
 print("pptx ok")
 
 # ---------- ZIP ----------
+# Nested folders, explicit/duplicate folder entries and archive junk are part of
+# the fixture on purpose: the archive viewer synthesizes folders, merges
+# duplicates and hides __MACOSX / AppleDouble / .DS_Store entries.
 with zipfile.ZipFile(os.path.join(OUT, "bundle.zip"), "w", zipfile.ZIP_DEFLATED) as z:
     z.writestr("README.md", "# Lume review bundle\n\nArtifacts produced by the agent, packaged for review.\n\n- product brief\n- architecture notes\n- sample source\n")
     z.writestr("docs/notes.md", "## Review notes\n\n1. Diff first.\n2. Docs second.\n3. Everything else is noise.\n")
+    z.writestr("docs/guide/keyboard.md", "# Keyboard\n\nEvery surface is reachable without a mouse.\n")
+    z.writestr("docs/guide/shortcuts/cheatsheet.md", "| Keys | Action |\n| --- | --- |\n| Cmd+P | Quick open |\n| Cmd+Shift+F | Search |\n")
+    z.writestr("docs/empty-folder/", "")
+    # Duplicate folder entry: JSZip exposes both, the tree must merge them.
+    z.writestr("docs/", "")
     z.writestr("src/demo.ts", "export function read(runtime: string) {\n  return runtime === \"lume\" ? \"quiet\" : \"noisy\";\n}\n")
+    z.writestr("src/components/Button.tsx", "export function Button({ label }: { label: string }) {\n  return <button type=\"button\">{label}</button>;\n}\n")
+    z.writestr("src/components/icons/moon.tsx", "export function MoonIcon() {\n  return <svg viewBox=\"0 0 16 16\" />;\n}\n")
     z.writestr("data/checklist.csv", "item,status\nread diff,done\nread docs,done\nclose tab,done\n")
     with open(os.path.join(OUT, "lume-cover.png"), "rb") as f:
         z.writestr("assets/cover.png", f.read())
+    z.writestr("assets/raw/", "")
+    # Archive junk the previewer must hide.
+    z.writestr("__MACOSX/._README.md", b"\x00\x05\x16\x07")
+    z.writestr("__MACOSX/._docs/notes.md", b"\x00\x05\x16\x07")
+    z.writestr(".DS_Store", b"\x00\x00\x00\x01Bud1")
 print("zip ok", os.path.getsize(os.path.join(OUT, "bundle.zip")), "bytes")

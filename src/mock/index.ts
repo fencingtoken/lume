@@ -266,8 +266,23 @@ function listForRoot(root: string): MockFile[] {
   return MOCK_ATLAS_FILES;
 }
 
+/**
+ * Folders opened during this browser session that are not seeded fixtures
+ * (an added workspace root, a parent folder opened from the single-file card).
+ * The real app registers them in the Rust scope registry; the mock keeps them
+ * here so fs_read_file / fs_create / search resolve paths under a newly added
+ * root exactly like a seeded one.
+ */
+const mockSessionWorkspaces = new Map<string, Workspace>();
+
+function mockKnownWorkspaces(): Workspace[] {
+  return [...MOCK_WORKSPACES, ...mockSessionWorkspaces.values()];
+}
+
 function workspaceForPath(path: string): Workspace | undefined {
-  return MOCK_WORKSPACES.find((workspace) => path === workspace.path || path.startsWith(workspace.path + "/"));
+  return mockKnownWorkspaces().find(
+    (workspace) => path === workspace.path || path.startsWith(workspace.path + "/"),
+  );
 }
 
 function relForPath(path: string): { root: string; rel: string } {
@@ -1059,24 +1074,32 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
     case "terminal_resize":
     case "terminal_close":
       return delay(undefined as unknown as T);
-    case "workspace_close":
+    case "workspace_close": {
+      const path = String(a.path ?? ATLAS).replace(/\/+$/, "");
+      mockSessionWorkspaces.delete(path);
       return delay(undefined as unknown as T);
+    }
     case "workspace_open": {
-      const path = String(a.path ?? ATLAS);
-      const existing = MOCK_WORKSPACES.find((workspace) => workspace.path === path);
+      const path = String(a.path ?? ATLAS).replace(/\/+$/, "");
+      const existing = mockKnownWorkspaces().find((workspace) => workspace.path === path);
       if (existing) return delay(existing as unknown as T);
       const name = path.split("/").filter(Boolean).pop() ?? "workspace";
-      return delay({
+      // A folder outside the seeded fixtures behaves like a plain, non-git
+      // folder: the tree shows the generic mock inventory and Git reports
+      // "not a git repository", which is what an arbitrary added root would do.
+      const workspace: Workspace = {
         id: path,
         name,
         path,
-        isGit: true,
-        gitBranch: "main",
-        gitRoot: path,
+        isGit: false,
+        gitBranch: null,
+        gitRoot: null,
         addedAt: Date.now(),
         lastOpenedAt: Date.now(),
         ignore: [],
-      } as unknown as T);
+      };
+      mockSessionWorkspaces.set(path, workspace);
+      return delay(workspace as unknown as T);
     }
     case "fs_list_dir": {
       const workspacePath = String(a.workspacePath ?? ATLAS);

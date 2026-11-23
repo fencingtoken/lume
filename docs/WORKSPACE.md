@@ -134,9 +134,11 @@ three-root group for screenshots and hydration tests.
 using `Explorer` + one `ExplorerTree` unchanged.
 
 - Group header: label, aggregate change count, refresh / collapse-all / show-ignored
-  / add-folder actions, spec basename and a `N 个文件夹` hint.
+  / add-folder actions, a `…` overflow menu (add folder, reload spec, reveal spec,
+  refresh), spec basename and a `N 个文件夹` hint.
 - Per root: a collapsible header with the root name, relative path, git branch and
-  change count (or a muted `文件夹不可用` badge), followed by an `ExplorerTree`.
+  change count (or a muted `文件夹不可用` badge), a `…` overflow menu (add folder,
+  reload spec, reveal, refresh, remove folder) and an `ExplorerTree`.
 - `ExplorerTree` gained optional props:
   - `openInWorkspaceId` — the group id used for `store.openFile`;
   - `gitEntriesOverride` — the per-root status entries;
@@ -152,7 +154,76 @@ using `Explorer` + one `ExplorerTree` unchanged.
   the letter colour, so it stays readable in Paper/Linen/Ink/Slate), and a small
   ring aggregate for directories. The Git panel uses the same badge language.
 
-## 5. Search, Quick Open and Git aggregation
+## 5. Managing roots in an open group (task-36)
+
+A group is manageable after it has been opened: the group header and every root
+header have a `…` overflow menu. Both offer **Add Folder to Workspace…**,
+**Reload Workspace File**, **Reveal in Finder** and **Refresh**; the root menu adds
+**Remove Folder from Workspace** as a danger action. The Workspace Switcher repeats
+the two group actions for the current group, and every group row shows its folder
+count.
+
+### Add Folder to Workspace…
+
+- opens the native folder picker (`pickFolder`), canonicalises the choice and
+  rejects a folder that is already a root of this group with an inline error —
+  nothing is registered;
+- calls `workspace_open` (so the native read scope exists before the root is
+  appended), appends `{ id: canonicalPath, name, path, isGit, gitBranch, gitRoot }`
+  and rebuilds the derived group fields (`path` = first root, `isGit` = any root);
+- **expands the group**: switches the sidebar to Files, opens it, activates the
+  group and seeds the new root's expansion key;
+- bumps `refreshToken` / `fsRevision` so the tree, search fan-out and quick-open
+  index re-query, then refreshes Git for every root;
+- shows `已将「name」添加到工作区` / `Added “name” to the workspace` and persists.
+
+### Remove Folder from Workspace
+
+- opens a `ConfirmDialog` that names the root, states that **files on disk are not
+  deleted** and that tabs from that folder close. Cancel is the safe default; there
+  is no native `confirm`;
+- closes every tab whose target lives under the root — `file` and `git-diff`
+  targets by path, `commit` tabs by their remembered `rootPath` — then repairs the
+  active tab, `activeTabByWorkspace`, reading offsets, drafts and the root's
+  expansion key, drops its per-root Git caches and refreshes tree/search/Git;
+- unregisters the native read scope **only when no other open workspace still
+  references the folder** (another group's root, a folder workspace, or the parent
+  folder of a standalone file). The renderer owns this guard because `scope.rs` is
+  still a set, not a refcount (gap #3);
+- **removing the last root closes the group** (the documented choice, close to
+  VS Code behaviour): `removeWorkspace(groupId)` runs, so the Welcome screen
+  returns when it was the only workspace; otherwise the next workspace is
+  activated. The confirmation explains this before the destructive action.
+
+### Reload Workspace File
+
+- re-reads `workspace.specPath` through `workspace_read_spec`. A parse error, a
+  deleted file or a spec with no usable folders is shown **inline** above the roots
+  and the open roots are left untouched (the spec is parsed before any state
+  changes);
+- re-registers every folder — a folder that came back becomes available, a new one
+  is added, a branch rename is picked up — keeps the root id stable (canonical
+  path) and applies the spec's names;
+- removes stale roots with the same scope and tab cleanup as "remove folder" while
+  preserving every tab whose root survives (including same-named files in another
+  root);
+- updates the group name from the spec basename and refreshes tree/search/Git;
+- shows `工作区文件已重新加载 · N 个文件夹` + `新增 X` / `移除 Y` and
+  `· K 个不可用` when a folder could not be opened.
+
+**Read-only caveat:** add/remove/reload change Lume's session model, not the
+`.code-workspace` file. Root changes persist across relaunches (they are part of
+the persisted `Workspace`), but **Reload workspace file** re-applies the file as
+the source of truth: roots added from the UI disappear again and roots removed from
+the UI come back, unless the user also edits the spec outside Lume. Writing the
+spec back is a deliberate non-goal of read-only Lume and a possible follow-up.
+
+The browser suite drives all three flows through the existing dialog seams in
+`src/lib/ipc.ts`: `window.__lumeMockOpen.folder` overrides `pickFolder`,
+`workspaceSpec` overrides the open picker, and `specFiles[specPath]` (or `null`
+to simulate a missing/unreadable file) overrides the reload read.
+
+## 6. Search, Quick Open and Git aggregation
 
 **Search** (`SearchPanel`) fans out one `search_text` call per available root and
 merges the results:
@@ -185,7 +256,7 @@ merges the results:
 - the status bar shows the primary root's branch plus the aggregate change count
   and the folder count.
 
-## 6. Watchers
+## 7. Watchers
 
 - `App.tsx` derives the desired watcher set from **every available root** of every
   workspace, deduplicated by path: a shared root has exactly one watcher.
@@ -200,7 +271,7 @@ merges the results:
 - Removing a workspace stops its watchers through the same derived-set diff; the
   watcher is not closed while another workspace still references the root.
 
-## 7. Persistence, hydration and removal
+## 8. Persistence, hydration and removal
 
 - `PersistedState.workspaces` stores whole `Workspace` objects, so `kind`,
   `roots` and `specPath` persist without a schema bump. Old sessions have no
@@ -218,20 +289,26 @@ merges the results:
   or the parent folder of a standalone file), then drops the group, its tabs and
   its expansion keys. There is no native refcount yet — the renderer owns the
   shared-path guard (see §9).
+- Adding a root, removing a root and reloading the spec all rewrite the same
+  persisted group object (`roots`, `path`, `name`, `specPath`), so the current root
+  set survives a relaunch. Removing the **last** root routes through
+  `removeWorkspace`, which is why Welcome returns (or the next workspace opens).
 
-## 8. What is *not* VS Code-compatible yet
+## 9. What is *not* VS Code-compatible yet
 
 Deliberate, documented gaps (no fakes):
 
 1. **Per-root / per-spec settings** — `.code-workspace` `settings`, `launch`,
    `tasks` and `extensions` are ignored. Ignore patterns and display settings stay
    global; there is no per-root override.
-2. **Spec lifecycle** — the spec is read on open. Editing it externally does not
-   add/remove roots and `.code-workspace` itself is not watched; re-open the spec
-   (`⌘⌥O`, same file) to resync. There is no "reload workspace" command, no
-   add/remove-single-root UI, no root reordering or drag-and-drop, and no
-   recent-workspace-file list separate from the group itself (the group *is* the
-   recent entity).
+2. **Spec lifecycle** — the spec can be reloaded from the UI (group/root overflow
+   menu, Workspace Switcher) and single roots can be added or removed, but the
+   `.code-workspace` file itself is still **not watched**: an external edit needs a
+   manual **Reload Workspace File**. Add/remove actions do not write the spec back
+   (read-only product), so a reload re-applies the file and can undo them — the
+   session persistence keeps the current roots between relaunches. There is no root
+   reordering or drag-and-drop and no recent-workspace-file list separate from the
+   group itself (the group *is* the recent entity).
 3. **Scope registry refcount** — `scope.rs` is a set of canonical paths. The
    renderer skips closing shared roots, but a native `HashMap<PathBuf, usize>`
    would be the robust fix once one group can reference a folder twice (currently
@@ -252,21 +329,23 @@ Deliberate, documented gaps (no fakes):
 8. **Git scope** — a root is a workspace, so Git status is walked from that root
    (matching the existing single-folder rule). A root nested inside a larger repo
    shows only the root's subtree; branches are per root.
-9. **Unavailable roots** — surfaced in the root header and the group header warning;
-   there is no per-root "remove from workspace" action, only removing the group or
-   re-opening the spec.
+9. **Unavailable roots** — surfaced in the root header and the group header warning.
+   A missing root can be removed from its `…` menu (files on disk untouched) or
+   reconnected by moving the folder back and using **Reload Workspace File**; there
+   is no "relocate this root" picker yet.
 
 ### Possible follow-ups
 
 1. Native scope refcount + `workspace_close_all` to make removal robust for shared
    roots.
-2. Watch the spec file and offer "reload workspace" when it changes.
-3. Root-level ignore settings and a root selector for Search.
-4. A "remove folder from workspace" action (rewrites the spec, which is a write —
-   out of scope for read-only Lume unless the user confirms).
+2. Watch the spec file and offer an automatic "reload workspace" prompt when it
+   changes.
+3. Write the `.code-workspace` file back after add/remove (guarded by an explicit
+   user confirmation) so the UI edits and the file stop disagreeing.
+4. Root-level ignore settings and a root selector for Search.
 5. Optional root badge/monogram in tabs for same-named files.
 
-## 9. Shortcuts
+## 10. Shortcuts
 
 No shortcut changed in task-28 (`⌘⇧O` was already moved to `⌘⇧U` in task-26):
 
@@ -279,7 +358,7 @@ No shortcut changed in task-28 (`⌘⇧O` was already moved to `⌘⇧U` in task
 | `⌘⇧U` | Toggle document outline |
 | `⌘B` | Toggle sidebar |
 
-## 10. Verification and QA
+## 11. Verification and QA
 
 ```bash
 pnpm typecheck
@@ -288,7 +367,8 @@ pnpm build
 node scripts/e2e-open.mjs        # single folder + standalone file + group-open semantics
 node scripts/e2e-watch.mjs       # watcher regression
 node scripts/e2e.mjs && node scripts/e2e-extras.mjs
-node scripts/e2e-multiroot.mjs   # new: 3-root group end to end
+node scripts/e2e-multiroot.mjs   # 3-root group end to end
+node scripts/e2e-workspace-manage.mjs  # add / remove / reload roots (task-36)
 ```
 
 `scripts/e2e-multiroot.mjs` drives the real store through the browser mock:
@@ -301,6 +381,19 @@ cross-root tabs, the same spec reuses the group, and removing it closes every ro
 Screenshots: `.screenshots/multiroot-ink.png`, `multiroot-paper.png`,
 `multiroot-tabs-ink.png`, `multiroot-quickopen-ink.png`, `multiroot-search-ink.png`,
 `multiroot-git-ink.png`, `multiroot-watch-ink.png`.
+
+`scripts/e2e-workspace-manage.mjs` covers the root-management surface end to end:
+the group and root overflow menus (items, Escape and outside-click dismissal), a
+root removal that names the folder, closes only its tabs and proves the files stay,
+adding a mock folder (keyboard-activated menu) with root count / tree / tab / search
+updates, the duplicate-folder inline error, a switcher-initiated spec reload that
+adds and removes roots while preserving surviving tabs, a missing-spec inline error
+that leaves the roots untouched, relaunch persistence, and finally removing the last
+root back to Welcome. Screenshots: `.screenshots/workspace-manage-menu-ink.png`,
+`workspace-manage-remove-confirm-ink.png`, `workspace-manage-added-ink.png`,
+`workspace-manage-paper.png`, `workspace-manage-reloaded-ink.png`,
+`workspace-manage-error-ink.png`, `workspace-manage-switcher-ink.png`,
+`workspace-manage-last-root-ink.png`, `workspace-manage-welcome-ink.png`.
 
 ### Manual smoke checklist (desktop build)
 
@@ -324,3 +417,19 @@ Screenshots: `.screenshots/multiroot-ink.png`, `multiroot-paper.png`,
    welcome screen returns. Re-open a folder that shared a root earlier and confirm
    it still works.
 8. Re-open the same spec: the existing group is reused (no duplicate entries).
+9. Group `…` menu → **Add Folder to Workspace…**, pick a folder that is not a root:
+   a new section appears, the tree/sidebar expands, the folder count grows in the
+   header, switcher and status bar, and files from the new root open in the same tab
+   set. Repeat with the same folder: an inline "already part of this workspace" error
+   appears and the roots are unchanged.
+10. Root `…` menu → **Remove Folder from Workspace**: the dialog names the folder,
+    says files stay on disk and cancels safely. Confirm: only that root's tabs close,
+    the other roots keep their tabs, the folder count drops, and Finder still shows
+    the folder and its files. Remove the last root: the group closes and Welcome
+    returns.
+11. Edit the `.code-workspace` file externally (add and remove a folder), then
+    **Reload Workspace File** from the group `…` menu or the switcher: the toast
+    reports the new count plus added/removed, the removed root's tabs close, the
+    surviving tabs stay, and added roots appear. Delete or corrupt the spec and
+    reload: an inline error appears above the roots and nothing is lost. Relaunch and
+    confirm the group/roots/tabs restore.

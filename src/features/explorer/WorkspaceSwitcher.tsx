@@ -16,6 +16,7 @@ import {
   FolderPlus,
   FolderTree,
   GitBranch,
+  RefreshCw,
   Trash2,
 } from "lucide-react";
 import type { Workspace } from "@/types";
@@ -51,6 +52,8 @@ export function WorkspaceSwitcher({ compact }: WorkspaceSwitcherProps) {
   const selectWorkspace = useAppStore((state) => state.selectWorkspace);
   const removeWorkspace = useAppStore((state) => state.removeWorkspace);
   const addWorkspaceInteractive = useAppStore((state) => state.addWorkspaceInteractive);
+  const addRootToWorkspace = useAppStore((state) => state.addRootToWorkspace);
+  const reloadWorkspaceSpec = useAppStore((state) => state.reloadWorkspaceSpec);
   const gitStatus = useAppStore((state) => state.gitStatus);
   const gitInfo = useAppStore((state) => state.gitInfo);
 
@@ -133,6 +136,22 @@ export function WorkspaceSwitcher({ compact }: WorkspaceSwitcherProps) {
     void addWorkspaceInteractive();
   }, [addWorkspaceInteractive, close]);
 
+  /** Current group only: append a folder root without leaving the group. */
+  const addFolderToCurrent = useCallback(() => {
+    const workspace = current;
+    if (!workspace) return;
+    close();
+    void addRootToWorkspace(workspace.id);
+  }, [addRootToWorkspace, close, current]);
+
+  /** Current group only: re-read its .code-workspace file. */
+  const reloadCurrentSpec = useCallback(() => {
+    const workspace = current;
+    if (!workspace) return;
+    close();
+    void reloadWorkspaceSpec(workspace.id);
+  }, [close, current, reloadWorkspaceSpec]);
+
   const requestRemove = useCallback(
     (workspace: Workspace) => {
       const confirmed = window.confirm(t("explorer.workspaceRemoveConfirm"));
@@ -194,6 +213,9 @@ export function WorkspaceSwitcher({ compact }: WorkspaceSwitcherProps) {
         return;
       }
       if (event.key === "Enter" && activeIndex >= 0) {
+        // A focused action button (remove row, add/reload folder) owns Enter; the
+        // list navigation must not swallow it and switch workspaces instead.
+        if ((event.target as HTMLElement | null)?.closest("button")) return;
         const workspace = recent[activeIndex];
         if (!workspace) return;
         event.preventDefault();
@@ -279,6 +301,7 @@ export function WorkspaceSwitcher({ compact }: WorkspaceSwitcherProps) {
                       <div
                         key={workspace.id}
                         id={"ws-switcher-item-" + index}
+                        data-workspace-id={workspace.id}
                         role="menuitem"
                         tabIndex={-1}
                         aria-current={isCurrent ? "true" : undefined}
@@ -316,7 +339,10 @@ export function WorkspaceSwitcher({ compact }: WorkspaceSwitcherProps) {
                               {t("explorer.unavailableShort")}
                             </span>
                           ) : workspace.kind === "workspace" ? (
-                            <span className="ws-switcher-item__folders">
+                            <span
+                              className="ws-switcher-item__folders"
+                              data-root-count={rootsOf(workspace).length}
+                            >
                               <FolderTree size={10} strokeWidth={2} />
                               {t("workspace.foldersCount", { count: rootsOf(workspace).length })}
                             </span>
@@ -356,6 +382,42 @@ export function WorkspaceSwitcher({ compact }: WorkspaceSwitcherProps) {
                   })
                 )}
               </div>
+              {current?.kind === "workspace" ? (
+                <>
+                  <div className="ws-switcher-pop__sep" />
+                  <div
+                    className="ws-switcher-pop__actions"
+                    role="group"
+                    aria-label={t("workspace.manage")}
+                  >
+                    <button
+                      type="button"
+                      className="ws-switcher-action"
+                      data-action="add-root"
+                      title={t("workspace.addRootHint")}
+                      onClick={addFolderToCurrent}
+                    >
+                      <FolderPlus size={14} strokeWidth={1.8} />
+                      <span className="ws-switcher-action__label">
+                        {t("workspace.addRoot")}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      className="ws-switcher-action"
+                      data-action="reload-spec"
+                      title={t("workspace.reloadSpecHint")}
+                      disabled={!current.specPath}
+                      onClick={reloadCurrentSpec}
+                    >
+                      <RefreshCw size={14} strokeWidth={1.8} />
+                      <span className="ws-switcher-action__label">
+                        {t("workspace.reloadSpec")}
+                      </span>
+                    </button>
+                  </div>
+                </>
+              ) : null}
               <div className="ws-switcher-pop__sep" />
               <button
                 type="button"

@@ -92,6 +92,36 @@ export interface WorkspaceNotice {
   skipped: number;
 }
 
+/** Kind of a multi-root workspace layout action (add/remove root, spec reload). */
+export type WorkspaceManageNoticeKind =
+  | "root-added"
+  | "root-removed"
+  | "reloaded"
+  | "error";
+
+/**
+ * Feedback for the root-management actions of a `.code-workspace` group.
+ * Success notices render as a short sidebar toast; `error` renders inline above
+ * the roots so a failed reload never looks like a successful one. Counts are the
+ * numbers *after* the action.
+ */
+export interface WorkspaceManageNotice {
+  kind: WorkspaceManageNoticeKind;
+  /** Group the notice belongs to; a notice is never rendered on another group. */
+  workspaceId?: string;
+  count: number;
+  /** Folders appended by the action (add / reload). */
+  added?: number;
+  /** Folders dropped by the action (remove / reload). */
+  removed?: number;
+  /** Reload only: folders that could not be opened and stay unavailable. */
+  skipped?: number;
+  /** Display name of the affected folder, when there is one. */
+  name?: string;
+  /** Native error text, kept as-is; only set for `kind === "error"`. */
+  message?: string;
+}
+
 export interface FileNode {
   name: string;
   path: string;

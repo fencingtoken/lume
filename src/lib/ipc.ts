@@ -52,8 +52,16 @@ export interface WorkspaceSpec {
  */
 export interface MockOpenDialogState {
   file?: string | null;
+  folder?: string | null;
   workspaceFile?: string | null;
   workspaceSpec?: WorkspaceSpec | null;
+  /**
+   * Per-spec fixture map, keyed by the spec path. `readWorkspaceSpec` prefers it
+   * over `workspaceSpec` so a root-management test can model the workspace file
+   * changing on disk between a reload and the next open. `null` throws, which is
+   * how the "file was deleted / is unreadable" path is covered.
+   */
+  specFiles?: Record<string, WorkspaceSpec | null>;
 }
 
 declare global {
@@ -178,7 +186,11 @@ export const api = {
 };
 
 export async function pickFolder(title = "Open folder"): Promise<string | null> {
-  if (!isTauri) return mockPickFolder();
+  if (!isTauri) {
+    const override = mockDialogValue("folder");
+    if (override !== undefined) return override;
+    return mockPickFolder();
+  }
   const { open } = await import("@tauri-apps/plugin-dialog");
   const result = await open({
     directory: true,
@@ -234,6 +246,14 @@ export async function pickWorkspaceFile(title = "Open Workspace File"): Promise<
  */
 export async function readWorkspaceSpec(path: string): Promise<WorkspaceSpec> {
   if (!isTauri) {
+    // The reload seam wins: the same path can be opened once and then changed on
+    // disk before "Reload workspace file" re-reads it.
+    const files = mockDialogValue("specFiles");
+    if (files && Object.prototype.hasOwnProperty.call(files, path)) {
+      const fixture = files[path];
+      if (fixture === null) throw new Error("Could not read the workspace file");
+      return fixture.specPath ? fixture : { ...fixture, specPath: path };
+    }
     const override = mockDialogValue("workspaceSpec");
     if (override === null) throw new Error("Could not read the workspace file");
     const spec = override ?? MOCK_WORKSPACE_SPEC;

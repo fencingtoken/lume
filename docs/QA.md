@@ -9,6 +9,8 @@ pnpm test:ui                  # e2e.mjs + e2e-extras.mjs
 node scripts/e2e-edit.mjs     # editing/save/conflict/markdown edit/width modes
 node scripts/e2e-git-write.mjs # Git tree/flat, stage/unstage/discard/commit, context menu
 node scripts/e2e-fileops.mjs  # create/rename/move/trash, tab remap, validation errors, ink/paper
+node scripts/e2e-workspace-manage.mjs # add/remove root + reload .code-workspace, last root -> Welcome
+node scripts/e2e-zip-tree.mjs # ZIP folder tree, counts, keyboard, large-archive cap, ink/paper 1440+980
 pnpm shots                    # all mock scenes -> .screenshots/
 pnpm typecheck
 cd src-tauri && cargo test    # fsx / scope / git / search (incl. 4 fs_write tests)
@@ -75,6 +77,29 @@ Launch `src-tauri/target/release/bundle/macos/Lume.app` (or the debug bundle).
     (must be refused) and renaming inside `.git` (must be refused). Verify the tree,
     quick open and search all show the same result, and that a multi-root group
     creates inside the expected root.
+12. **Workspace root management** — open a `.code-workspace` with two or more
+    folders. Group `…` menu and each root `…` menu list Add Folder / Reload
+    Workspace File / Reveal / Refresh; the root menu also lists Remove Folder.
+    Add a folder through the native picker: the new section appears, the sidebar
+    switches to Files, the folder count grows in header/switcher/status bar, and
+    the tree, search and quick open include it. Add the same folder again: an
+    inline error appears and no duplicate root is created. Remove a folder: the
+    dialog names it, says files on disk stay, Cancel changes nothing; Confirm
+    closes only that root's tabs, keeps the other roots and their tabs, and the
+    folder is still in Finder. Remove the last root: the group closes and Welcome
+    returns. Edit the spec externally (add/remove a folder) and use Reload
+    Workspace File: the toast reports the new count + added/removed, stale root
+    tabs close, surviving tabs stay. Rename/delete the spec file and reload: an
+    inline error appears above the roots, nothing is lost. Relaunch and confirm the
+    group, its roots and tabs restore.
+13. **Archive preview** — open a ZIP containing nested folders. Only root entries
+    are listed and folders start collapsed; clicking a folder (or Right arrow)
+    expands it, the chevron rotates and children indent; the folder row shows its
+    item count and the footer the expanded count / total size; collapsing hides
+    the descendants; clicking a file still previews text and images in memory
+    (blob URLs revoked when switching); the filter still returns flat matches;
+    `__MACOSX`, `.DS_Store` and AppleDouble entries are hidden. Switch ink/paper
+    and the 980 px minimum width: no horizontal overflow.
 
 ## Security regression (packaged app)
 
@@ -113,6 +138,9 @@ Write-path security (editing):
 - Open a repository with >5k files: tree expansion stays responsive, quick open
   index is capped (80k), search reports truncation instead of freezing.
 - Open a >2 MB text file: 512 KB preview with a banner, no UI freeze.
+- Open a ZIP with >2,000 entries: only root rows render initially; expanding one
+  huge folder stops at 1,200 visible rows with a cap notice, and collapsing it
+  restores the short list without jank.
 - Open a 20k-character single-line file: horizontal scrolling works, no document
   overflow.
 - Resize to the 980×620 minimum: no horizontal shell overflow; outline remains

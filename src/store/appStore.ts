@@ -14,10 +14,11 @@ import type {
   TabTarget,
   Workspace,
   WorkspaceKind,
+  WorkspaceManageNotice,
   WorkspaceNotice,
   WorkspaceRoot,
 } from "@/types";
-import { api, pickFile, pickWorkspaceFile, readWorkspaceSpec } from "@/lib/ipc";
+import { api, pickFile, pickFolder, pickWorkspaceFile, readWorkspaceSpec } from "@/lib/ipc";
 import { translate } from "@/i18n";
 import { DEFAULT_SESSION, DEFAULT_SETTINGS } from "@/lib/defaults";
 import { baseName, dirName, normalizeSlashes, relativePath } from "@/lib/path";
@@ -51,6 +52,8 @@ interface AppState {
   welcomeOpen: boolean;
   /** Translated-by-the-shell notice for multi-folder / workspace-file opens. */
   notice: WorkspaceNotice | null;
+  /** Feedback for add-root / remove-root / reload-spec actions of a group. */
+  workspaceManage: WorkspaceManageNotice | null;
   /** Primary root's git info, keyed by workspace id (branch chip, status bar). */
   gitInfo: Record<string, GitInfo | null>;
   /** Merged per-root status, keyed by workspace id (change counts, dirty dot). */
@@ -85,6 +88,17 @@ interface AppState {
   openStandaloneFile: (path: string) => Promise<void>;
   /** ⌘⌥O: parse a .code-workspace file and open ONE multi-root workspace group. */
   openWorkspaceFileInteractive: () => Promise<void>;
+  /** Add another folder as a root of an open `.code-workspace` group. */
+  addRootToWorkspace: (workspaceId: string) => Promise<void>;
+  /**
+   * Remove one root from a group. The folder and its files stay on disk; the
+   * tabs that lived under it are closed and its scope is released when no other
+   * workspace still references it. Removing the last root closes the group.
+   */
+  removeRootFromWorkspace: (workspaceId: string, rootId: string) => Promise<void>;
+  /** Re-read the `.code-workspace` file and apply added / removed folders. */
+  reloadWorkspaceSpec: (workspaceId: string) => Promise<void>;
+  dismissWorkspaceManage: () => void;
   dismissNotice: () => void;
   removeWorkspace: (id: string) => void;
   selectWorkspace: (id: string) => void;
@@ -763,6 +777,147 @@ async function deleteEntry(
   schedulePersist();
 }
 
+/**
+ * Release native read scopes for roots that left a group. A path is only
+ * unregistered when no other open workspace still references it (another
+ * group's root, a folder workspace or the parent folder of a standalone file).
+ */
+function releaseWorkspaceScopes(
+  workspaces: Workspace[],
+  paths: string[],
+  ignoreWorkspaceId?: string,
+): void {
+  const closing = new Set(paths.map(pathKey).filter(Boolean));
+  if (closing.size === 0) return;
+  const stillUsed = new Set<string>();
+  for (const workspace of workspaces) {
+    const ignored = workspace.id === ignoreWorkspaceId;
+    if (!ignored) {
+      const key = pathKey(workspace.path);
+      if (key) stillUsed.add(key);
+    }
+    for (const root of rootsOf(workspace)) {
+      const key = pathKey(root.path);
+      if (!key) continue;
+      if (ignored && closing.has(key)) continue;
+      stillUsed.add(key);
+    }
+  }
+  for (const path of closing) {
+    if (stillUsed.has(path)) continue;
+    void api.workspaceClose(path).catch(() => undefined);
+  }
+}
+
+/** True when the content a tab shows lives inside `rootPath`. */
+function tabLivesUnderRoot(tab: Tab, rootPath: string): boolean {
+  const root = pathKey(rootPath);
+  const under = (path: string | undefined): boolean => {
+    if (!path) return false;
+    const key = pathKey(path);
+    return key === root || key.startsWith(root + "/");
+  };
+  if (tab.target.kind === "file" || tab.target.kind === "git-diff") return under(tab.target.path);
+  // A commit tab without a remembered root cannot be attributed: keep it.
+  if (tab.target.kind === "commit") return under(tab.target.rootPath);
+  return false;
+}
+
+interface RootTabCleanup {
+  tabs: Tab[];
+  activeTabId: string | null;
+  activeTabByWorkspace: Record<string, string>;
+  reading: Record<string, number>;
+  closedIds: Set<string>;
+}
+
+/**
+ * Close the group's tabs whose target lives under one of `rootPaths` and repair
+ * the active tab / per-workspace active tab / reading positions around them.
+ * Tabs from the other roots are preserved exactly (pin, preview, order, dirty).
+ */
+function closeTabsUnderRoots(
+  state: AppState,
+  workspaceId: string,
+  rootPaths: string[],
+): RootTabCleanup {
+  const roots = rootPaths.filter(Boolean);
+  const doomed = roots.length
+    ? state.tabs.filter(
+        (tab) => tab.workspaceId === workspaceId && roots.some((root) => tabLivesUnderRoot(tab, root)),
+      )
+    : [];
+  if (doomed.length === 0) {
+    return {
+      tabs: state.tabs,
+      activeTabId: state.activeTabId,
+      activeTabByWorkspace: state.activeTabByWorkspace,
+      reading: state.reading,
+      closedIds: new Set<string>(),
+    };
+  }
+  const closedIds = new Set(doomed.map((tab) => tab.id));
+  const tabs = state.tabs.filter((tab) => !closedIds.has(tab.id));
+
+  const activeTabByWorkspace = { ...state.activeTabByWorkspace };
+  const remembered = activeTabByWorkspace[workspaceId];
+  if (remembered && closedIds.has(remembered)) {
+    const remaining = tabs.filter((tab) => tab.workspaceId === workspaceId);
+    if (remaining.length > 0) activeTabByWorkspace[workspaceId] = remaining[0].id;
+    else delete activeTabByWorkspace[workspaceId];
+  }
+
+  let activeTabId = state.activeTabId;
+  if (activeTabId && closedIds.has(activeTabId)) {
+    const ownerId = state.tabs.find((tab) => tab.id === activeTabId)?.workspaceId;
+    activeTabId =
+      ownerId === workspaceId
+        ? (activeTabByWorkspace[workspaceId] ??
+          tabs.find((tab) => tab.workspaceId === workspaceId)?.id ??
+          null)
+        : null;
+  }
+
+  let reading = state.reading;
+  for (const id of closedIds) {
+    const key = "reading:" + id;
+    if (!(key in state.reading)) continue;
+    if (reading === state.reading) reading = { ...state.reading };
+    delete reading[key];
+  }
+
+  return { tabs, activeTabId, activeTabByWorkspace, reading, closedIds };
+}
+
+/** Rebuild the group-level fields that are derived from its roots. */
+function withRoots(workspace: Workspace, roots: WorkspaceRoot[], extra?: Partial<Workspace>): Workspace {
+  const primary = roots[0];
+  return {
+    ...workspace,
+    ...extra,
+    roots,
+    path: primary?.path ?? workspace.path,
+    isGit: roots.some((root) => root.isGit),
+    gitBranch: primary?.gitBranch ?? null,
+    gitRoot: primary?.gitRoot ?? null,
+    available: roots.length > 0 && roots.every((root) => root.available !== false),
+    lastOpenedAt: Date.now(),
+  };
+}
+
+/** Dedupe parsed spec folders by canonical path, keeping the first name. */
+function specFolders(folders: { path: string; name?: string }[]): { path: string; name: string }[] {
+  const seen = new Set<string>();
+  const result: { path: string; name: string }[] = [];
+  for (const folder of folders) {
+    const key = pathKey(folder.path);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    result.push({ path: key, name: folder.name?.trim() || baseName(key) });
+  }
+  return result;
+}
+
 export const useAppStore = create<AppState>()((set, get) => ({
   hydrated: false,
   bootError: null,
@@ -785,6 +940,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
   shortcutsOpen: false,
   welcomeOpen: false,
   notice: null,
+  workspaceManage: null,
   gitInfo: {},
   gitStatus: {},
   rootGitInfo: {},
@@ -1290,6 +1446,262 @@ export const useAppStore = create<AppState>()((set, get) => ({
     } catch (error) {
       set({ workspaceError: errorMessage(error) });
     }
+  },
+
+  async addRootToWorkspace(workspaceId) {
+    const language = get().settings.language;
+    const workspace = get().workspaces.find((item) => item.id === workspaceId);
+    if (!workspace || workspace.kind !== "workspace") return;
+    try {
+      const picked = await pickFolder(
+        language === "zh" ? "添加文件夹到工作区" : "Add Folder to Workspace",
+      );
+      if (!picked) return;
+      const key = pathKey(picked);
+      if (!key) return;
+      const before = get().workspaces.find((item) => item.id === workspaceId);
+      if (!before) return;
+      // A folder can be a root of a group only once; duplicates are rejected
+      // before the scope is registered so nothing half-applies.
+      if (rootsOf(before).some((root) => pathKey(root.path) === key)) {
+        set({
+          workspaceManage: {
+            kind: "error",
+            workspaceId,
+            count: rootsOf(before).length,
+            message: translate(language, "workspace.rootExists", { name: baseName(key) }),
+          },
+        });
+        return;
+      }
+      const info = await api.workspaceOpen(key);
+      const root = rootFromInfo(info);
+      set((state) => {
+        const current = state.workspaces.find((item) => item.id === workspaceId);
+        if (!current) return {};
+        const roots = [...rootsOf(current), root];
+        const group = withRoots(current, roots);
+        const expanded = { ...state.expanded };
+        const rootKey = expandedStateKey(workspaceId, root.id);
+        if (!(rootKey in expanded)) expanded[rootKey] = [];
+        return {
+          workspaces: state.workspaces.map((item) => (item.id === workspaceId ? group : item)),
+          expanded,
+          activeWorkspaceId: workspaceId,
+          // "Expand group": make sure the sidebar is showing the tree and the
+          // new root is reachable rather than leaving the reader on Welcome.
+          sidebarView: "files" as const,
+          sidebarOpen: true,
+          welcomeOpen: false,
+          workspaceManage: {
+            kind: "root-added" as const,
+            workspaceId,
+            count: roots.length,
+            added: 1,
+            name: root.name,
+          },
+          ...bumpWorkspaceRevision(state, workspaceId),
+        };
+      });
+      void get().refreshGit(workspaceId);
+      schedulePersist();
+    } catch (error) {
+      set((state) => {
+        const current = state.workspaces.find((item) => item.id === workspaceId);
+        const detail = errorMessage(error);
+        return {
+          workspaceManage: {
+            kind: "error" as const,
+            workspaceId,
+            count: current ? rootsOf(current).length : 0,
+            message:
+              translate(language, "workspace.addFolderFailed") + (detail ? " " + detail : ""),
+          },
+        };
+      });
+    }
+  },
+
+  async removeRootFromWorkspace(workspaceId, rootId) {
+    const state = get();
+    const workspace = state.workspaces.find((item) => item.id === workspaceId);
+    if (!workspace || workspace.kind !== "workspace") return;
+    const roots = rootsOf(workspace);
+    const root = roots.find(
+      (item) => item.id === rootId || pathKey(item.path) === pathKey(rootId),
+    );
+    if (!root) return;
+    // Documented behaviour (docs/WORKSPACE.md): removing the last root closes the
+    // group, and the Welcome screen returns when it was the only workspace.
+    if (roots.length <= 1) {
+      // removeWorkspace releases every root scope (with its own shared-path guard)
+      // and returns to Welcome when this was the only workspace.
+      set({ workspaceManage: null });
+      get().removeWorkspace(workspaceId);
+      return;
+    }
+    releaseWorkspaceScopes(state.workspaces, [root.path], workspaceId);
+    set((current) => {
+      const target = current.workspaces.find((item) => item.id === workspaceId);
+      if (!target) return {};
+      const remaining = rootsOf(target).filter((item) => item.id !== root.id);
+      if (remaining.length === rootsOf(target).length) return {};
+      const group = withRoots(target, remaining);
+      const cleanup = closeTabsUnderRoots(current, workspaceId, [root.path]);
+      const expanded = { ...current.expanded };
+      delete expanded[expandedStateKey(workspaceId, root.id)];
+      const rootGitInfo = { ...current.rootGitInfo };
+      const rootGitStatus = { ...current.rootGitStatus };
+      delete rootGitInfo[root.id];
+      delete rootGitStatus[root.id];
+      return {
+        workspaces: current.workspaces.map((item) => (item.id === workspaceId ? group : item)),
+        tabs: cleanup.tabs,
+        activeTabId: cleanup.activeTabId,
+        activeTabByWorkspace: cleanup.activeTabByWorkspace,
+        reading: cleanup.reading,
+        drafts: withoutDrafts(current.drafts, cleanup.closedIds),
+        expanded,
+        rootGitInfo,
+        rootGitStatus,
+        workspaceManage: {
+          kind: "root-removed" as const,
+          workspaceId,
+          count: remaining.length,
+          removed: 1,
+          name: root.name,
+        },
+        ...bumpWorkspaceRevision(current, workspaceId),
+      };
+    });
+    void get().refreshGit(workspaceId);
+    schedulePersist();
+  },
+
+  async reloadWorkspaceSpec(workspaceId) {
+    const language = get().settings.language;
+    const workspace = get().workspaces.find((item) => item.id === workspaceId);
+    if (!workspace || workspace.kind !== "workspace" || !workspace.specPath) {
+      set({
+        workspaceManage: {
+          kind: "error",
+          workspaceId,
+          count: workspace ? rootsOf(workspace).length : 0,
+          message: translate(language, "workspace.reloadNoSpec"),
+        },
+      });
+      return;
+    }
+    try {
+      // Parse first: a malformed or missing spec must leave the open roots alone.
+      const spec = await readWorkspaceSpec(workspace.specPath);
+      const folders = specFolders(spec.folders);
+      if (!folders.length) throw new Error(translate(language, "workspace.noUsableRoots"));
+      const before = get().workspaces.find((item) => item.id === workspaceId) ?? workspace;
+      const previous = new Map(rootsOf(before).map((root) => [pathKey(root.path), root]));
+      const roots: WorkspaceRoot[] = [];
+      let failed = 0;
+      let added = 0;
+      for (const folder of folders) {
+        const key = pathKey(folder.path);
+        const old = previous.get(key);
+        if (!old) added += 1;
+        try {
+          // Re-register every folder: this picks up a folder that came back, a
+          // new root, or a branch change without changing the persisted id.
+          const info = await api.workspaceOpen(folder.path);
+          roots.push({
+            ...rootFromInfo({ ...info, name: folder.name || info.name }),
+            id: old?.id ?? info.id ?? key,
+            name: folder.name || info.name,
+          });
+        } catch {
+          failed += 1;
+          roots.push(
+            old
+              ? { ...old, name: folder.name || old.name, available: false }
+              : {
+                  id: key,
+                  path: folder.path,
+                  name: folder.name,
+                  isGit: false,
+                  gitBranch: null,
+                  gitRoot: null,
+                  available: false,
+                },
+          );
+        }
+      }
+      // A spec whose folders all fail to open must not silently gut the group:
+      // fail inline and leave the current roots untouched (same rule as open).
+      if (!roots.some((root) => root.available !== false)) {
+        throw new Error(translate(language, "workspace.noUsableRoots"));
+      }
+      const kept = new Set(roots.map((root) => pathKey(root.path)));
+      const stale = rootsOf(before).filter((root) => !kept.has(pathKey(root.path)));
+      if (stale.length > 0) {
+        releaseWorkspaceScopes(get().workspaces, stale.map((root) => root.path), workspaceId);
+      }
+      set((current) => {
+        const target = current.workspaces.find((item) => item.id === workspaceId);
+        if (!target) return {};
+        const group = withRoots(target, roots, {
+          name: baseName(target.specPath ?? "") || target.name,
+        });
+        // Tabs from surviving roots (even another root's copy of the same file)
+        // keep their identity; only the removed paths are closed.
+        const cleanup = closeTabsUnderRoots(current, workspaceId, stale.map((root) => root.path));
+        const expanded = { ...current.expanded };
+        const rootGitInfo = { ...current.rootGitInfo };
+        const rootGitStatus = { ...current.rootGitStatus };
+        for (const root of stale) {
+          delete expanded[expandedStateKey(workspaceId, root.id)];
+          delete rootGitInfo[root.id];
+          delete rootGitStatus[root.id];
+        }
+        return {
+          workspaces: current.workspaces.map((item) => (item.id === workspaceId ? group : item)),
+          tabs: cleanup.tabs,
+          activeTabId: cleanup.activeTabId,
+          activeTabByWorkspace: cleanup.activeTabByWorkspace,
+          reading: cleanup.reading,
+          drafts: withoutDrafts(current.drafts, cleanup.closedIds),
+          expanded,
+          rootGitInfo,
+          rootGitStatus,
+          workspaceManage: {
+            kind: "reloaded" as const,
+            workspaceId,
+            count: roots.length,
+            added,
+            removed: stale.length,
+            skipped: failed,
+          },
+          ...bumpWorkspaceRevision(current, workspaceId),
+        };
+      });
+      void get().refreshGit(workspaceId);
+      schedulePersist();
+    } catch (error) {
+      set((state) => {
+        const current = state.workspaces.find((item) => item.id === workspaceId);
+        const detail = errorMessage(error);
+        return {
+          workspaceManage: {
+            kind: "error" as const,
+            workspaceId,
+            count: current ? rootsOf(current).length : 0,
+            message:
+              translate(language, "workspace.reloadFailed") + (detail ? " " + detail : ""),
+          },
+        };
+      });
+    }
+  },
+
+  dismissWorkspaceManage() {
+    if (get().workspaceManage === null) return;
+    set({ workspaceManage: null });
   },
 
   dismissNotice() {

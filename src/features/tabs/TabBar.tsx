@@ -104,13 +104,16 @@ export function TabBar() {
 
   const selectTab = useCallback(
     (tabId: string) => {
+      // Clicking the already-active tab must not start a view transition; its
+      // top-layer snapshot otherwise swallows the close button's click.
+      if (tabId === activeTabId) return;
       if (reducedMotion) {
         activateTab(tabId);
         return;
       }
       runViewTransition(() => activateTab(tabId));
     },
-    [activateTab, reducedMotion],
+    [activeTabId, activateTab, reducedMotion],
   );
 
   const handleWheel = useCallback(
@@ -268,6 +271,7 @@ export function TabBar() {
                 type="button"
                 className="tabbar__close"
                 aria-label={t("tabs.close")}
+                onMouseDown={(event) => event.stopPropagation()}
                 onClick={(event) => {
                   event.stopPropagation();
                   requestClose(tab.id);
