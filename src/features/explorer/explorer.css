@@ -6,6 +6,7 @@
 /* ------------------------------------------------------------------ */
 
 .explorer {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -29,11 +30,24 @@
 }
 
 .explorer-label {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   font-size: 11.5px;
   font-weight: 600;
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--text-3);
+}
+
+/* At a narrow sidebar the view identity already comes from the activity rail;
+   drop the redundant heading instead of wrapping it or squeezing the actions. */
+@container (max-width: 232px) {
+  .explorer-label {
+    display: none;
+  }
 }
 
 .explorer-changes {
