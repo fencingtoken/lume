@@ -1,0 +1,289 @@
+/*
+ * Read-only media preview. Toolbar, states and elevation come from tokens.css and
+ * office.css; only the video canvas is a fixed neutral dark surface, because a video
+ * picture must be judged the same way in every theme (the document-paper exception).
+ */
+
+.media-root {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  background: var(--bg);
+  color: var(--text);
+}
+
+/* Toolbar ------------------------------------------------------------------ */
+
+.media-toolbar {
+  gap: 10px;
+}
+
+.media-toolbar__title {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.media-toolbar__icon {
+  flex: none;
+  color: var(--text-3);
+}
+
+.media-badge {
+  flex: none;
+  padding: 1px 5px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  background: var(--surface-2);
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 500;
+  line-height: 1.6;
+  letter-spacing: 0.08em;
+}
+
+.media-toolbar__facts {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+  padding-left: 2px;
+}
+
+.media-dot {
+  flex: none;
+  width: 2px;
+  height: 2px;
+  border-radius: 50%;
+  background: var(--text-3);
+  opacity: 0.7;
+}
+
+.media-toolbar__readonly {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  padding: 0 2px;
+  color: var(--text-3);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+/* The last action sits on the right edge: align its tooltip inward so it never
+   hangs past the toolbar (and no phantom horizontal overflow is measured). */
+.media-toolbar [data-tip]::after {
+  left: auto;
+  right: 0;
+  transform: translateY(-3px);
+}
+
+.media-toolbar [data-tip]:hover::after {
+  transform: translateY(0);
+}
+
+/* Stage -------------------------------------------------------------------- */
+
+.media-root .office-stage.media-stage {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  overflow: hidden;
+  background:
+    radial-gradient(900px 520px at 50% 0%, rgb(var(--accent-rgb) / 0.05), transparent 62%),
+    var(--bg);
+}
+
+.media-root .office-stage.media-stage--video {
+  --media-canvas: #07080b;
+  background:
+    radial-gradient(1100px 620px at 50% 16%, rgb(255 255 255 / 0.055), transparent 68%),
+    radial-gradient(700px 420px at 50% 108%, rgb(255 255 255 / 0.035), transparent 70%),
+    var(--media-canvas);
+}
+
+/* States float on the stage as a calm card, so token text stays readable in
+   every theme even on the fixed dark video canvas. */
+.media-root .media-state {
+  gap: 9px;
+  height: auto;
+  min-height: 0;
+  max-width: min(430px, calc(100% - 48px));
+  padding: 26px 28px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  background: var(--surface);
+  box-shadow: var(--shadow-2);
+}
+
+.media-root .media-state .office-state__title {
+  font-size: 16px;
+}
+
+.media-root .media-state .office-state__detail {
+  max-width: 340px;
+}
+
+/* Video -------------------------------------------------------------------- */
+
+.media-video {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  padding: clamp(18px, 3.2vw, 44px);
+}
+
+.media-video__el {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 100%;
+  border: 1px solid rgb(255 255 255 / 0.08);
+  border-radius: var(--radius-md);
+  background: #000;
+  box-shadow:
+    0 30px 70px -30px rgb(0 0 0 / 0.8),
+    0 2px 10px rgb(0 0 0 / 0.35);
+  opacity: 0;
+  transition: opacity 220ms var(--ease-out);
+}
+
+.media-video__el.is-ready {
+  opacity: 1;
+}
+
+.media-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  color: rgb(255 255 255 / 0.62);
+  font-size: 11.5px;
+  letter-spacing: 0.01em;
+  pointer-events: none;
+}
+
+/* Audio -------------------------------------------------------------------- */
+
+.media-audio {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  padding: clamp(20px, 4vw, 52px);
+  overflow: auto;
+}
+
+.media-audio-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 20px;
+  width: min(560px, 100%);
+  padding: 24px 26px 22px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  background: var(--surface);
+  box-shadow: var(--shadow-2), inset 0 1px 0 var(--hairline);
+}
+
+.media-audio-card__art {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 68px;
+  height: 68px;
+  border-radius: 18px;
+  background:
+    radial-gradient(120% 120% at 30% 12%, rgb(255 255 255 / 0.08), transparent 60%),
+    var(--accent-soft);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+}
+
+.media-audio-card__body {
+  flex: 1;
+  min-width: 0;
+  padding-top: 1px;
+}
+
+.media-audio-card__eyebrow {
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.media-audio-card__title {
+  margin-top: 5px;
+  overflow: hidden;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.media-audio-card__meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 5px;
+  color: var(--text-3);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.media-audio-card__player {
+  display: block;
+  width: 100%;
+  height: 54px;
+  margin-top: 14px;
+  border-radius: var(--radius-md);
+  accent-color: var(--accent);
+  color-scheme: inherit;
+}
+
+/* Responsive --------------------------------------------------------------- */
+
+@media (max-width: 720px) {
+  .media-toolbar__readonly {
+    display: none;
+  }
+
+  .media-toolbar__facts .media-dot:last-of-type,
+  .media-toolbar__facts .office-toolbar__meta:last-of-type {
+    display: none;
+  }
+}
+
+@media (max-width: 560px) {
+  .media-audio-card {
+    flex-direction: column;
+    gap: 14px;
+    padding: 20px;
+  }
+
+  .media-audio-card__art {
+    width: 52px;
+    height: 52px;
+    border-radius: 14px;
+  }
+}

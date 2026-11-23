@@ -180,7 +180,11 @@ Lume 的答案是：**一个只读的审阅面（review surface）**，默认不
 | V-01 | 图片 | PNG/JPEG/GIF/WebP/SVG/AVIF；缩放、适应、实际大小、平移 |
 | V-02 | HTML 预览 | 本地 HTML 在沙箱 iframe 中渲染；可切源码；可外部打开 |
 | V-03 | Notebook | 解析 .ipynb：Markdown/代码/输出/图片；折叠长输出 |
-| V-04 | PDF | 显示暂不支持提示 + 用默认应用打开（v1 边界） |
+| V-04 | PDF | pdf.js 连续页渲染，懒加载视口内页面；页码/缩放/适应宽度/实际大小；密码与损坏文件提示 |
+| V-05 | Word | .docx 分页渲染、缩放、页数提示；只读、不写回 |
+| V-06 | PowerPoint | .pptx 逐页渲染、上一页/下一页、缩放/适应宽度；单页 DOM，数百页不一次性铺满 |
+| V-07 | ZIP | 条目列表/筛选/大小/压缩后大小；按需解压单个条目预览文本或图片；Blob URL 及时释放 |
+| V-08 | 视频 / 音频 | MP4/WebM/MOV/MP3/WAV/FLAC 等本地只读播放；Blob 内存加载，不写临时文件；编解码失败友好提示 |
 
 #### 5.9 外观与国际化
 
@@ -200,6 +204,25 @@ Lume 的答案是：**一个只读的审阅面（review surface）**，默认不
 | K-03 | 快捷键说明 | 内置快捷键面板（⌘/） |
 | K-04 | 平台适配 | 快捷键按平台显示 ⌘ / Ctrl |
 
+#### 5.11 内置终端
+
+| 编号 | 需求 | 验收标准 |
+| --- | --- | --- |
+| T-10 | 打开/关闭终端 | ⌘J、活动栏或命令面板切换；底部抽屉可拖拽调整高度；状态持久化 |
+| T-11 | 真 PTY | portable-pty 启动用户 Shell（$SHELL → /bin/zsh → /bin/sh），cwd 为当前工作区 |
+| T-12 | 交互 | 输入、输出、resize 全链路；非 UTF-8 字节安全；退出后显示退出码并可重启 |
+| T-13 | 生命周期 | 关闭抽屉或退出应用即销毁 PTY；无残留 Shell 进程；输出不经过 React 状态（直接写 xterm） |
+| T-14 | 边界 | 终端是产品唯一显式写操作；默认收起，不自动启动；单会话 v1 |
+
+#### 5.12 动效与原生体验
+
+| 编号 | 需求 | 验收标准 |
+| --- | --- | --- |
+| A-05 | 统一动效 | 弹簧曲线与统一时长；文件树展开/折叠、标签开关、侧边栏切换、抽屉、面板进入均有动效 |
+| A-06 | 性能 | 只动画 transform/opacity；列表 stagger 有上限；拖动调整尺寸时不动画；零逐帧 React setState |
+| A-07 | 减少动效 | 跟随系统 prefers-reduced-motion 与应用内设置；测试通过 |
+| A-08 | 原生菜单 | macOS 文件/编辑/显示/窗口/帮助随中英文切换；保留原生复制粘贴/全屏/最小化行为 |
+
 ### P1 — 后续增强
 
 - 文档与 Diff 同屏（左右对照）
@@ -216,9 +239,9 @@ Lume 的答案是：**一个只读的审阅面（review surface）**，默认不
 
 - 编辑、保存、撤销
 - Git 写操作（commit / push / merge / rebase / checkout）
-- 终端、调试器、语言服务器
+- 调试器、语言服务器
 - 插件系统、云同步、账号体系
-- PDF 内置渲染（先外部打开）
+- 终端多标签/分屏（v1 仅单会话）
 
 ## 6. 交互规则
 
@@ -239,7 +262,9 @@ Lume 的答案是：**一个只读的审阅面（review surface）**，默认不
 | 内存 | 常规阅读 < 250 MB；不加载完整仓库到内存 |
 | 大仓库 | 1 万文件目录树可交互；搜索有上限与截断 |
 | 大文件 | 单文件 > 2 MB 不阻塞 UI；> 512 KB 截断预览 |
-| 安全 | 无写入 IPC；Markdown HTML 消毒；HTML 预览 sandbox + connect-src 'none'；自定义协议与文件读取仅限已打开的工作区；无遥测 |
+| 预览渲染 | 重库懒加载（pdf.js / docx-preview / pptx-preview / JSZip / xterm 均为动态 import）；PDF 仅渲染视口附近页面、DPR ≤2；PPTX 单页 DOM；ZIP 仅解压选中条目；媒体 Blob URL 及时 revoke |
+| 渲染开销 | 语法高亮/编辑器按需创建；动画只动 transform/opacity；终端输出绕开 React 状态；大列表/搜索结果上限 |
+| 安全 | 无写入 IPC（终端为显式例外）；Markdown HTML 消毒；HTML 预览 sandbox + connect-src 'none'；自定义协议与文件读取仅限已打开的工作区；无遥测 |
 | 隐私 | 无遥测；状态仅存本机 ~/Library/Application Support/com.lume.reader/state.json |
 | 可访问性 | 键盘可达、可见焦点、对比度满足暗/亮主题阅读 |
 | 跨平台 | 前端无平台专属 API；Windows 通过 WebView2 与 http://lume.localhost 协议适配 |
@@ -257,6 +282,7 @@ Rust 核心
 ├── fsx：目录遍历、编码探测、大文件保护、忽略规则
 ├── git：libgit2 只读（status/diff/log/commit/file history）
 ├── search：ignore + regex 全文检索
+├── terminal：portable-pty（PTY 会话 + base64 输出事件）
 ├── protocol：lume:// 本地资源协议（图片/HTML 沙箱）
 └── state：设置与会话持久化（原子写入）
 ```

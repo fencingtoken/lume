@@ -5,6 +5,9 @@ import { zh as markdown } from "./markdown";
 import { zh as git } from "./git";
 import { zh as search } from "./search";
 import { zh as notebook } from "./notebook";
+import { zh as office } from "./office";
+import { zh as media } from "./media";
+import { zh as terminal } from "./terminal";
 import type { en } from "../en";
 
 export const zh: Record<keyof typeof en, string> = {
@@ -15,4 +18,7 @@ export const zh: Record<keyof typeof en, string> = {
   ...git,
   ...search,
   ...notebook,
+  ...office,
+  ...media,
+  ...terminal,
 };

@@ -104,6 +104,11 @@ export function useGlobalShortcuts(): void {
         state.toggleSidebar();
         return;
       }
+      if (key === "j") {
+        event.preventDefault();
+        state.toggleTerminal();
+        return;
+      }
       if (key === "w") {
         event.preventDefault();
         if (state.activeTabId) state.closeTab(state.activeTabId);

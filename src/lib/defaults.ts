@@ -39,11 +39,12 @@ export const DEFAULT_SETTINGS: AppSettings = {
   lineNumbers: true,
   docWidth: "narrow",
   showOutline: true,
-  sidebarWidth: 288,
+  sidebarWidth: 300,
   outlineWidth: 248,
   ignorePatterns: DEFAULT_IGNORE_PATTERNS,
   showIgnored: false,
   reduceMotion: false,
+  terminalHeight: 260,
 };
 
 export const DEFAULT_SESSION = {
@@ -55,4 +56,5 @@ export const DEFAULT_SESSION = {
   sidebarView: "files" as const,
   sidebarOpen: true,
   outlineOpen: true,
+  terminalOpen: false,
 };

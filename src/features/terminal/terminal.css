@@ -1,0 +1,248 @@
+.terminal-root {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--code-bg);
+  color: var(--text);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ---------- toolbar ---------- */
+
+.terminal-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 36px;
+  flex: 0 0 auto;
+  padding: 0 7px 0 12px;
+  border-bottom: 1px solid var(--border);
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.terminal-toolbar__title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1 1 auto;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  color: var(--text-2);
+}
+
+.terminal-toolbar__actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+  flex: 0 0 auto;
+}
+
+.terminal-toolbar__divider {
+  width: 1px;
+  height: 14px;
+  margin: 0 3px;
+  background: var(--border);
+}
+
+.terminal-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.terminal-meta__shell {
+  font-size: 11.5px;
+  font-weight: 550;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.terminal-meta__cwd {
+  padding-left: 8px;
+  border-left: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---------- status dot ---------- */
+
+.terminal-status {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--text-3);
+}
+
+.terminal-status[data-status="running"] {
+  background: var(--accent);
+  box-shadow: 0 0 0 3px rgb(var(--accent-rgb) / 0.16);
+}
+
+.terminal-status[data-status="loading"] {
+  background: var(--text-3);
+}
+
+.terminal-status[data-status="exited"] {
+  background: var(--text-3);
+}
+
+.terminal-status[data-status="error"] {
+  background: var(--git-deleted, #cf5b56);
+  box-shadow: 0 0 0 3px rgb(var(--accent-rgb) / 0.08);
+}
+
+/* ---------- stage + xterm ---------- */
+
+.terminal-stage {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.terminal-host {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  padding: 6px 0 6px 10px;
+  overflow: hidden;
+}
+
+.terminal-host .xterm {
+  height: 100%;
+}
+
+.terminal-host .xterm-viewport {
+  scrollbar-width: thin;
+}
+
+.terminal-stage--desktop-only {
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+/* ---------- browser desktop-only state ---------- */
+
+.terminal-desktop-only {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  max-width: 420px;
+  text-align: center;
+  transform: none;
+}
+
+.terminal-desktop-only__icon {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  margin-bottom: 2px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.terminal-desktop-only__title {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+
+.terminal-desktop-only__hint {
+  margin: 0;
+  max-width: 320px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text-3);
+}
+
+/* ---------- loading / error overlays ---------- */
+
+.terminal-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  background: rgb(var(--surface-rgb) / 0.94);
+  color: var(--text-3);
+  font-size: 12px;
+}
+
+.terminal-overlay--error {
+  color: var(--text-2);
+}
+
+.terminal-overlay__title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.terminal-overlay__detail {
+  max-width: min(540px, 82%);
+  max-height: 56px;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--text-3);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.terminal-overlay .lm-btn {
+  margin-top: 2px;
+}
+
+/* ---------- exit banner ---------- */
+
+.terminal-banner {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 9px 7px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
+  box-shadow: var(--shadow-2);
+  color: var(--text-2);
+  font-size: 12px;
+  transform: translateX(-50%);
+}
+
+.terminal-banner__text {
+  white-space: nowrap;
+}
+
+.terminal-banner .lm-btn {
+  margin-left: 2px;
+}
+
+/* No animations or backdrop filters on the terminal surface: the PTY
+   output path stays cheap and the drawer never repaints shadows/layers. */

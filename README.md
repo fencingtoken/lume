@@ -3,7 +3,7 @@
 > 为代码与文档留一间安静的阅览室。
 > A quiet, read-only reading room for code, docs and AI artifacts.
 
-Lume 是一个 **只读** 的代码查看器与文档浏览器：打开一个文件夹，读它的 Markdown、代码、图片、Notebook 与 Git 变更。不做编辑、不做 Git 写操作、不塞终端和调试器。
+Lume 是一个 **只读** 的代码查看器与文档浏览器：打开一个文件夹，读它的 Markdown、代码、Git 变更、Office 文档、压缩包与媒体。不做编辑、不做 Git 写操作；内置终端是唯一显式例外（⌘J，你主动打开才会启动 Shell）。
 
 ## 为什么
 
@@ -18,7 +18,12 @@ AI 写代码的速度已经超过了人读代码的速度。我们缺的不是�
 - **Git 审阅**：状态分组、分栏/统一 Diff、提交历史、提交详情、文件历史、Patch 解析
 - **搜索**：Rust 全文检索（正则 / 大小写 / 全词 / 文件过滤）、⌘P 快速打开
 - **其他预览**：图片（缩放/平移）、本地 HTML（沙箱）、Jupyter Notebook
+- **Office / 归档**：PDF（连续页 + 缩放）、DOCX（分页渲染）、PPTX（逐页幻灯片）、ZIP（条目浏览 + 文本/图片预览）
+- **媒体**：MP4 / WebM / MOV / MP3 / WAV / FLAC 等只读播放
+- **终端**：⌘J 打开内置 PTY 终端，Shell 从当前工作区启动（单会话，关闭即销毁）
 - **阅读体验**：四套主题、跟随系统、中英文切换、阅读位置记忆、命令面板、快捷键面板
+- **原生菜单**：macOS 文件/编辑/显示/窗口/帮助随应用语言实时切换
+- **动效**：文件树展开/折叠、标签页、侧边栏、抽屉与微交互；支持减少动效
 - **只读安全**：无写入 IPC、Markdown HTML 消毒、HTML 沙箱、自定义 `lume://` 协议仅限已打开的工作区、预览页 `connect-src 'none'`
 
 ## 界面
@@ -47,9 +52,25 @@ AI 写代码的速度已经超过了人读代码的速度。我们缺的不是�
 
 ![HTML 预览](docs/screenshots/html.jpg)
 
+**PDF / Word** — pdf.js 只读连续页、DOCX 分页渲染，缩放与外链打开。
+
+![PDF](docs/screenshots/pdf.jpg)
+
+![Word](docs/screenshots/docx.jpg)
+
+**PPTX / ZIP** — 逐页幻灯片；压缩包条目浏览与内嵌文本/图片预览。
+
+![PPTX](docs/screenshots/pptx.jpg)
+
+![ZIP](docs/screenshots/zip.jpg)
+
+**视频 / 音频** — 本地媒体只读播放，Blob 内存加载，不写临时文件。
+
+![视频](docs/screenshots/video.jpg)
+
 ## 技术栈
 
-Tauri 2 · Rust · React 19 · TypeScript · Vite · Zustand · CodeMirror 6 · markdown-it · Mermaid · KaTeX · highlight.js · libgit2
+Tauri 2 · Rust · React 19 · TypeScript · Vite · Zustand · CodeMirror 6 · markdown-it · Mermaid · KaTeX · highlight.js · libgit2 · pdf.js · docx-preview · pptx-preview · JSZip · xterm.js · portable-pty
 
 ## 开发
 
@@ -60,8 +81,11 @@ pnpm install
 pnpm tauri dev        # 开发（真实 Tauri 窗口）
 pnpm dev              # 纯浏览器 + Mock 数据，便于 UI 调试
 pnpm typecheck        # TypeScript 检查
-cd src-tauri && cargo test   # Rust 测试
-pnpm tauri build      # 打包 .app / .dmg
+pnpm test:ui          # 浏览器 e2e
+node scripts/e2e-office-pdf.mjs && node scripts/e2e-office-archive.mjs
+node scripts/e2e-media.mjs && node scripts/e2e-terminal.mjs
+cd src-tauri && cargo test   # Rust 测试（含 PTY）
+pnpm build:app        # 打包 .app
 ```
 
 浏览器调试场景：
@@ -70,14 +94,14 @@ pnpm tauri build      # 打包 .app / .dmg
 http://127.0.0.1:5183/?scene=docs&theme=ink&lang=zh
 ```
 
-scene 支持 docs | diff | code | notebook | patch | commit | welcome | search；theme 支持 paper | linen | ink | slate。
+scene 支持 docs | diff | code | notebook | patch | commit | welcome | search | html | pdf | docx | pptx | zip | video | audio；theme 支持 paper | linen | ink | slate。
 
 ## 目录
 
 ```
 src/
 ├── app/            # 主题、快捷键
-├── features/       # 各功能模块（explorer / viewer / git / search / settings / command）
+├── features/       # explorer / viewer(code,markdown,office,media) / git / search / terminal / settings
 ├── i18n/           # 中英文字典（按域拆分）
 ├── lib/            # IPC、路径、语言、格式化
 ├── mock/           # 浏览器 Mock 后端与演示数据
@@ -85,7 +109,7 @@ src/
 ├── styles/         # 设计令牌与全局样式
 ├── ui/             # 共享基础组件
 src-tauri/
-├── src/            # fsx / git / search / state / protocol
+├── src/            # fsx / git / search / state / terminal / protocol
 └── tauri.conf.json
 docs/
 ├── PRD.md          # 产品需求文档
@@ -98,6 +122,7 @@ docs/
 - [工程契约](docs/CONTRACT.md)
 - [QA / 真机冒烟清单](docs/QA.md)
 - [独立评审 01](docs/REVIEW-01.md) · [独立评审 02](docs/REVIEW-02.md)
+- [终端说明](docs/TERMINAL.md) · [图标系统](docs/ICONS.md) · [动效规范](docs/MOTION.md)
 
 ## License
 

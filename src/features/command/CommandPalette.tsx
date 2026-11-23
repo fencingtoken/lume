@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { Search } from "lucide-react";
+import clsx from "clsx";
 import { useAppStore } from "@/store/appStore";
 import { useT } from "@/i18n";
 import { Kbd } from "@/ui/Kbd";
+import { MOTION, usePresence } from "@/ui/useMotion";
 import { commandsFor, COMMAND_GROUPS } from "./paletteModel";
 
 export function CommandPalette() {
@@ -13,8 +15,18 @@ export function CommandPalette() {
   const language = useAppStore((state) => state.settings.language);
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
+  const [entering, setEntering] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const { mounted, closing } = usePresence(open, MOTION.modalExit);
+
+  useEffect(() => {
+    if (!open) return;
+    // Stagger runs once per open, not on every keystroke while filtering.
+    setEntering(true);
+    const timer = window.setTimeout(() => setEntering(false), 320);
+    return () => window.clearTimeout(timer);
+  }, [open]);
 
   const commands = useMemo(() => commandsFor(language), [language]);
   const filtered = useMemo(() => {
@@ -43,9 +55,10 @@ export function CommandPalette() {
     element?.scrollIntoView({ block: "nearest" });
   }, [activeIndex, open]);
 
-  if (!open) return null;
+  if (!mounted) return null;
 
   const run = (index: number) => {
+    if (!open) return;
     const command = filtered[index];
     if (!command) return;
     setOpen(false);
@@ -53,8 +66,17 @@ export function CommandPalette() {
   };
 
   return createPortal(
-    <div className="palette-layer" onMouseDown={() => setOpen(false)}>
-      <div className="palette lm-slide-up" role="dialog" aria-modal="true" onMouseDown={(event) => event.stopPropagation()}>
+    <div
+      className={clsx("palette-layer", closing && "is-closing")}
+      onMouseDown={closing ? undefined : () => setOpen(false)}
+      aria-hidden={closing ? true : undefined}
+    >
+      <div
+        className={clsx("palette lm-slide-up", closing && "is-closing", entering && "is-entering")}
+        role="dialog"
+        aria-modal="true"
+        onMouseDown={(event) => event.stopPropagation()}
+      >
         <div className="palette__search">
           <Search size={16} className="palette__search-icon" />
           <input
@@ -95,6 +117,7 @@ export function CommandPalette() {
                       type="button"
                       data-index={index}
                       className={"palette__item" + (index === activeIndex ? " is-active" : "")}
+                      style={{ "--palette-index": Math.min(index, 12) } as CSSProperties}
                       onMouseMove={() => setActiveIndex(index)}
                       onClick={() => run(index)}
                     >

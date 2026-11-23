@@ -5,7 +5,6 @@ import {
   CaseSensitive,
   ChevronDown,
   ChevronRight,
-  FileText,
   FolderSearch,
   ListFilter,
   Regex,
@@ -17,6 +16,7 @@ import {
 import type { SearchHit, SearchResult } from "@/types";
 import { api } from "@/lib/ipc";
 import { baseName, dirName } from "@/lib/path";
+import { FileTypeIcon } from "@/ui/FileTypeIcon";
 import { useT } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { Button } from "@/ui/Button";
@@ -380,7 +380,11 @@ export function SearchPanel() {
                   <span className="search-chevron">
                     {isCollapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
                   </span>
-                  <FileText className="search-file-icon" size={13} strokeWidth={1.7} />
+                  <FileTypeIcon
+                    name={baseName(group.relPath)}
+                    size={15}
+                    className="search-file-icon"
+                  />
                   <span className="search-file-name">{baseName(group.relPath)}</span>
                   {showDir ? <span className="search-file-dir">{dir}</span> : null}
                   <span className="search-file-count">{group.hits.length}</span>

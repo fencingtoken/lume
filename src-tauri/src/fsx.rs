@@ -21,6 +21,16 @@ pub struct FileNode {
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
+pub struct BinaryFile {
+    pub path: String,
+    pub name: String,
+    pub size: u64,
+    pub mime: String,
+    pub data_base64: String,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
 pub struct FileContent {
     pub path: String,
     pub name: String,
@@ -196,6 +206,37 @@ fn classify(name: &str, bytes: &[u8]) -> String {
         return "binary".into();
     }
     "text".into()
+}
+
+#[tauri::command]
+pub fn fs_read_binary(path: String, max_bytes: Option<u64>) -> Result<BinaryFile, String> {
+    use base64::Engine as _;
+    let canonical = fs::canonicalize(path.trim()).map_err(|e| format!("无法访问该文件（{e}）"))?;
+    crate::scope::require(&canonical)?;
+    if !canonical.is_file() {
+        return Err("该路径不是文件".into());
+    }
+    let metadata = fs::metadata(&canonical).map_err(|e| format!("无法读取文件信息（{e}）"))?;
+    let size = metadata.len();
+    let limit = max_bytes.unwrap_or(64 * 1024 * 1024);
+    if size > limit {
+        return Err(format!("文件过大（{size} bytes），无法在内存中预览"));
+    }
+    let bytes = fs::read(&canonical).map_err(|e| format!("无法读取文件（{e}）"))?;
+    let name = canonical
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let mime = mime_guess::from_path(&canonical)
+        .first_or_octet_stream()
+        .to_string();
+    Ok(BinaryFile {
+        path: canonical.to_string_lossy().to_string(),
+        name,
+        size,
+        mime,
+        data_base64: base64::engine::general_purpose::STANDARD.encode(bytes),
+    })
 }
 
 #[tauri::command]

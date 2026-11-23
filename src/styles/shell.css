@@ -3,8 +3,14 @@
   flex-direction: column;
   height: 100vh;
   width: 100vw;
+  /* clip (not hidden) keeps tooltip overflow from ever scrolling the shell
+     sideways — hidden still allows programmatic/anchor scrolling. */
   overflow: hidden;
-  background: var(--bg);
+  overflow: clip;
+  background:
+    radial-gradient(1200px 680px at 14% -12%, rgb(var(--accent-rgb) / 0.07), transparent 62%),
+    radial-gradient(1000px 620px at 104% 0%, rgb(var(--accent-rgb) / 0.045), transparent 58%),
+    var(--bg);
   color: var(--text);
 }
 
@@ -60,8 +66,10 @@
   height: var(--titlebar-h);
   flex: 0 0 auto;
   padding-right: 10px;
-  background: var(--bg-elev);
-  border-bottom: 1px solid var(--border);
+  background: var(--material-bg);
+  border-bottom: 1px solid var(--hairline);
+  backdrop-filter: var(--material-blur);
+  -webkit-backdrop-filter: var(--material-blur);
   -webkit-user-select: none;
   user-select: none;
 }
@@ -147,8 +155,10 @@
   width: var(--rail-w);
   flex: 0 0 auto;
   padding: 10px 0 9px;
-  background: var(--bg-elev);
-  border-right: 1px solid var(--border);
+  background: var(--material-bg);
+  border-right: 1px solid var(--hairline);
+  backdrop-filter: var(--material-blur);
+  -webkit-backdrop-filter: var(--material-blur);
   z-index: 12;
 }
 
@@ -177,6 +187,28 @@
   position: relative;
 }
 
+.activity-rail__item.is-active::before {
+  content: "";
+  position: absolute;
+  left: -9px;
+  top: 8px;
+  bottom: 8px;
+  width: 2.5px;
+  border-radius: 2px;
+  background: var(--accent);
+  animation: lm-fade-in 160ms var(--ease) both;
+}
+
+.activity-rail__item .lm-icon-btn {
+  width: 32px;
+  height: 32px;
+}
+
+.activity-rail__item .lm-icon-btn.is-active {
+  color: var(--accent);
+  background: rgb(var(--accent-rgb) / 0.14);
+}
+
 .activity-rail__dot {
   position: absolute;
   top: 5px;
@@ -194,10 +226,24 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  background: var(--bg-elev);
-  border-right: 1px solid var(--border);
+  background: var(--material-bg);
+  border-right: 1px solid var(--hairline);
   overflow: hidden;
   z-index: 10;
+  transition: width 260ms var(--ease-spring);
+  animation: lm-fade-in 180ms var(--ease) both;
+}
+
+.app[data-resizing="true"] .app-sidebar {
+  transition: none;
+}
+
+/* Drag-resize must never fight an entrance animation or hover transition. */
+.app[data-resizing="true"] .sidebar-pane,
+.app[data-resizing="true"] .sidebar-pane *,
+.app[data-resizing="true"] .explorer-row {
+  animation: none !important;
+  transition: none !important;
 }
 
 .sidebar-stack {
@@ -216,19 +262,64 @@
   display: none;
 }
 
+/* Panes enter in rail order: forward = from below (+4px), back = from above.
+   Hidden panes keep their state; the animation restarts when a pane is shown. */
+.sidebar-pane:not([hidden]) {
+  animation: lm-pane-in var(--motion-base) var(--motion-ease-emphasized) both;
+}
+
+.sidebar-pane.is-enter-forward:not([hidden]) {
+  animation-name: lm-pane-in-forward;
+}
+
+.sidebar-pane.is-enter-back:not([hidden]) {
+  animation-name: lm-pane-in-back;
+}
+
+@keyframes lm-pane-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes lm-pane-in-forward {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes lm-pane-in-back {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
 .app-resizer {
   flex: 0 0 auto;
-  width: 5px;
+  width: 6px;
   margin-left: -3px;
   z-index: 14;
   cursor: col-resize;
   background: transparent;
-  transition: background 140ms var(--ease);
+  transition: background 160ms var(--ease);
 }
 
 .app-resizer:hover,
 .app[data-resizing="true"] .app-resizer {
-  background: var(--accent-soft);
+  background: rgb(var(--accent-rgb) / 0.22);
 }
 
 .app[data-resizing="true"] {
@@ -253,17 +344,55 @@
   overflow: hidden;
 }
 
+.app-viewer > * {
+  animation: lm-viewer-in var(--motion-slow) var(--motion-ease-emphasized) both;
+}
+
 .app-outline {
   flex: 0 0 auto;
   min-width: 0;
-  background: var(--bg-elev);
-  border-left: 1px solid var(--border);
+  background: var(--material-bg);
+  border-left: 1px solid var(--hairline);
+  backdrop-filter: var(--material-blur);
+  -webkit-backdrop-filter: var(--material-blur);
   overflow: hidden;
+  animation: lm-outline-in var(--motion-slow) var(--motion-ease-emphasized) both;
+}
+
+.app-outline.is-closing {
+  animation: lm-outline-out var(--motion-base) var(--motion-ease-exit) both;
+  pointer-events: none;
+}
+
+@keyframes lm-outline-in {
+  from {
+    width: 0;
+    opacity: 0;
+    transform: translateX(6px);
+  }
+  to {
+    width: var(--outline-width);
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes lm-outline-out {
+  from {
+    width: var(--outline-width);
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    width: 0;
+    opacity: 0;
+    transform: translateX(6px);
+  }
 }
 
 @media (max-width: 1240px) {
   .app-outline {
-    width: 208px !important;
+    max-width: 208px;
   }
 }
 
@@ -276,8 +405,10 @@
   align-items: stretch;
   height: 38px;
   flex: 0 0 auto;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg);
+  border-bottom: 1px solid var(--hairline);
+  background: rgb(var(--bg-rgb) / 0.55);
+  backdrop-filter: var(--material-blur);
+  -webkit-backdrop-filter: var(--material-blur);
   position: relative;
   z-index: 6;
 }
@@ -313,7 +444,54 @@
   color: var(--text-2);
   font-size: 12px;
   line-height: 1;
-  transition: background var(--speed) var(--ease), color var(--speed) var(--ease), border-color var(--speed) var(--ease);
+  animation: lm-tab-in var(--motion-base) var(--motion-ease-spring) both;
+  transition:
+    background var(--motion-base) var(--motion-ease-standard),
+    color var(--motion-base) var(--motion-ease-standard),
+    border-color var(--motion-base) var(--motion-ease-standard),
+    transform var(--motion-fast) var(--motion-ease-spring),
+    opacity var(--motion-fast) var(--motion-ease-standard);
+}
+
+.tabbar__tab:active {
+  transform: scale(0.975);
+}
+
+/* Closing is the one place a tab animates its box: the width collapse lets the
+   neighbours close the gap, then TabBar removes it from the store. */
+.tabbar__tab.is-closing {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: none;
+  padding-left: 0;
+  padding-right: 0;
+  border-width: 0;
+  overflow: hidden;
+  pointer-events: none;
+  animation: lm-tab-out var(--motion-fast) var(--motion-ease-exit) both;
+  transition:
+    width var(--motion-fast) var(--motion-ease-standard),
+    padding var(--motion-fast) var(--motion-ease-standard);
+}
+
+@keyframes lm-tab-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes lm-tab-in {
+  from {
+    opacity: 0;
+    transform: translateY(2px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 .tabbar__tab:hover {
@@ -323,9 +501,9 @@
 
 .tabbar__tab.is-active {
   background: var(--surface);
-  border-color: var(--border);
+  border-color: var(--hairline);
   color: var(--text);
-  box-shadow: var(--shadow-1);
+  box-shadow: var(--shadow-1), inset 0 1px 0 rgb(255 255 255 / 0.04);
 }
 
 .tabbar__tab.is-preview .tabbar__label {
@@ -406,6 +584,71 @@
 
 /* ---------- status bar ---------- */
 
+.app-terminal {
+  flex: 0 0 auto;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--code-bg);
+  border-top: 1px solid var(--hairline);
+  animation: lm-terminal-in var(--motion-slow) var(--motion-ease-emphasized) both;
+}
+
+.app-terminal.is-closing {
+  animation: lm-terminal-out var(--motion-base) var(--motion-ease-exit) both;
+  pointer-events: none;
+}
+
+@keyframes lm-terminal-in {
+  from {
+    height: 0;
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    height: var(--terminal-height);
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes lm-terminal-out {
+  from {
+    height: var(--terminal-height);
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    height: 0;
+    opacity: 0;
+    transform: translateY(14px);
+  }
+}
+
+.app-terminal-resizer {
+  flex: 0 0 auto;
+  height: 6px;
+  margin-bottom: -3px;
+  z-index: 16;
+  position: relative;
+  cursor: row-resize;
+  background: transparent;
+  transition: background var(--motion-base) var(--motion-ease-standard), opacity var(--motion-fast) var(--motion-ease-standard);
+}
+
+.app-terminal-resizer.is-closing {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.app-terminal-resizer:hover,
+.app[data-resizing-terminal="true"] .app-terminal-resizer {
+  background: rgb(var(--accent-rgb) / 0.22);
+}
+
+.app[data-resizing-terminal="true"] .app-terminal {
+  animation: none !important;
+}
+
 .statusbar {
   display: flex;
   align-items: center;
@@ -414,10 +657,12 @@
   height: var(--statusbar-h);
   flex: 0 0 auto;
   padding: 0 8px;
-  background: var(--bg-elev);
-  border-top: 1px solid var(--border);
+  background: var(--material-bg);
+  border-top: 1px solid var(--hairline);
+  backdrop-filter: var(--material-blur);
+  -webkit-backdrop-filter: var(--material-blur);
   color: var(--text-3);
-  font-size: 10.5px;
+  font-size: 11px;
   -webkit-user-select: none;
   user-select: none;
   z-index: 20;
@@ -452,7 +697,7 @@
   box-shadow: var(--shadow-3);
   color: var(--text);
   font-size: 12px;
-  animation: lm-slide-up 200ms var(--ease-out);
+  animation: lm-pop-in 260ms var(--ease-spring) both;
 }
 
 .app-toast__text {
@@ -489,6 +734,7 @@
   color: var(--text-2);
   white-space: nowrap;
   min-width: 0;
+  transition: background var(--motion-fast) var(--motion-ease-standard), color var(--motion-fast) var(--motion-ease-standard);
 }
 
 .statusbar__button:hover,
@@ -564,7 +810,7 @@
   padding: 40px 24px;
   text-align: center;
   background:
-    radial-gradient(760px 420px at 50% 38%, var(--accent-soft) 0%, transparent 62%),
+    radial-gradient(820px 460px at 50% 36%, rgb(var(--accent-rgb) / 0.1) 0%, transparent 64%),
     var(--bg);
 }
 
@@ -619,13 +865,22 @@
   color: var(--text-2);
   font-size: 12px;
   text-align: left;
-  transition: border-color var(--speed) var(--ease), color var(--speed) var(--ease), background var(--speed) var(--ease);
+  transition:
+    border-color var(--motion-base) var(--motion-ease-standard),
+    color var(--motion-base) var(--motion-ease-standard),
+    background var(--motion-base) var(--motion-ease-standard),
+    transform var(--motion-base) var(--motion-ease-spring);
 }
 
 .empty-viewer__action:hover {
   border-color: var(--border-strong);
   background: var(--surface-2);
   color: var(--text);
+  transform: translateY(-1px);
+}
+
+.empty-viewer__action:active {
+  transform: scale(0.985);
 }
 
 .empty-viewer__action span {

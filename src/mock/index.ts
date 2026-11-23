@@ -116,6 +116,18 @@ function mockTabs(): { workspaceId: string; target: TabTarget; pinned: boolean }
       return [tab({ kind: "file", path: ATLAS + "/patches/fix-session.patch", relPath: "patches/fix-session.patch" })];
     case "html":
       return [tab({ kind: "file", path: ATLAS + "/playground/preview.html", relPath: "playground/preview.html" })];
+    case "pdf":
+      return [tab({ kind: "file", path: ATLAS + "/documents/lume-overview.pdf", relPath: "documents/lume-overview.pdf" })];
+    case "docx":
+      return [tab({ kind: "file", path: ATLAS + "/documents/spec.docx", relPath: "documents/spec.docx" })];
+    case "pptx":
+      return [tab({ kind: "file", path: ATLAS + "/documents/deck.pptx", relPath: "documents/deck.pptx" })];
+    case "zip":
+      return [tab({ kind: "file", path: ATLAS + "/archives/bundle.zip", relPath: "archives/bundle.zip" })];
+    case "video":
+      return [tab({ kind: "file", path: ATLAS + "/media/agent-demo.mp4", relPath: "media/agent-demo.mp4" })];
+    case "audio":
+      return [tab({ kind: "file", path: ATLAS + "/media/ambient.mp3", relPath: "media/ambient.mp3" })];
     case "search":
       return [tab({ kind: "file", path: ATLAS + "/docs/product-notes.md", relPath: "docs/product-notes.md" })];
     default:
@@ -131,7 +143,7 @@ function mockSession() {
     activeTabByWorkspace: tabs.length
       ? { [tabs[0].workspaceId]: tabIdForTarget(tabs[0].target) }
       : {},
-    expanded: { [ATLAS]: ["docs", "src", "assets", "docs/guide"] },
+    expanded: { [ATLAS]: ["docs", "src", "assets", "docs/guide", "documents", "archives", "media"] },
     reading: {},
     sidebarView: scene === "search" ? "search" : scene === "diff" || scene === "commit" ? "git" : "files",
     sidebarOpen: true,
@@ -345,6 +357,18 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
         // best effort
       }
       return delay(undefined as unknown as T);
+    case "terminal_create":
+      return delay({
+        id: "mock-terminal",
+        shell: "/bin/zsh",
+        cwd: ATLAS,
+        cols: Number(a.cols ?? 80),
+        rows: Number(a.rows ?? 24),
+      } as unknown as T);
+    case "terminal_write":
+    case "terminal_resize":
+    case "terminal_close":
+      return delay(undefined as unknown as T);
     case "workspace_close":
       return delay(undefined as unknown as T);
     case "workspace_open": {
@@ -374,6 +398,35 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
           Boolean(a.showIgnored),
         ) as unknown as T,
       );
+    }
+    case "fs_read_binary": {
+      const path = String(a.path ?? "");
+      const name = path.split("/").pop() ?? "";
+      const response = await fetch("/demo/" + encodeURIComponent(name));
+      if (!response.ok) throw new Error("mock demo asset not found: " + name);
+      const buffer = await response.arrayBuffer();
+      const bytes = new Uint8Array(buffer);
+      let binary = "";
+      const chunk = 0x8000;
+      for (let index = 0; index < bytes.length; index += chunk) {
+        binary += String.fromCharCode(...bytes.subarray(index, index + chunk));
+      }
+      const extension = name.slice(name.lastIndexOf(".") + 1).toLowerCase();
+      const mime =
+        extension === "pdf" ? "application/pdf"
+        : extension === "docx" ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        : extension === "pptx" ? "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+        : extension === "zip" ? "application/zip"
+        : extension === "mp4" ? "video/mp4"
+        : extension === "mp3" ? "audio/mpeg"
+        : "application/octet-stream";
+      return delay({
+        path,
+        name,
+        size: buffer.byteLength,
+        mime,
+        dataBase64: btoa(binary),
+      } as unknown as T);
     }
     case "fs_read_file": {
       const path = String(a.path ?? "");

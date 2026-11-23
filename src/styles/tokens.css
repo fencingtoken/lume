@@ -1,5 +1,5 @@
 :root {
-  --font-ui: "Inter Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", sans-serif;
+  --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Helvetica Neue", "Inter Variable", "Segoe UI", "PingFang SC", "Hiragino Sans GB", sans-serif;
   --font-serif: "Newsreader Variable", "Iowan Old Style", "Songti SC", Georgia, serif;
   --font-mono: "JetBrains Mono Variable", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
 
@@ -11,10 +11,39 @@
 
   --titlebar-h: 46px;
   --statusbar-h: 26px;
-  --rail-w: 50px;
-  --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
-  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
-  --speed: 160ms;
+  --rail-w: 54px;
+  /* ---------- motion tokens ----------
+     Durations: fast = hover/press feedback, base = small surface enter/exit,
+     slow = drawers and larger reveals. Nothing exceeds 340ms.
+     Delays are reserved for staggered list reveals; see --motion-stagger-*. */
+  --motion-fast: 120ms;
+  --motion-base: 180ms;
+  --motion-slow: 280ms;
+  --motion-slower: 340ms;
+
+  /* standard   — settles most state changes (backgrounds, rows, panes)
+     emphasized — entrances and larger moves (fast start, soft landing)
+     spring     — subtle overshoot for chevrons, press feedback, tab mounts
+     exit       — leaving a surface; never overshoots */
+  --motion-ease-standard: cubic-bezier(0.32, 0.72, 0, 1);
+  --motion-ease-emphasized: cubic-bezier(0.16, 1, 0.3, 1);
+  --motion-ease-spring: cubic-bezier(0.34, 1.16, 0.36, 1);
+  --motion-ease-exit: cubic-bezier(0.4, 0, 1, 1);
+
+  /* Stagger: delay = min(index, cap) * step. Cap keeps the whole reveal
+     under ~100ms even for directories with hundreds of children. */
+  --motion-stagger-step: 12ms;
+  --motion-stagger-cap: 8;
+  --motion-stagger-max: 96ms;
+
+  /* Legacy aliases — existing surfaces keep working; new code uses --motion-*. */
+  --ease: var(--motion-ease-standard);
+  --ease-out: var(--motion-ease-emphasized);
+  --ease-spring: var(--motion-ease-spring);
+  --ease-apple: var(--motion-ease-emphasized);
+  --speed: var(--motion-base);
+  --speed-fast: var(--motion-fast);
+  --speed-slow: var(--motion-slow);
 
   --shadow-1: 0 1px 2px rgb(var(--shadow-rgb) / 0.06);
   --shadow-2: 0 8px 24px -12px rgb(var(--shadow-rgb) / 0.28), 0 2px 6px rgb(var(--shadow-rgb) / 0.06);
@@ -204,20 +233,20 @@
   --diff-add-word: rgb(63 122 77 / 0.22);
   --diff-del-bg: rgb(174 79 69 / 0.08);
   --diff-del-word: rgb(174 79 69 / 0.18);
-  --syn-keyword: #9c3f6b;
-  --syn-string: #497b46;
-  --syn-number: #a45f22;
-  --syn-comment: #9b9285;
-  --syn-function: #2f6f8a;
-  --syn-type: #7a569f;
-  --syn-variable: #2b2621;
-  --syn-constant: #a45f22;
-  --syn-operator: #7b7165;
-  --syn-tag: #ae4f45;
-  --syn-attribute: #a06f24;
-  --syn-punctuation: #7b7165;
-  --syn-heading: #2b2621;
-  --syn-invalid: #ae4f45;
+  --syn-keyword: #a32266;
+  --syn-string: #2f7a3a;
+  --syn-number: #a85313;
+  --syn-comment: #746b5f;
+  --syn-function: #166a94;
+  --syn-type: #6e3fa2;
+  --syn-variable: #262220;
+  --syn-constant: #a85313;
+  --syn-operator: #645a4e;
+  --syn-tag: #b23a32;
+  --syn-attribute: #9a5b00;
+  --syn-punctuation: #6a6055;
+  --syn-heading: #262220;
+  --syn-invalid: #c62828;
   --code-bg: #fbf8f1;
   --code-gutter: #f3ecdf;
   --md-code-bg: #f5eee2;
@@ -261,20 +290,20 @@
   --diff-add-word: rgb(47 125 74 / 0.2);
   --diff-del-bg: rgb(176 82 72 / 0.08);
   --diff-del-word: rgb(176 82 72 / 0.18);
-  --syn-keyword: #8d3d67;
-  --syn-string: #3c7a52;
-  --syn-number: #9a5f1f;
-  --syn-comment: #8c97a3;
-  --syn-function: #266b8c;
-  --syn-type: #6b5199;
+  --syn-keyword: #a61b68;
+  --syn-string: #157f3f;
+  --syn-number: #b45309;
+  --syn-comment: #65707d;
+  --syn-function: #0f6d9e;
+  --syn-type: #6a3fa0;
   --syn-variable: #1e252b;
-  --syn-constant: #9a5f1f;
-  --syn-operator: #64707b;
-  --syn-tag: #b05248;
-  --syn-attribute: #9a6b1f;
-  --syn-punctuation: #64707b;
+  --syn-constant: #b45309;
+  --syn-operator: #54616e;
+  --syn-tag: #c0392b;
+  --syn-attribute: #9a5b00;
+  --syn-punctuation: #5b6773;
   --syn-heading: #1e252b;
-  --syn-invalid: #b05248;
+  --syn-invalid: #c62828;
   --code-bg: #fbfcfd;
   --code-gutter: #f2f5f7;
   --md-code-bg: #f2f5f7;
@@ -297,4 +326,43 @@
 :root {
   --ui-scale: 1;
   --doc-scale: 1;
+}
+
+/* RGB triples for materials (alpha compositing without color-mix, for older WebKit). */
+:root,
+:root[data-theme="ink"] {
+  --bg-rgb: 14 16 21;
+  --surface-rgb: 21 24 31;
+  --accent-rgb: 227 162 103;
+  --material-bg: rgb(var(--bg-rgb) / 0.74);
+  --material-elevated: rgb(var(--surface-rgb) / 0.84);
+  --material-blur: saturate(180%) blur(24px);
+  --hairline: rgb(255 255 255 / 0.07);
+}
+
+:root[data-theme="slate"] {
+  --bg-rgb: 11 15 20;
+  --surface-rgb: 18 24 33;
+  --accent-rgb: 106 166 224;
+  --material-bg: rgb(var(--bg-rgb) / 0.74);
+  --material-elevated: rgb(var(--surface-rgb) / 0.84);
+  --hairline: rgb(255 255 255 / 0.07);
+}
+
+:root[data-theme="paper"] {
+  --bg-rgb: 244 239 230;
+  --surface-rgb: 255 253 248;
+  --accent-rgb: 176 99 44;
+  --material-bg: rgb(var(--bg-rgb) / 0.76);
+  --material-elevated: rgb(var(--surface-rgb) / 0.88);
+  --hairline: rgb(43 38 33 / 0.07);
+}
+
+:root[data-theme="linen"] {
+  --bg-rgb: 241 243 245;
+  --surface-rgb: 255 255 255;
+  --accent-rgb: 47 125 120;
+  --material-bg: rgb(var(--bg-rgb) / 0.76);
+  --material-elevated: rgb(var(--surface-rgb) / 0.9);
+  --hairline: rgb(30 37 43 / 0.07);
 }

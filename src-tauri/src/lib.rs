@@ -1,12 +1,15 @@
 mod fsx;
 mod git;
+mod menu;
 mod protocol;
 mod scope;
 mod search;
 mod state;
+mod terminal;
 mod workspace;
 
 use serde::Serialize;
+use tauri::{Emitter, Manager};
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -14,6 +17,13 @@ struct AppInfo {
     version: String,
     platform: String,
     arch: String,
+}
+
+#[tauri::command]
+fn set_app_language(app: tauri::AppHandle, language: String) -> Result<(), String> {
+    let menu = menu::build(&app, &language).map_err(|error| error.to_string())?;
+    app.set_menu(menu).map_err(|error| error.to_string())?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -30,21 +40,38 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_os::init())
+        .on_menu_event(|app, event| {
+            let id = event.id().as_ref();
+            if matches!(
+                id,
+                "open-folder" | "refresh" | "toggle-sidebar" | "toggle-outline" | "shortcuts"
+            ) {
+                let _ = app.emit("lume://menu", id);
+            }
+        })
         .setup(|app| {
-            // Standard macOS Edit menu so copy / paste / select-all keep working inside the WebView.
-            let menu = tauri::menu::Menu::default(app.handle())?;
+            // Live PTY sessions; the reader threads remove themselves when a shell exits.
+            app.manage(terminal::TerminalState::default());
+            // Localized menu; rebuilt by set_app_language when the UI language changes.
+            let menu = menu::build(app.handle(), "zh")?;
             app.set_menu(menu)?;
             Ok(())
         })
         .register_uri_scheme_protocol("lume", |_app, request| protocol::handle(request))
         .invoke_handler(tauri::generate_handler![
             app_info,
+            set_app_language,
             state::state_load,
             state::state_save,
             workspace::workspace_open,
             workspace::workspace_close,
+            terminal::terminal_create,
+            terminal::terminal_write,
+            terminal::terminal_resize,
+            terminal::terminal_close,
             fsx::fs_list_dir,
             fsx::fs_read_file,
+            fsx::fs_read_binary,
             fsx::fs_file_index,
             search::search_text,
             git::git_info,

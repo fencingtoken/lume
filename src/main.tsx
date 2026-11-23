@@ -6,6 +6,7 @@ import "@fontsource-variable/jetbrains-mono";
 import "./styles/tokens.css";
 import "./styles/base.css";
 import "./styles/ui.css";
+import "./styles/file-icons.css";
 import "./styles/shell.css";
 import "./styles/settings.css";
 import "./styles/overlays.css";

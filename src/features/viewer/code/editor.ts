@@ -52,6 +52,7 @@ export const codeHighlightStyle = HighlightStyle.define([
       tags.self,
     ],
     color: "var(--syn-keyword)",
+    fontWeight: "600",
   },
   {
     tag: [
@@ -90,6 +91,7 @@ export const codeHighlightStyle = HighlightStyle.define([
       tags.macroName,
     ],
     color: "var(--syn-function)",
+    fontWeight: "550",
   },
   {
     tag: [
@@ -101,6 +103,7 @@ export const codeHighlightStyle = HighlightStyle.define([
       tags.annotation,
     ],
     color: "var(--syn-type)",
+    fontWeight: "500",
   },
   {
     tag: [

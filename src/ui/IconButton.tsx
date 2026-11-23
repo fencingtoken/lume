@@ -8,12 +8,14 @@ export interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement>
   tip?: string;
   tipPos?: "top" | "right";
   size?: "sm" | "md";
+  /** Optional glyph size override, in px. */
+  iconSize?: number;
   active?: boolean;
   variant?: "ghost" | "soft" | "danger";
 }
 
 export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(function IconButton(
-  { icon: Icon, label, tip, tipPos, size = "md", active, variant = "ghost", className, type = "button", ...props },
+  { icon: Icon, label, tip, tipPos, size = "md", iconSize, active, variant = "ghost", className, type = "button", ...props },
   ref,
 ) {
   return (
@@ -32,7 +34,7 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
       )}
       {...props}
     >
-      <Icon size={size === "sm" ? 14 : 15.5} strokeWidth={1.8} />
+      <Icon size={iconSize ?? (size === "sm" ? 14 : 15.5)} strokeWidth={1.8} />
     </button>
   );
 });

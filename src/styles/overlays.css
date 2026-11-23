@@ -7,9 +7,14 @@
   align-items: flex-start;
   padding: 12vh 24px 24px;
   background: var(--overlay);
-  backdrop-filter: blur(7px);
-  -webkit-backdrop-filter: blur(7px);
-  animation: lm-fade-in 140ms var(--ease-out);
+  backdrop-filter: blur(14px) saturate(150%);
+  -webkit-backdrop-filter: blur(14px) saturate(150%);
+  animation: lm-fade-in 170ms var(--ease) both;
+}
+
+.palette-layer.is-closing {
+  animation: lm-fade-out var(--motion-fast) var(--motion-ease-exit) both;
+  pointer-events: none;
 }
 
 .palette {
@@ -18,19 +23,33 @@
   width: min(620px, 100%);
   max-height: min(60vh, 560px);
   overflow: hidden;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-3);
+  background: var(--material-elevated);
+  border: 1px solid var(--hairline);
+  border-radius: 16px;
+  box-shadow: var(--shadow-3), inset 0 1px 0 rgb(255 255 255 / 0.07);
+  backdrop-filter: var(--material-blur);
+  -webkit-backdrop-filter: var(--material-blur);
+  animation: lm-pop-in var(--motion-slow) var(--motion-ease-spring) both;
+  transform-origin: top center;
+}
+
+.palette.is-closing {
+  animation: lm-surface-out var(--motion-fast) var(--motion-ease-exit) both;
+}
+
+/* Stagger only on open; filtering keeps the list still. Cap at 12 items. */
+.palette.is-entering .palette__item {
+  animation: lm-reveal var(--motion-fast) var(--motion-ease-emphasized) both;
+  animation-delay: calc(min(var(--palette-index, 0), 12) * 9ms);
 }
 
 .palette__search {
   display: flex;
   align-items: center;
   gap: 10px;
-  height: 48px;
-  padding: 0 15px;
-  border-bottom: 1px solid var(--border);
+  height: 50px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--hairline);
   flex: 0 0 auto;
 }
 
@@ -84,14 +103,15 @@
   width: 100%;
   height: 32px;
   padding: 0 10px;
-  border-radius: var(--radius-sm);
+  border-radius: 7px;
   color: var(--text-2);
   font-size: 12.5px;
   text-align: left;
+  transition: background 140ms var(--ease), color 140ms var(--ease);
 }
 
 .palette__item.is-active {
-  background: var(--surface-2);
+  background: rgb(var(--accent-rgb) / 0.13);
   color: var(--text);
 }
 

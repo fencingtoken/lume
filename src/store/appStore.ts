@@ -35,6 +35,7 @@ interface AppState {
   sidebarView: SidebarView;
   sidebarOpen: boolean;
   outlineOpen: boolean;
+  terminalOpen: boolean;
   paletteOpen: boolean;
   quickOpenOpen: boolean;
   settingsOpen: boolean;
@@ -66,6 +67,8 @@ interface AppState {
   toggleSidebar: () => void;
   setOutlineOpen: (open: boolean) => void;
   toggleOutline: () => void;
+  setTerminalOpen: (open: boolean) => void;
+  toggleTerminal: () => void;
   setPaletteOpen: (open: boolean) => void;
   setQuickOpenOpen: (open: boolean) => void;
   setSettingsOpen: (open: boolean) => void;
@@ -179,6 +182,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
   sidebarView: "files",
   sidebarOpen: true,
   outlineOpen: true,
+  terminalOpen: false,
   paletteOpen: false,
   quickOpenOpen: false,
   settingsOpen: false,
@@ -262,6 +266,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
         sidebarView: session.sidebarView ?? "files",
         sidebarOpen: session.sidebarOpen ?? true,
         outlineOpen: session.outlineOpen ?? settings.showOutline,
+        terminalOpen: session.terminalOpen ?? false,
         hydrated: true,
         welcomeOpen: workspaces.length === 0 || !hasSessionWorkspace,
       });
@@ -617,6 +622,16 @@ export const useAppStore = create<AppState>()((set, get) => ({
     schedulePersist();
   },
 
+  setTerminalOpen(open) {
+    set({ terminalOpen: open });
+    schedulePersist();
+  },
+
+  toggleTerminal() {
+    set((state) => ({ terminalOpen: !state.terminalOpen }));
+    schedulePersist();
+  },
+
   setPaletteOpen(open) {
     set({ paletteOpen: open, quickOpenOpen: open ? false : get().quickOpenOpen });
   },
@@ -715,6 +730,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
       sidebarView: state.sidebarView,
       sidebarOpen: state.sidebarOpen,
       outlineOpen: state.outlineOpen,
+      terminalOpen: state.terminalOpen,
     };
     const payload: PersistedState = {
       settings: state.settings,

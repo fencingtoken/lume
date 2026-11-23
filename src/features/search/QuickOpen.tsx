@@ -9,9 +9,10 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import clsx from "clsx";
-import { AlertTriangle, FileSearch, FileText, FolderSearch, Search } from "lucide-react";
+import { AlertTriangle, FileSearch, FolderSearch, Search } from "lucide-react";
 import { api } from "@/lib/ipc";
 import { baseName, joinPath } from "@/lib/path";
+import { FileTypeIcon } from "@/ui/FileTypeIcon";
 import { useT } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { Button } from "@/ui/Button";
@@ -482,7 +483,7 @@ export function QuickOpen() {
                   onMouseMove={() => setActiveIndex(flatIndex)}
                   onClick={() => openEntry(entry, false)}
                 >
-                  <FileText className="quickopen-item-icon" size={14} strokeWidth={1.7} />
+                  <FileTypeIcon name={entry.name} size={15} className="quickopen-item-icon" />
                   <span className="quickopen-item-name">
                     {renderMarked(entry.name, entry.nameIndices, "quickopen-mark")}
                   </span>

@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import clsx from "clsx";
 import { IconButton } from "./IconButton";
+import { MOTION, usePresence } from "./useMotion";
 import { useT } from "@/i18n";
 
 interface ModalProps {
@@ -26,9 +27,12 @@ export function Modal({ open, onClose, title, subtitle, children, footer, size =
   const titleId = useId();
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  // Keep the dialog mounted for one short exit beat so closing is not a cut.
+  const { mounted, closing } = usePresence(open, MOTION.modalExit);
 
   useEffect(() => {
-    if (!open) return;
+    // usePresence mounts the panel one render after `open` flips, so wait for it.
+    if (!open || !mounted) return;
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const panel = panelRef.current;
     const focusables = panel ? Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE)) : [];
@@ -61,15 +65,19 @@ export function Modal({ open, onClose, title, subtitle, children, footer, size =
       window.removeEventListener("keydown", onKeyDown, true);
       previous?.focus?.();
     };
-  }, [open]);
+  }, [open, mounted]);
 
-  if (!open) return null;
+  if (!mounted) return null;
 
   return createPortal(
-    <div className={clsx("lm-modal-layer", "lm-modal-layer--" + align)} onMouseDown={onClose}>
+    <div
+      className={clsx("lm-modal-layer", "lm-modal-layer--" + align, closing && "is-closing")}
+      onMouseDown={closing ? undefined : onClose}
+      aria-hidden={closing ? true : undefined}
+    >
       <div
         ref={panelRef}
-        className={clsx("lm-modal", "lm-modal--" + size, "lm-slide-up", className)}
+        className={clsx("lm-modal", "lm-modal--" + size, "lm-slide-up", closing && "is-closing", className)}
         role="dialog"
         aria-modal="true"
         aria-labelledby={title ? titleId : undefined}

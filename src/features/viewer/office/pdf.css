@@ -1,0 +1,239 @@
+/* Read-only PDF preview. Surrounding chrome comes from office.css + tokens.css. */
+
+.pdf-root {
+  min-width: 0;
+}
+
+.pdf-toolbar__icon {
+  flex: none;
+  color: var(--text-3);
+}
+
+.pdf-toolbar__group {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 1px;
+}
+
+.pdf-sep {
+  flex: none;
+  width: 1px;
+  height: 15px;
+  margin: 0 5px;
+  background: var(--border);
+}
+
+.pdf-toolbar__pct {
+  min-width: 38px;
+  color: var(--text-2);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+/* Page number field: quiet numeric capsule that only gains weight on focus. */
+.pdf-pagebox {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  transition:
+    background 140ms var(--ease),
+    box-shadow 140ms var(--ease);
+}
+
+.pdf-pagebox:focus-within {
+  background: var(--surface-3);
+  box-shadow: 0 0 0 1px var(--focus-ring);
+}
+
+.pdf-pagebox__input {
+  width: 28px;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  outline: none;
+}
+
+.pdf-pagebox__input:disabled {
+  color: var(--text-3);
+}
+
+.pdf-pagebox__total {
+  min-width: 26px;
+  color: var(--text-3);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.pdf-stage {
+  position: relative;
+  outline: none;
+}
+
+.pdf-stage:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--focus-ring);
+}
+
+/* Centered while the page fits, left-aligned once zoomed past the viewport. */
+.pdf-pages {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: max-content;
+  min-width: 100%;
+  box-sizing: border-box;
+  padding: 22px 0 48px;
+}
+
+.pdf-page {
+  position: relative;
+  flex: none;
+  overflow: hidden;
+  contain: layout paint;
+  border-radius: 2px;
+  background: #ffffff;
+  box-shadow:
+    0 0 0 1px rgb(var(--shadow-rgb) / 0.06),
+    0 14px 36px -20px rgb(var(--shadow-rgb) / 0.42),
+    0 2px 6px rgb(var(--shadow-rgb) / 0.08);
+}
+
+.pdf-page + .pdf-page {
+  margin-top: 20px;
+}
+
+.pdf-page__canvas {
+  position: relative;
+  display: block;
+  border-radius: 2px;
+  opacity: 0;
+  transition: opacity 200ms var(--ease-out);
+}
+
+.pdf-page__canvas.is-ready {
+  opacity: 1;
+}
+
+.pdf-page__placeholder {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: #ffffff;
+}
+
+.pdf-page__shimmer {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    100deg,
+    transparent 30%,
+    rgb(var(--shadow-rgb) / 0.05) 48%,
+    transparent 66%
+  );
+  background-size: 240% 100%;
+  animation: pdf-shimmer 1.7s linear infinite;
+}
+
+.pdf-page__number {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: rgb(31 29 26 / 0.16);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes pdf-shimmer {
+  from {
+    background-position: 130% 0;
+  }
+  to {
+    background-position: -130% 0;
+  }
+}
+
+:root[data-reduce-motion="true"] .pdf-page__shimmer {
+  opacity: 0.45;
+  animation: none;
+}
+
+.pdf-page.is-failed .pdf-page__placeholder {
+  color: var(--git-deleted);
+}
+
+.pdf-page__failed {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #ffffff;
+  color: var(--git-deleted);
+}
+
+/* Password prompt: a single focused input, no modal. */
+.pdf-password {
+  max-width: 340px;
+  margin: 0 auto;
+}
+
+.pdf-password__row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.pdf-password__input {
+  width: 188px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  outline: none;
+  transition:
+    border-color 140ms var(--ease),
+    box-shadow 140ms var(--ease);
+}
+
+.pdf-password__input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.pdf-password__input[aria-invalid="true"] {
+  border-color: var(--git-deleted);
+}
+
+@media (max-width: 900px) {
+  .pdf-toolbar .office-toolbar__meta {
+    display: none;
+  }
+}
+
+@media (max-width: 760px) {
+  .pdf-toolbar__pct {
+    min-width: 30px;
+    font-size: 10px;
+  }
+}

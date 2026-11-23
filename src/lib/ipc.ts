@@ -1,5 +1,7 @@
 import type {
   AppSettings,
+  BinaryFile,
+  Language,
   FileContent,
   FileNode,
   GitCommit,
@@ -10,6 +12,7 @@ import type {
   PersistedState,
   SearchOptions,
   SearchResult,
+  TerminalInfo,
   Workspace,
 } from "@/types";
 import { isTauri, platform } from "./platform";
@@ -29,10 +32,20 @@ export const api = {
   stateSave: (state: PersistedState) => invoke<void>("state_save", { state }),
   workspaceOpen: (path: string) => invoke<Workspace>("workspace_open", { path }),
   workspaceClose: (path: string) => invoke<void>("workspace_close", { path }),
+  setAppLanguage: (language: Language) => invoke<void>("set_app_language", { language }),
+  terminalCreate: (cwd: string | null, cols: number, rows: number) =>
+    invoke<TerminalInfo>("terminal_create", { cwd, cols, rows }),
+  terminalWrite: (id: string, data: string) =>
+    invoke<void>("terminal_write", { id, data }),
+  terminalResize: (id: string, cols: number, rows: number) =>
+    invoke<void>("terminal_resize", { id, cols, rows }),
+  terminalClose: (id: string) => invoke<void>("terminal_close", { id }),
   listDir: (workspacePath: string, relPath: string, ignore: string[], showIgnored: boolean) =>
     invoke<FileNode[]>("fs_list_dir", { workspacePath, relPath, ignore, showIgnored }),
   readFile: (path: string, maxBytes?: number) =>
     invoke<FileContent>("fs_read_file", { path, maxBytes: maxBytes ?? null }),
+  readBinary: (path: string, maxBytes?: number) =>
+    invoke<BinaryFile>("fs_read_binary", { path, maxBytes: maxBytes ?? null }),
   fileIndex: (workspacePath: string, ignore: string[], limit?: number) =>
     invoke<string[]>("fs_file_index", { workspacePath, ignore, limit: limit ?? null }),
   searchText: (options: SearchOptions) => invoke<SearchResult>("search_text", options),

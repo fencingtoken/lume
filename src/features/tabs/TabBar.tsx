@@ -1,13 +1,8 @@
-import { useEffect, useRef, useState } from "react";
-import type { LucideIcon } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import {
   Ellipsis,
-  FileCode2,
-  FileDiff,
-  FileText,
   GitCommitHorizontal,
   GitCompareArrows,
-  Image as ImageIcon,
   Pin,
   X,
 } from "lucide-react";
@@ -16,18 +11,16 @@ import { useT } from "@/i18n";
 import { IconButton } from "@/ui/IconButton";
 import { Menu, type MenuEntry } from "@/ui/Menu";
 import { copyText, revealPath } from "@/lib/ipc";
-import { extName } from "@/lib/path";
+import { baseName } from "@/lib/path";
 import type { Tab } from "@/types";
 import { shortcut } from "@/lib/platform";
+import { FileTypeIcon } from "@/ui/FileTypeIcon";
+import { MOTION, useReducedMotion } from "@/ui/useMotion";
 
-function iconForTab(tab: Tab): LucideIcon {
-  if (tab.target.kind === "git-diff") return GitCompareArrows;
-  if (tab.target.kind === "commit") return GitCommitHorizontal;
-  const ext = extName(tab.target.path);
-  if (ext === "md" || ext === "markdown" || ext === "mdx") return FileText;
-  if (["png", "jpg", "jpeg", "gif", "webp", "svg", "avif", "bmp", "ico"].includes(ext)) return ImageIcon;
-  if (ext === "patch" || ext === "diff") return FileDiff;
-  return FileCode2;
+/** Measured once when closing starts; the next frame collapses it to 0. */
+interface ClosingTab {
+  width: number;
+  collapsed: boolean;
 }
 
 export function TabBar() {
@@ -45,9 +38,60 @@ export function TabBar() {
   const [menu, setMenu] = useState<{ x: number; y: number; tab: Tab } | null>(null);
   const [moreMenu, setMoreMenu] = useState<{ x: number; y: number } | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [closing, setClosing] = useState<Record<string, ClosingTab>>({});
   const trackRef = useRef<HTMLDivElement>(null);
+  const reducedMotion = useReducedMotion();
+  const closingTimers = useRef(new Map<string, number>());
+  const closingIds = useRef(new Set<string>());
 
   const visibleTabs = tabs.filter((tab) => tab.workspaceId === activeWorkspaceId);
+
+  useEffect(() => {
+    return () => {
+      for (const timer of closingTimers.current.values()) window.clearTimeout(timer);
+      closingTimers.current.clear();
+      closingIds.current.clear();
+    };
+  }, []);
+
+  /**
+   * Plays the tab exit beat: fade + width collapse (~120ms), then the store
+   * removes the tab. Reduced motion skips straight to closeTab().
+   */
+  const requestClose = useCallback(
+    (tabId: string) => {
+      if (reducedMotion) {
+        closeTab(tabId);
+        return;
+      }
+      if (closingIds.current.has(tabId)) return;
+      const element = Array.from(
+        trackRef.current?.querySelectorAll<HTMLElement>("[data-tab-id]") ?? [],
+      ).find((item) => item.dataset.tabId === tabId);
+      const width = element?.getBoundingClientRect().width ?? 0;
+      closingIds.current.add(tabId);
+      setClosing((previous) => ({ ...previous, [tabId]: { width, collapsed: false } }));
+      // Next frame: the measured width is committed, so width can transition.
+      window.requestAnimationFrame(() => {
+        setClosing((previous) =>
+          previous[tabId] ? { ...previous, [tabId]: { ...previous[tabId], collapsed: true } } : previous,
+        );
+      });
+      const timer = window.setTimeout(() => {
+        closingTimers.current.delete(tabId);
+        closingIds.current.delete(tabId);
+        setClosing((previous) => {
+          if (!(tabId in previous)) return previous;
+          const next = { ...previous };
+          delete next[tabId];
+          return next;
+        });
+        closeTab(tabId);
+      }, MOTION.tabExit);
+      closingTimers.current.set(tabId, timer);
+    },
+    [closeTab, reducedMotion],
+  );
 
   useEffect(() => {
     if (!activeTabId) return;
@@ -61,7 +105,7 @@ export function TabBar() {
       label: t("tabs.close"),
       icon: X,
       shortcut: shortcut("mod+w"),
-      onSelect: () => closeTab(tab.id),
+      onSelect: () => requestClose(tab.id),
     },
     {
       id: "close-others",
@@ -113,8 +157,15 @@ export function TabBar() {
     <div className="tabbar">
       <div className="tabbar__track" ref={trackRef} role="tablist">
         {visibleTabs.map((tab, index) => {
-          const Icon = iconForTab(tab);
           const active = tab.id === activeTabId;
+          const closingTab = closing[tab.id];
+          const closingStyle = closingTab
+            ? ({
+                width: closingTab.collapsed ? 0 : closingTab.width,
+                minWidth: closingTab.collapsed ? 0 : closingTab.width,
+                maxWidth: closingTab.collapsed ? 0 : closingTab.width,
+              } as CSSProperties)
+            : undefined;
           return (
             <div
               key={tab.id}
@@ -122,17 +173,20 @@ export function TabBar() {
               role="tab"
               aria-selected={active}
               tabIndex={active ? 0 : -1}
-              draggable
+              draggable={!closingTab}
               className={
                 "tabbar__tab" +
                 (active ? " is-active" : "") +
                 (tab.preview ? " is-preview" : "") +
-                (tab.pinned ? " is-pinned" : "")
+                (tab.pinned ? " is-pinned" : "") +
+                (closingTab ? " is-closing" : "")
               }
+              style={closingStyle}
               onMouseDown={(event) => {
+                if (closingTab) return;
                 if (event.button === 1) {
                   event.preventDefault();
-                  closeTab(tab.id);
+                  requestClose(tab.id);
                   return;
                 }
                 if (event.button !== 0) return;
@@ -165,7 +219,13 @@ export function TabBar() {
               }}
             >
               {tab.pinned ? <Pin size={11} className="tabbar__pin" /> : null}
-              <Icon size={13.5} className="tabbar__icon" />
+              {tab.target.kind === "file" ? (
+                <FileTypeIcon name={baseName(tab.target.path)} size={15} className="tabbar__icon" />
+              ) : tab.target.kind === "git-diff" ? (
+                <GitCompareArrows size={15} strokeWidth={1.7} className="tabbar__icon" />
+              ) : (
+                <GitCommitHorizontal size={15} strokeWidth={1.7} className="tabbar__icon" />
+              )}
               <span className="tabbar__label">{tab.title}</span>
               {tab.target.kind === "git-diff" ? <span className="tabbar__diff-dot" /> : null}
               <button
@@ -174,7 +234,7 @@ export function TabBar() {
                 aria-label={t("tabs.close")}
                 onClick={(event) => {
                   event.stopPropagation();
-                  closeTab(tab.id);
+                  requestClose(tab.id);
                 }}
               >
                 <X size={12} />

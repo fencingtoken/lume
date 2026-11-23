@@ -1,0 +1,147 @@
+/* Read-only Word preview. The document body is rendered by docx-preview;
+   these rules replace its demo chrome with Lume paper on a calm stage. */
+
+.docx-root {
+  min-width: 0;
+}
+
+.docx-toolbar__icon {
+  flex: none;
+  color: var(--text-3);
+}
+
+.docx-toolbar__group {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 1px;
+}
+
+.docx-sep {
+  flex: none;
+  width: 1px;
+  height: 15px;
+  margin: 0 5px;
+  background: var(--border);
+}
+
+.docx-toolbar__pct {
+  min-width: 38px;
+  color: var(--text-2);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.docx-pagecount {
+  min-width: 42px;
+  color: var(--text-2);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.docx-stage {
+  position: relative;
+  outline: none;
+}
+
+.docx-stage:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--focus-ring);
+}
+
+.docx-stage.is-busy {
+  overflow: hidden;
+}
+
+.docx-stage.is-busy .docx-pages {
+  visibility: hidden;
+}
+
+.docx-pages {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 22px 0 48px;
+}
+
+/* The scaler reserves the post-zoom scroll size; the document inside is only
+   transformed, so stepping through zoom levels never re-flows the document. */
+.docx-scaler {
+  position: relative;
+  margin: 0 auto;
+  contain: layout;
+}
+
+.docx-content {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: max-content;
+  transform-origin: top left;
+  -webkit-font-smoothing: antialiased;
+}
+
+.docx-styles {
+  display: none;
+}
+
+.docx-state {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+}
+
+/* docx-preview injects its own stylesheet into the body, so overrides need to
+   out-specify the library rules for .docx-wrapper and its section children. */
+.docx-content .docx-wrapper {
+  display: flex;
+  flex-flow: column;
+  align-items: center;
+  width: max-content;
+  padding: 0;
+  background: transparent;
+}
+
+.docx-content .docx-wrapper > section.docx {
+  flex: none;
+  margin: 0 0 22px;
+  border-radius: 2px;
+  background: #ffffff;
+  color: #1f1d1a;
+  box-shadow:
+    0 0 0 1px rgb(var(--shadow-rgb) / 0.06),
+    0 14px 36px -20px rgb(var(--shadow-rgb) / 0.42),
+    0 2px 6px rgb(var(--shadow-rgb) / 0.08);
+}
+
+.docx-content .docx-wrapper > section.docx:last-child {
+  margin-bottom: 0;
+}
+
+/* docx-preview draws bullet glyphs with the private-use Symbol font, which is
+   not available everywhere. Use a plain dot instead so lists never show tofu. */
+.docx-content .docx-wrapper p.docx_listbullet::before {
+  content: "•";
+  padding-right: 0.55em;
+  font-family: var(--font-ui);
+}
+
+/* Keep document tables readable without fighting Word's own widths. */
+.docx-content .docx-wrapper .docx table {
+  border-collapse: collapse;
+}
+
+.docx-content .docx-wrapper .docx td,
+.docx-content .docx-wrapper .docx th {
+  border-color: rgb(31 29 26 / 0.16);
+}
+
+@media (max-width: 900px) {
+  .docx-toolbar .office-toolbar__meta {
+    display: none;
+  }
+}

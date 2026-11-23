@@ -5,12 +5,14 @@ import { ImageViewer } from "./image/ImageViewer";
 import { HtmlPreview } from "./html/HtmlPreview";
 import { MarkdownViewer } from "./markdown/MarkdownViewer";
 import { NotebookViewer } from "./notebook/NotebookViewer";
+import { PdfViewer } from "./office/PdfViewer";
+import { DocxViewer } from "./office/DocxViewer";
+import { PptxViewer } from "./office/PptxViewer";
+import { ZipViewer } from "./office/ZipViewer";
+import { MediaViewer } from "./media/MediaViewer";
 import { DiffViewer } from "@/features/git/DiffViewer";
 import { CommitView } from "@/features/git/CommitView";
 import { PatchViewer } from "@/features/git/PatchViewer";
-import { FileWarning, ExternalLink } from "lucide-react";
-import { useT } from "@/i18n";
-import { openPath } from "@/lib/ipc";
 
 interface ViewerPaneProps {
   tab: Tab;
@@ -18,7 +20,6 @@ interface ViewerPaneProps {
 }
 
 export function ViewerPane({ tab, workspace }: ViewerPaneProps) {
-  const t = useT();
   const props = { tab, workspace, active: true };
 
   if (tab.target.kind === "git-diff") return <DiffViewer {...props} />;
@@ -30,20 +31,10 @@ export function ViewerPane({ tab, workspace }: ViewerPaneProps) {
   if (kind === "html") return <HtmlPreview {...props} />;
   if (kind === "notebook") return <NotebookViewer {...props} />;
   if (kind === "patch") return <PatchViewer {...props} />;
-  if (kind === "pdf") {
-    return (
-      <div className="viewer-notice">
-        <span className="viewer-notice__icon">
-          <FileWarning size={22} />
-        </span>
-        <h3>{t("code.unsupported")}</h3>
-        <p>{t("code.unsupportedDesc")}</p>
-        <button type="button" className="lm-btn lm-btn--soft" onClick={() => void openPath(tab.target.kind === "file" ? tab.target.path : "")}>
-          <ExternalLink size={14} />
-          {t("code.openExternal")}
-        </button>
-      </div>
-    );
-  }
+  if (kind === "pdf") return <PdfViewer {...props} />;
+  if (kind === "docx") return <DocxViewer {...props} />;
+  if (kind === "pptx") return <PptxViewer {...props} />;
+  if (kind === "zip") return <ZipViewer {...props} />;
+  if (kind === "video" || kind === "audio") return <MediaViewer {...props} />;
   return <CodeViewer {...props} />;
 }

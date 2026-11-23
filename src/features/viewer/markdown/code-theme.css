@@ -21,6 +21,7 @@
 .hljs-meta .hljs-keyword,
 .hljs-template-tag {
   color: var(--syn-keyword);
+  font-weight: 600;
 }
 
 .hljs-string,
@@ -46,14 +47,16 @@
 .hljs-selector-class,
 .hljs-name {
   color: var(--syn-function);
+  font-weight: 550;
 }
 
 .hljs-type,
 .hljs-title.class_,
 .hljs-built_in,
-.hljs-class .hljs-title,
+.hljs.class .hljs-title,
 .hljs-title.class_.inherited__ {
   color: var(--syn-type);
+  font-weight: 500;
 }
 
 .hljs-attr,

@@ -1,0 +1,203 @@
+/**
+ * Lume — file-type icon system.
+ *
+ * The family is drawn as inline SVG on a 16×16 grid (see
+ * src/assets/icons/fileGlyphs.ts) so it can borrow the theme's optical
+ * language: one hairline silhouette, a faint wash, one bold mark.
+ *
+ * Colours are tokens, never literals in components. Light values are the base
+ * and `:root[data-mode="dark"]` lifts them for Ink and Slate so the same hue
+ * reads at the same weight on cream and on near-black.
+ *
+ * Naming: `.file-icon--<tone>` maps a semantic tone to `--file-tone`, which
+ * every stroke and wash in the glyph inherits.
+ */
+
+/* ─── Palette ─────────────────────────────────────────────────────────────
+   Light: slightly deeper, lower-chroma inks that sit on paper without
+   shouting. Dark: the same hues lifted and desaturated so a 1.4px hairline
+   keeps its apparent weight on a near-black surface.
+   ------------------------------------------------------------------------- */
+:root {
+  --fi-ts: #2f7290;
+  --fi-js: #8a6a12;
+  --fi-rust: #a8552b;
+  --fi-py: #4f5f9e;
+  --fi-go: #2c7d72;
+  --fi-code: #5b6b7a;
+  --fi-md: #b0632c;
+  --fi-text: #7f7669;
+  --fi-pdf: #a8404e;
+  --fi-notebook: #4f5f9e;
+  --fi-json: #64791f;
+  --fi-yaml: #6c5a96;
+  --fi-toml: #96506f;
+  --fi-config: #776c5f;
+  --fi-lock: #86765a;
+  --fi-style: #a2407a;
+  --fi-html: #b04f3d;
+  --fi-image: #6f5aa8;
+  --fi-svg: #8a4f96;
+  --fi-video: #45658a;
+  --fi-audio: #8e5160;
+  --fi-doc: #0069a4;
+  --fi-slides: #8e5848;
+  --fi-sheet: #4e6b48;
+  --fi-patch: #3f7a4d;
+  --fi-shell: #2c7d72;
+  --fi-git: #8f6b2a;
+  --fi-archive: #86765a;
+  --fi-package: #776c5f;
+  --fi-folder: #7f7669;
+  --fi-muted: #93897c;
+
+  /* Wash = the faint body tint that gives the silhouette mass at 15–16px. */
+  --fi-wash: 0.07;
+  --fi-wash-folder: 0.1;
+  /* The fold crease is a whisper, not a second line. */
+  --fi-fold-opacity: 0.6;
+}
+
+:root[data-mode="dark"] {
+  --fi-ts: #8fc0d8;
+  --fi-js: #e5c36b;
+  --fi-rust: #e59c78;
+  --fi-py: #a8b0e8;
+  --fi-go: #7fd0c2;
+  --fi-code: #9fb0c0;
+  --fi-md: #e3a267;
+  --fi-text: #b6aea2;
+  --fi-pdf: #e09a9a;
+  --fi-notebook: #a8b0e8;
+  --fi-json: #c2cd78;
+  --fi-yaml: #bcb0e8;
+  --fi-toml: #dda5c0;
+  --fi-config: #b3a898;
+  --fi-lock: #c3b394;
+  --fi-style: #dd9ac9;
+  --fi-html: #e8907f;
+  --fi-image: #b8b0ee;
+  --fi-svg: #d4a8dd;
+  --fi-video: #94b3dc;
+  --fi-audio: #e892ac;
+  --fi-doc: #69b7f8;
+  --fi-slides: #dd9f8d;
+  --fi-sheet: #9ab993;
+  --fi-patch: #7fbf8f;
+  --fi-shell: #7fd0c2;
+  --fi-git: #d8b27c;
+  --fi-archive: #c3b394;
+  --fi-package: #b3a898;
+  --fi-folder: #b6aea2;
+  --fi-muted: #9a938a;
+
+  --fi-wash: 0.1;
+  --fi-wash-folder: 0.14;
+  --fi-fold-opacity: 0.55;
+}
+
+/* ─── Structure ─────────────────────────────────────────────────────────── */
+.file-icon {
+  display: inline-block;
+  flex: 0 0 auto;
+  vertical-align: middle;
+  overflow: visible;
+  color: var(--file-tone, currentColor);
+  opacity: 1;
+}
+
+.file-icon__wash {
+  fill: var(--file-tone, currentColor);
+  fill-opacity: var(--fi-wash);
+  stroke: none;
+}
+
+.file-icon__frame {
+  fill: none;
+  stroke: var(--file-tone, currentColor);
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.file-icon__fold {
+  opacity: var(--fi-fold-opacity);
+}
+
+.file-icon__mark {
+  fill: none;
+  stroke: var(--file-tone, currentColor);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.file-icon__solid {
+  fill: var(--file-tone, currentColor);
+  stroke: none;
+}
+
+.file-icon[data-base="folder"] .file-icon__wash {
+  fill-opacity: var(--fi-wash-folder);
+}
+
+/* ─── Tones ─────────────────────────────────────────────────────────────── */
+.file-icon--ts { --file-tone: var(--fi-ts); }
+.file-icon--js { --file-tone: var(--fi-js); }
+.file-icon--rust { --file-tone: var(--fi-rust); }
+.file-icon--py { --file-tone: var(--fi-py); }
+.file-icon--go { --file-tone: var(--fi-go); }
+.file-icon--code { --file-tone: var(--fi-code); }
+.file-icon--md { --file-tone: var(--fi-md); }
+.file-icon--text { --file-tone: var(--fi-text); }
+.file-icon--pdf { --file-tone: var(--fi-pdf); }
+.file-icon--notebook { --file-tone: var(--fi-notebook); }
+.file-icon--json { --file-tone: var(--fi-json); }
+.file-icon--yaml { --file-tone: var(--fi-yaml); }
+.file-icon--toml { --file-tone: var(--fi-toml); }
+.file-icon--config { --file-tone: var(--fi-config); }
+.file-icon--lock { --file-tone: var(--fi-lock); }
+.file-icon--style { --file-tone: var(--fi-style); }
+.file-icon--html { --file-tone: var(--fi-html); }
+.file-icon--image { --file-tone: var(--fi-image); }
+.file-icon--svg { --file-tone: var(--fi-svg); }
+.file-icon--video { --file-tone: var(--fi-video); }
+.file-icon--audio { --file-tone: var(--fi-audio); }
+.file-icon--doc { --file-tone: var(--fi-doc); }
+.file-icon--slides { --file-tone: var(--fi-slides); }
+.file-icon--sheet { --file-tone: var(--fi-sheet); }
+.file-icon--patch { --file-tone: var(--fi-patch); }
+.file-icon--shell { --file-tone: var(--fi-shell); }
+.file-icon--git { --file-tone: var(--fi-git); }
+.file-icon--archive { --file-tone: var(--fi-archive); }
+.file-icon--package { --file-tone: var(--fi-package); }
+.file-icon--folder { --file-tone: var(--fi-folder); }
+.file-icon--muted { --file-tone: var(--fi-muted); }
+
+/* The tree row reserves 16px for the icon slot so the larger family stays
+   optically centred instead of bleeding over the 6px gap. */
+.explorer-ic {
+  width: 16px;
+}
+
+/* ─── Context states (colour stays semantic; only weight changes) ───────── */
+.tabbar__tab:not(.is-active) .file-icon {
+  opacity: 0.78;
+}
+
+.tabbar__tab.is-active .file-icon {
+  opacity: 1;
+}
+
+.quickopen-item .file-icon {
+  opacity: 0.9;
+}
+
+.quickopen-item.is-active .file-icon {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .file-icon {
+    transition: none;
+  }
+}

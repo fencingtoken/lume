@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { useAppStore } from "@/store/appStore";
 import { useThemeSync } from "@/app/useTheme";
 import { useGlobalShortcuts } from "@/app/shortcuts";
@@ -15,10 +15,13 @@ import { CommandPalette } from "@/features/command/CommandPalette";
 import { QuickOpen } from "@/features/search/QuickOpen";
 import { SettingsModal } from "@/features/settings/SettingsModal";
 import { ShortcutsModal } from "@/features/settings/ShortcutsModal";
+import { TerminalPanel } from "@/features/terminal/TerminalPanel";
 import { Logo } from "@/features/shell/Logo";
 import { isMarkdownPath } from "@/lib/language";
 import { isTauri } from "@/lib/platform";
 import { useT } from "@/i18n";
+import { api } from "@/lib/ipc";
+import { MOTION, usePresence, useReducedMotion } from "@/ui/useMotion";
 
 export default function App() {
   const t = useT();
@@ -26,12 +29,15 @@ export default function App() {
   const booted = useRef(false);
   const [sidebarWidth, setSidebarWidth] = useState(288);
   const [resizing, setResizing] = useState(false);
+  const [terminalHeight, setTerminalHeight] = useState(260);
+  const [resizingTerminal, setResizingTerminal] = useState(false);
 
   const hydrated = useAppStore((state) => state.hydrated);
   const bootError = useAppStore((state) => state.bootError);
   const workspaces = useAppStore((state) => state.workspaces);
   const activeWorkspaceId = useAppStore((state) => state.activeWorkspaceId);
   const sidebarOpen = useAppStore((state) => state.sidebarOpen);
+  const terminalOpen = useAppStore((state) => state.terminalOpen);
   const outlineOpen = useAppStore((state) => state.outlineOpen);
   const settings = useAppStore((state) => state.settings);
   const welcomeOpen = useAppStore((state) => state.welcomeOpen);
@@ -59,8 +65,79 @@ export default function App() {
   }, [settings.reduceMotion]);
 
   useEffect(() => {
+    setTerminalHeight(settings.terminalHeight);
+  }, [settings.terminalHeight]);
+
+  useEffect(() => {
     document.documentElement.lang = settings.language === "zh" ? "zh-CN" : "en";
-  }, [settings.language]);
+    // The native macOS menu is rebuilt in the selected UI language.
+    if (isTauri && hydrated) {
+      void api.setAppLanguage(settings.language).catch(() => undefined);
+    }
+  }, [settings.language, hydrated]);
+
+  useEffect(() => {
+    if (!resizingTerminal) return;
+    const onMove = (event: PointerEvent) => {
+      const next = Math.min(620, Math.max(140, window.innerHeight - event.clientY - 26));
+      setTerminalHeight(next);
+    };
+    const onUp = () => {
+      setResizingTerminal(false);
+      updateSettings({ terminalHeight });
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    document.body.style.cursor = "row-resize";
+    document.body.style.userSelect = "none";
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+    };
+  }, [resizingTerminal, terminalHeight, updateSettings]);
+
+  useEffect(() => {
+    if (!isTauri) return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void (async () => {
+      try {
+        const { listen } = await import("@tauri-apps/api/event");
+        const stop = await listen<string>("lume://menu", (event) => {
+          const state = useAppStore.getState();
+          switch (event.payload) {
+            case "open-folder":
+              void state.addWorkspaceInteractive();
+              break;
+            case "refresh":
+              state.refreshWorkspace();
+              break;
+            case "toggle-sidebar":
+              state.toggleSidebar();
+              break;
+            case "toggle-outline":
+              state.toggleOutline();
+              break;
+            case "shortcuts":
+              state.setShortcutsOpen(true);
+              break;
+            default:
+              break;
+          }
+        });
+        if (disposed) stop();
+        else unlisten = stop;
+      } catch {
+        // Native menu events are an enhancement; JS shortcuts still work.
+      }
+    })();
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
 
   useEffect(() => {
     if (!workspaceError) return;
@@ -131,6 +208,33 @@ export default function App() {
     activeFilePath !== null &&
     isMarkdownPath(activeFilePath);
 
+  // Drawers keep their DOM for one exit beat; only App-level state coordinates it.
+  const terminal = usePresence(terminalOpen, MOTION.terminalExit);
+  const outline = usePresence(showOutline && workspace !== null, MOTION.outlineExit);
+  const reducedMotion = useReducedMotion();
+
+  // Theme crossfade on chrome only (base.css excludes code/Markdown text).
+  useEffect(() => {
+    if (reducedMotion) return;
+    const root = document.documentElement;
+    let timer: number | null = null;
+    const observer = new MutationObserver(() => {
+      if (!root.dataset.theme) return;
+      root.classList.add("lm-theme-transition");
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        root.classList.remove("lm-theme-transition");
+        timer = null;
+      }, 320);
+    });
+    observer.observe(root, { attributes: true, attributeFilter: ["data-theme"] });
+    return () => {
+      observer.disconnect();
+      if (timer !== null) window.clearTimeout(timer);
+      root.classList.remove("lm-theme-transition");
+    };
+  }, [reducedMotion]);
+
   useEffect(() => {
     if (!activeTab || activeTab.target.kind === "commit") {
       document.title = "Lume";
@@ -166,7 +270,11 @@ export default function App() {
   const showWelcome = welcomeOpen || !workspace;
 
   return (
-    <div className="app" data-resizing={resizing ? "true" : "false"}>
+    <div
+      className="app"
+      data-resizing={resizing ? "true" : "false"}
+      data-resizing-terminal={resizingTerminal ? "true" : "false"}
+    >
       <TitleBar />
       <div className="app-body">
         <ActivityRail />
@@ -198,12 +306,40 @@ export default function App() {
             )}
           </section>
         </main>
-        {showOutline && workspace ? (
-          <aside className="app-outline" style={{ width: settings.outlineWidth }}>
+        {outline.mounted && workspace ? (
+          <aside
+            className={"app-outline" + (outline.closing ? " is-closing" : "")}
+            style={
+              { width: settings.outlineWidth, "--outline-width": settings.outlineWidth + "px" } as CSSProperties
+            }
+          >
             <OutlinePanel />
           </aside>
         ) : null}
       </div>
+      {terminal.mounted ? (
+        <>
+          <div
+            className={"app-terminal-resizer" + (terminal.closing ? " is-closing" : "")}
+            role="separator"
+            aria-orientation="horizontal"
+            title={t("terminal.resizeHint")}
+            onPointerDown={(event) => {
+              if (terminal.closing) return;
+              event.preventDefault();
+              setResizingTerminal(true);
+            }}
+          />
+          <section
+            className={"app-terminal" + (terminal.closing ? " is-closing" : "")}
+            style={
+              { height: terminalHeight, "--terminal-height": terminalHeight + "px" } as CSSProperties
+            }
+          >
+            <TerminalPanel />
+          </section>
+        </>
+      ) : null}
       <StatusBar workspace={workspace} activeTab={activeTab} />
       <CommandPalette />
       <QuickOpen />

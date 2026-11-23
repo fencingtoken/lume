@@ -1,0 +1,15 @@
+export const en = {
+  "media.video": "Video",
+  "media.audio": "Audio",
+  "media.videoBadge": "VIDEO",
+  "media.audioBadge": "AUDIO",
+  "media.loading": "Loading media…",
+  "media.error": "Cannot play this file",
+  "media.codec": "This format is not supported by the system player",
+  "media.openExternal": "Open in default app",
+  "media.size": "Size",
+  "media.duration": "Duration",
+  "media.readOnly": "Read-only preview",
+  "media.audioCard": "Audio artifact",
+  "media.unsupported": "This media format is not supported",
+} as const;

@@ -6,6 +6,11 @@ export type ViewerKind =
   | "notebook"
   | "patch"
   | "pdf"
+  | "docx"
+  | "pptx"
+  | "zip"
+  | "video"
+  | "audio"
   | "unsupported";
 
 const MARKDOWN = new Set(["md", "markdown", "mdx", "mdown", "mkd"]);
@@ -14,6 +19,11 @@ const HTML = new Set(["html", "htm"]);
 const PATCH = new Set(["patch", "diff"]);
 const NOTEBOOK = new Set(["ipynb"]);
 const PDF = new Set(["pdf"]);
+const DOCX = new Set(["docx"]);
+const PPTX = new Set(["pptx"]);
+const ZIP = new Set(["zip"]);
+const VIDEO = new Set(["mp4", "mov", "m4v", "webm", "mkv", "avi", "wmv", "flv", "mpg", "mpeg", "3gp"]);
+const AUDIO = new Set(["mp3", "wav", "flac", "aac", "ogg", "m4a", "opus", "wma", "aiff"]);
 
 export function viewerKindForPath(path: string): ViewerKind {
   const ext = path.slice(path.lastIndexOf(".") + 1).toLowerCase();
@@ -23,6 +33,11 @@ export function viewerKindForPath(path: string): ViewerKind {
   if (PATCH.has(ext)) return "patch";
   if (NOTEBOOK.has(ext)) return "notebook";
   if (PDF.has(ext)) return "pdf";
+  if (DOCX.has(ext)) return "docx";
+  if (PPTX.has(ext)) return "pptx";
+  if (ZIP.has(ext)) return "zip";
+  if (VIDEO.has(ext)) return "video";
+  if (AUDIO.has(ext)) return "audio";
   if (!ext) return "code";
   return "code";
 }
@@ -71,6 +86,23 @@ const LANGUAGE_LABELS: Record<string, string> = {
   markdown: "Markdown",
   mdx: "MDX",
   ipynb: "Notebook",
+  pdf: "PDF",
+  docx: "Word",
+  pptx: "PowerPoint",
+  zip: "Archive",
+  mp4: "MP4 Video",
+  mov: "QuickTime",
+  m4v: "Video",
+  webm: "WebM",
+  mkv: "Matroska",
+  avi: "AVI",
+  wmv: "WMV",
+  mp3: "MP3 Audio",
+  wav: "WAV Audio",
+  flac: "FLAC",
+  aac: "AAC",
+  ogg: "OGG Audio",
+  m4a: "M4A Audio",
   patch: "Patch",
   diff: "Diff",
   dockerfile: "Dockerfile",

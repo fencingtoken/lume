@@ -1,7 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { LucideIcon } from "lucide-react";
 import clsx from "clsx";
+import { MOTION } from "./useMotion";
 
 export interface MenuItem {
   id: string;
@@ -99,9 +100,11 @@ export function Menu({ x, y, items, onClose, minWidth = 208 }: MenuProps) {
             role="menuitem"
             className={clsx(
               "lm-menu__item",
+              "lm-reveal",
               item.danger && "is-danger",
               activeIndex === index && "is-active",
             )}
+            style={{ "--reveal-index": Math.min(index, MOTION.staggerCap) } as CSSProperties}
             disabled={item.disabled}
             onMouseEnter={() => setActiveIndex(index)}
             onClick={() => {

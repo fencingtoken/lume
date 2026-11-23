@@ -15,13 +15,14 @@ body {
   font-family: var(--font-ui);
   font-size: 13px;
   line-height: 1.45;
+  letter-spacing: -0.008em;
   background: var(--bg);
   color: var(--text);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
   overflow: hidden;
-  font-feature-settings: "cv05" 1, "ss01" 1;
+  font-feature-settings: "ss01" 1, "cv05" 1, "cv11" 1;
 }
 
 button,
@@ -78,13 +79,14 @@ pre {
 }
 
 :focus-visible {
-  outline: 2px solid var(--focus-ring);
+  outline: 3px solid rgb(var(--accent-rgb) / 0.32);
   outline-offset: 2px;
+  border-radius: 6px;
 }
 
 ::-webkit-scrollbar {
-  width: 11px;
-  height: 11px;
+  width: 8px;
+  height: 8px;
 }
 
 ::-webkit-scrollbar-track {
@@ -93,14 +95,14 @@ pre {
 
 ::-webkit-scrollbar-thumb {
   background: var(--scrollbar);
-  border: 3px solid transparent;
+  border: 2px solid transparent;
   background-clip: padding-box;
   border-radius: 999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
   background: var(--scrollbar-hover);
-  border: 3px solid transparent;
+  border: 2px solid transparent;
   background-clip: padding-box;
 }
 
@@ -136,25 +138,30 @@ kbd {
   z-index: 90;
   top: calc(100% + 7px);
   left: 50%;
-  transform: translateX(-50%) translateY(-3px);
-  padding: 4px 8px;
-  background: var(--surface-3);
+  transform: translateX(-50%) translateY(-3px) scale(0.98);
+  padding: 5px 9px;
+  background: rgb(var(--surface-rgb) / 0.92);
   color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  border: 1px solid var(--hairline);
+  border-radius: 7px;
   box-shadow: var(--shadow-2);
+  backdrop-filter: var(--material-blur);
+  -webkit-backdrop-filter: var(--material-blur);
   font-size: 11px;
-  line-height: 1.3;
+  line-height: 1.35;
+  letter-spacing: -0.005em;
   white-space: nowrap;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 120ms var(--ease), transform 120ms var(--ease);
+  transition:
+    opacity var(--motion-fast) var(--motion-ease-standard),
+    transform var(--motion-base) var(--motion-ease-spring);
 }
 
 [data-tip]:hover::after {
   opacity: 1;
-  transform: translateX(-50%) translateY(0);
-  transition-delay: 380ms;
+  transform: translateX(-50%) translateY(0) scale(1);
+  transition-delay: 360ms;
 }
 
 [data-tip-pos="top"]::after {
@@ -165,7 +172,11 @@ kbd {
 [data-tip-pos="right"]::after {
   top: 50%;
   left: calc(100% + 8px);
-  transform: translateY(-50%);
+  transform: translateY(-50%) scale(0.98);
+}
+
+[data-tip-pos="right"]:hover::after {
+  transform: translateY(-50%) scale(1);
 }
 
 .drag-region {
@@ -182,11 +193,47 @@ textarea {
 }
 
 .lm-fade-in {
-  animation: lm-fade-in 220ms var(--ease-out) both;
+  animation: lm-fade-in var(--motion-slow) var(--motion-ease-emphasized) both;
 }
 
 .lm-slide-up {
-  animation: lm-slide-up 240ms var(--ease-out) both;
+  animation: lm-slide-up 240ms var(--motion-ease-emphasized) both;
+}
+
+/* Small-surface reveal: opacity + transform only, safe inside scrolling lists.
+   Add style={{"--reveal-index": i}} to stagger; index is capped in CSS calc. */
+.lm-reveal {
+  animation: lm-reveal var(--motion-base) var(--motion-ease-emphasized) both;
+  animation-delay: calc(
+    min(var(--reveal-index, 0), var(--motion-stagger-cap)) * var(--motion-stagger-step)
+  );
+}
+
+.lm-exit {
+  animation: lm-exit var(--motion-fast) var(--motion-ease-exit) both;
+  pointer-events: none;
+}
+
+@keyframes lm-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(3px) scale(0.995);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes lm-exit {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translateY(2px) scale(0.997);
+  }
 }
 
 @keyframes lm-fade-in {
@@ -215,6 +262,36 @@ textarea {
   }
 }
 
+@keyframes lm-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes lm-viewer-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.lm-pop-in {
+  animation: lm-pop-in 280ms var(--ease-spring) both;
+}
+
+.lm-viewer-enter {
+  animation: lm-viewer-in 240ms var(--ease-spring) both;
+}
+
 @keyframes lm-shimmer {
   0% {
     background-position: -300px 0;
@@ -224,12 +301,48 @@ textarea {
   }
 }
 
+/* ---------- theme crossfade ----------
+   A short colour transition on chrome and surfaces only. Code and Markdown
+   content is deliberately excluded: shifting syntax colours mid-read is noise.
+   The class is added by App for ~320ms after a theme change. */
+:root.lm-theme-transition body,
+:root.lm-theme-transition .app,
+:root.lm-theme-transition .titlebar,
+:root.lm-theme-transition .activity-rail,
+:root.lm-theme-transition .activity-rail__item,
+:root.lm-theme-transition .app-sidebar,
+:root.lm-theme-transition .app-outline,
+:root.lm-theme-transition .tabbar,
+:root.lm-theme-transition .statusbar,
+:root.lm-theme-transition .app-terminal,
+:root.lm-theme-transition .explorer,
+:root.lm-theme-transition .explorer-row,
+:root.lm-theme-transition .outline,
+:root.lm-theme-transition .welcome-screen,
+:root.lm-theme-transition .lm-menu,
+:root.lm-theme-transition .lm-modal,
+:root.lm-theme-transition .lm-modal-layer,
+:root.lm-theme-transition .palette,
+:root.lm-theme-transition .palette-layer {
+  transition:
+    background-color var(--motion-slow) var(--motion-ease-standard),
+    border-color var(--motion-slow) var(--motion-ease-standard),
+    color var(--motion-slow) var(--motion-ease-standard);
+}
+
+/* ---------- reduced motion ----------
+   Both the OS preference and the in-app setting collapse every animation to
+   an instant state change. JS choreography (delayed unmounts) checks the same
+   rules through useReducedMotion(). */
 :root[data-reduce-motion="true"] *,
 :root[data-reduce-motion="true"] *::before,
 :root[data-reduce-motion="true"] *::after {
   animation-duration: 0.01ms !important;
+  animation-delay: 0ms !important;
   animation-iteration-count: 1 !important;
   transition-duration: 0.01ms !important;
+  transition-delay: 0ms !important;
+  scroll-behavior: auto !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -237,6 +350,10 @@ textarea {
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
+    scroll-behavior: auto !important;
   }
 }

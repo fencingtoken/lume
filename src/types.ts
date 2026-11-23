@@ -19,6 +19,7 @@ export interface AppSettings {
   ignorePatterns: string[];
   showIgnored: boolean;
   reduceMotion: boolean;
+  terminalHeight: number;
 }
 
 export interface Workspace {
@@ -57,6 +58,22 @@ export interface FileContent {
   eol: "lf" | "crlf" | "mixed";
   lines: number;
   mtime: number;
+}
+
+export interface TerminalInfo {
+  id: string;
+  shell: string;
+  cwd: string;
+  cols: number;
+  rows: number;
+}
+
+export interface BinaryFile {
+  path: string;
+  name: string;
+  size: number;
+  mime: string;
+  dataBase64: string;
 }
 
 export type GitFileStatus =
@@ -174,6 +191,7 @@ export interface PersistedSession {
   sidebarView: SidebarView;
   sidebarOpen: boolean;
   outlineOpen: boolean;
+  terminalOpen: boolean;
 }
 
 export interface PersistedState {

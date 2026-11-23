@@ -5,6 +5,9 @@ import { en as markdown } from "./markdown";
 import { en as git } from "./git";
 import { en as search } from "./search";
 import { en as notebook } from "./notebook";
+import { en as office } from "./office";
+import { en as media } from "./media";
+import { en as terminal } from "./terminal";
 
 export const en = {
   ...core,
@@ -14,4 +17,7 @@ export const en = {
   ...git,
   ...search,
   ...notebook,
+  ...office,
+  ...media,
+  ...terminal,
 };

@@ -16,6 +16,7 @@ import {
   Keyboard,
   Command,
   SquareStack,
+  Terminal,
 } from "lucide-react";
 import type { TKey } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
@@ -94,6 +95,15 @@ export const COMMANDS: CommandDef[] = [
     titleKey: "cmd.toggleOutline",
     icon: PanelRight,
     run: () => store().toggleOutline(),
+  },
+  {
+    id: "toggle-terminal",
+    group: "view",
+    titleKey: "terminal.toggle",
+    icon: Terminal,
+    shortcut: "mod+j",
+    keywords: "shell console pty",
+    run: () => store().toggleTerminal(),
   },
   {
     id: "close-tab",

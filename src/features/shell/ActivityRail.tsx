@@ -1,4 +1,4 @@
-import { Files, GitBranch, Search, Settings2, PanelRight, Sun, Moon } from "lucide-react";
+import { Files, GitBranch, Search, Settings2, PanelRight, Sun, Moon, Terminal } from "lucide-react";
 import { useAppStore } from "@/store/appStore";
 import { useT } from "@/i18n";
 import { IconButton } from "@/ui/IconButton";
@@ -14,6 +14,8 @@ export function ActivityRail() {
   const gitStatus = useAppStore((state) => (state.activeWorkspaceId ? state.gitStatus[state.activeWorkspaceId] : undefined));
   const outlineOpen = useAppStore((state) => state.outlineOpen);
   const toggleOutline = useAppStore((state) => state.toggleOutline);
+  const terminalOpen = useAppStore((state) => state.terminalOpen);
+  const toggleTerminal = useAppStore((state) => state.toggleTerminal);
   const setSettingsOpen = useAppStore((state) => state.setSettingsOpen);
   const theme = useAppStore((state) => state.settings.theme);
   const updateSettings = useAppStore((state) => state.updateSettings);
@@ -36,8 +38,9 @@ export function ActivityRail() {
         <Logo size={22} />
       </div>
       <div className="activity-rail__group">
-        <div className="activity-rail__item">
+        <div className={"activity-rail__item" + (sidebarOpen && sidebarView === "files" ? " is-active" : "")}>
           <IconButton
+            iconSize={20}
             icon={Files}
             label={t("sidebar.files")}
             tipPos="right"
@@ -45,8 +48,9 @@ export function ActivityRail() {
             onClick={() => activate("files")}
           />
         </div>
-        <div className="activity-rail__item">
+        <div className={"activity-rail__item" + (sidebarOpen && sidebarView === "git" ? " is-active" : "")}>
           <IconButton
+            iconSize={20}
             icon={GitBranch}
             label={t("sidebar.git")}
             tipPos="right"
@@ -55,8 +59,9 @@ export function ActivityRail() {
           />
           {activeWorkspaceId && changes > 0 ? <span className="activity-rail__dot" /> : null}
         </div>
-        <div className="activity-rail__item">
+        <div className={"activity-rail__item" + (sidebarOpen && sidebarView === "search" ? " is-active" : "")}>
           <IconButton
+            iconSize={20}
             icon={Search}
             label={t("sidebar.search")}
             tipPos="right"
@@ -67,6 +72,15 @@ export function ActivityRail() {
       </div>
       <div className="activity-rail__group activity-rail__group--bottom">
         <IconButton
+          iconSize={20}
+          icon={Terminal}
+          label={t("terminal.title")}
+          tipPos="right"
+          active={terminalOpen}
+          onClick={toggleTerminal}
+        />
+        <IconButton
+          iconSize={20}
           icon={PanelRight}
           label={t("cmd.toggleOutline")}
           tipPos="right"
@@ -74,6 +88,7 @@ export function ActivityRail() {
           onClick={toggleOutline}
         />
         <IconButton
+          iconSize={20}
           icon={dark ? Moon : Sun}
           label={t("theme.next")}
           tipPos="right"
@@ -83,6 +98,7 @@ export function ActivityRail() {
           }}
         />
         <IconButton
+          iconSize={20}
           icon={Settings2}
           label={t("common.settings")}
           tipPos="right"
