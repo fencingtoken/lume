@@ -16,7 +16,6 @@ export default defineConfig({
   envPrefix: ["VITE_", "TAURI_"],
   build: {
     target: "safari15",
-    minify: "esbuild",
     chunkSizeWarningLimit: 2500,
   },
 });

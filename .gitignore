@@ -3,4 +3,12 @@ dist
 .DS_Store
 src-tauri/target
 *.log
+
+# local verification artifacts
 .screenshots
+.tmp-*
+tmp-*
+*.local
+
+# tauri generated schemas
+src-tauri/gen/schemas
