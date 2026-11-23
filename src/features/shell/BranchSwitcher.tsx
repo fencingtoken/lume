@@ -116,6 +116,11 @@ export function BranchSwitcher() {
   const [data, setData] = useState<GitBranches | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  // Remote refs are lazy: the popover opens with local branches only and loads
+  // the remote rows only when the user asks for them.
+  const [remoteLoaded, setRemoteLoaded] = useState(false);
+  const [remoteLoading, setRemoteLoading] = useState(false);
+  const [remoteError, setRemoteError] = useState<string | null>(null);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [busyBranch, setBusyBranch] = useState<string | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -125,27 +130,49 @@ export function BranchSwitcher() {
 
   const chipRef = useRef<HTMLButtonElement>(null);
   const popRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const requestRef = useRef(0);
 
-  const load = useCallback(async () => {
-    if (!rootPath) return;
-    const requestId = requestRef.current + 1;
-    requestRef.current = requestId;
-    setLoading(true);
-    setLoadError(null);
-    try {
-      const result = await api.gitBranches(rootPath);
-      if (requestRef.current !== requestId) return;
-      setData(result);
-    } catch (error) {
-      if (requestRef.current !== requestId) return;
-      setData(null);
-      setLoadError(errorText(error));
-    } finally {
-      if (requestRef.current === requestId) setLoading(false);
-    }
-  }, [rootPath]);
+  const load = useCallback(
+    async (includeRemote: boolean) => {
+      if (!rootPath) return;
+      const requestId = requestRef.current + 1;
+      requestRef.current = requestId;
+      if (includeRemote) {
+        setRemoteLoading(true);
+        setRemoteError(null);
+      } else {
+        // A fresh local-only payload must not keep rendering stale remote rows.
+        setLoading(true);
+        setLoadError(null);
+        setRemoteLoaded(false);
+        setRemoteLoading(false);
+        setRemoteError(null);
+      }
+      try {
+        const result = await api.gitBranches(rootPath, includeRemote);
+        if (requestRef.current !== requestId) return;
+        setData(result);
+        if (includeRemote) setRemoteLoaded(true);
+      } catch (error) {
+        if (requestRef.current !== requestId) return;
+        if (includeRemote) {
+          // Keep the local rows usable; the footer offers a retry.
+          setRemoteError(errorText(error));
+        } else {
+          setData(null);
+          setLoadError(errorText(error));
+        }
+      } finally {
+        if (requestRef.current === requestId) {
+          if (includeRemote) setRemoteLoading(false);
+          else setLoading(false);
+        }
+      }
+    },
+    [rootPath],
+  );
 
   const close = useCallback(() => {
     // Move focus back to the chip before the popover (and its focused row or
@@ -196,8 +223,12 @@ export function BranchSwitcher() {
     setActiveIndex(0);
     setPlacement(INITIAL_PLACEMENT);
     setRecentNames(readRecentBranches());
+    setRemoteLoaded(false);
+    setRemoteLoading(false);
+    setRemoteError(null);
     setOpen(true);
-    void load();
+    // Local branches only; remote refs load on demand from the popover footer.
+    void load(false);
   }, [load]);
 
   const toggle = useCallback(() => {
@@ -219,9 +250,11 @@ export function BranchSwitcher() {
       a.name.localeCompare(b.name);
 
     const local = branches.filter((branch) => !branch.isRemote && matches(branch)).sort(byRecency);
-    const remote = branches
-      .filter((branch) => branch.isRemote && matches(branch))
-      .sort(byRecency);
+    // Only render remote rows once they have actually been requested; the
+    // cached list may still hold them while a new local-only payload arrives.
+    const remote = remoteLoaded
+      ? branches.filter((branch) => branch.isRemote && matches(branch)).sort(byRecency)
+      : [];
 
     // Recently checked-out branches first; fall back to the latest local tips
     // so the section is useful on a first run.
@@ -242,7 +275,7 @@ export function BranchSwitcher() {
       { key: "local" as const, label: t("branch.local"), branches: local },
       { key: "remote" as const, label: t("branch.remote"), branches: remote },
     ].filter((section) => section.branches.length > 0);
-  }, [data, query, recentNames, t]);
+  }, [data, query, recentNames, remoteLoaded, t]);
 
   const rows = useMemo<Row[]>(
     () =>
@@ -283,7 +316,7 @@ export function BranchSwitcher() {
       return;
     }
     measure();
-  }, [open, measure, rows.length, loading, loadError]);
+  }, [open, measure, rows.length, loading, loadError, remoteLoading, remoteLoaded, remoteError]);
 
   useEffect(() => {
     if (!open) return;
@@ -298,6 +331,24 @@ export function BranchSwitcher() {
     if (!open || !placement.ready) return;
     searchRef.current?.focus({ preventScroll: true });
   }, [open, placement.ready]);
+
+  useEffect(() => {
+    // The footer toggle unmounts once the remote rows exist; hand keyboard
+    // focus back to the search field instead of dropping it on the body.
+    if (!open || !remoteLoaded) return;
+    const active = document.activeElement;
+    if (!popRef.current?.contains(active) || active === document.body) {
+      searchRef.current?.focus({ preventScroll: true });
+    }
+  }, [open, remoteLoaded]);
+
+  useEffect(() => {
+    // After a lazy load, bring the freshly revealed Remote section into view
+    // instead of leaving the list at its previous scroll offset.
+    if (!open || !remoteLoaded) return;
+    const list = listRef.current;
+    if (list) list.scrollTop = list.scrollHeight;
+  }, [open, remoteLoaded]);
 
   useEffect(() => {
     if (!open) return;
@@ -324,6 +375,8 @@ export function BranchSwitcher() {
         close();
         return;
       }
+      // Let the lazy-remote footer button handle its own Enter/Space.
+      if ((event.target as HTMLElement | null)?.closest("[data-branch-remote-toggle]")) return;
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         if (rows.length === 0) return;
         event.preventDefault();
@@ -430,6 +483,7 @@ export function BranchSwitcher() {
               ) : null}
 
               <div
+                ref={listRef}
                 id="branch-pop-list"
                 className="branch-pop__list"
                 role="listbox"
@@ -442,7 +496,7 @@ export function BranchSwitcher() {
                     <button
                       type="button"
                       className="branch-pop__retry"
-                      onClick={() => void load()}
+                      onClick={() => void load(false)}
                     >
                       {t("common.retry")}
                     </button>
@@ -549,6 +603,36 @@ export function BranchSwitcher() {
                   })
                 )}
               </div>
+
+              {!loadError && !remoteLoaded && (data?.remoteCount ?? 0) > 0 ? (
+                <>
+                  <button
+                    type="button"
+                    className={clsx("branch-pop__remote", remoteError && "is-error")}
+                    data-branch-remote-toggle
+                    data-branch-remote-count={data?.remoteCount ?? 0}
+                    data-branch-remote-loading={remoteLoading ? "true" : undefined}
+                    disabled={remoteLoading}
+                    aria-label={t("branch.remoteBranches", { n: data?.remoteCount ?? 0 })}
+                    onClick={() => void load(true)}
+                  >
+                    {remoteLoading ? (
+                      <LoaderCircle size={13} className="branch-pop__spinner" aria-hidden />
+                    ) : (
+                      <Cloud size={13} strokeWidth={1.8} aria-hidden />
+                    )}
+                    <span className="branch-pop__remote-label">
+                      {t("branch.remoteBranches", { n: data?.remoteCount ?? 0 })}
+                    </span>
+                  </button>
+                  {remoteError ? (
+                    <div className="branch-pop__error" role="alert" data-branch-remote-error>
+                      <TriangleAlert size={12} />
+                      <span>{t("branch.loadFailed")}</span>
+                    </div>
+                  ) : null}
+                </>
+              ) : null}
 
               {checkoutError ? (
                 <div className="branch-pop__error" role="alert" data-branch-error>

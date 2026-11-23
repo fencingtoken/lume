@@ -146,6 +146,7 @@ export const en = {
   "branch.recent": "Recent",
   "branch.local": "Local",
   "branch.remote": "Remote",
+  "branch.remoteBranches": "Remote branches ({n})",
   "branch.current": "Current",
   "branch.switched": "Switched to {branch}",
   "branch.dirty": "Your working tree has uncommitted changes. Commit or stash them before switching branches.",

@@ -1,12 +1,14 @@
 import { chromium } from "playwright";
 
 /**
- * Title-bar branch switcher e2e (task-33).
+ * Title-bar branch switcher e2e (task-33 + task-34 lazy remote branches).
  *
  * Covers:
  *  - the existing branch chip opens the switcher popover (not the Git panel)
- *  - Recent / Local / Remote sections, current check, upstream and ahead/behind
- *    hints, search filtering
+ *  - the popover opens with Recent / Local only: no remote rows in the default
+ *    payload, but a "Remote branches (N)" toggle backed by remoteCount
+ *  - clicking the toggle shows a spinner and lazily reveals the Remote section
+ *  - search filters the already-loaded set and never auto-fetches remote refs
  *  - dirty worktree rejection with an inline error, popover stays open
  *  - successful local checkout, remote checkout through a created local
  *    tracking branch, chip updates and the localized toast
@@ -57,6 +59,8 @@ async function shot(name) {
 const chip = () => page.locator(".ws-branch-chip");
 const pop = () => page.locator(".branch-pop");
 const chipName = async () => (await chip().innerText()).trim();
+const remoteToggle = () => page.locator("[data-branch-remote-toggle]");
+const remoteRows = () => page.locator('.branch-row[data-branch-section="remote"]');
 
 async function openPopover() {
   if ((await pop().count()) > 0) return;
@@ -70,6 +74,49 @@ async function closePopover() {
   await page.keyboard.press("Escape");
   await pop().waitFor({ state: "detached", timeout: 4000 });
   await page.waitForTimeout(120);
+}
+
+/** Watch for the lazy-load spinner while the toggle click is in flight. */
+function watchRemoteSpinner() {
+  return page.evaluate(
+    () =>
+      new Promise((resolve) => {
+        const found = () =>
+          Boolean(
+            document.querySelector(
+              '[data-branch-remote-toggle][data-branch-remote-loading="true"] .branch-pop__spinner',
+            ),
+          );
+        if (found()) {
+          resolve(true);
+          return;
+        }
+        const observer = new MutationObserver(() => {
+          if (found()) {
+            observer.disconnect();
+            resolve(true);
+          }
+        });
+        observer.observe(document.body, { childList: true, subtree: true, attributes: true });
+        setTimeout(() => {
+          observer.disconnect();
+          resolve(false);
+        }, 2000);
+      }),
+  );
+}
+
+/** Click the footer toggle and wait for the lazily loaded Remote section. */
+async function loadRemoteBranches() {
+  const toggle = remoteToggle();
+  await toggle.waitFor({ state: "visible", timeout: 4000 });
+  const count = Number(await toggle.getAttribute("data-branch-remote-count"));
+  const spinnerSeen = watchRemoteSpinner();
+  await toggle.click();
+  await remoteRows().first().waitFor({ state: "visible", timeout: 6000 });
+  assert(await spinnerSeen, "remote load spinner was never rendered");
+  assert((await remoteToggle().count()) === 0, "remote toggle is still visible after loading");
+  return count;
 }
 
 async function noOverflow(label) {
@@ -99,7 +146,7 @@ async function noOverflow(label) {
 }
 
 // ---------------------------------------------------------------------------
-// 1. Ink / English: structure, hints, search
+// 1. Ink / English: local-only default, lazy remote, search
 // ---------------------------------------------------------------------------
 
 await open("ink", "en", "docs");
@@ -124,13 +171,27 @@ await step("branch chip opens the branch switcher popover instead of the Git pan
   assert((await chip().getAttribute("aria-expanded")) === "true", "chip is not marked expanded");
 });
 
-await step("popover renders Recent / Local / Remote, the current check and branch hints", async () => {
+await step("popover opens with Recent / Local only and a lazy Remote branches toggle", async () => {
   const sections = await page
     .locator(".branch-pop__section-title span:first-child")
     .evaluateAll((nodes) => nodes.map((node) => (node.textContent ?? "").trim()));
   assert(sections.includes("Recent"), "Recent section missing: " + JSON.stringify(sections));
   assert(sections.includes("Local"), "Local section missing: " + JSON.stringify(sections));
-  assert(sections.includes("Remote"), "Remote section missing: " + JSON.stringify(sections));
+  assert(!sections.includes("Remote"), "Remote section rendered before it was requested: " + JSON.stringify(sections));
+  assert((await remoteRows().count()) === 0, "default payload rendered remote branch rows");
+  assert(
+    (await page.locator(".branch-row[data-branch-remote]").count()) === 0,
+    "default payload contains remote-flagged rows",
+  );
+
+  const toggle = remoteToggle();
+  assert((await toggle.count()) === 1, "lazy Remote branches toggle is missing");
+  assert(
+    (await toggle.getAttribute("data-branch-remote-count")) === "5",
+    "remote count attribute: " + (await toggle.getAttribute("data-branch-remote-count")),
+  );
+  const label = (await toggle.innerText()).trim();
+  assert(label === "Remote branches (5)", "remote toggle label: " + label);
 
   const current = page.locator(
     '.branch-row[data-branch-section="local"][data-branch-name="feat/lume-v1"]',
@@ -152,20 +213,31 @@ await step("popover renders Recent / Local / Remote, the current check and branc
     "ahead hint missing: " + (await current.locator(".branch-row__counts").innerText()),
   );
 
-  const remote = page.locator(
-    '.branch-row[data-branch-section="remote"][data-branch-name="origin/release/1.2"]',
-  );
-  assert((await remote.count()) === 1, "remote branch row missing");
-  assert((await remote.getAttribute("data-branch-remote")) === "true", "remote flag missing");
-  assert((await remote.locator(".branch-row__icon svg").count()) === 1, "remote row has no icon");
-
   const searchFocused = await page
     .locator(".branch-pop__input")
     .evaluate((element) => document.activeElement === element);
   assert(searchFocused, "search field is not focused when the popover opens");
 });
 
-await step("search filters local and remote branches", async () => {
+await step("clicking the toggle shows a spinner then the lazily loaded Remote section", async () => {
+  const count = await loadRemoteBranches();
+  assert(count === 5, "remote count before loading: " + count);
+
+  const sections = await page
+    .locator(".branch-pop__section-title span:first-child")
+    .evaluateAll((nodes) => nodes.map((node) => (node.textContent ?? "").trim()));
+  assert(sections.includes("Remote"), "Remote section missing after loading: " + JSON.stringify(sections));
+  assert((await remoteRows().count()) === 5, "remote row count: " + (await remoteRows().count()));
+
+  const remote = page.locator(
+    '.branch-row[data-branch-section="remote"][data-branch-name="origin/release/1.2"]',
+  );
+  assert((await remote.count()) === 1, "remote branch row missing");
+  assert((await remote.getAttribute("data-branch-remote")) === "true", "remote flag missing");
+  assert((await remote.locator(".branch-row__icon svg").count()) === 1, "remote row has no icon");
+});
+
+await step("search filters the loaded local and remote branches", async () => {
   const search = page.locator(".branch-pop__input");
   await search.fill("main");
   await page.waitForTimeout(250);
@@ -191,6 +263,22 @@ await step("search filters local and remote branches", async () => {
     "empty search state is missing",
   );
   await search.fill("");
+  await page.waitForTimeout(250);
+});
+
+await step("searching a remote-only name does not auto-load remote branches", async () => {
+  await closePopover();
+  await openPopover();
+  assert((await remoteRows().count()) === 0, "reopened popover rendered remote rows before loading");
+  await page.locator(".branch-pop__input").fill("release");
+  await page.waitForTimeout(400);
+  assert((await remoteRows().count()) === 0, "search auto-loaded the remote branch rows");
+  assert(
+    (await page.locator(".branch-pop__state").innerText()).trim().length > 0,
+    "remote-only search should show the empty state",
+  );
+  assert((await remoteToggle().count()) === 1, "lazy Remote toggle disappeared during search");
+  await page.locator(".branch-pop__input").fill("");
   await page.waitForTimeout(250);
 });
 
@@ -253,6 +341,7 @@ await step("local checkout updates the chip and shows the switched toast", async
 
 await step("remote branch checkout creates a local tracking branch", async () => {
   await openPopover();
+  await loadRemoteBranches();
   await page.locator(".branch-pop__input").fill("release");
   await page.waitForTimeout(250);
   await page
@@ -303,36 +392,45 @@ await step("Escape and a click outside close the popover", async () => {
 // 3. Multi-root note
 // ---------------------------------------------------------------------------
 
-await step("multi-root groups note the first git root in the popover", async () => {
+await step("multi-root groups note the first git root and stay lazy", async () => {
   await open("ink", "en", "multiroot");
   await openPopover();
   const note = page.locator(".branch-pop__root");
   assert((await note.count()) === 1, "multi-root note is missing");
   assert((await note.innerText()).includes("atlas"), "note does not name the root: " + (await note.innerText()));
+  assert((await remoteRows().count()) === 0, "multi-root popover rendered remote rows by default");
+  assert(
+    (await remoteToggle().getAttribute("data-branch-remote-count")) === "5",
+    "multi-root remote count: " + (await remoteToggle().getAttribute("data-branch-remote-count")),
+  );
   await noOverflow("multiroot popover at 1440px");
   await shot("e2e-branch-multiroot-ink");
   await closePopover();
 });
 
 // ---------------------------------------------------------------------------
-// 4. Screenshots: ink/paper at 1440 and 980
+// 4. Screenshots: ink/paper at 1440 and 980 (lazy + loaded remote)
 // ---------------------------------------------------------------------------
 
 await step("ink screenshots at 1440 and 980 have no overflow", async () => {
   await open("ink", "en", "docs");
   await openPopover();
+  assert((await remoteRows().count()) === 0, "ink screenshot should start local-only");
   await noOverflow("ink popover at 1440px");
   await shot("e2e-branch-open-ink-1440");
+  await loadRemoteBranches();
+  await noOverflow("ink popover with remote rows at 1440px");
+  await shot("e2e-branch-remote-ink-1440");
   await page.setViewportSize({ width: 980, height: 620 });
   await page.waitForTimeout(500);
-  await noOverflow("ink popover at 980px");
-  await shot("e2e-branch-open-ink-980");
+  await noOverflow("ink popover with remote rows at 980px");
+  await shot("e2e-branch-remote-ink-980");
   await closePopover();
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.waitForTimeout(400);
 });
 
-await step("paper/zh popover localizes and stays inside 980px", async () => {
+await step("paper/zh popover localizes the lazy remote toggle and stays inside 980px", async () => {
   await open("paper", "zh", "docs");
   await openPopover();
   const current = page.locator(".branch-row.is-current").first();
@@ -345,13 +443,25 @@ await step("paper/zh popover localizes and stays inside 980px", async () => {
     .evaluateAll((nodes) => nodes.map((node) => (node.textContent ?? "").trim()));
   assert(labels.includes("最近"), "zh Recent section missing: " + JSON.stringify(labels));
   assert(labels.includes("本地"), "zh Local section missing: " + JSON.stringify(labels));
-  assert(labels.includes("远端"), "zh Remote section missing: " + JSON.stringify(labels));
+  assert(!labels.includes("远端"), "zh Remote section rendered before it was requested: " + JSON.stringify(labels));
+  const toggleLabel = (await remoteToggle().innerText()).trim();
+  assert(
+    toggleLabel === "远程分支（5）",
+    "zh lazy remote toggle: " + toggleLabel,
+  );
   await noOverflow("paper popover at 1440px");
   await shot("e2e-branch-open-paper-1440");
+  await loadRemoteBranches();
+  const loadedLabels = await page
+    .locator(".branch-pop__section-title span:first-child")
+    .evaluateAll((nodes) => nodes.map((node) => (node.textContent ?? "").trim()));
+  assert(loadedLabels.includes("远端"), "zh Remote section missing after loading: " + JSON.stringify(loadedLabels));
+  await noOverflow("paper popover with remote rows at 1440px");
+  await shot("e2e-branch-remote-paper-1440");
   await page.setViewportSize({ width: 980, height: 620 });
   await page.waitForTimeout(500);
-  await noOverflow("paper popover at 980px");
-  await shot("e2e-branch-open-paper-980");
+  await noOverflow("paper popover with remote rows at 980px");
+  await shot("e2e-branch-remote-paper-980");
   await page.setViewportSize({ width: 1440, height: 900 });
 });
 

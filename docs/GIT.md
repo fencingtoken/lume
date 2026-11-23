@@ -131,17 +131,27 @@ The branch chip in the title bar is now interactive: it opens a portal popover
 anchored under the chip instead of switching the sidebar to the Git panel. The
 workspace chip stays separate.
 
-- The popover has an autofocus search field, **Recent / Local / Remote**
-  sections, a current-branch check, the upstream shorthand, ahead/behind counts,
+- The popover has an autofocus search field, **Recent / Local** sections by
+  default, a current-branch check, the upstream shorthand, ahead/behind counts,
   the relative tip time, loading/error states and an inline error area. The list
   scrolls inside a capped max-height; at 980x620 the popover stays inside the
   viewport with no horizontal overflow.
+- **Remote branches are lazy.** Opening the popover requests local branches only
+  (`includeRemote=false`); a full-width footer button labelled
+  "Remote branches (N)" / "远程分支（N）" shows the cheap `remoteCount` and loads
+  the remote rows on click (`includeRemote=true`), with a spinner while it runs
+  and a retry when it fails. The **Remote** section appears only after that
+  click, and search filters the already-loaded set — typing a remote-only name
+  never auto-fetches thousands of refs. The footer button is keyboard reachable;
+  ArrowUp/Down/Enter keep working on rows and hand focus back to search after
+  the Remote section is revealed.
 - Keyboard: ArrowUp / ArrowDown move the active row, Enter checks it out,
   Escape closes and returns focus to the chip; a click outside or a window blur
   also closes it.
 - IPC:
 
-      api.gitBranches(workspacePath) // -> { current, branches }
+      api.gitBranches(workspacePath, includeRemote = false)
+      // -> { current, branches, remoteCount }
       api.gitCheckout(workspacePath, branchName) // -> { branch }
 
   `GitBranch` is `{ name, fullName, isRemote, isCurrent, upstream, ahead,
@@ -150,6 +160,12 @@ workspace chip stays separate.
   canonical HEAD shorthand (null for a detached HEAD); `upstream` and
   ahead/behind come from `branch.upstream()` + `graph_ahead_behind`. The list is
   current-first, then most recent tip, capped at 200 entries.
+- The Rust command is `git_branches(workspace_path, include_remote: Option<bool>)`
+  (`#[serde(default)]`-style default `false`). With `false` it only builds
+  `refs/heads/*` rows and never peeks at remote tips; `remoteCount` is still
+  computed by walking `refs/remotes/*` and skipping `*/HEAD`. With `true` the
+  remote rows are appended before the same 200-row cap. This keeps the popover
+  cheap on repositories with thousands of remote branches.
 
 ### Checkout safety (Rust, git2)
 
@@ -178,10 +194,11 @@ workspace chip stays separate.
   does not merge branches across repositories.
 
 i18n keys live in `src/i18n/{en,zh}/git.ts`: `branch.switch`, `branch.search`,
-`branch.recent`, `branch.local`, `branch.remote`, `branch.current`,
-`branch.switched`, `branch.dirty`, `branch.none`, `branch.loadFailed`, plus
-`branch.noMatches`, `branch.noUpstream`, `branch.checkoutFailed`,
-`branch.rootHint`, `branch.navHint` and `branch.openHint`.
+`branch.recent`, `branch.local`, `branch.remote`, `branch.remoteBranches`,
+`branch.current`, `branch.switched`, `branch.dirty`, `branch.none`,
+`branch.loadFailed`, plus `branch.noMatches`, `branch.noUpstream`,
+`branch.checkoutFailed`, `branch.rootHint`, `branch.navHint` and
+`branch.openHint`.
 
 ## Browser mock
 
@@ -194,10 +211,12 @@ and tag decorations plus `localOnly` flags; a mock commit moves the branch chip
 to the new HEAD and marks it local-only until the next push (which the mock does
 not simulate).
 
-Branches are mocked per root too: `git_branches` returns a mutable
-local/remote list with upstream/ahead/behind hints, and `git_checkout` moves the
-mock current branch (creating a local tracking branch for remote refs) or throws
-the same `DIRTY:` error when the seeded worktree has changes.
+Branches are mocked per root too: `git_branches` returns a mutable list with
+upstream/ahead/behind hints, honours `includeRemote` (local rows only by
+default, remote rows on demand) and always reports `remoteCount`, and
+`git_checkout` moves the mock current branch (creating a local tracking branch
+for remote refs) or throws the same `DIRTY:` error when the seeded worktree has
+changes.
 `window.__lumeMockCleanWorktree()` empties those statuses so a Playwright run
 can prove the rejection first and then a successful checkout.
 
@@ -209,14 +228,15 @@ can prove the rejection first and then a successful checkout.
     node scripts/e2e-git-write.mjs   # tree/flat, stage, unstage, discard, delete, commit, menu
     node scripts/e2e-git-menu.mjs    # history menu + diff navigation regression
     node scripts/e2e-git-refs.mjs    # branch/remote/tag/local-only chips, commit flow, ink/paper, 980
-    node scripts/e2e-branch.mjs      # title-bar popover, search, dirty rejection, local/remote checkout, keyboard
+    node scripts/e2e-branch.mjs      # lazy remote, search, dirty rejection, local/remote checkout, keyboard
     pnpm test:ui
 
 Screenshots are written to .screenshots/e2e-git-write-*.png (ink/paper, 1440/980,
 tree and flat), .screenshots/e2e-git-refs-*.png (history chips and detail,
 ink/paper, 1440/980, plus the after-commit Local badge) and
-.screenshots/e2e-branch-*.png (popover open in ink/paper at 1440/980, dirty
-rejection, switched chip and the multi-root root note). Packaged-app smoke: open a scratch repository, stage a file,
+.screenshots/e2e-branch-*.png (local-only popover and the revealed Remote
+section in ink/paper at 1440/980, remote-loading spinner, dirty rejection,
+switched chip and the multi-root root note). Packaged-app smoke: open a scratch repository, stage a file,
 unstage it, discard a modification, commit with Cmd+Enter, then verify with the
 git CLI that the index/worktree match the UI. Keep a copy of the repo first —
 discard and untracked deletion are irreversible by design.

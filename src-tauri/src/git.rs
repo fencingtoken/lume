@@ -72,7 +72,12 @@ pub struct GitBranch {
 pub struct GitBranches {
     /// Canonical current branch from HEAD shorthand; None for a detached HEAD.
     pub current: Option<String>,
+    /// Local branches by default, or local + remote when include_remote is set.
     pub branches: Vec<GitBranch>,
+    /// Total number of remote branch refs (origin/HEAD aliases excluded).
+    /// Always reported, even when remote rows were not requested, so the UI can
+    /// show a "Remote branches (N)" affordance without loading them.
+    pub remote_count: usize,
 }
 
 /// Result of git_checkout: the local branch that is now checked out.
@@ -1089,12 +1094,22 @@ pub fn git_commit(workspace_path: String, message: String) -> Result<GitCommitRe
 // Branches (list / checkout)
 // ---------------------------------------------------------------------------
 
-/// Read the branch list for the title-bar switcher. Local refs/heads and
-/// remote refs/remotes are returned together; remote HEAD aliases are skipped.
+/// Read the branch list for the title-bar switcher.
+///
+/// Local refs/heads are always returned. Remote refs/remotes are only built
+/// when include_remote is true (default false): a large repository can carry
+/// thousands of remote refs and the popover only needs them after the user asks
+/// for them. The cheap remote_count is computed in both cases by walking the
+/// remote refs without peeking at each tip, so the UI can offer
+/// "Remote branches (N)" lazily. Remote HEAD aliases are skipped in both cases.
 #[tauri::command]
-pub fn git_branches(workspace_path: String) -> Result<GitBranches, String> {
+pub fn git_branches(
+    workspace_path: String,
+    include_remote: Option<bool>,
+) -> Result<GitBranches, String> {
     let (repo, _workspace) = open_repo(&workspace_path)?;
     let current = current_branch(&repo);
+    let include_remote = include_remote.unwrap_or(false);
     let mut branches: Vec<GitBranch> = Vec::new();
 
     if let Ok(local) = repo.branches(Some(BranchType::Local)) {
@@ -1104,10 +1119,24 @@ pub fn git_branches(workspace_path: String) -> Result<GitBranches, String> {
             }
         }
     }
+
+    // Count remote refs cheaply; only build GitBranch rows on demand.
+    let mut remote_count = 0usize;
     if let Ok(remote) = repo.branches(Some(BranchType::Remote)) {
         for (branch, _) in remote.flatten() {
-            if let Some(entry) = branch_entry(&repo, &branch, true, current.as_deref()) {
-                branches.push(entry);
+            let name = match branch.name().ok().flatten() {
+                Some(name) => name.to_string(),
+                None => continue,
+            };
+            // refs/remotes/origin/HEAD is a symbolic alias of another remote branch.
+            if name.ends_with("/HEAD") {
+                continue;
+            }
+            remote_count += 1;
+            if include_remote {
+                if let Some(entry) = branch_entry(&repo, &branch, true, current.as_deref()) {
+                    branches.push(entry);
+                }
             }
         }
     }
@@ -1123,7 +1152,11 @@ pub fn git_branches(workspace_path: String) -> Result<GitBranches, String> {
     });
     branches.truncate(MAX_BRANCHES);
 
-    Ok(GitBranches { current, branches })
+    Ok(GitBranches {
+        current,
+        branches,
+        remote_count,
+    })
 }
 
 fn current_branch(repo: &Repository) -> Option<String> {
@@ -2430,8 +2463,9 @@ mod tests {
                 .expect("main upstream");
         }
 
-        let result = git_branches(temp.display()).expect("branches");
+        let result = git_branches(temp.display(), Some(true)).expect("branches");
         assert_eq!(result.current.as_deref(), Some("main"));
+        assert_eq!(result.remote_count, 2);
         assert!(result.branches.len() >= 3);
 
         let head = &result.branches[0];
@@ -2471,6 +2505,74 @@ mod tests {
         assert!(rest
             .windows(2)
             .all(|pair| pair[0].last_commit_time >= pair[1].last_commit_time));
+    }
+
+    #[test]
+    fn branches_remote_rows_are_opt_in_and_remote_count_is_always_reported() {
+        let temp = TempDir::new();
+        let repo = init_repo(&temp);
+        write_file(&repo, "a.txt", "one\n");
+        stage(&repo, "a.txt");
+        let base = stage_commit(&repo, "base");
+        write_file(&repo, "a.txt", "two\n");
+        stage(&repo, "a.txt");
+        stage_commit(&repo, "ahead");
+
+        repo.remote("origin", "https://example.com/lume.git")
+            .expect("remote");
+        repo.reference("refs/remotes/origin/main", base, true, "track main")
+            .expect("remote main");
+        repo.reference("refs/remotes/origin/feature", base, true, "track feature")
+            .expect("remote feature");
+        repo.reference("refs/remotes/origin/HEAD", base, true, "remote head alias")
+            .expect("remote head");
+        {
+            let base_commit = repo.find_commit(base).expect("base commit");
+            repo.branch("feature", &base_commit, false)
+                .expect("feature");
+        }
+
+        // Default (None) is the cheap local-only payload: no remote rows are
+        // built, but the count is still available for the lazy button.
+        let local_only = git_branches(temp.display(), None).expect("local branches");
+        assert_eq!(local_only.current.as_deref(), Some("main"));
+        assert_eq!(local_only.remote_count, 2);
+        assert_eq!(
+            local_only.branches.iter().filter(|branch| branch.is_remote).count(),
+            0,
+            "remote rows must not be built by default"
+        );
+        assert_eq!(local_only.branches.len(), 2);
+        assert!(local_only.branches.iter().any(|branch| branch.name == "main"));
+        assert!(local_only.branches.iter().any(|branch| branch.name == "feature"));
+
+        // Explicit false behaves like the default.
+        let explicit_false = git_branches(temp.display(), Some(false)).expect("false branches");
+        assert_eq!(explicit_false.remote_count, 2);
+        assert!(explicit_false.branches.iter().all(|branch| !branch.is_remote));
+
+        // Opt-in: remote rows appear with the same metadata as before.
+        let with_remote = git_branches(temp.display(), Some(true)).expect("all branches");
+        assert_eq!(with_remote.remote_count, 2);
+        let remote: Vec<&GitBranch> = with_remote
+            .branches
+            .iter()
+            .filter(|branch| branch.is_remote)
+            .collect();
+        assert_eq!(remote.len(), 2);
+        let origin_main = remote
+            .iter()
+            .find(|branch| branch.name == "origin/main")
+            .expect("remote main row");
+        assert_eq!(origin_main.full_name, "refs/remotes/origin/main");
+        assert!(origin_main.last_commit_time > 1_600_000_000_000);
+        assert!(
+            with_remote
+                .branches
+                .iter()
+                .all(|branch| branch.name != "origin/HEAD"),
+            "remote HEAD alias must be skipped from rows and the count"
+        );
     }
 
     #[test]
@@ -2601,7 +2703,7 @@ mod tests {
         let upstream = local.upstream().expect("upstream configured");
         assert_eq!(upstream.name().unwrap(), Some("origin/remote-work"));
 
-        let branches = git_branches(temp.display()).expect("branches");
+        let branches = git_branches(temp.display(), None).expect("branches");
         let entry = branches
             .branches
             .iter()

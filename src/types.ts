@@ -186,7 +186,13 @@ export interface GitBranch {
 export interface GitBranches {
   /** Canonical current branch from HEAD shorthand; null for a detached HEAD. */
   current: string | null;
+  /** Local branches by default, or local + remote when includeRemote is set. */
   branches: GitBranch[];
+  /**
+   * Total number of remote branch refs (origin/HEAD excluded). Always reported
+   * so the switcher can offer "Remote branches (N)" without loading them.
+   */
+  remoteCount: number;
 }
 
 /** Result of git_checkout: the local branch that is now checked out. */

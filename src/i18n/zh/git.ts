@@ -148,6 +148,7 @@ export const zh: Record<keyof typeof en, string> = {
   "branch.recent": "最近",
   "branch.local": "本地",
   "branch.remote": "远端",
+  "branch.remoteBranches": "远程分支（{n}）",
   "branch.current": "当前",
   "branch.switched": "已切换到 {branch}",
   "branch.dirty": "工作区有未提交的更改，请先提交或暂存后再切换分支。",

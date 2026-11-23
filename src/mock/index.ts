@@ -959,12 +959,18 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
       const workspacePath = String(a.workspacePath ?? ATLAS);
       const workspace = workspaceForPath(workspacePath);
       if (!workspace?.isGit) {
-        return delay({ current: null, branches: [] } as GitBranches as unknown as T);
+        return delay({ current: null, branches: [], remoteCount: 0 } as GitBranches as unknown as T);
       }
       const root = gitRootKey(workspacePath);
+      const includeRemote = Boolean(a.includeRemote);
+      const all = mockSortedBranches(root);
+      const remoteCount = all.filter((branch) => branch.isRemote).length;
+      // Mirrors the Rust command: remote rows are only built on demand, while
+      // the count is always reported for the lazy "Remote branches (N)" button.
       return delay({
         current: mockCurrentBranch(root),
-        branches: mockSortedBranches(root),
+        branches: includeRemote ? all : all.filter((branch) => !branch.isRemote),
+        remoteCount,
       } as GitBranches as unknown as T);
     }
     case "git_checkout": {

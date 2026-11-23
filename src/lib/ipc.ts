@@ -146,9 +146,14 @@ export const api = {
   /** Commit the staged index and return the new HEAD commit. */
   gitCommit: (workspacePath: string, message: string) =>
     invoke<GitCommitResult>("git_commit", { workspacePath, message }),
-  /** Local + remote branches for the title-bar switcher (current first, capped). */
-  gitBranches: (workspacePath: string) =>
-    invoke<GitBranches>("git_branches", { workspacePath }),
+  /**
+   * Branches for the title-bar switcher (current first, capped). Local refs are
+   * always loaded; remote rows are opt-in so opening the popover stays cheap in
+   * repositories with thousands of remote branches. remoteCount is always
+   * returned for the "Remote branches (N)" affordance.
+   */
+  gitBranches: (workspacePath: string, includeRemote = false) =>
+    invoke<GitBranches>("git_branches", { workspacePath, includeRemote }),
   /**
    * Check out a local branch, or a remote branch through its local tracking
    * branch. Refuses when the working tree has uncommitted changes.
