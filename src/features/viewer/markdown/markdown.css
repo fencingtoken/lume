@@ -617,8 +617,8 @@
   font-weight: 620;
   letter-spacing: 0.015em;
   text-align: left;
-  white-space: normal;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow-wrap: normal;
 }
 
 .md-table td {
@@ -626,8 +626,12 @@
   border-bottom: 1px solid var(--border);
   vertical-align: top;
   white-space: normal;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
   word-break: normal;
+}
+
+.md-table td code {
+  white-space: nowrap;
 }
 
 .md-table tbody tr:last-child td {

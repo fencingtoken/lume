@@ -22,6 +22,7 @@ import {
   RefreshCw,
   RotateCw,
   Save,
+  WrapText,
   X,
 } from "lucide-react";
 import type { DocWidth, FileContent, ViewerProps } from "@/types";
@@ -784,6 +785,14 @@ export function MarkdownViewer({ tab, workspace }: ViewerProps) {
             />
           </>
         ) : null}
+        <IconButton
+          icon={WrapText}
+          label={t("markdown.tableWrap")}
+          tip={false}
+          size="sm"
+          active={settings.docTableWrap}
+          onClick={() => updateSettings({ docTableWrap: !settings.docTableWrap })}
+        />
         <IconButton
           icon={linkCopied ? Check : Link2}
           label={linkCopied ? t("markdown.linkCopied") : t("markdown.copyLink")}

@@ -322,4 +322,5 @@ export const en = {
   "file.trashed": "Moved “{name}” to Trash",
   "settings.docTableWrap": "Wrap table cells",
   "settings.docTableWrap.desc": "Wrap long table cells inside the document width; turn off to scroll the table horizontally.",
+  "markdown.tableWrap": "Wrap table cells",
 } as const;

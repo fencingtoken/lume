@@ -367,21 +367,6 @@ export function SettingsModal() {
           ),
         },
         {
-          key: "doc-table-wrap",
-          label: t("settings.docTableWrap"),
-          hint: t("settings.docTableWrap.desc"),
-          keywords: ["table", "表格", "换行", "wrap"],
-          content: (
-            <Row label={t("settings.docTableWrap")} hint={t("settings.docTableWrap.desc")}>
-              <Switch
-                checked={settings.docTableWrap}
-                onChange={(docTableWrap) => updateSettings({ docTableWrap })}
-                label={t("settings.docTableWrap")}
-              />
-            </Row>
-          ),
-        },
-        {
           key: "outline",
           label: t("settings.outline"),
           content: (
