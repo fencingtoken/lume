@@ -84,15 +84,15 @@
 .ws-branch-chip {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 7px;
   max-width: 240px;
-  height: 26px;
-  padding: 0 9px;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-sm);
-  background: rgb(var(--surface-rgb) / 0.45);
+  height: 30px;
+  padding: 0 7px 0 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
   color: var(--text-2);
-  font-size: 11.5px;
+  font-size: 12.5px;
   line-height: 1;
   transition:
     background var(--motion-fast) var(--motion-ease-standard),
@@ -103,7 +103,12 @@
 .ws-branch-chip:hover {
   background: var(--surface-2);
   color: var(--text);
-  border-color: var(--border-strong);
+}
+
+.ws-branch-chip.is-open {
+  background: var(--surface-2);
+  border-color: var(--border);
+  color: var(--text);
 }
 
 .ws-branch-chip__name {
@@ -120,11 +125,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-.ws-branch-chip.is-open {
-  background: var(--surface-2);
-  color: var(--text);
-  border-color: var(--border-strong);
-}
+
 
 .ws-branch-chip__chevron {
   flex: 0 0 auto;
