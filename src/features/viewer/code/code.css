@@ -48,6 +48,14 @@
   user-select: text;
 }
 
+.code-definition-target {
+  text-decoration: underline;
+  text-decoration-color: var(--accent);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
 .code-state {
   display: flex;
   flex: 1;

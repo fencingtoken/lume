@@ -19,6 +19,7 @@ import { SearchQuery } from "@codemirror/search";
 import { tags } from "@lezer/highlight";
 import { languages } from "@codemirror/language-data";
 import type { CodeFontId } from "@/types";
+import { isMac } from "@/lib/platform";
 
 /**
  * Font stacks for the three monospace choices exposed in settings.
@@ -388,6 +389,83 @@ export function clearLineAnchor(view: EditorView): void {
   view.dispatch({ effects: setLineAnchor.of(Decoration.none) });
 }
 
+
+/** Mark the identifier under the pointer while Cmd (macOS) / Ctrl is held. */
+const definitionHintRanges = new WeakMap<EditorView, [number, number]>();
+const lastPointer = new WeakMap<EditorView, { x: number; y: number }>();
+const setDefinitionHint = StateEffect.define<DecorationSet>();
+const definitionHintField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(decorations, transaction) {
+    let next = decorations.map(transaction.changes);
+    for (const effect of transaction.effects) {
+      if (effect.is(setDefinitionHint)) next = effect.value;
+    }
+    return next;
+  },
+  provide: (field) => EditorView.decorations.from(field),
+});
+
+export function clearDefinitionHint(view: EditorView): void {
+  if (!definitionHintRanges.has(view)) return;
+  definitionHintRanges.delete(view);
+  view.dispatch({ effects: setDefinitionHint.of(Decoration.none) });
+}
+
+function updateDefinitionHint(
+  view: EditorView,
+  point: { x: number; y: number },
+  pressed: boolean,
+): void {
+  if (!pressed) {
+    clearDefinitionHint(view);
+    return;
+  }
+  const pos = view.posAtCoords(point);
+  const word = pos == null ? null : view.state.wordAt(pos);
+  if (!word) {
+    clearDefinitionHint(view);
+    return;
+  }
+  const current = definitionHintRanges.get(view);
+  if (current && current[0] === word.from && current[1] === word.to) return;
+  definitionHintRanges.set(view, [word.from, word.to]);
+  view.dispatch({
+    effects: setDefinitionHint.of(
+      Decoration.set([
+        Decoration.mark({ class: "code-definition-target" }).range(word.from, word.to),
+      ]),
+    ),
+  });
+}
+
+export const definitionHintExtension = [
+  definitionHintField,
+  EditorView.domEventHandlers({
+    mousemove(event, view) {
+      lastPointer.set(view, { x: event.clientX, y: event.clientY });
+      updateDefinitionHint(view, event, isMac ? event.metaKey : event.ctrlKey);
+      return false;
+    },
+    keydown(_event, view) {
+      const point = lastPointer.get(view);
+      if (point) updateDefinitionHint(view, point, isMac ? _event.metaKey : _event.ctrlKey);
+      return false;
+    },
+    keyup(event, view) {
+      if (event.key === "Meta" || event.key === "Control") clearDefinitionHint(view);
+      return false;
+    },
+    mouseleave(_event, view) {
+      clearDefinitionHint(view);
+      return false;
+    },
+    blur(_event, view) {
+      clearDefinitionHint(view);
+      return false;
+    },
+  }),
+];
 /** Parses a line number from a location hash such as #L42 or #L42-L50. */
 export function lineFromHash(hash: string): number | null {
   const match = /^#L(\d+)(?:-L?\d+)?$/i.exec(hash.trim());

@@ -71,6 +71,8 @@ import {
   clampLine,
   clearLineAnchor,
   codeDecorationFields,
+  clearDefinitionHint,
+  definitionHintExtension,
   codeFontStack,
   codeHighlightExtension,
   codeTheme,
@@ -441,6 +443,24 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
     };
   }, [tab.id]);
 
+  useEffect(() => {
+    const clear = (event: KeyboardEvent) => {
+      if (event.key !== "Meta" && event.key !== "Control") return;
+      const view = viewRef.current;
+      if (view) clearDefinitionHint(view);
+    };
+    const onBlur = () => {
+      const view = viewRef.current;
+      if (view) clearDefinitionHint(view);
+    };
+    window.addEventListener("keyup", clear, true);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keyup", clear, true);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, []);
+
   const jumpToLine = useCallback((requested: number) => {
     const view = viewRef.current;
     if (!view) return;
@@ -525,6 +545,7 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
         ...(editable ? [history()] : []),
         codeHighlightExtension,
         codeDecorationFields,
+        definitionHintExtension,
         highlightActiveLine(),
         highlightActiveLineGutter(),
         drawSelection(),
