@@ -101,6 +101,8 @@ interface AppState {
   /** Per-root status entries, keyed by root id. Multi-root panes read this. */
   rootGitStatus: Record<string, GitStatusEntry[]>;
   gitVersion: number;
+  /** Bumped only by .git metadata changes (HEAD/index/refs), not every file event. */
+  gitMetadataVersion: number;
   refreshToken: number;
   searchFocusToken: number;
   /** Monotonic per-workspace filesystem revision; tree/index reload when it changes. */
@@ -1588,6 +1590,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
   rootGitInfo: {},
   rootGitStatus: {},
   gitVersion: 0,
+  gitMetadataVersion: 0,
   refreshToken: 0,
   searchFocusToken: 0,
   fsRevision: {},
@@ -3247,6 +3250,10 @@ export const useAppStore = create<AppState>()((set, get) => ({
     const affectedIds = new Set(affected.map((workspace) => workspace.id));
 
     const autoRefresh = state.settings.autoRefresh;
+    // The watcher emits the single marker ".git" for index/HEAD/refs changes.
+    // Keep that revision separate from ordinary file churn so open diffs do not
+    // reload for every build-output write.
+    const gitMetadataChanged = changed.has(".git");
     const changedList = Array.from(changed).slice(0, 200);
     const now = Date.now();
 
@@ -3295,6 +3302,8 @@ export const useAppStore = create<AppState>()((set, get) => ({
         fsRevision,
         fsChangedAt,
         fsChangedPaths,
+        gitMetadataVersion:
+          previous.gitMetadataVersion + (gitMetadataChanged ? 1 : 0),
         // A dirty tab is a conflict, not a silent reload: skip the "updated" toast.
         fsNotice: autoRefresh && tabs.some((tab, index) => tab !== previous.tabs[index]) ? now : previous.fsNotice,
       };

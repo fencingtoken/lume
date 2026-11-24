@@ -15,6 +15,7 @@ import {
 import type { GitCommit, GitDiff, ViewerProps } from "@/types";
 import { useT } from "@/i18n";
 import { rootPathForFile, useAppStore } from "@/store/appStore";
+import { normalizeSlashes } from "@/lib/path";
 import { api } from "@/lib/ipc";
 import { EmptyState } from "@/ui/EmptyState";
 import { IconButton } from "@/ui/IconButton";
@@ -34,6 +35,8 @@ import {
 } from "./diffModel";
 import "./git.css";
 
+const EMPTY_PATHS: string[] = [];
+
 function errorMessage(error: unknown): string {
   if (error instanceof Error) return error.message;
   if (typeof error === "string") return error;
@@ -44,7 +47,13 @@ export function DiffViewer({ tab, workspace }: ViewerProps) {
   const t = useT();
   const openCommit = useAppStore((state) => state.openCommit);
   const refreshToken = useAppStore((state) => state.refreshToken);
-  const gitVersion = useAppStore((state) => state.gitVersion);
+  const gitMetadataVersion = useAppStore((state) => state.gitMetadataVersion);
+  const workspaceFsRevision = useAppStore(
+    (state) => state.fsRevision[workspace.id] ?? 0,
+  );
+  const workspaceChangedPaths = useAppStore(
+    (state) => state.fsChangedPaths[workspace.id] ?? EMPTY_PATHS,
+  );
   const diffTarget = tab.target.kind === "git-diff" ? tab.target : null;
   const commitId = diffTarget?.commitId ?? null;
   const relPath = diffTarget?.relPath ?? "";
@@ -65,6 +74,20 @@ export function DiffViewer({ tab, workspace }: ViewerProps) {
   const surfaceRef = useRef<DiffSurfaceHandle>(null);
   const [nav, setNav] = useState<DiffNavState>({ index: -1, count: 0 });
   const hasChanges = nav.count > 0;
+
+  // Reload only when the file this diff represents changed. Builds routinely
+  // write other files in the workspace; those used to bump gitVersion and made
+  // every open diff reload every few seconds.
+  const fsRelevant = workspaceChangedPaths.some(
+    (path) =>
+      path === relPath ||
+      path.endsWith("/" + relPath) ||
+      normalizeSlashes(relPath).startsWith(path + "/"),
+  );
+  useEffect(() => {
+    if (!diffTarget || !fsRelevant) return;
+    setReload((value) => value + 1);
+  }, [workspaceFsRevision, fsRelevant, diffTarget]);
 
   useEffect(() => {
     if (!diffTarget) return;
@@ -90,7 +113,7 @@ export function DiffViewer({ tab, workspace }: ViewerProps) {
     return () => {
       cancelled = true;
     };
-  }, [rootPath, relPath, commitId, refreshToken, gitVersion, reload]);
+  }, [rootPath, relPath, commitId, refreshToken, gitMetadataVersion, reload]);
 
   const changeMode = (next: DiffMode) => {
     setMode(next);
