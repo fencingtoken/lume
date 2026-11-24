@@ -26,6 +26,9 @@ interface ChangesSectionProps {
   onContextMenu: (event: MouseEvent, entry: GitStatusEntry) => void;
   /** Files is always concrete files (folders are expanded by the caller). */
   onAction: (action: GitRowAction, files: GitTreeFile[]) => void;
+  /** Section-wide action on the group header (stage all / unstage all). */
+  onSectionStage?: () => void;
+  onSectionUnstage?: () => void;
 }
 
 interface ActionSpec {
@@ -75,6 +78,8 @@ export function ChangesSection({
   onOpen,
   onContextMenu,
   onAction,
+  onSectionStage,
+  onSectionUnstage,
 }: ChangesSectionProps) {
   const t = useT();
   const treeRef = useRef<HTMLDivElement>(null);
@@ -267,6 +272,40 @@ export function ChangesSection({
           aria-hidden="true"
         />
         <span className="git-group__label">{label}</span>
+        {section === "staged" && onSectionUnstage ? (
+          <button
+            type="button"
+            className="git-group__action"
+            data-action="unstage-all"
+            disabled={busy}
+            title={t("git.unstageAll")}
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              onSectionUnstage();
+            }}
+          >
+            <Minus size={11} strokeWidth={2.2} aria-hidden="true" />
+            {t("git.unstageAll")}
+          </button>
+        ) : null}
+        {section !== "staged" && section !== "conflicted" && onSectionStage ? (
+          <button
+            type="button"
+            className="git-group__action"
+            data-action="stage-all"
+            disabled={busy}
+            title={t("git.stageAll")}
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              onSectionStage();
+            }}
+          >
+            <Plus size={11} strokeWidth={2.2} aria-hidden="true" />
+            {t("git.stageAll")}
+          </button>
+        ) : null}
         <span className="git-group__count">{entries.length}</span>
       </header>
       <div

@@ -18,9 +18,7 @@ import {
   List,
   ListTree,
   MessageSquare,
-  Minus,
   MoreHorizontal,
-  Plus,
   RefreshCw,
   Search,
   UserRound,
@@ -236,8 +234,6 @@ export function GitPanel() {
         : changeEntries,
     [isMulti, gitRoots, rootGitStatus, changeEntries],
   );
-  const canStageAll = allStatuses.some((entry) => !entry.staged && entry.status !== "conflicted");
-  const canUnstageAll = allStatuses.some((entry) => entry.staged && entry.status !== "conflicted");
 
   const commitRoots: CommitRootOption[] = useMemo(
     () =>
@@ -321,56 +317,27 @@ export function GitPanel() {
     }, success);
   };
 
-  const stageAll = () => {
-    const groups = isMulti
-      ? gitRoots.map((root) => ({
-          rootPath: root.path,
-          paths: (rootGitStatus[root.id] ?? [])
-            .filter((entry) => !entry.staged && entry.status !== "conflicted")
-            .map((entry) => entry.relPath),
-        }))
-      : [
-          {
-            rootPath: workspacePath ?? "",
-            paths: changeEntries
-              .filter((entry) => !entry.staged && entry.status !== "conflicted")
-              .map((entry) => entry.relPath),
-          },
-        ];
-    const total = groups.reduce((sum, group) => sum + group.paths.length, 0);
-    if (total === 0) return;
-    void runWrite(async () => {
-      for (const group of groups) {
-        if (group.paths.length === 0) continue;
-        await stageGit(group.paths, { workspaceId: workspace?.id, rootPath: group.rootPath });
-      }
-    }, countMessage("git.stageAllSuccessOne", "git.stageAllSuccess", total));
+  /** Section header actions operate only on the section/root the row belongs to. */
+  const stageSection = (sectionEntries: GitStatusEntry[], rootPath: string) => {
+    const paths = sectionEntries
+      .filter((entry) => !entry.staged && entry.status !== "conflicted")
+      .map((entry) => entry.relPath);
+    if (paths.length === 0) return;
+    void runWrite(
+      () => stageGit(paths, { workspaceId: workspace?.id, rootPath }),
+      countMessage("git.stageAllSuccessOne", "git.stageAllSuccess", paths.length),
+    );
   };
 
-  const unstageAll = () => {
-    const groups = isMulti
-      ? gitRoots.map((root) => ({
-          rootPath: root.path,
-          paths: (rootGitStatus[root.id] ?? [])
-            .filter((entry) => entry.staged && entry.status !== "conflicted")
-            .map((entry) => entry.relPath),
-        }))
-      : [
-          {
-            rootPath: workspacePath ?? "",
-            paths: changeEntries
-              .filter((entry) => entry.staged && entry.status !== "conflicted")
-              .map((entry) => entry.relPath),
-          },
-        ];
-    const total = groups.reduce((sum, group) => sum + group.paths.length, 0);
-    if (total === 0) return;
-    void runWrite(async () => {
-      for (const group of groups) {
-        if (group.paths.length === 0) continue;
-        await unstageGit(group.paths, { workspaceId: workspace?.id, rootPath: group.rootPath });
-      }
-    }, countMessage("git.unstageAllSuccessOne", "git.unstageAllSuccess", total));
+  const unstageSection = (sectionEntries: GitStatusEntry[], rootPath: string) => {
+    const paths = sectionEntries
+      .filter((entry) => entry.staged && entry.status !== "conflicted")
+      .map((entry) => entry.relPath);
+    if (paths.length === 0) return;
+    void runWrite(
+      () => unstageGit(paths, { workspaceId: workspace?.id, rootPath }),
+      countMessage("git.unstageAllSuccessOne", "git.unstageAllSuccess", paths.length),
+    );
   };
 
   const confirmDiscard = () => {
@@ -637,6 +604,8 @@ export function GitPanel() {
         onOpen={openEntry}
         onContextMenu={handleContext}
         onAction={(action, files) => handleAction(action, files, rootPath)}
+        onSectionStage={() => stageSection(groupEntries, rootPath)}
+        onSectionUnstage={() => unstageSection(groupEntries, rootPath)}
       />
     );
   };
@@ -946,26 +915,6 @@ export function GitPanel() {
 
       {tab === "changes" && isRepo ? (
         <div className="git-actions" role="toolbar" aria-label={t("git.changes")}>
-          <button
-            type="button"
-            className="git-action"
-            data-action="stage-all"
-            disabled={writeBusy || !canStageAll}
-            onClick={stageAll}
-          >
-            <Plus size={12} strokeWidth={2.2} aria-hidden="true" />
-            <span>{t("git.stageAll")}</span>
-          </button>
-          <button
-            type="button"
-            className="git-action"
-            data-action="unstage-all"
-            disabled={writeBusy || !canUnstageAll}
-            onClick={unstageAll}
-          >
-            <Minus size={12} strokeWidth={2.2} aria-hidden="true" />
-            <span>{t("git.unstageAll")}</span>
-          </button>
           <div className="git-view-toggle" role="group" aria-label={t("git.changesView")}>
             <button
               type="button"

@@ -352,6 +352,35 @@
   color: var(--text-3);
 }
 
+.git-group__action {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: auto;
+  padding: 1px 5px;
+  border-radius: var(--radius-sm);
+  color: var(--text-3);
+  font-size: 10px;
+  line-height: 16px;
+  white-space: nowrap;
+  transition:
+    background var(--motion-fast) var(--motion-ease-standard),
+    color var(--motion-fast) var(--motion-ease-standard);
+}
+
+.git-group__action + .git-group__count {
+  margin-left: 0;
+}
+
+.git-group__action:hover:not(:disabled) {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.git-group__action:disabled {
+  opacity: 0.45;
+}
+
 .git-group__count {
   margin-left: auto;
   color: var(--text-3);
