@@ -1916,6 +1916,33 @@
   white-space: nowrap;
 }
 
+.explorer-multiroot__fold {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+  margin-left: auto;
+  padding: 1px 4px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-3);
+  font: inherit;
+  font-size: 9.5px;
+  line-height: 14px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.explorer-multiroot__fold:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.explorer-multiroot__fold .is-flipped {
+  transform: rotate(180deg);
+}
+
 .explorer--multiroot .explorer-body {
   overflow: hidden;
 }

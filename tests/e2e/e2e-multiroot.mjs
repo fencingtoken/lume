@@ -116,15 +116,13 @@ await step("Open Workspace File creates one group with three roots", async () =>
   if (sections !== 3) throw new Error("expected 3 root sections, got " + sections);
   const names = await page.locator(".explorer-root__name").allInnerTexts();
   if (names.join("|") !== "atlas|field-notes|research") throw new Error("root order/names: " + names.join("|"));
-  // The group menu can fold every root into a single header at once.
-  await page.locator('[data-workspace-menu="group"]').click();
-  await page.locator('.lm-menu__item', { hasText: "折叠所有文件夹" }).click();
+  // The visible meta-row button folds every root into a single header at once.
+  await page.locator("[data-fold-all-roots]").click();
   await page.waitForTimeout(250);
   if ((await page.locator(".explorer-root.is-collapsed").count()) !== 3) {
     throw new Error("collapse all roots did not fold every root");
   }
-  await page.locator('[data-workspace-menu="group"]').click();
-  await page.locator('.lm-menu__item', { hasText: "展开所有文件夹" }).click();
+  await page.locator("[data-fold-all-roots]").click();
   await page.waitForTimeout(250);
   if ((await page.locator(".explorer-root.is-collapsed").count()) !== 0) {
     throw new Error("expand all roots did not restore every root");

@@ -11,6 +11,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  ChevronsUp,
   CircleAlert,
   ClipboardPaste,
   Eye,
@@ -354,6 +355,23 @@ export function MultiRootExplorer({ workspace }: MultiRootExplorerProps) {
           <span className="explorer-multiroot__count" data-root-count={roots.length}>
             {t("workspace.foldersCount", { count: roots.length })}
           </span>
+          <button
+            type="button"
+            className="explorer-multiroot__fold"
+            aria-expanded={!allRootsCollapsed}
+            aria-label={allRootsCollapsed ? t("workspace.expandRoots") : t("workspace.collapseRoots")}
+            title={allRootsCollapsed ? t("workspace.expandRoots") : t("workspace.collapseRoots")}
+            data-fold-all-roots="true"
+            onClick={toggleAllRoots}
+          >
+            <ChevronsUp
+              size={11}
+              strokeWidth={2}
+              className={allRootsCollapsed ? "is-flipped" : undefined}
+              aria-hidden="true"
+            />
+            <span>{allRootsCollapsed ? t("workspace.expandRoots") : t("workspace.collapseRoots")}</span>
+          </button>
         </div>
       </header>
 
