@@ -597,6 +597,7 @@ export function SearchPanel() {
             size="sm"
             icon={CaseSensitive}
             label={t("search.caseSensitive")}
+            portalTip
             active={caseSensitive}
             onClick={() => setCaseSensitive((value) => !value)}
           />
@@ -604,6 +605,7 @@ export function SearchPanel() {
             size="sm"
             icon={WholeWord}
             label={t("search.wholeWord")}
+            portalTip
             active={wholeWord}
             onClick={() => setWholeWord((value) => !value)}
           />
@@ -611,6 +613,7 @@ export function SearchPanel() {
             size="sm"
             icon={Regex}
             label={t("search.regex")}
+            portalTip
             active={regex}
             onClick={() => setRegex((value) => !value)}
           />
@@ -620,6 +623,7 @@ export function SearchPanel() {
             className="search-include-toggle"
             icon={ListFilter}
             label={t("search.include")}
+            portalTip
             active={includeOpen || Boolean(include.trim())}
             onClick={() => setIncludeOpen((value) => !value)}
           />

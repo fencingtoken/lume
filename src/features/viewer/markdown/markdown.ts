@@ -94,13 +94,25 @@ function escapeHtml(value: string): string {
     .replace(/"/g, "&quot;");
 }
 
-function codeBlockMarkup(content: string, lang: string, language: Language): string {
+function sourceLine(token: Token): string {
+  const map = token.map;
+  return map && map.length > 0 ? String(map[0] + 1) : "";
+}
+
+function codeBlockMarkup(
+  content: string,
+  lang: string,
+  language: Language,
+  line?: string,
+): string {
   const label = languageLabelFor(lang);
   const highlighted = highlightCode(content, lang);
   const copyLabel = t(language, "markdown.copyCode");
   const copiedLabel = t(language, "markdown.copied");
   return (
-    '<div class="md-code" data-code-block="1">' +
+    '<div class="md-code" data-code-block="1"' +
+    (line ? ' data-source-line="' + line + '"' : "") +
+    ">" +
     '<div class="md-code__head">' +
     '<span class="md-code__lang">' +
     escapeHtml(label) +
@@ -123,11 +135,13 @@ function codeBlockMarkup(content: string, lang: string, language: Language): str
   );
 }
 
-function mermaidMarkup(source: string, language: Language): string {
+function mermaidMarkup(source: string, language: Language, line?: string): string {
   const label = t(language, "markdown.mermaidLoading");
   const alt = t(language, "markdown.diagram");
   return (
-    '<div class="md-mermaid" data-mermaid="1" data-state="pending">' +
+    '<div class="md-mermaid" data-mermaid="1" data-state="pending"' +
+    (line ? ' data-source-line="' + line + '"' : "") +
+    ">" +
     '<pre class="md-mermaid__src" hidden aria-hidden="true">' +
     escapeHtml(source) +
     "</pre>" +
@@ -226,11 +240,23 @@ function createMarkdownIt(language: Language): MarkdownItInstance {
     }
   });
 
+  // Every block carries the 1-based source line where it starts, so search
+  // hits can be routed to the rendered block that contains them.
+  md.core.ruler.after("lume_headings", "lume_source_lines", (state) => {
+    for (const token of state.tokens) {
+      if (!token.map) continue;
+      if (token.type.endsWith("_open")) {
+        token.attrSet("data-source-line", sourceLine(token));
+      }
+    }
+  });
+
   md.renderer.rules.heading_open = (tokens, idx) => {
     const token = tokens[idx];
     const meta = (token.meta ?? {}) as { slug?: string; level?: number };
     const level = meta.level ?? (Number(token.tag.slice(1)) || 1);
     const slug = meta.slug ?? "";
+    const line = sourceLine(token);
     return (
       "<h" +
       level +
@@ -240,7 +266,9 @@ function createMarkdownIt(language: Language): MarkdownItInstance {
       level +
       '" data-heading="' +
       attr(slug) +
-      '">'
+      '"' +
+      (line ? ' data-source-line="' + line + '"' : "") +
+      ">"
     );
   };
 
@@ -277,13 +305,13 @@ function createMarkdownIt(language: Language): MarkdownItInstance {
     const info = token.info ? md.utils.unescapeAll(token.info).trim() : "";
     const language2 = envOf(env).lang ?? language;
     const fence = info.split(/\s+/g)[0] ?? "";
-    if (/^mermaid$/i.test(fence)) return mermaidMarkup(token.content, language2);
-    return codeBlockMarkup(token.content, fence, language2);
+    if (/^mermaid$/i.test(fence)) return mermaidMarkup(token.content, language2, sourceLine(token));
+    return codeBlockMarkup(token.content, fence, language2, sourceLine(token));
   };
 
   md.renderer.rules.code_block = (tokens, idx, _options, env) => {
     const language2 = envOf(env).lang ?? language;
-    return codeBlockMarkup(tokens[idx].content, "", language2);
+    return codeBlockMarkup(tokens[idx].content, "", language2, sourceLine(tokens[idx]));
   };
 
   // -------------------------------------------------------------------------
@@ -372,7 +400,14 @@ function createMarkdownIt(language: Language): MarkdownItInstance {
   // -------------------------------------------------------------------------
   // Tables
   // -------------------------------------------------------------------------
-  md.renderer.rules.table_open = () => '<div class="md-table-wrap"><table class="md-table">\n';
+  md.renderer.rules.table_open = (tokens, idx) => {
+    const line = sourceLine(tokens[idx]);
+    return (
+      '<div class="md-table-wrap"' +
+      (line ? ' data-source-line="' + line + '"' : "") +
+      '><table class="md-table">\n'
+    );
+  };
   md.renderer.rules.table_close = () => "</table></div>\n";
   md.renderer.rules.th_open = (tokens, idx, options, _env, self) => alignCell(tokens, idx, self, options);
   md.renderer.rules.td_open = (tokens, idx, options, _env, self) => alignCell(tokens, idx, self, options);

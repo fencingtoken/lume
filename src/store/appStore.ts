@@ -170,6 +170,8 @@ interface AppState {
   requestSaveAll: () => void;
   /** Flag (or clear) an on-disk change on a tab that has unsaved edits. */
   setTabExternalChange: (tabId: string, externalChange: boolean) => void;
+  /** Clear a one-shot search line target after the viewer has revealed it. */
+  consumeLineTarget: (tabId: string) => void;
   /** Keep the latest unsaved editor text so a tab switch cannot lose it. */
   setTabDraft: (tabId: string, text: string) => void;
   clearTabDraft: (tabId: string) => void;
@@ -2775,6 +2777,20 @@ export const useAppStore = create<AppState>()((set, get) => ({
     set((state) => ({
       tabs: state.tabs.map((item) => (item.id === tabId ? { ...item, externalChange } : item)),
     }));
+  },
+
+  consumeLineTarget(tabId) {
+    set((state) => {
+      let changed = false;
+      const tabs = state.tabs.map((tab) => {
+        if (tab.id !== tabId || tab.target.kind !== "file" || tab.target.line == null) return tab;
+        changed = true;
+        const { line: _line, ...target } = tab.target;
+        return { ...tab, target };
+      });
+      return changed ? { ...state, tabs } : state;
+    });
+    schedulePersist();
   },
 
   setTabDraft(tabId, text) {

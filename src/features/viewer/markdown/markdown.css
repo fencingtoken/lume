@@ -76,6 +76,14 @@
   background: var(--border);
 }
 
+/* Search hit target: a quiet, temporary wash around the rendered block. */
+.md-content .is-search-target {
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 6px var(--accent-soft);
+  transition: background var(--motion-base) var(--motion-ease-standard);
+}
+
 /* Scroll + document measure ---------------------------------------------- */
 
 .md-scroll {

@@ -72,6 +72,8 @@ interface SourceEditorProps {
   onChange: (text: string) => void;
   onSave: () => void;
   onViewReady?: (view: EditorView | null) => void;
+  /** Source line to reveal when the editor mounts (preview -> edit). */
+  initialLine?: number;
 }
 
 /**
@@ -88,6 +90,7 @@ function MarkdownSourceEditor({
   onChange,
   onSave,
   onViewReady,
+  initialLine,
 }: SourceEditorProps) {
   const t = useT();
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -177,6 +180,15 @@ function MarkdownSourceEditor({
     const view = new EditorView({ state, parent: host });
     viewRef.current = view;
     onViewReadyRef.current?.(view);
+    if (initialLine && initialLine > 1) {
+      const line = view.state.doc.line(
+        Math.min(view.state.doc.lines, Math.max(1, Math.trunc(initialLine))),
+      );
+      view.dispatch({
+        selection: { anchor: line.from },
+        effects: EditorView.scrollIntoView(line.from, { y: "start", yMargin: 28 }),
+      });
+    }
     view.focus();
     void loadLanguageForPath(filePath).then((language) => {
       if (language && viewRef.current === view) {
@@ -509,14 +521,41 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
     </div>
   ) : null;
 
+  const sourceStartLineRef = useRef(1);
+  const [sourceStartLine, setSourceStartLine] = useState(1);
+
+  /** Source line of the rendered block currently at the reading position. */
+  const renderedLineAtViewport = useCallback(() => {
+    const scroll = scrollRef.current;
+    const content = contentNode;
+    if (!scroll || !content) return 1;
+    const threshold =
+      scroll.getBoundingClientRect().top + Math.min(120, Math.max(48, scroll.clientHeight * 0.18));
+    let line = 1;
+    for (const block of content.querySelectorAll<HTMLElement>("[data-source-line]")) {
+      const value = Number(block.dataset.sourceLine);
+      if (!Number.isFinite(value)) continue;
+      if (block.getBoundingClientRect().top <= threshold) line = value;
+      else break;
+    }
+    return line;
+  }, [contentNode]);
+
   const switchMode = useCallback((next: Mode) => {
     const previous = modeRef.current;
+    // Preview -> source/edit: keep the reader on the same paragraph instead of
+    // dropping them at line 1.
+    if (previous === "rendered" && next !== "rendered") {
+      const line = renderedLineAtViewport();
+      sourceStartLineRef.current = line;
+      setSourceStartLine(line);
+    }
     modeRef.current = next;
     // Leaving the editor commits the text for the preview/source view (and for
     // the outline) without re-rendering Markdown on every keystroke.
     if (previous === "edit" && latestTextRef.current !== null) setEditorText(latestTextRef.current);
     setMode(next);
-  }, []);
+  }, [renderedLineAtViewport]);
 
   // Coming back to a tab with unsaved Markdown edits re-opens the editor.
   const restoredDirtyRef = useRef(false);
@@ -663,6 +702,54 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
     });
     return () => cancelAnimationFrame(frame);
   }, [load.status, mode, tab.id, scrollToHeadingLocal, onScroll]);
+
+  // Search results carry a source line. Rendered Markdown blocks are tagged
+  // with their starting line, so scroll to the block that contains the hit
+  // (headings, paragraphs, lists, tables and code blocks all work).
+  const lineTargetRef = useRef<string | null>(null);
+  const targetLine =
+    tab.target.kind === "file" && typeof tab.target.line === "number" ? tab.target.line : null;
+  const lineTargetKey =
+    targetLine !== null ? tab.id + ":" + targetLine + ":" + (tab.revealToken ?? 0) : null;
+  useEffect(() => {
+    if (!lineTargetKey || targetLine === null || !contentNode || load.status !== "ready" || mode !== "rendered") {
+      return;
+    }
+    if (lineTargetRef.current === lineTargetKey) return;
+    const frame = requestAnimationFrame(() => {
+      const blocks = Array.from(
+        contentNode.querySelectorAll<HTMLElement>("[data-source-line]"),
+      );
+      if (blocks.length === 0) return;
+      let target: HTMLElement | null = null;
+      for (const block of blocks) {
+        const start = Number(block.dataset.sourceLine);
+        if (!Number.isFinite(start)) continue;
+        if (start <= targetLine) target = block;
+        else break;
+      }
+      target ??= blocks[0] ?? null;
+      if (!target) return;
+      // A search hit can be thousands of pixels down. Smooth scrolling from
+      // the top reads as a long blank flash, so jump directly and let the
+      // highlight provide the spatial cue.
+      target.scrollIntoView({
+        block: "center",
+        inline: "nearest",
+        behavior: "auto",
+      });
+      target.classList.remove("is-search-target");
+      // Force a fresh flash when the same block is targeted again.
+      void target.offsetWidth;
+      target.classList.add("is-search-target");
+      window.setTimeout(() => target?.classList.remove("is-search-target"), 1600);
+      lineTargetRef.current = lineTargetKey;
+      // A search target is one-shot: manual tab switches afterwards should be
+      // ordinary page switches, not replay the scroll/highlight.
+      useAppStore.getState().consumeLineTarget(tab.id);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [contentNode, lineTargetKey, targetLine, load.status, mode]);
 
   // Active heading ---------------------------------------------------------
   useEffect(() => {
@@ -1044,6 +1131,7 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
           key={editorEpoch}
           filePath={filePath}
           initialText={editorInitial}
+          initialLine={sourceStartLine}
           dark={dark}
           lineNumbers={settings.lineNumbers}
           wordWrap={settings.wordWrap}

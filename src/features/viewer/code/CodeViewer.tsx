@@ -662,7 +662,8 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
     if (docVersion === 0) return;
     const line = targetLine ?? lineFromHash(window.location.hash);
     if (line != null) jumpToLine(line);
-  }, [docVersion, tab.revealToken, targetLine, jumpToLine]);
+    if (targetLine != null) useAppStore.getState().consumeLineTarget(tab.id);
+  }, [docVersion, tab.revealToken, targetLine, jumpToLine, tab.id]);
 
   // Support links like file://...#L42 while the viewer is already open.
   useEffect(() => {
@@ -1089,7 +1090,11 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
               label={t("code.goToLine")}
               tip={t("code.goToLine")}
               active={goLineOpen}
-              onClick={openGoToLine}
+              aria-pressed={goLineOpen}
+              onClick={() => {
+                if (goLineOpen) closeGoToLine();
+                else openGoToLine();
+              }}
             />
             <IconButton
               icon={WrapText}
