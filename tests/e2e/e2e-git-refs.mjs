@@ -43,6 +43,14 @@ function assert(condition, message) {
   if (!condition) throw new Error(message);
 }
 
+async function expandCommitBox() {
+  const box = page.locator(".git-commit-box");
+  if ((await box.getAttribute("data-commit-collapsed")) === "true") {
+    await box.locator(".git-commit-box__collapse").click();
+    await page.waitForTimeout(160);
+  }
+}
+
 async function open(theme, lang) {
   await page.goto(base + "/?scene=diff&theme=" + theme + "&lang=" + lang, {
     waitUntil: "networkidle",
@@ -231,6 +239,7 @@ await step("a new local commit appears in history with branch + Local chips", as
   await page.locator(".git-tabs .lm-segmented__item").first().click();
   await page.waitForTimeout(400);
   await rowAction("changes", "README.md", "stage");
+  await expandCommitBox();
   await page.locator(".git-commit-box__input").fill("test: refs e2e");
   await page.waitForTimeout(200);
   await page.locator('[data-action="commit"]').click();

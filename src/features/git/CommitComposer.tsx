@@ -40,7 +40,7 @@ export function CommitComposer({
   onSelectRoot,
 }: CommitComposerProps) {
   const t = useT();
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(true);
   const canCommit = message.trim().length > 0 && stagedCount > 0 && !busy;
   const multiRoot = (roots?.length ?? 0) > 1;
 

@@ -169,6 +169,25 @@ fn is_ignored_name(name: &str) -> bool {
         || name.chars().all(|character| character.is_ascii_digit())
 }
 
+/// True for git metadata whose change alters status or HEAD.
+/// Object and log churn is excluded so a commit does not wake the tree.
+fn is_git_metadata(name: &str) -> bool {
+    matches!(
+        name,
+        "index"
+            | "HEAD"
+            | "packed-refs"
+            | "ORIG_HEAD"
+            | "FETCH_HEAD"
+            | "MERGE_HEAD"
+            | "CHERRY_PICK_HEAD"
+            | "REVERT_HEAD"
+            | "rebase-merge"
+            | "rebase-apply"
+    ) || name.starts_with("index.")
+        || name == "refs"
+        || name == "logs"
+}
 /// Convert an absolute event path into a workspace-relative, forward-slash path.
 /// Returns `None` for the root itself, for paths outside the root (a symlinked
 /// sibling can surface here) and for ignored components.
@@ -178,6 +197,19 @@ fn relative_event_path(root: &Path, path: &Path) -> Option<String> {
     for component in relative.components() {
         let name = component.as_os_str().to_string_lossy();
         if is_ignored_name(&name) {
+            if name == ".git" {
+                // A command-line add/commit/branch switch only touches
+                // metadata below .git; surface one marker so the renderer
+                // refreshes Git without refreshing the file tree.
+                let rest: Vec<String> = relative
+                    .components()
+                    .skip(1)
+                    .map(|part| part.as_os_str().to_string_lossy().to_string())
+                    .collect();
+                if rest.is_empty() || rest.iter().any(|part| is_git_metadata(part)) {
+                    return Some(".git".to_string());
+                }
+            }
             return None;
         }
         parts.push(name.into_owned());
@@ -320,7 +352,7 @@ mod tests {
         let root = unique_dir("ignored");
         for path in [
             "node_modules/pkg/index.js",
-            ".git/HEAD",
+            ".git/objects/ab/cdef",
             "target/debug/app",
             "src/.DS_Store",
             "src/main.rs~",
@@ -331,6 +363,13 @@ mod tests {
             assert!(
                 relative_event_path(&root, &root.join(path)).is_none(),
                 "{path} should be ignored"
+            );
+        }
+        for path in [".git/index", ".git/HEAD", ".git/refs/heads/main", ".git"] {
+            assert_eq!(
+                relative_event_path(&root, &root.join(path)),
+                Some(".git".to_string()),
+                "{path} should surface as the git refresh marker"
             );
         }
         assert_eq!(
@@ -403,6 +442,34 @@ mod tests {
         );
         // A burst of writes may produce more than one batch on some backends;
         // draining prevents a blocked watcher thread during teardown.
+        while receiver.try_recv().is_ok() {}
+        drop(watcher);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn git_index_write_emits_only_the_metadata_marker() {
+        let root = unique_dir("git-metadata");
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        let (sender, receiver) = mpsc::channel::<FsChangeEvent>();
+        let watcher = watch_workspace(&root, move |event| {
+            let _ = sender.send(event);
+        })
+        .expect("watcher starts");
+
+        std::fs::write(root.join(".git/index"), b"fake-index").unwrap();
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let mut marker_seen = false;
+        while std::time::Instant::now() < deadline {
+            if let Ok(event) = receiver.recv_timeout(Duration::from_millis(500)) {
+                if event.paths == vec![".git".to_string()] {
+                    marker_seen = true;
+                    break;
+                }
+            }
+        }
+        assert!(marker_seen, "a .git/index write must emit the .git marker");
         while receiver.try_recv().is_ok() {}
         drop(watcher);
         let _ = std::fs::remove_dir_all(&root);

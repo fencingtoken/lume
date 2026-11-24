@@ -17,7 +17,14 @@ export function EmptyViewer({ workspace }: { workspace: Workspace }) {
         <Logo size={54} />
       </div>
       <h1 className="empty-viewer__title">{workspace.name}</h1>
-      <p className="empty-viewer__path">{workspace.path}</p>
+      <p
+        className="empty-viewer__path"
+        title={workspace.kind === "workspace" ? workspace.specPath ?? workspace.path : workspace.path}
+      >
+        {workspace.kind === "workspace"
+          ? workspace.specPath ?? workspace.path
+          : workspace.path}
+      </p>
       <div className="empty-viewer__actions">
         <button type="button" className="empty-viewer__action" onClick={() => setQuickOpenOpen(true)}>
           <FileSearch size={17} />

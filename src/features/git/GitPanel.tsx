@@ -1049,17 +1049,6 @@ export function GitPanel() {
               )}
             </button>
           ) : null}
-          <button
-            type="button"
-            className={clsx("git-action", "git-action--icon", refreshing && "is-busy")}
-            data-action="refresh"
-            aria-label={t("git.refresh")}
-            title={t("git.refresh")}
-            disabled={!workspaceId || refreshing}
-            onClick={refresh}
-          >
-            <RefreshCw size={13} strokeWidth={1.9} aria-hidden="true" />
-          </button>
         </div>
       ) : null}
 

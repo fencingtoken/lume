@@ -59,6 +59,14 @@ function assert(condition, message) {
   if (!condition) throw new Error(message);
 }
 
+async function expandCommitBox() {
+  const box = page.locator(".git-commit-box");
+  if ((await box.getAttribute("data-commit-collapsed")) === "true") {
+    await box.locator(".git-commit-box__collapse").click();
+    await page.waitForTimeout(160);
+  }
+}
+
 async function open(scene, theme, lang) {
   await page.goto(base + "/?scene=" + scene + "&theme=" + theme + "&lang=" + lang, {
     waitUntil: "networkidle",
@@ -342,7 +350,8 @@ await step("collapsing a folder survives a refresh", async () => {
     "docs did not collapse",
   );
   assert((await toggle.getAttribute("aria-expanded")) === "false", "aria-expanded not false");
-  await page.locator('[data-action="refresh"]').click();
+  // The changes view has no manual refresh now; use the native menu fallback.
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent("lume:menu", { detail: "refresh" })));
   await page.waitForTimeout(1400);
   assert(
     (await dirNode("untracked", "docs").locator("> .git-tree__children").count()) === 0,
@@ -467,6 +476,7 @@ await step("deleting an untracked folder applies to its descendants", async () =
 // ---------------------------------------------------------------------------
 
 await step("commit button stays disabled without a message or staged changes", async () => {
+  await expandCommitBox();
   const button = page.locator('[data-action="commit"]');
   assert(await button.isDisabled(), "commit enabled with no staged changes");
   await rowAction("changes", "README.md", "stage");
@@ -484,6 +494,7 @@ await step("commit button stays disabled without a message or staged changes", a
 });
 
 await step("committing with the button clears the message and refreshes history", async () => {
+  await expandCommitBox();
   await rowAction("changes", "src/components/Button.tsx", "stage");
   await rowAction("untracked", "docs/product-notes.md", "stage");
   await waitVisible(fileRow("staged", "docs/product-notes.md"));
@@ -503,6 +514,7 @@ await step("committing with the button clears the message and refreshes history"
 });
 
 await step("Cmd+Enter commits the staged index", async () => {
+  await expandCommitBox();
   await rowAction("untracked", "src/app/state.ts", "stage");
   await waitVisible(fileRow("staged", "src/app/state.ts"));
   const input = page.locator(".git-commit-box__input");
@@ -572,6 +584,7 @@ await noOverflow("ink app at 1440px");
 await open("diff", "paper", "zh");
 
 await step("paper tree and flat render at 1440px with zh labels", async () => {
+  await expandCommitBox();
   await waitVisible(section("staged"));
   const labels = await page.locator(".git-section__head .git-group__label").allInnerTexts();
   for (const label of ["已暂存", "变更", "未跟踪"]) {
