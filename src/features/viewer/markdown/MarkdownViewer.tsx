@@ -286,8 +286,10 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
 
   const [load, setLoad] = useState<LoadState>({ status: "loading" });
   const [reloadToken, setReloadToken] = useState(0);
-  const [mode, setMode] = useState<Mode>("rendered");
-  const modeRef = useRef<Mode>("rendered");
+  const markdownDefaultMode = useAppStore((state) => state.settings.markdownDefaultMode);
+  const initialMode: Mode = markdownDefaultMode === "edit" ? "edit" : "rendered";
+  const [mode, setMode] = useState<Mode>(initialMode);
+  const modeRef = useRef<Mode>(initialMode);
   const [linkCopied, setLinkCopied] = useState(false);
   const [editorText, setEditorText] = useState<string | null>(null);
   const [editorEpoch, setEditorEpoch] = useState(0);

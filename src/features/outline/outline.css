@@ -106,6 +106,15 @@
   background: var(--accent);
 }
 
+.outline__symbol-kind {
+  flex: 0 0 auto;
+  margin-right: 5px;
+  color: var(--text-3);
+  font-size: 9px;
+  font-variant: small-caps;
+  letter-spacing: 0.02em;
+}
+
 .outline__text {
   min-width: 0;
   overflow: hidden;

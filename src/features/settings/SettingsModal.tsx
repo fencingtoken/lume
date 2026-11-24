@@ -371,6 +371,27 @@ export function SettingsModal() {
           ),
         },
         {
+          key: "markdown-default-mode",
+          label: t("settings.markdownDefaultMode"),
+          hint: t("settings.markdownDefaultMode.desc"),
+          keywords: ["markdown", "preview", "edit", "source"],
+          content: (
+            <Row
+              label={t("settings.markdownDefaultMode")}
+              hint={t("settings.markdownDefaultMode.desc")}
+            >
+              <Segmented<"preview" | "edit">
+                value={settings.markdownDefaultMode}
+                onChange={(markdownDefaultMode) => updateSettings({ markdownDefaultMode })}
+                options={[
+                  { value: "preview", label: t("settings.markdownDefaultMode.preview") },
+                  { value: "edit", label: t("settings.markdownDefaultMode.edit") },
+                ]}
+              />
+            </Row>
+          ),
+        },
+        {
           key: "outline",
           label: t("settings.outline"),
           content: (

@@ -23,6 +23,7 @@ import { TerminalPanel } from "@/features/terminal/TerminalPanel";
 import { Logo } from "@/ui/Logo";
 import type { FsChangeEvent } from "@/types";
 import { isMarkdownPath } from "@/lib/language";
+import { isCodeSymbolPath } from "@/features/viewer/code/symbols";
 import { isTauri } from "@/lib/platform";
 import { translate, useT } from "@/i18n";
 import { api } from "@/lib/ipc";
@@ -537,7 +538,7 @@ export default function App() {
     // Narrow windows give the two viewers the outline's space instead.
     !(splitOpen && narrowViewport) &&
     activeFilePath !== null &&
-    isMarkdownPath(activeFilePath);
+    (isMarkdownPath(activeFilePath) || isCodeSymbolPath(activeFilePath));
 
   // Recently used code/Markdown viewers stay mounted (visible or hidden) so a
   // tab switch never re-reads a file or rebuilds the CodeMirror/Markdown DOM.

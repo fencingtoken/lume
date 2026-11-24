@@ -1,4 +1,4 @@
-import type { MouseEvent as ReactMouseEvent } from "react";
+import { useRef, type MouseEvent as ReactMouseEvent } from "react";
 import { Search, RefreshCw, Settings2, PanelLeft, Sun, Moon } from "lucide-react";
 import { useAppStore } from "@/store/appStore";
 import { useT } from "@/i18n";
@@ -25,27 +25,67 @@ export function TitleBar() {
   const updateSettings = useAppStore((state) => state.updateSettings);
   const themeLabel = resolveTheme(theme);
 
-  // data-tauri-drag-region only covers the header element itself; every child
-  // wrapper blocks it. Delegate mousedown from non-interactive space so the
-  // whole titlebar is a drag handle while buttons keep working.
+  const dragStartRef = useRef<{ x: number; y: number } | null>(null);
+  const dragListenersRef = useRef<(() => void) | null>(null);
+
+  const isInteractive = (target: EventTarget | null): boolean =>
+    target instanceof HTMLElement &&
+    Boolean(target.closest('button, a, input, textarea, select, [role="button"], [data-no-drag]'));
+
+  // Start the native drag only after the pointer actually moves. Calling
+  // startDragging on mousedown used to swallow the titlebar double-click that
+  // macOS uses for Zoom/Minimize.
   const beginWindowDrag = (event: ReactMouseEvent<HTMLElement>) => {
-    if (!isMac || !isTauri || event.button !== 0) return;
-    const target = event.target as HTMLElement;
-    if (target.closest('button, a, input, textarea, select, [role="button"], [data-no-drag]')) {
-      return;
-    }
+    if (!isMac || !isTauri || event.button !== 0 || isInteractive(event.target)) return;
+    dragStartRef.current = { x: event.clientX, y: event.clientY };
+    dragListenersRef.current?.();
+
+    const cleanup = () => {
+      window.removeEventListener("mousemove", onMove, true);
+      window.removeEventListener("mouseup", onUp, true);
+      dragStartRef.current = null;
+      dragListenersRef.current = null;
+    };
+    const onMove = (moveEvent: MouseEvent) => {
+      const start = dragStartRef.current;
+      if (!start) return;
+      if (Math.hypot(moveEvent.clientX - start.x, moveEvent.clientY - start.y) < 4) return;
+      cleanup();
+      moveEvent.preventDefault();
+      void import("@tauri-apps/api/window")
+        .then(({ getCurrentWindow }) => getCurrentWindow().startDragging())
+        .catch(() => undefined);
+    };
+    const onUp = () => cleanup();
+    dragListenersRef.current = cleanup;
+    window.addEventListener("mousemove", onMove, true);
+    window.addEventListener("mouseup", onUp, true);
+  };
+
+  const handleTitleBarDoubleClick = (event: ReactMouseEvent<HTMLElement>) => {
+    if (!isMac || !isTauri || isInteractive(event.target)) return;
     event.preventDefault();
-    void import("@tauri-apps/api/window")
-      .then(({ getCurrentWindow }) => getCurrentWindow().startDragging())
-      .catch(() => undefined);
+    void (async () => {
+      try {
+        const { invoke } = await import("@tauri-apps/api/core");
+        const action = await invoke<string>("macos_double_click_action");
+        if (action === "none") return;
+        const { getCurrentWindow } = await import("@tauri-apps/api/window");
+        const window = getCurrentWindow();
+        if (action === "minimize") await window.minimize();
+        else await window.toggleMaximize();
+      } catch {
+        // Native window actions are an enhancement; never break the titlebar.
+      }
+    })();
   };
 
   return (
     <header
       className="titlebar drag-region"
-      data-tauri-drag-region
       style={{ paddingLeft: isMac ? 82 : 12 }}
       onMouseDown={beginWindowDrag}
+      onDoubleClick={handleTitleBarDoubleClick}
     >
       <div className="titlebar__left">
         <WorkspaceSwitcher />

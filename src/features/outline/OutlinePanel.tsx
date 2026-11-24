@@ -3,15 +3,35 @@ import clsx from "clsx";
 import { ListTree } from "lucide-react";
 import { focusedTabIdOf, useAppStore } from "@/store/appStore";
 import { isMarkdownPath } from "@/lib/language";
-import { useT } from "@/i18n";
+import { useT, type TKey } from "@/i18n";
 import { EmptyState } from "@/ui/EmptyState";
-import { scrollToHeading, useOutlineStore } from "@/features/viewer/markdown/outlineStore";
+import {
+  requestCodeSymbolJump,
+  scrollToHeading,
+  useOutlineStore,
+} from "@/features/viewer/markdown/outlineStore";
+import {
+  isCodeSymbolPath,
+  type CodeSymbolKind,
+} from "@/features/viewer/code/symbols";
 import "./outline.css";
 
 function cssEscape(value: string): string {
   if (typeof CSS !== "undefined" && typeof CSS.escape === "function") return CSS.escape(value);
   return value.replace(/["\\]/g, "\\$&");
 }
+
+const SYMBOL_KIND_KEY: Record<CodeSymbolKind, TKey> = {
+  function: "code.symbolKind.function",
+  method: "code.symbolKind.method",
+  class: "code.symbolKind.class",
+  interface: "code.symbolKind.interface",
+  type: "code.symbolKind.type",
+  enum: "code.symbolKind.enum",
+  variable: "code.symbolKind.variable",
+  constant: "code.symbolKind.constant",
+  module: "code.symbolKind.module",
+};
 
 export function OutlinePanel() {
   const t = useT();
@@ -20,11 +40,14 @@ export function OutlinePanel() {
   const focusedTabId = useAppStore((state) => focusedTabIdOf(state));
   const headings = useOutlineStore((state) => state.headings);
   const activeId = useOutlineStore((state) => state.activeId);
+  const codeSymbolsByTab = useOutlineStore((state) => state.codeSymbols);
   const listRef = useRef<HTMLDivElement | null>(null);
 
   const activeTab = tabs.find((tab) => tab.id === focusedTabId) ?? null;
   const activePath = activeTab?.target.kind === "file" ? activeTab.target.path : null;
   const isMarkdown = activePath !== null && isMarkdownPath(activePath);
+  const codeSymbols = activeTab ? codeSymbolsByTab[activeTab.id] ?? [] : [];
+  const isCodeFile = activePath !== null && isCodeSymbolPath(activePath);
 
   const minLevel = useMemo(() => {
     if (headings.length === 0) return 1;
@@ -40,6 +63,41 @@ export function OutlinePanel() {
     );
     element?.scrollIntoView({ block: "nearest" });
   }, [activeId]);
+
+  if (isCodeFile) {
+    return (
+      <div className="outline">
+        <div className="outline__head">
+          <span className="outline__title">{t("code.symbols")}</span>
+          {codeSymbols.length > 0 ? <span className="outline__count">{codeSymbols.length}</span> : null}
+        </div>
+        {codeSymbols.length === 0 ? (
+          <EmptyState compact icon={ListTree} title={t("code.symbolsEmpty")} />
+        ) : (
+          <nav className="outline__nav" aria-label={t("code.symbols")}>
+            <div className="outline__list">
+              {codeSymbols.map((symbol) => (
+                <button
+                  key={symbol.id}
+                  type="button"
+                  className="outline__item outline__item--symbol"
+                  style={{ paddingLeft: 12 + symbol.depth * 13 }}
+                  title={symbol.name + " · " + t(SYMBOL_KIND_KEY[symbol.kind])}
+                  onClick={() => {
+                    if (activeTab) requestCodeSymbolJump(activeTab.id, symbol.line);
+                  }}
+                >
+                  <span className="outline__marker" aria-hidden="true" />
+                  <span className="outline__symbol-kind">{t(SYMBOL_KIND_KEY[symbol.kind])}</span>
+                  <span className="outline__text">{symbol.name}</span>
+                </button>
+              ))}
+            </div>
+          </nav>
+        )}
+      </div>
+    );
+  }
 
   if (!isMarkdown) {
     return (

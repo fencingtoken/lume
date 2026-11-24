@@ -50,6 +50,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   tabBarMode: "scroll",
   autoRefresh: true,
   editableText: true,
+  markdownDefaultMode: "preview",
 };
 
 export const DEFAULT_SESSION = {

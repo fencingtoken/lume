@@ -32,6 +32,8 @@ export interface AppSettings {
   autoRefresh: boolean;
   /** Text files open in an editor; images/PDF/Office/media stay read-only previews. */
   editableText: boolean;
+  /** Initial Markdown view mode for a newly opened tab. */
+  markdownDefaultMode: "preview" | "edit";
 }
 
 /**

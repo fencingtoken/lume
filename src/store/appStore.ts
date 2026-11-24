@@ -358,6 +358,8 @@ function sanitizeSettings(settings: AppSettings): AppSettings {
       : DEFAULT_SETTINGS.ignorePatterns,
     editableText:
       typeof settings.editableText === "boolean" ? settings.editableText : DEFAULT_SETTINGS.editableText,
+    markdownDefaultMode:
+      settings.markdownDefaultMode === "edit" ? "edit" : "preview",
   };
 }
 

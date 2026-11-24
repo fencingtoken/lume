@@ -39,7 +39,10 @@ import {
 } from "lucide-react";
 import type { FileContent, ViewerProps } from "@/types";
 import { useT } from "@/i18n";
+import { isMac } from "@/lib/platform";
 import { api, copyText, openPath, revealPath } from "@/lib/ipc";
+import { rootsOf } from "@/store/appStore";
+import type { SearchHit } from "@/types";
 import { takePrefetchedFile } from "@/lib/filePrefetch";
 import { formatBytes } from "@/lib/format";
 import { useAppStore } from "@/store/appStore";
@@ -52,6 +55,8 @@ import { FindPanel } from "./FindPanel";
 import { errorMessage, useDraftPersistence, useFileSave } from "./useFileSave";
 import { readClipboard, viewerMenuItems } from "./contextMenu";
 import { jsonFlavorForPath, type JsonFlavor } from "./json/jsonFlavor";
+import { useOutlineStore } from "@/features/viewer/markdown/outlineStore";
+import { declarationPattern, extractCodeSymbols } from "./symbols";
 import { JsonToolbarGroup } from "./json/JsonToolbar";
 import { JsonTree } from "./json/JsonTreeView";
 import { buildJsonTree, type JsonTreeModel } from "./json/jsonTree";
@@ -222,6 +227,12 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
   const [goLineOpen, setGoLineOpen] = useState(false);
   const [anchor, setAnchor] = useState<{ line: number; nonce: number } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [definitionMenu, setDefinitionMenu] = useState<{
+    x: number;
+    y: number;
+    hits: SearchHit[];
+  } | null>(null);
+  const definitionClickRef = useRef<(event: MouseEvent, view: EditorView) => boolean>(() => false);
 
   const jsonFlavor = jsonFlavorForPath(path);
   const jsonFlavorRef = useRef<JsonFlavor | null>(jsonFlavor);
@@ -229,6 +240,7 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
   const [jsonMode, setJsonMode] = useState<"editor" | "tree">("editor");
   const [jsonState, setJsonState] = useState<JsonValidation>({ status: "unknown", text: "" });
   const jsonTimerRef = useRef<number | null>(null);
+  const symbolTimerRef = useRef<number | null>(null);
 
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
@@ -303,6 +315,28 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
     };
   }, []);
 
+  const publishSymbols = useCallback(
+    (text: string) => {
+      if (!path) {
+        useOutlineStore.getState().clearCodeSymbols(tab.id);
+        return;
+      }
+      useOutlineStore.getState().setCodeSymbols(tab.id, extractCodeSymbols(path, text));
+    },
+    [path, tab.id],
+  );
+
+  const scheduleSymbols = useCallback(
+    (text: string) => {
+      if (symbolTimerRef.current !== null) window.clearTimeout(symbolTimerRef.current);
+      symbolTimerRef.current = window.setTimeout(() => {
+        symbolTimerRef.current = null;
+        publishSymbols(text);
+      }, 250);
+    },
+    [publishSymbols],
+  );
+
   const onDocChanged = useCallback(
     (text: string) => {
       lastDocRef.current = text;
@@ -310,8 +344,9 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
       useAppStore.getState().setTabDirty(tab.id, true);
       draft.schedule(text);
       scheduleJsonValidation(text);
+      scheduleSymbols(text);
     },
-    [tab.id, draft, scheduleJsonValidation],
+    [tab.id, draft, scheduleJsonValidation, scheduleSymbols],
   );
   const onDocChangedRef = useRef(onDocChanged);
   onDocChangedRef.current = onDocChanged;
@@ -393,6 +428,19 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
     return () => window.removeEventListener("lume:editor-command", handler);
   }, [tab.id]);
 
+  useEffect(() => {
+    if (status !== "ready") return;
+    const text = viewRef.current?.state.doc.toString() ?? content?.content ?? "";
+    publishSymbols(text);
+  }, [status, content, docVersion, publishSymbols]);
+
+  useEffect(() => {
+    return () => {
+      if (symbolTimerRef.current !== null) window.clearTimeout(symbolTimerRef.current);
+      useOutlineStore.getState().clearCodeSymbols(tab.id);
+    };
+  }, [tab.id]);
+
   const jumpToLine = useCallback((requested: number) => {
     const view = viewRef.current;
     if (!view) return;
@@ -408,6 +456,17 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
     anchorNonceRef.current += 1;
     setAnchor({ line: lineNumber, nonce: anchorNonceRef.current });
   }, []);
+
+  useEffect(() => {
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent<{ tabId: string; line: number }>).detail;
+      if (!detail || detail.tabId !== tab.id) return;
+      jumpToLine(detail.line);
+      viewRef.current?.focus();
+    };
+    window.addEventListener("lume:code-symbol-jump", handler);
+    return () => window.removeEventListener("lume:code-symbol-jump", handler);
+  }, [jumpToLine, tab.id]);
 
   const openFind = useCallback(() => {
     const view = viewRef.current;
@@ -474,6 +533,12 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
         highlightSelectionMatches({ highlightWordAroundCursor: false, wholeWords: true, maxMatches: 120 }),
         bracketMatching(),
         foldGutter(),
+        EditorView.domEventHandlers({
+          mousedown: (event, view) => {
+            if (event.button !== 0 || !(isMac ? event.metaKey : event.ctrlKey)) return false;
+            return definitionClickRef.current(event, view);
+          },
+        }),
         editable
           ? EditorView.updateListener.of((update) => {
               if (!update.docChanged) return;
@@ -754,6 +819,71 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
     if (path) void openPath(path);
   }, [path]);
 
+  const handleDefinitionClick = useCallback(
+    (event: MouseEvent, view: EditorView): boolean => {
+      const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
+      if (pos == null) return false;
+      const word = view.state.wordAt(pos);
+      if (!word) return false;
+      const name = view.state.sliceDoc(word.from, word.to);
+      const localLine = view.state.doc.lineAt(pos).number;
+      const text = view.state.doc.toString();
+      const local = extractCodeSymbols(path, text).filter(
+        (symbol) => symbol.name === name && symbol.line !== localLine,
+      );
+      if (local.length > 0) {
+        event.preventDefault();
+        jumpToLine(local[0].line);
+        return true;
+      }
+      const roots = rootsOf(workspace);
+      if (roots.length === 0) return false;
+      event.preventDefault();
+      const pattern = declarationPattern(path, name);
+      void Promise.allSettled(
+        roots.map((root) =>
+          api.searchText({
+            workspacePath: root.path,
+            query: pattern,
+            regex: true,
+            caseSensitive: true,
+            wholeWord: false,
+            include: null,
+            exclude: null,
+            ignore: workspace.ignore ?? [],
+            maxResults: 20,
+          }),
+        ),
+      ).then((settled) => {
+        const hits: SearchHit[] = [];
+        const seen = new Set<string>();
+        for (const result of settled) {
+          if (result.status !== "fulfilled") continue;
+          for (const hit of result.value.hits) {
+            const key = hit.path + ":" + hit.line;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            hits.push(hit);
+          }
+        }
+        if (hits.length === 0) {
+          setToast(tRef.current("code.definitionNotFound"));
+          return;
+        }
+        if (hits.length === 1) {
+          useAppStore.getState().openFile(hits[0].path, {
+            line: hits[0].line,
+            workspaceId: workspace.id,
+          });
+          return;
+        }
+        setDefinitionMenu({ x: event.clientX, y: event.clientY, hits: hits.slice(0, 20) });
+      });
+      return true;
+    },
+    [jumpToLine, path, workspace],
+  );
+  definitionClickRef.current = handleDefinitionClick;
   const copyLinkForLine = useCallback(
     async (line: number) => {
       if (!path) return;
@@ -1217,6 +1347,26 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
             </div>
           ) : null}
 
+          {definitionMenu ? (
+            <Menu
+              x={definitionMenu.x}
+              y={definitionMenu.y}
+              minWidth={260}
+              onClose={() => setDefinitionMenu(null)}
+              items={definitionMenu.hits.map((hit) => ({
+                id: hit.path + ":" + hit.line,
+                label: hit.relPath + " : " + hit.line,
+                icon: FileText,
+                onSelect: () => {
+                  useAppStore.getState().openFile(hit.path, {
+                    line: hit.line,
+                    workspaceId: workspace.id,
+                  });
+                  setDefinitionMenu(null);
+                },
+              }))}
+            />
+          ) : null}
           {menu ? (
             <Menu
               x={menu.x}

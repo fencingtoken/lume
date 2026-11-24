@@ -30,6 +30,29 @@ fn set_app_language(app: tauri::AppHandle, language: String) -> Result<(), Strin
     Ok(())
 }
 
+/// The user's macOS "double-click a window's title bar to" preference.
+#[tauri::command]
+fn macos_double_click_action() -> String {
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(output) = std::process::Command::new("defaults")
+            .args(["read", "-g", "AppleActionOnDoubleClick"])
+            .output()
+        {
+            let value = String::from_utf8_lossy(&output.stdout)
+                .trim()
+                .to_lowercase();
+            if value == "minimize" {
+                return "minimize".into();
+            }
+            if value == "none" {
+                return "none".into();
+            }
+        }
+    }
+    "maximize".into()
+}
+
 #[tauri::command]
 fn app_info(app: tauri::AppHandle) -> AppInfo {
     AppInfo {
@@ -79,6 +102,7 @@ pub fn run() {
         .register_uri_scheme_protocol("lume", |_app, request| protocol::handle(request))
         .invoke_handler(tauri::generate_handler![
             app_info,
+            macos_double_click_action,
             set_app_language,
             app_state::state_load,
             app_state::state_save,

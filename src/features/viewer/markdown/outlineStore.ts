@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { CodeSymbol } from "@/features/viewer/code/symbols";
 import type { Heading } from "./markdown";
 
 /**
@@ -10,18 +11,31 @@ import type { Heading } from "./markdown";
 interface OutlineState {
   headings: Heading[];
   activeId: string | null;
+  codeSymbols: Record<string, CodeSymbol[]>;
   setOutline: (headings: Heading[]) => void;
   setActiveId: (id: string | null) => void;
+  setCodeSymbols: (tabId: string, symbols: CodeSymbol[]) => void;
+  clearCodeSymbols: (tabId: string) => void;
   reset: () => void;
 }
 
 export const useOutlineStore = create<OutlineState>()((set) => ({
   headings: [],
   activeId: null,
+  codeSymbols: {},
   setOutline: (headings) => set({ headings }),
+  setCodeSymbols: (tabId, symbols) =>
+    set((state) => ({ codeSymbols: { ...state.codeSymbols, [tabId]: symbols } })),
+  clearCodeSymbols: (tabId) =>
+    set((state) => {
+      if (!(tabId in state.codeSymbols)) return state;
+      const codeSymbols = { ...state.codeSymbols };
+      delete codeSymbols[tabId];
+      return { codeSymbols };
+    }),
   setActiveId: (activeId) =>
     set((state) => (state.activeId === activeId ? state : { activeId })),
-  reset: () => set({ headings: [], activeId: null }),
+  reset: () => set({ headings: [], activeId: null, codeSymbols: {} }),
 }));
 
 export type HeadingScrollHandler = (id: string) => void;
@@ -62,4 +76,11 @@ export function consumePendingAnchor(): string | null {
 
 export function resetOutline(): void {
   useOutlineStore.getState().reset();
+}
+
+/** Ask the viewer for a specific tab to reveal a code symbol line. */
+export function requestCodeSymbolJump(tabId: string, line: number): void {
+  window.dispatchEvent(
+    new CustomEvent("lume:code-symbol-jump", { detail: { tabId, line } }),
+  );
 }
