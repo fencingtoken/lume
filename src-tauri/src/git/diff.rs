@@ -13,7 +13,17 @@ use super::repo::{
 use super::GitDiff;
 
 #[tauri::command]
-pub fn git_worktree_diff(workspace_path: String, rel_path: String) -> Result<GitDiff, String> {
+pub async fn git_worktree_diff(
+    workspace_path: String,
+    rel_path: String,
+) -> Result<GitDiff, String> {
+    crate::blocking::run(move || git_worktree_diff_sync(workspace_path, rel_path)).await
+}
+
+pub(crate) fn git_worktree_diff_sync(
+    workspace_path: String,
+    rel_path: String,
+) -> Result<GitDiff, String> {
     let (repo, workspace) = open_repo(&workspace_path)?;
     let workdir = canonical_workdir(&repo)?;
     let prefix = workspace_prefix(&workspace, &workdir);
@@ -139,7 +149,15 @@ fn build_diff(
 }
 
 #[tauri::command]
-pub fn git_commit_diff(
+pub async fn git_commit_diff(
+    workspace_path: String,
+    commit_id: String,
+    rel_path: String,
+) -> Result<GitDiff, String> {
+    crate::blocking::run(move || git_commit_diff_sync(workspace_path, commit_id, rel_path)).await
+}
+
+pub(crate) fn git_commit_diff_sync(
     workspace_path: String,
     commit_id: String,
     rel_path: String,
@@ -245,28 +263,30 @@ mod tests {
         );
 
         let modified =
-            git_worktree_diff(temp.display(), "src/app.ts".into()).expect("modified diff");
+            git_worktree_diff_sync(temp.display(), "src/app.ts".into()).expect("modified diff");
         assert_eq!(modified.original, "const a = 1;\n");
         assert_eq!(modified.modified, "const a = 2;\n");
         assert!(!modified.binary);
         assert_eq!(modified.status, "modified");
 
-        let added = git_worktree_diff(temp.display(), "src/new.ts".into()).expect("added diff");
+        let added =
+            git_worktree_diff_sync(temp.display(), "src/new.ts".into()).expect("added diff");
         assert_eq!(added.original, "");
         assert_eq!(added.modified, "export const fresh = true;\n");
         assert_eq!(added.status, "untracked");
 
         let deleted =
-            git_worktree_diff(temp.display(), "src/gone.ts".into()).expect("deleted diff");
+            git_worktree_diff_sync(temp.display(), "src/gone.ts".into()).expect("deleted diff");
         assert_eq!(deleted.original, "export {};\n");
         assert_eq!(deleted.modified, "");
         assert_eq!(deleted.status, "deleted");
 
-        let binary = git_worktree_diff(temp.display(), "assets/logo.png".into()).expect("binary");
+        let binary =
+            git_worktree_diff_sync(temp.display(), "assets/logo.png".into()).expect("binary");
         assert!(binary.binary);
         assert_eq!(binary.original, "");
         assert_eq!(binary.modified, "");
 
-        assert!(git_worktree_diff(temp.display(), "src/missing.ts".into()).is_err());
+        assert!(git_worktree_diff_sync(temp.display(), "src/missing.ts".into()).is_err());
     }
 }

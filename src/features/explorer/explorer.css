@@ -170,6 +170,10 @@
    the entire tree. */
 
 .explorer-row {
+  /* Off-screen rows (thousands in a large expanded folder) skip layout and
+     paint; the fixed 30px intrinsic size keeps the scrollbar stable. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 30px;
   position: relative;
   display: flex;
   align-items: center;

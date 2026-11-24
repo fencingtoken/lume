@@ -1,5 +1,6 @@
 mod app_menu;
 mod app_state;
+mod blocking;
 mod file_watcher;
 mod files;
 mod git;

@@ -116,7 +116,7 @@ pub fn fs_write(
 mod tests {
     use super::*;
 
-    use super::super::read::fs_read_file;
+    use super::super::read::fs_read_file_sync;
     use super::super::test_support::temp_dir;
 
     #[test]
@@ -124,7 +124,7 @@ mod tests {
         let root = temp_dir("write");
         let path = root.join("note.md");
         fs::write(&path, "# old\n").unwrap();
-        let before = fs_read_file(path.to_string_lossy().to_string(), None).unwrap();
+        let before = fs_read_file_sync(path.to_string_lossy().to_string(), None).unwrap();
 
         let result = fs_write(
             path.to_string_lossy().to_string(),
@@ -227,7 +227,7 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), "two");
 
         // A matching mtime (read back from disk) is accepted.
-        let current = fs_read_file(path.to_string_lossy().to_string(), None).unwrap();
+        let current = fs_read_file_sync(path.to_string_lossy().to_string(), None).unwrap();
         assert!(fs_write(
             path.to_string_lossy().to_string(),
             "four".to_string(),

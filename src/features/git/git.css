@@ -395,6 +395,8 @@
 }
 
 .git-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 27px;
   display: flex;
   align-items: center;
   gap: 8px;

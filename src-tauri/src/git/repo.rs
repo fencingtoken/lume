@@ -291,7 +291,7 @@ mod tests {
     use super::super::test_support::*;
     use super::*;
 
-    use crate::git::{git_info, git_status};
+    use crate::git::{git_info_sync, git_status_sync};
 
     #[test]
     fn handles_non_utf8_bytes_without_panicking() {
@@ -317,8 +317,8 @@ mod tests {
             fs::write(&path, "binary name\n").unwrap();
         }
 
-        let entries = git_status(temp.display(), Vec::new()).expect("status");
+        let entries = git_status_sync(temp.display(), Vec::new()).expect("status");
         assert!(entries.iter().all(|entry| entry.status != "conflicted"));
-        assert!(git_info(temp.display()).expect("info").is_some());
+        assert!(git_info_sync(temp.display()).expect("info").is_some());
     }
 }

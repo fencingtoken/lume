@@ -11,6 +11,7 @@ import { TabBar } from "@/features/tabs/TabBar";
 import { ViewerPane } from "@/features/viewer/ViewerPane";
 import { SplitPane } from "@/features/viewer/SplitPane";
 import { EmptyViewer } from "@/features/viewer/EmptyViewer";
+import { CachedViewerLayer, useTextViewerCache } from "@/features/viewer/ViewerCache";
 import { Welcome } from "@/features/workspace/Welcome";
 import { OutlinePanel } from "@/features/outline/OutlinePanel";
 import { CommandPalette } from "@/features/command/CommandPalette";
@@ -476,6 +477,23 @@ export default function App() {
     activeFilePath !== null &&
     isMarkdownPath(activeFilePath);
 
+  // Recently used code/Markdown viewers stay mounted (visible or hidden) so a
+  // tab switch never re-reads a file or rebuilds the CodeMirror/Markdown DOM.
+  // The cache expires entries on tab close, workspace switch and when a target
+  // disappears (see useTextViewerCache), and caps itself at four viewers.
+  const viewerCache = useTextViewerCache({
+    tabs,
+    activeTabId,
+    secondaryTabId,
+    workspaceId: activeWorkspaceId,
+  });
+  // Pane bodies and the hidden pool are plain DOM targets. Cached layers are
+  // moved between them imperatively (see ViewerCache), never re-parented by
+  // React, so a viewer instance survives a switch between panes and the pool.
+  const [primaryBody, setPrimaryBody] = useState<HTMLDivElement | null>(null);
+  const [secondaryBody, setSecondaryBody] = useState<HTMLDivElement | null>(null);
+  const [viewerPool, setViewerPool] = useState<HTMLDivElement | null>(null);
+
   // Drawers keep their DOM for one exit beat; only App-level state coordinates it.
   const terminal = usePresence(terminalOpen, MOTION.terminalExit);
   const outline = usePresence(showOutline && workspace !== null, MOTION.outlineExit);
@@ -537,6 +555,18 @@ export default function App() {
 
   const showWelcome = welcomeOpen || !workspace;
   const primaryFocused = !splitOpen || focusedPane === "primary";
+  // Only the visible slots receive a cached layer; the rest stay parked in the
+  // hidden pool. The welcome screen covers the stage, so every layer hides then.
+  const primaryCacheId = showWelcome ? null : viewerCache.primaryId;
+  const secondaryCacheId = showWelcome || !splitOpen ? null : viewerCache.secondaryId;
+  const cacheHostFor = (id: string): HTMLDivElement | null =>
+    id === primaryCacheId ? primaryBody : id === secondaryCacheId ? secondaryBody : null;
+  const cacheActiveFor = (id: string): boolean =>
+    id === primaryCacheId
+      ? primaryFocused
+      : id === secondaryCacheId
+        ? focusedPane === "secondary"
+        : false;
 
   return (
     <div
@@ -586,6 +616,15 @@ export default function App() {
             style={
               { "--split-percent": (splitRatioLive * 100).toFixed(2) + "%" } as CSSProperties
             }
+            // Cached viewers live in portals, so a click inside the visible
+            // layer never reaches the pane's own React capture handler. Resolve
+            // the focused pane from the DOM ancestor instead.
+            onPointerDownCapture={(event) => {
+              if (!splitOpen) return;
+              const pane = (event.target as HTMLElement | null)?.closest?.("[data-pane]");
+              const name = pane instanceof HTMLElement ? pane.dataset.pane : undefined;
+              if (name === "primary" || name === "secondary") setFocusedPane(name);
+            }}
           >
             <div
               className={
@@ -597,18 +636,20 @@ export default function App() {
                 if (splitOpen) setFocusedPane("primary");
               }}
             >
-              <div className="app-viewer__pane-body">
+              <div className="app-viewer__pane-body" ref={setPrimaryBody}>
                 {showWelcome ? (
                   <Welcome />
                 ) : activeTab ? (
-                  // Remount on an external file change so the viewer re-reads
-                  // from disk; readers restore their saved position on mount.
-                  <ViewerPane
-                    key={activeTab.id + ":" + (activeTab.reloadToken ?? 0)}
-                    tab={activeTab}
-                    workspace={workspace}
-                    active={primaryFocused}
-                  />
+                  primaryCacheId ? null : (
+                    // Remount on an external file change so the viewer re-reads
+                    // from disk; readers restore their saved position on mount.
+                    <ViewerPane
+                      key={activeTab.id + ":" + (activeTab.reloadToken ?? 0)}
+                      tab={activeTab}
+                      workspace={workspace}
+                      active={primaryFocused}
+                    />
+                  )
                 ) : (
                   <EmptyViewer workspace={workspace} />
                 )}
@@ -647,9 +688,37 @@ export default function App() {
                   onFocus={() => setFocusedPane("secondary")}
                   onSwap={swapPanes}
                   onClose={closeSplit}
+                  bodyRef={setSecondaryBody}
+                  showViewer={secondaryCacheId === null}
                 />
               </>
             ) : null}
+            {/* Hidden cache layers. Zero-size + absolute, so they never take
+                part in layout; each layer is display:none, aria-hidden and
+                inert while parked here. */}
+            <div
+              className="viewer-cache"
+              ref={setViewerPool}
+              aria-hidden="true"
+              data-viewer-cache="pool"
+            >
+              {workspace
+                ? viewerCache.ids.map((id) => {
+                    const tab = viewerCache.tabsById.get(id);
+                    if (!tab) return null;
+                    return (
+                      <CachedViewerLayer
+                        key={id}
+                        tab={tab}
+                        workspace={workspace}
+                        active={cacheActiveFor(id)}
+                        host={cacheHostFor(id)}
+                        pool={viewerPool}
+                      />
+                    );
+                  })
+                : null}
+            </div>
           </section>
         </main>
         {outline.mounted && workspace ? (

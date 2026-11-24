@@ -83,8 +83,43 @@ behaviour; a split never duplicates them.
   `Save All` still covers both panes of the workspace.
 - Drafts, dirty dots, external-change banners and conflict handling are keyed by
   tab id, so they behave identically in either pane. Closing the split never
-  closes or discards a tab (drafts are flushed by the unmounting viewer); closing
-  a dirty tab still asks first.
+  closes or discards a tab: a cached viewer simply parks in the hidden pool and
+  flushes its draft when it is evicted or unmounted. Closing a dirty tab still
+  asks first.
+
+### Cached text viewers
+
+Switching between recently opened code and Markdown tabs must not re-read the
+file, rebuild CodeMirror or re-render the Markdown DOM — scroll position, undo
+history and the text selection must survive.
+
+- The app keeps an **LRU of at most four text viewers** (code and Markdown,
+  JSON included) mounted at all times, including the primary and secondary
+  panes. Every other viewer still mounts on demand, exactly as before.
+- Each cached viewer lives in a **layer** that App moves between the pane bodies
+  and a hidden pool inside the viewer stage. Layers are moved with plain DOM
+  re-parenting (the viewer is rendered into a stable portal container), so React
+  never unmounts a cached instance; only its container's position changes.
+- The layers of the primary and secondary panes are the visible slots; every
+  other layer is parked in `.viewer-cache` (zero-size, absolute, no layout
+  impact) with `display: none`, `aria-hidden` and `inert`. A hidden viewer is
+  never focusable, cannot be clicked and receives `active={false}`, so it never
+  publishes outline headings or answers outline clicks. The viewer never
+  affects layout, scrollbars or the pane entrance animation.
+- Entries are tab ids and are re-read from the store on every render, so dirty
+  dots, titles and `reloadToken` changes propagate. Each instance is keyed by
+  `tab.id + ":" + reloadToken` — an external file change still remounts the
+  viewer (and restores its saved reading position), while a plain tab switch
+  does not.
+- The active/secondary tabs are touched on every switch; eviction drops the
+  oldest hidden entry. Closing a tab, closing a workspace, switching workspace
+  or losing a tab target removes its entry immediately, so the layer (and its
+  CodeMirror instance) unmounts and flushes its draft exactly like before.
+- Only one instance per tab exists at any time: a tab moving between panes is
+  the same viewer, not a second copy. Both panes still never show the same tab.
+- Hidden layers keep their scroll offsets: a layer captures its scroll surfaces
+  (`.cm-scroller`, `.md-scroll`, the JSON tree body) before it is hidden and
+  re-applies them over the next frames when it becomes visible again.
 
 ### Cleanup invariants
 
@@ -135,6 +170,7 @@ read, save and compare behave like a single-root tab.
 | Shell layout + divider | `src/app/App.tsx`, `src/styles/shell.css` |
 | Tab context menu + split marker | `src/features/tabs/TabBar.tsx`, `src/features/tabs/tabs.css` |
 | Secondary pane component | `src/features/viewer/SplitPane.tsx`, `src/features/viewer/split.css` |
+| Viewer cache (LRU, layers, hidden pool) | `src/features/viewer/ViewerCache.tsx`, `src/features/viewer/viewerCache.css` |
 | Viewer focus pass-through | `src/features/viewer/ViewerPane.tsx` |
 | Focused-pane outline | `src/features/viewer/markdown/MarkdownViewer.tsx`, `src/features/outline/OutlinePanel.tsx` |
 | Palette commands | `src/features/command/commands.ts` |
@@ -147,11 +183,19 @@ read, save and compare behave like a single-root tab.
 pnpm typecheck
 pnpm build
 node tests/e2e/e2e-split-view.mjs
+node tests/e2e/e2e-viewer-cache.mjs
 ```
 
-The e2e suite covers the context-menu and palette entry points, two visible
-viewers with their titles, split marker, close/swap/focus controls, divider drag
-+ keyboard + double-click + persistence, editing and saving in the secondary
-pane, tab-close / tab-activation / workspace-switch cleanup, cross-root
+The split e2e suite covers the context-menu and palette entry points, two
+visible viewers with their titles, split marker, close/swap/focus controls,
+divider drag + keyboard + double-click + persistence, editing and saving in the
+secondary pane, tab-close / tab-activation / workspace-switch cleanup, cross-root
 multi-root tabs, the 980 px layout, and ink/linen screenshots
 (`.screenshots/split-view-*.png`).
+
+The viewer-cache suite covers DOM/CodeMirror instance reuse across tab switches,
+Markdown DOM reuse, code and Markdown scroll preservation, undo history, the
+reloadToken remount, tab-close eviction, the four-viewer LRU cap, hidden-layer
+layout neutrality, split-view cache hits (including swap and close-split),
+outline ownership with three mounted Markdown viewers, the 980 px layout and
+ink/linen screenshots (`.screenshots/viewer-cache-*.png`).

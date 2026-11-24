@@ -13,7 +13,11 @@ use super::{GitInfo, GitStatusEntry};
 const MAX_STATUS_ENTRIES: usize = 4096;
 
 #[tauri::command]
-pub fn git_info(workspace_path: String) -> Result<Option<GitInfo>, String> {
+pub async fn git_info(workspace_path: String) -> Result<Option<GitInfo>, String> {
+    crate::blocking::run(move || git_info_sync(workspace_path)).await
+}
+
+pub(crate) fn git_info_sync(workspace_path: String) -> Result<Option<GitInfo>, String> {
     let (repo, _workspace) = match open_repo(&workspace_path) {
         Ok(value) => value,
         Err(_) => return Ok(None),
@@ -116,7 +120,14 @@ pub fn git_info(workspace_path: String) -> Result<Option<GitInfo>, String> {
 }
 
 #[tauri::command]
-pub fn git_status(
+pub async fn git_status(
+    workspace_path: String,
+    ignore: Vec<String>,
+) -> Result<Vec<GitStatusEntry>, String> {
+    crate::blocking::run(move || git_status_sync(workspace_path, ignore)).await
+}
+
+pub(crate) fn git_status_sync(
     workspace_path: String,
     ignore: Vec<String>,
 ) -> Result<Vec<GitStatusEntry>, String> {
@@ -196,14 +207,14 @@ mod tests {
     use super::super::test_support::*;
     use super::*;
 
-    use crate::git::{git_commit_detail, git_log, git_worktree_diff};
+    use crate::git::{git_commit_detail_sync, git_log_sync, git_worktree_diff_sync};
     use std::fs;
 
     #[test]
     fn info_on_empty_repository() {
         let temp = TempDir::new();
         let repo = init_repo(&temp);
-        let info = git_info(temp.display())
+        let info = git_info_sync(temp.display())
             .expect("git info")
             .expect("repo info");
         assert_eq!(info.branch, "main");
@@ -214,7 +225,7 @@ mod tests {
         write_file(&repo, "a.txt", "hello\n");
         stage(&repo, "a.txt");
         stage_commit(&repo, "initial");
-        let info = git_info(temp.display())
+        let info = git_info_sync(temp.display())
             .expect("git info")
             .expect("repo info");
         assert_eq!(info.branch, "main");
@@ -223,7 +234,7 @@ mod tests {
         assert!(!info.dirty);
 
         write_file(&repo, "a.txt", "hello world\n");
-        let info = git_info(temp.display())
+        let info = git_info_sync(temp.display())
             .expect("git info")
             .expect("repo info");
         assert!(info.dirty);
@@ -249,7 +260,7 @@ mod tests {
         stage(&repo, "a.txt");
         stage_commit(&repo, "ahead");
 
-        let info = git_info(temp.display()).expect("info").expect("repo");
+        let info = git_info_sync(temp.display()).expect("info").expect("repo");
         assert_eq!(info.upstream.as_deref(), Some("origin/main"));
         assert_eq!(info.ahead, 1);
         assert_eq!(info.behind, 0);
@@ -257,7 +268,7 @@ mod tests {
         assert!(!info.dirty);
 
         write_file(&repo, "a.txt", "three\n");
-        let info = git_info(temp.display()).expect("info").expect("repo");
+        let info = git_info_sync(temp.display()).expect("info").expect("repo");
         assert!(info.dirty);
     }
 
@@ -278,7 +289,7 @@ mod tests {
         stage(&repo, "staged.txt");
         write_file(&repo, "ignored.log", "noise\n");
 
-        let entries = git_status(temp.display(), vec!["*.log".into()]).expect("status");
+        let entries = git_status_sync(temp.display(), vec!["*.log".into()]).expect("status");
         let find = |rel: &str| {
             entries
                 .iter()
@@ -316,7 +327,8 @@ mod tests {
         write_file(&repo, "nested/added.txt", "added\n");
 
         let nested = temp.path().join("nested");
-        let entries = git_status(nested.to_string_lossy().to_string(), Vec::new()).expect("status");
+        let entries =
+            git_status_sync(nested.to_string_lossy().to_string(), Vec::new()).expect("status");
         let rels: Vec<&str> = entries
             .iter()
             .map(|entry| entry.rel_path.as_str())
@@ -328,8 +340,9 @@ mod tests {
             .iter()
             .all(|entry| !entry.path.contains("nested/../")));
 
-        let diff = git_worktree_diff(nested.to_string_lossy().to_string(), "inside.txt".into())
-            .expect("nested worktree diff");
+        let diff =
+            git_worktree_diff_sync(nested.to_string_lossy().to_string(), "inside.txt".into())
+                .expect("nested worktree diff");
         assert_eq!(diff.original, "inside\n");
         assert_eq!(diff.modified, "changed inside\n");
     }
@@ -337,13 +350,13 @@ mod tests {
     #[test]
     fn friendly_errors_for_missing_repository_and_commit() {
         let temp = TempDir::new();
-        assert!(git_info(temp.display()).expect("no panic").is_none());
-        assert!(git_status(temp.display(), Vec::new()).is_err());
+        assert!(git_info_sync(temp.display()).expect("no panic").is_none());
+        assert!(git_status_sync(temp.display(), Vec::new()).is_err());
 
         let repo = init_repo(&temp);
         let _ = repo;
-        assert!(git_commit_detail(temp.display(), "bad".into()).is_err());
-        let log = git_log(temp.display(), None, None).expect("empty log");
+        assert!(git_commit_detail_sync(temp.display(), "bad".into()).is_err());
+        let log = git_log_sync(temp.display(), None, None).expect("empty log");
         assert!(log.is_empty());
     }
 }

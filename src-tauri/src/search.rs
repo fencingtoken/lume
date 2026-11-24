@@ -56,8 +56,8 @@ pub struct SearchResult {
 }
 
 #[tauri::command]
-pub fn search_text(opts: SearchOptions) -> Result<SearchResult, String> {
-    run_search(opts)
+pub async fn search_text(opts: SearchOptions) -> Result<SearchResult, String> {
+    crate::blocking::run(move || run_search(opts)).await
 }
 
 fn run_search(opts: SearchOptions) -> Result<SearchResult, String> {
@@ -423,7 +423,7 @@ mod tests {
         tree.write("docs/notes.md", "first line\n  Lume reads well.\nlast\n");
         tree.write("src/main.rs", "fn main() {}\nlet lume = 1;\n");
 
-        let result = search_text(tree.options("Lume")).expect("search");
+        let result = run_search(tree.options("Lume")).expect("search");
         assert_eq!(result.hits.len(), 2);
         assert!(!result.truncated);
         assert_eq!(result.files_scanned, 2);
@@ -451,11 +451,11 @@ mod tests {
 
         let mut options = tree.options("lume");
         options.case_sensitive = true;
-        let sensitive = search_text(options).expect("search");
+        let sensitive = run_search(options).expect("search");
         assert_eq!(sensitive.hits.len(), 1);
         assert_eq!(sensitive.hits[0].preview, "lume");
 
-        let insensitive = search_text(tree.options("lume")).expect("search");
+        let insensitive = run_search(tree.options("lume")).expect("search");
         assert_eq!(insensitive.hits.len(), 3);
     }
 
@@ -466,12 +466,12 @@ mod tests {
 
         let mut options = tree.options("h.llo");
         options.regex = true;
-        let regex_hits = search_text(options).expect("search");
+        let regex_hits = run_search(options).expect("search");
         assert_eq!(regex_hits.hits.len(), 2);
 
         let mut options = tree.options("cat");
         options.whole_word = true;
-        let word_hits = search_text(options).expect("search");
+        let word_hits = run_search(options).expect("search");
         assert_eq!(word_hits.hits.len(), 2);
         assert_eq!(word_hits.hits[0].preview, "concatenate cat");
         assert_eq!(
@@ -486,7 +486,7 @@ mod tests {
         tree.write("a.txt", "anything\n");
         let mut options = tree.options("(unclosed");
         options.regex = true;
-        let error = match search_text(options) {
+        let error = match run_search(options) {
             Ok(_) => panic!("invalid regex must fail"),
             Err(error) => error,
         };
@@ -506,13 +506,13 @@ mod tests {
 
         let mut options = tree.options("needle");
         options.include = Some("*.ts".to_string());
-        let result = search_text(options).expect("search");
+        let result = run_search(options).expect("search");
         assert_eq!(result.hits.len(), 2);
         assert!(result.hits.iter().all(|hit| hit.rel_path.ends_with(".ts")));
 
         let mut options = tree.options("needle");
         options.include = Some("src/**".to_string());
-        let result = search_text(options).expect("search");
+        let result = run_search(options).expect("search");
         assert_eq!(result.hits.len(), 2);
         assert!(result
             .hits
@@ -529,7 +529,7 @@ mod tests {
 
         let mut options = tree.options("needle");
         options.ignore = vec!["vendor".to_string(), "build".to_string()];
-        let result = search_text(options).expect("search");
+        let result = run_search(options).expect("search");
         assert_eq!(result.hits.len(), 1);
         assert_eq!(result.hits[0].rel_path, "keep.md");
     }
@@ -546,7 +546,7 @@ mod tests {
         }
         tree.write("huge.md", &large);
 
-        let result = search_text(tree.options("needle")).expect("search");
+        let result = run_search(tree.options("needle")).expect("search");
         assert_eq!(result.hits.len(), 1);
         assert_eq!(result.hits[0].rel_path, "readme.md");
         assert_eq!(result.files_scanned, 1);
@@ -559,7 +559,7 @@ mod tests {
 
         let mut options = tree.options("hit");
         options.max_results = Some(2);
-        let result = search_text(options).expect("search");
+        let result = run_search(options).expect("search");
         assert_eq!(result.hits.len(), 2);
         assert!(result.truncated);
     }
@@ -570,7 +570,7 @@ mod tests {
         let line = "a".repeat(300) + " needle " + &"b".repeat(300);
         tree.write("long.txt", &(line + "\n"));
 
-        let result = search_text(tree.options("needle")).expect("search");
+        let result = run_search(tree.options("needle")).expect("search");
         assert_eq!(result.hits.len(), 1);
         let hit = &result.hits[0];
         assert!(hit.preview.chars().count() <= PREVIEW_MAX_CHARS + 2);
@@ -589,7 +589,7 @@ mod tests {
         tree.write(".hidden.md", "needle\n");
         tree.write(".git/config", "needle\n");
 
-        let result = search_text(tree.options("needle")).expect("search");
+        let result = run_search(tree.options("needle")).expect("search");
         assert_eq!(result.hits.len(), 1);
         assert_eq!(result.hits[0].rel_path, ".hidden.md");
     }

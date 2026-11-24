@@ -291,7 +291,15 @@ fn commit_detail(repo: &Repository, commit: &git2::Commit<'_>) -> Result<GitComm
     })
 }
 #[tauri::command]
-pub fn git_log(
+pub async fn git_log(
+    workspace_path: String,
+    rel_path: Option<String>,
+    limit: Option<usize>,
+) -> Result<Vec<GitCommit>, String> {
+    crate::blocking::run(move || git_log_sync(workspace_path, rel_path, limit)).await
+}
+
+pub(crate) fn git_log_sync(
     workspace_path: String,
     rel_path: Option<String>,
     limit: Option<usize>,
@@ -308,7 +316,14 @@ pub fn git_log(
 }
 
 #[tauri::command]
-pub fn git_commit_detail(
+pub async fn git_commit_detail(
+    workspace_path: String,
+    commit_id: String,
+) -> Result<GitCommitDetail, String> {
+    crate::blocking::run(move || git_commit_detail_sync(workspace_path, commit_id)).await
+}
+
+pub(crate) fn git_commit_detail_sync(
     workspace_path: String,
     commit_id: String,
 ) -> Result<GitCommitDetail, String> {
@@ -317,7 +332,15 @@ pub fn git_commit_detail(
     commit_detail(&repo, &commit)
 }
 #[tauri::command]
-pub fn git_file_history(
+pub async fn git_file_history(
+    workspace_path: String,
+    rel_path: String,
+    limit: Option<usize>,
+) -> Result<Vec<GitCommit>, String> {
+    crate::blocking::run(move || git_file_history_sync(workspace_path, rel_path, limit)).await
+}
+
+pub(crate) fn git_file_history_sync(
     workspace_path: String,
     rel_path: String,
     limit: Option<usize>,
@@ -342,7 +365,7 @@ mod tests {
     use super::super::test_support::*;
     use super::*;
 
-    use crate::git::git_commit_diff;
+    use crate::git::git_commit_diff_sync;
     use std::fs;
     use std::path::Path;
 
@@ -361,7 +384,7 @@ mod tests {
         }
 
         // No upstream configured yet: refs are attached but nothing is local-only.
-        let log = git_log(temp.display(), None, None).expect("log");
+        let log = git_log_sync(temp.display(), None, None).expect("log");
         assert_eq!(log.len(), 1);
         let head_branch = log[0]
             .refs
@@ -395,7 +418,7 @@ mod tests {
         stage(&repo, "a.txt");
         stage_commit(&repo, "local work");
 
-        let log = git_log(temp.display(), None, None).expect("log after upstream");
+        let log = git_log_sync(temp.display(), None, None).expect("log after upstream");
         assert_eq!(log.len(), 2);
         assert!(log[0].local_only, "new commit should be local-only");
         assert!(
@@ -419,7 +442,7 @@ mod tests {
             "remote ref should decorate the tracked commit"
         );
 
-        let detail = git_commit_detail(temp.display(), log[0].id.clone()).expect("detail");
+        let detail = git_commit_detail_sync(temp.display(), log[0].id.clone()).expect("detail");
         assert!(detail.commit.local_only);
         assert!(detail
             .commit
@@ -451,7 +474,7 @@ mod tests {
         index.write().unwrap();
         stage_commit(&repo, "docs: rename readme");
 
-        let log = git_log(temp.display(), None, None).expect("log");
+        let log = git_log_sync(temp.display(), None, None).expect("log");
         assert_eq!(log.len(), 3);
         assert_eq!(log[0].summary, "docs: rename readme");
         assert_eq!(log[0].author, "Test Author");
@@ -462,14 +485,14 @@ mod tests {
         assert_eq!(log[1].parents.len(), 1);
 
         let scoped =
-            git_log(temp.display(), Some("docs/readme.md".into()), None).expect("log path");
+            git_log_sync(temp.display(), Some("docs/readme.md".into()), None).expect("log path");
         assert_eq!(scoped.len(), 3);
 
-        let limited = git_log(temp.display(), None, Some(2)).expect("log limit");
+        let limited = git_log_sync(temp.display(), None, Some(2)).expect("log limit");
         assert_eq!(limited.len(), 2);
 
         let head = log[0].id.clone();
-        let detail = git_commit_detail(temp.display(), head).expect("detail");
+        let detail = git_commit_detail_sync(temp.display(), head).expect("detail");
         assert_eq!(detail.commit.id, log[0].id);
         let renamed = detail
             .files
@@ -479,7 +502,7 @@ mod tests {
         assert_eq!(renamed.path, "docs/guide.md");
         assert_eq!(renamed.old_path.as_deref(), Some("docs/readme.md"));
 
-        let detail2 = git_commit_detail(temp.display(), log[1].id.clone()).expect("detail 2");
+        let detail2 = git_commit_detail_sync(temp.display(), log[1].id.clone()).expect("detail 2");
         let modified = detail2
             .files
             .iter()
@@ -490,7 +513,7 @@ mod tests {
         assert_eq!(modified.deletions, 0);
         assert!(!modified.binary);
 
-        let diff = git_commit_diff(temp.display(), log[1].id.clone(), "docs/readme.md".into())
+        let diff = git_commit_diff_sync(temp.display(), log[1].id.clone(), "docs/readme.md".into())
             .expect("commit diff");
         assert_eq!(diff.original, "line one\nline two\n");
         assert_eq!(diff.modified, "line one\nline two\nline three\n");
@@ -515,14 +538,16 @@ mod tests {
         stage(&repo, "b.txt");
         stage_commit(&repo, "third");
 
-        let history = git_file_history(temp.display(), "a.txt".into(), Some(10)).expect("history");
+        let history =
+            git_file_history_sync(temp.display(), "a.txt".into(), Some(10)).expect("history");
         let summaries: Vec<&str> = history
             .iter()
             .map(|commit| commit.summary.as_str())
             .collect();
         assert_eq!(summaries, vec!["second", "first"]);
 
-        let capped = git_file_history(temp.display(), "a.txt".into(), Some(1)).expect("capped");
+        let capped =
+            git_file_history_sync(temp.display(), "a.txt".into(), Some(1)).expect("capped");
         assert_eq!(capped.len(), 1);
     }
 }

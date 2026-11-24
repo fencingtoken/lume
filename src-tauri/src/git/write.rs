@@ -398,7 +398,7 @@ mod tests {
     use super::super::test_support::*;
     use super::*;
 
-    use crate::git::{git_log, git_status};
+    use crate::git::{git_log_sync, git_status_sync};
 
     #[test]
     fn stage_folder_commit_and_unstage_round_trip() {
@@ -417,7 +417,7 @@ mod tests {
         .expect("stage files");
         assert_eq!(staged, 2);
 
-        let entries = git_status(temp.display(), Vec::new()).expect("status");
+        let entries = git_status_sync(temp.display(), Vec::new()).expect("status");
         let staged_entry = |rel: &str| {
             entries
                 .iter()
@@ -438,7 +438,7 @@ mod tests {
         let staged_folder =
             git_stage(temp.display(), vec!["src/deep".into()]).expect("stage folder");
         assert_eq!(staged_folder, 2);
-        let entries = git_status(temp.display(), Vec::new()).expect("status");
+        let entries = git_status_sync(temp.display(), Vec::new()).expect("status");
         assert!(entries
             .iter()
             .any(|entry| entry.rel_path == "src/deep/nested.txt" && entry.staged));
@@ -450,10 +450,10 @@ mod tests {
         assert_eq!(result.summary, "feat: working tree");
         assert_eq!(result.id.len(), 40);
         assert_eq!(result.short_id, result.id[..7]);
-        let log = git_log(temp.display(), None, None).expect("log");
+        let log = git_log_sync(temp.display(), None, None).expect("log");
         assert_eq!(log[0].id, result.id);
         assert_eq!(log[0].summary, "feat: working tree");
-        assert!(git_status(temp.display(), Vec::new())
+        assert!(git_status_sync(temp.display(), Vec::new())
             .expect("status")
             .is_empty());
 
@@ -463,7 +463,7 @@ mod tests {
         git_stage(temp.display(), vec!["src/app.ts".into()]).expect("stage edit");
         let unstaged = git_unstage(temp.display(), vec!["src/app.ts".into()]).expect("unstage");
         assert_eq!(unstaged, 1);
-        let entries = git_status(temp.display(), Vec::new()).expect("status");
+        let entries = git_status_sync(temp.display(), Vec::new()).expect("status");
         assert!(entries.iter().any(|entry| entry.rel_path == "src/app.ts"
             && !entry.staged
             && entry.status == "modified"));
@@ -482,7 +482,7 @@ mod tests {
             git_stage(temp.display(), vec!["draft.md".into()]).expect("stage"),
             1
         );
-        let entries = git_status(temp.display(), Vec::new()).expect("status");
+        let entries = git_status_sync(temp.display(), Vec::new()).expect("status");
         assert!(entries
             .iter()
             .any(|entry| entry.rel_path == "draft.md" && entry.staged && entry.status == "added"));
@@ -492,11 +492,13 @@ mod tests {
             git_unstage(temp.display(), vec!["draft.md".into()]).expect("unstage"),
             1
         );
-        let entries = git_status(temp.display(), Vec::new()).expect("status");
+        let entries = git_status_sync(temp.display(), Vec::new()).expect("status");
         assert!(entries.iter().any(|entry| entry.rel_path == "draft.md"
             && !entry.staged
             && entry.status == "untracked"));
-        assert!(git_log(temp.display(), None, None).expect("log").is_empty());
+        assert!(git_log_sync(temp.display(), None, None)
+            .expect("log")
+            .is_empty());
     }
 
     #[test]
@@ -532,7 +534,7 @@ mod tests {
             "keep me\n"
         );
         assert!(workdir.join("untracked.txt").exists());
-        let remaining = git_status(temp.display(), Vec::new()).expect("status");
+        let remaining = git_status_sync(temp.display(), Vec::new()).expect("status");
         assert!(remaining.iter().all(|entry| entry.status == "untracked"));
         assert!(remaining.iter().all(|entry| !entry.staged));
 
@@ -566,10 +568,10 @@ mod tests {
         git_stage(temp.display(), vec!["a.txt".into()]).expect("stage");
         let result = git_commit(temp.display(), "update a.txt".into()).expect("commit");
         assert_eq!(result.summary, "update a.txt");
-        assert!(git_status(temp.display(), Vec::new())
+        assert!(git_status_sync(temp.display(), Vec::new())
             .expect("status")
             .is_empty());
-        let log = git_log(temp.display(), None, None).expect("log");
+        let log = git_log_sync(temp.display(), None, None).expect("log");
         assert_eq!(log[0].id, result.id);
     }
 

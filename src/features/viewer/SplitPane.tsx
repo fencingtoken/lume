@@ -15,6 +15,16 @@ interface SplitPaneProps {
   onFocus: () => void;
   onSwap: () => void;
   onClose: () => void;
+  /**
+   * Exposes the body element so the cached-viewer layer for this tab can be
+   * mounted inside the pane without React re-parenting (and remounting) it.
+   */
+  bodyRef?: (node: HTMLDivElement | null) => void;
+  /**
+   * False when the tab is served from the viewer cache: the cached layer fills
+   * the body instead of a freshly rendered ViewerPane.
+   */
+  showViewer?: boolean;
 }
 
 /** Full-path tooltip for the secondary header; a comparison shows both sides. */
@@ -38,7 +48,16 @@ function paneLabel(tab: Tab, t: TFn): string {
  * focus / swap / close controls) above its own viewer. The primary pane has no
  * header on purpose — the tab bar already identifies it.
  */
-export function SplitPane({ tab, workspace, active, onFocus, onSwap, onClose }: SplitPaneProps) {
+export function SplitPane({
+  tab,
+  workspace,
+  active,
+  onFocus,
+  onSwap,
+  onClose,
+  bodyRef,
+  showViewer = true,
+}: SplitPaneProps) {
   const t = useT();
   const kind = tab.target.kind;
   return (
@@ -100,8 +119,8 @@ export function SplitPane({ tab, workspace, active, onFocus, onSwap, onClose }: 
           />
         </div>
       </header>
-      <div className="app-viewer__pane-body split-pane__body">
-        <ViewerPane tab={tab} workspace={workspace} active={active} />
+      <div className="app-viewer__pane-body split-pane__body" ref={bodyRef}>
+        {showViewer ? <ViewerPane tab={tab} workspace={workspace} active={active} /> : null}
       </div>
     </section>
   );

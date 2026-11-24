@@ -17,7 +17,14 @@ const MAX_BRANCHES: usize = 200;
 /// remote refs without peeking at each tip, so the UI can offer
 /// "Remote branches (N)" lazily. Remote HEAD aliases are skipped in both cases.
 #[tauri::command]
-pub fn git_branches(
+pub async fn git_branches(
+    workspace_path: String,
+    include_remote: Option<bool>,
+) -> Result<GitBranches, String> {
+    crate::blocking::run(move || git_branches_sync(workspace_path, include_remote)).await
+}
+
+pub(crate) fn git_branches_sync(
     workspace_path: String,
     include_remote: Option<bool>,
 ) -> Result<GitBranches, String> {
@@ -286,7 +293,7 @@ mod tests {
                 .expect("main upstream");
         }
 
-        let result = git_branches(temp.display(), Some(true)).expect("branches");
+        let result = git_branches_sync(temp.display(), Some(true)).expect("branches");
         assert_eq!(result.current.as_deref(), Some("main"));
         assert_eq!(result.remote_count, 2);
         assert!(result.branches.len() >= 3);
@@ -357,7 +364,7 @@ mod tests {
 
         // Default (None) is the cheap local-only payload: no remote rows are
         // built, but the count is still available for the lazy button.
-        let local_only = git_branches(temp.display(), None).expect("local branches");
+        let local_only = git_branches_sync(temp.display(), None).expect("local branches");
         assert_eq!(local_only.current.as_deref(), Some("main"));
         assert_eq!(local_only.remote_count, 2);
         assert_eq!(
@@ -380,7 +387,8 @@ mod tests {
             .any(|branch| branch.name == "feature"));
 
         // Explicit false behaves like the default.
-        let explicit_false = git_branches(temp.display(), Some(false)).expect("false branches");
+        let explicit_false =
+            git_branches_sync(temp.display(), Some(false)).expect("false branches");
         assert_eq!(explicit_false.remote_count, 2);
         assert!(explicit_false
             .branches
@@ -388,7 +396,7 @@ mod tests {
             .all(|branch| !branch.is_remote));
 
         // Opt-in: remote rows appear with the same metadata as before.
-        let with_remote = git_branches(temp.display(), Some(true)).expect("all branches");
+        let with_remote = git_branches_sync(temp.display(), Some(true)).expect("all branches");
         assert_eq!(with_remote.remote_count, 2);
         let remote: Vec<&GitBranch> = with_remote
             .branches
@@ -539,7 +547,7 @@ mod tests {
         let upstream = local.upstream().expect("upstream configured");
         assert_eq!(upstream.name().unwrap(), Some("origin/remote-work"));
 
-        let branches = git_branches(temp.display(), None).expect("branches");
+        let branches = git_branches_sync(temp.display(), None).expect("branches");
         let entry = branches
             .branches
             .iter()

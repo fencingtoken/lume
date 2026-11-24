@@ -46,6 +46,16 @@ pub use write::{
 };
 pub use write::{git_commit, git_discard, git_stage, git_unstage};
 
+// Synchronous command bodies. The unit tests in sibling modules exercise them
+// directly; the `#[tauri::command]` wrappers above pass them to the blocking
+// thread pool instead.
+#[cfg(test)]
+pub(crate) use diff::{git_commit_diff_sync, git_worktree_diff_sync};
+#[cfg(test)]
+pub(crate) use history::{git_commit_detail_sync, git_log_sync};
+#[cfg(test)]
+pub(crate) use status::{git_info_sync, git_status_sync};
+
 #[cfg(test)]
 pub(super) mod test_support {
     //! Temporary repositories and commit fixtures shared by the git tests.

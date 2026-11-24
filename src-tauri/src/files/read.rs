@@ -64,7 +64,17 @@ fn is_ignored(
     false
 }
 #[tauri::command]
-pub fn fs_list_dir(
+pub async fn fs_list_dir(
+    workspace_path: String,
+    rel_path: String,
+    ignore: Vec<String>,
+    show_ignored: bool,
+) -> Result<Vec<FileNode>, String> {
+    crate::blocking::run(move || fs_list_dir_sync(workspace_path, rel_path, ignore, show_ignored))
+        .await
+}
+
+pub(crate) fn fs_list_dir_sync(
     workspace_path: String,
     rel_path: String,
     ignore: Vec<String>,
@@ -133,7 +143,14 @@ pub fn fs_list_dir(
     Ok(nodes)
 }
 #[tauri::command]
-pub fn fs_read_binary(path: String, max_bytes: Option<u64>) -> Result<BinaryFile, String> {
+pub async fn fs_read_binary(path: String, max_bytes: Option<u64>) -> Result<BinaryFile, String> {
+    crate::blocking::run(move || fs_read_binary_sync(path, max_bytes)).await
+}
+
+pub(crate) fn fs_read_binary_sync(
+    path: String,
+    max_bytes: Option<u64>,
+) -> Result<BinaryFile, String> {
     use base64::Engine as _;
     let canonical = fs::canonicalize(path.trim()).map_err(|e| format!("无法访问该文件（{e}）"))?;
     crate::scope::require(&canonical)?;
@@ -164,7 +181,14 @@ pub fn fs_read_binary(path: String, max_bytes: Option<u64>) -> Result<BinaryFile
 }
 
 #[tauri::command]
-pub fn fs_read_file(path: String, max_bytes: Option<u64>) -> Result<FileContent, String> {
+pub async fn fs_read_file(path: String, max_bytes: Option<u64>) -> Result<FileContent, String> {
+    crate::blocking::run(move || fs_read_file_sync(path, max_bytes)).await
+}
+
+pub(crate) fn fs_read_file_sync(
+    path: String,
+    max_bytes: Option<u64>,
+) -> Result<FileContent, String> {
     let canonical = fs::canonicalize(path.trim()).map_err(|e| format!("无法访问该文件（{e}）"))?;
     crate::scope::require(&canonical)?;
     if !canonical.is_file() {
@@ -239,7 +263,15 @@ pub fn fs_read_file(path: String, max_bytes: Option<u64>) -> Result<FileContent,
 }
 
 #[tauri::command]
-pub fn fs_file_index(
+pub async fn fs_file_index(
+    workspace_path: String,
+    ignore: Vec<String>,
+    limit: Option<usize>,
+) -> Result<Vec<String>, String> {
+    crate::blocking::run(move || fs_file_index_sync(workspace_path, ignore, limit)).await
+}
+
+pub(crate) fn fs_file_index_sync(
     workspace_path: String,
     ignore: Vec<String>,
     limit: Option<usize>,
@@ -319,7 +351,7 @@ mod tests {
         fs::write(root.join("ignored/c.txt"), "c").unwrap();
         fs::write(root.join("keep.txt"), "keep").unwrap();
 
-        let nodes = fs_list_dir(
+        let nodes = fs_list_dir_sync(
             root.to_string_lossy().to_string(),
             String::new(),
             vec!["ignored".to_string()],
@@ -331,7 +363,7 @@ mod tests {
         assert!(names.contains(&"keep.txt"));
         assert!(!names.contains(&"ignored"));
 
-        let ignored_visible = fs_list_dir(
+        let ignored_visible = fs_list_dir_sync(
             root.to_string_lossy().to_string(),
             String::new(),
             vec!["ignored".to_string()],
@@ -357,7 +389,7 @@ mod tests {
         file.write_all(&bytes).unwrap();
         drop(file);
 
-        let content = fs_read_file(path.to_string_lossy().to_string(), None).unwrap();
+        let content = fs_read_file_sync(path.to_string_lossy().to_string(), None).unwrap();
         assert_eq!(content.kind, "text");
         assert_eq!(
             content.content.as_deref(),
@@ -378,7 +410,7 @@ mod tests {
         }
         drop(file);
 
-        let content = fs_read_file(path.to_string_lossy().to_string(), None).unwrap();
+        let content = fs_read_file_sync(path.to_string_lossy().to_string(), None).unwrap();
         assert!(content.truncated);
         assert!(content.size > 2 * 1024 * 1024);
         assert!(content.content.as_ref().map(|text| text.len()).unwrap_or(0) <= 512 * 1024);
@@ -390,7 +422,7 @@ mod tests {
         let root = temp_dir("binary");
         let path = root.join("image.bin");
         fs::write(&path, [0u8, 1, 2, 3, 0, 255, 128]).unwrap();
-        let content = fs_read_file(path.to_string_lossy().to_string(), None).unwrap();
+        let content = fs_read_file_sync(path.to_string_lossy().to_string(), None).unwrap();
         assert_eq!(content.kind, "binary");
         assert!(content.content.is_none());
         let _ = fs::remove_dir_all(&root);
@@ -413,12 +445,12 @@ mod tests {
         let outside_file = outside.join("secret.txt");
         fs::write(&outside_file, "top secret").unwrap();
 
-        let result = fs_read_file(outside_file.to_string_lossy().to_string(), None);
+        let result = fs_read_file_sync(outside_file.to_string_lossy().to_string(), None);
         assert!(result.is_err());
 
         let inside_file = root.join("ok.txt");
         fs::write(&inside_file, "fine").unwrap();
-        assert!(fs_read_file(inside_file.to_string_lossy().to_string(), None).is_ok());
+        assert!(fs_read_file_sync(inside_file.to_string_lossy().to_string(), None).is_ok());
         let _ = fs::remove_dir_all(&root);
         let _ = fs::remove_dir_all(&outside);
     }
@@ -434,7 +466,7 @@ mod tests {
         fs::write(root.join(".git/objects/blob"), "x").unwrap();
         fs::write(root.join(".gitignore"), "node_modules\n").unwrap();
 
-        let files = fs_file_index(
+        let files = fs_file_index_sync(
             root.to_string_lossy().to_string(),
             vec!["node_modules".to_string()],
             Some(1_000),
