@@ -21,6 +21,8 @@ export const zh: Record<keyof typeof en, string> = {
   "terminal.hide": "收起面板",
   "terminal.kill": "关闭会话",
   "terminal.newTab": "新建终端",
+  "terminal.chooseFolder": "选择文件夹并打开终端",
+  "terminal.chooseFolderTitle": "选择终端文件夹",
   "terminal.tab": "终端 {n}",
   "terminal.empty": "没有终端会话",
   "terminal.emptyHint": "新建一个终端，在当前工作区启动 Shell。",

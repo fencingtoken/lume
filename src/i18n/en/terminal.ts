@@ -19,6 +19,8 @@ export const en = {
   "terminal.hide": "Hide panel",
   "terminal.kill": "Close session",
   "terminal.newTab": "New terminal",
+  "terminal.chooseFolder": "Choose a folder for the terminal",
+  "terminal.chooseFolderTitle": "Choose terminal folder",
   "terminal.tab": "Terminal {n}",
   "terminal.empty": "No terminal sessions",
   "terminal.emptyHint": "Create a terminal to start a shell in this workspace.",

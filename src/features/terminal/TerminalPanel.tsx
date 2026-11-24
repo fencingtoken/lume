@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
-import { ChevronDown, Eraser, Plus, RotateCw, X } from "lucide-react";
+import { ChevronDown, Eraser, FolderGit2, FolderOpen, Plus, RotateCw, X } from "lucide-react";
 import { useT, type TFn } from "@/i18n";
 import { isTauri } from "@/lib/platform";
-import { useAppStore } from "@/store/appStore";
+import { dirName } from "@/lib/path";
+import { pickFolder } from "@/lib/ipc";
+import { rootsOf, useAppStore } from "@/store/appStore";
+import { Menu, type MenuEntry } from "@/ui/Menu";
 import { Button } from "@/ui/Button";
 import { IconButton } from "@/ui/IconButton";
 import { TerminalGlyph } from "./TerminalGlyph";
@@ -56,9 +59,19 @@ export function TerminalPanel({ visible = true }: { visible?: boolean }) {
   const activeWorkspace = useAppStore(
     (state) => state.workspaces.find((item) => item.id === state.activeWorkspaceId) ?? null,
   );
-  const cwd = activeWorkspace?.path ?? null;
+  const roots = useMemo(
+    () => (activeWorkspace ? rootsOf(activeWorkspace).filter((root) => root.available !== false) : []),
+    [activeWorkspace],
+  );
+  const defaultCwd = activeWorkspace
+    ? activeWorkspace.kind === "file"
+      ? dirName(activeWorkspace.entryFile ?? activeWorkspace.path)
+      : roots[0]?.path ?? activeWorkspace.path
+    : null;
+  const cwd = defaultCwd;
 
   const cwdRef = useRef<string | null>(cwd);
+  const [cwdMenu, setCwdMenu] = useState<{ x: number; y: number } | null>(null);
   const nextOrdinalRef = useRef(isTauri ? 2 : 1);
   const viewHandles = useRef(new Map<string, TerminalSessionHandle>());
 
@@ -102,12 +115,37 @@ export function TerminalPanel({ visible = true }: { visible?: boolean }) {
     setPanel((prev) => (prev.activeKey === key ? prev : { ...prev, activeKey: key }));
   }, []);
 
-  const addSession = useCallback(() => {
+  const addSession = useCallback((nextCwd?: string) => {
     const ordinal = nextOrdinalRef.current;
     nextOrdinalRef.current += 1;
-    const meta = createSessionMeta("terminal-" + ordinal, ordinal, cwdRef.current);
+    const meta = createSessionMeta(
+      "terminal-" + ordinal,
+      ordinal,
+      nextCwd ?? cwdRef.current,
+    );
     setPanel((prev) => ({ sessions: [...prev.sessions, meta], activeKey: meta.key }));
   }, []);
+
+  const chooseFolder = useCallback(async () => {
+    const picked = await pickFolder(t("terminal.chooseFolderTitle"));
+    if (picked) addSession(picked);
+  }, [addSession, t]);
+
+  const cwdMenuItems: MenuEntry[] = [
+    ...roots.map((root) => ({
+      id: "terminal-cwd-" + root.id,
+      label: root.name,
+      icon: root.isGit ? FolderGit2 : undefined,
+      onSelect: () => addSession(root.path),
+    })),
+    { id: "terminal-cwd-sep", separator: true as const },
+    {
+      id: "terminal-cwd-choose",
+      label: t("terminal.chooseFolder"),
+      icon: FolderOpen,
+      onSelect: () => void chooseFolder(),
+    },
+  ];
 
   const closeSession = useCallback((key: string) => {
     setPanel((prev) => {
@@ -218,7 +256,19 @@ export function TerminalPanel({ visible = true }: { visible?: boolean }) {
           label={t("terminal.newTab")}
           tip={t("terminal.newTab")}
           className="terminal-new-tab"
-          onClick={addSession}
+          onClick={(event) => {
+            if (roots.length > 1) setCwdMenu({ x: event.clientX, y: event.clientY });
+            else addSession();
+          }}
+        />
+        <IconButton
+          size="sm"
+          iconSize={14}
+          icon={FolderOpen}
+          label={t("terminal.chooseFolder")}
+          tip={t("terminal.chooseFolder")}
+          className="terminal-new-tab"
+          onClick={() => void chooseFolder()}
         />
         <div className="terminal-meta">
           <span className="terminal-meta__shell">{sessionLabel(active, t)}</span>
@@ -267,7 +317,7 @@ export function TerminalPanel({ visible = true }: { visible?: boolean }) {
             </span>
             <div className="terminal-empty__title">{t("terminal.empty")}</div>
             <p className="terminal-empty__hint">{t("terminal.emptyHint")}</p>
-            <Button variant="soft" size="sm" onClick={addSession}>
+            <Button variant="soft" size="sm" onClick={() => addSession()}>
               <Plus size={13} strokeWidth={2} aria-hidden="true" />
               {t("terminal.newTab")}
             </Button>
@@ -289,6 +339,14 @@ export function TerminalPanel({ visible = true }: { visible?: boolean }) {
           ))}
         </div>
       )}
+      {cwdMenu ? (
+        <Menu
+          x={cwdMenu.x}
+          y={cwdMenu.y}
+          items={cwdMenuItems}
+          onClose={() => setCwdMenu(null)}
+        />
+      ) : null}
     </div>
   );
 }
