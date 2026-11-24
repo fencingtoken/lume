@@ -12,6 +12,9 @@ export function ActivityRail() {
   const setSidebarView = useAppStore((state) => state.setSidebarView);
   const toggleSidebar = useAppStore((state) => state.toggleSidebar);
   const lastViewChange = useRef(0);
+  // Short enough to feel immediate, long enough to swallow the second click of
+  // a double click that lands just after switching panes.
+  const VIEW_SWITCH_GUARD_MS = 180;
   const sidebarOpen = useAppStore((state) => state.sidebarOpen);
   const activeWorkspaceId = useAppStore((state) => state.activeWorkspaceId);
   const gitStatus = useAppStore((state) => (state.activeWorkspaceId ? state.gitStatus[state.activeWorkspaceId] : undefined));
@@ -32,7 +35,7 @@ export function ActivityRail() {
     if (sidebarOpen && sidebarView === view) {
       // Deliberate second click collapses the sidebar. Ignore the accidental
       // second half of a double click right after switching panes.
-      if (now - lastViewChange.current < 350) return;
+      if (now - lastViewChange.current < VIEW_SWITCH_GUARD_MS) return;
       toggleSidebar();
       return;
     }
