@@ -1,6 +1,6 @@
 import { useMemo, useState, type KeyboardEvent } from "react";
 import clsx from "clsx";
-import { Check, ChevronDown, ChevronRight, CircleAlert, GitCommitHorizontal } from "lucide-react";
+import { Check, CircleAlert, GitCommitHorizontal, Minus, Plus } from "lucide-react";
 import { useT } from "@/i18n";
 import { Button } from "@/ui/Button";
 import { Spinner } from "@/ui/Spinner";
@@ -82,7 +82,7 @@ export function CommitComposer({
           aria-expanded={!collapsed}
           onClick={() => setCollapsed((value) => !value)}
         >
-          {collapsed ? <ChevronRight size={12} strokeWidth={2} /> : <ChevronDown size={12} strokeWidth={2} />}
+          {collapsed ? <Plus size={12} strokeWidth={2} /> : <Minus size={12} strokeWidth={2} />}
         </button>
       </div>
       {collapsed ? null : multiRoot ? (
