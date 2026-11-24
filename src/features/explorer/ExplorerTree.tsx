@@ -176,6 +176,8 @@ export function ExplorerTree({
   const openIn = openInWorkspaceId ?? workspace.id;
   const expandedPaths = useAppStore((state) => state.expanded[stateKey]) ?? EMPTY_PATHS;
   const setExpanded = useAppStore((state) => state.setExpanded);
+  const expandAllToken = useAppStore((state) => state.expandAllToken);
+  const expandAllActive = useRef(false);
   const openFile = useAppStore((state) => state.openFile);
   const compareSelection = useAppStore((state) => state.compareSelection);
   const selectForCompare = useAppStore((state) => state.selectForCompare);
@@ -287,6 +289,37 @@ export function ExplorerTree({
     }
     for (const path of needed) loadDir(path);
   }, [dirs, expandedPaths, loadDir]);
+
+  useEffect(() => {
+    if (expandAllToken > 0) expandAllActive.current = true;
+  }, [expandAllToken]);
+
+  // Expand-all walks the directories already loaded, then keeps going as their
+  // children arrive. It is capped so a huge repository cannot lock the tree up.
+  useEffect(() => {
+    if (!expandAllActive.current) return;
+    const next = new Set(expandedPaths);
+    for (const entry of Object.values(dirs)) {
+      if (entry.status !== "ready") continue;
+      for (const node of entry.nodes) {
+        if (node.kind === "dir") next.add(node.relPath);
+      }
+    }
+    if (next.size > 2000) {
+      expandAllActive.current = false;
+      return;
+    }
+    if (next.size > expandedPaths.length) {
+      setExpanded(stateKey, Array.from(next));
+      return;
+    }
+    const pending =
+      Object.values(dirs).some((entry) => entry.status === "loading") ||
+      expandedPaths.some((path) => !dirs[path] || dirs[path].status === "loading");
+    if (!pending) {
+      expandAllActive.current = false;
+    }
+  }, [dirs, expandedPaths, expandAllToken, setExpanded, stateKey]);
 
   /**
    * Re-read one already-loaded directory in place. Unlike `loadDir` this never

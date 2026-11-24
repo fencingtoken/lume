@@ -15,6 +15,7 @@ export const en = {
   "explorer.hideIgnored": "Hide ignored files",
   "explorer.refresh": "Refresh files",
   "explorer.collapseAll": "Collapse all",
+  "explorer.expandAll": "Expand all",
   "explorer.open": "Open",
   "explorer.openPreview": "Open preview",
   "explorer.reveal": "Reveal in Finder",

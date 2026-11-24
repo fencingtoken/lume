@@ -21,6 +21,7 @@ import {
   FolderPlus,
   GitBranch,
   ListCollapse,
+  ListTree,
   MoreHorizontal,
   RefreshCw,
   Trash2,
@@ -153,6 +154,7 @@ export function MultiRootExplorer({ workspace }: MultiRootExplorerProps) {
   }, []);
 
   const refresh = useCallback(() => refreshWorkspace(), [refreshWorkspace]);
+  const requestExpandAll = useAppStore((state) => state.requestExpandAll);
 
   const collapseAll = useCallback(() => {
     for (const root of roots) {
@@ -289,9 +291,9 @@ export function MultiRootExplorer({ workspace }: MultiRootExplorerProps) {
             <IconButton
               size="sm"
               tipPos="right"
-              icon={RefreshCw}
-              label={t("explorer.refresh")}
-              onClick={refresh}
+              icon={ListTree}
+              label={t("explorer.expandAll")}
+              onClick={() => requestExpandAll()}
             />
             <IconButton
               size="sm"

@@ -17,6 +17,7 @@ export const zh: Record<keyof typeof en, string> = {
   "explorer.hideIgnored": "隐藏被忽略的文件",
   "explorer.refresh": "刷新文件",
   "explorer.collapseAll": "全部折叠",
+  "explorer.expandAll": "全部展开",
   "explorer.open": "打开",
   "explorer.openPreview": "预览打开",
   "explorer.reveal": "在访达中显示",

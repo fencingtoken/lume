@@ -16,7 +16,7 @@ import {
   FolderOpen,
   FolderPlus,
   ListCollapse,
-  RefreshCw,
+  ListTree,
   Search,
   Trash2,
   X,
@@ -134,7 +134,7 @@ export function Explorer() {
   const updateSettings = useAppStore((state) => state.updateSettings);
   const addWorkspaceInteractive = useAppStore((state) => state.addWorkspaceInteractive);
   const addWorkspace = useAppStore((state) => state.addWorkspace);
-  const refreshWorkspace = useAppStore((state) => state.refreshWorkspace);
+  const requestExpandAll = useAppStore((state) => state.requestExpandAll);
   const setExpanded = useAppStore((state) => state.setExpanded);
   const openFile = useAppStore((state) => state.openFile);
   const removeWorkspace = useAppStore((state) => state.removeWorkspace);
@@ -224,9 +224,9 @@ export function Explorer() {
     else setFilterOpen(true);
   }, [filterOpen, closeFilter]);
 
-  const refresh = useCallback(() => {
-    refreshWorkspace();
-  }, [refreshWorkspace]);
+  const expandAll = useCallback(() => {
+    requestExpandAll();
+  }, [requestExpandAll]);
 
   const collapseAll = useCallback(() => {
     if (!workspace) return;
@@ -307,10 +307,10 @@ export function Explorer() {
               <IconButton
                 size="sm"
                 tipPos="right"
-                icon={RefreshCw}
-                label={t("explorer.refresh")}
+                icon={ListTree}
+                label={t("explorer.expandAll")}
                 disabled={!workspace || workspaceUnavailable}
-                onClick={refresh}
+                onClick={expandAll}
               />
               <IconButton
                 size="sm"

@@ -172,6 +172,9 @@ interface AppState {
   setTabExternalChange: (tabId: string, externalChange: boolean) => void;
   /** Clear a one-shot search line target after the viewer has revealed it. */
   consumeLineTarget: (tabId: string) => void;
+  /** Ask every mounted explorer tree to expand loaded directories recursively. */
+  expandAllToken: number;
+  requestExpandAll: () => void;
   /** Keep the latest unsaved editor text so a tab switch cannot lose it. */
   setTabDraft: (tabId: string, text: string) => void;
   clearTabDraft: (tabId: string) => void;
@@ -1536,6 +1539,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
   tabs: [],
   activeTabId: null,
   secondaryTabId: null,
+  expandAllToken: 0,
   focusedPane: "primary",
   splitRatio: readSplitRatio(),
   activeTabByWorkspace: {},
@@ -2777,6 +2781,10 @@ export const useAppStore = create<AppState>()((set, get) => ({
     set((state) => ({
       tabs: state.tabs.map((item) => (item.id === tabId ? { ...item, externalChange } : item)),
     }));
+  },
+
+  requestExpandAll() {
+    set((state) => ({ ...state, expandAllToken: state.expandAllToken + 1 }));
   },
 
   consumeLineTarget(tabId) {

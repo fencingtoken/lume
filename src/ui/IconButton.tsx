@@ -27,6 +27,7 @@ export interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement>
 interface PortalTipState {
   left: number;
   top: number;
+  side: "bottom" | "right";
 }
 
 export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(function IconButton(
@@ -35,7 +36,7 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
     label,
     tip,
     tipPos,
-    portalTip,
+    portalTip = true,
     size = "md",
     iconSize,
     active,
@@ -57,11 +58,15 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
     const element = buttonRef.current;
     if (!element) return;
     const rect = element.getBoundingClientRect();
+    if (tipPos === "right") {
+      setPortalTipState({ left: rect.right + 8, top: rect.top + rect.height / 2, side: "right" });
+      return;
+    }
     const left = Math.min(
       Math.max(rect.left + rect.width / 2, 92),
       window.innerWidth - 92,
     );
-    setPortalTipState({ left, top: rect.bottom + 7 });
+    setPortalTipState({ left, top: rect.bottom + 7, side: "bottom" });
   };
 
   const hidePortalTip = () => {
@@ -111,7 +116,9 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
       {portalTipState && tipText
         ? createPortal(
             <div
-              className="lm-portal-tip"
+              className={
+                "lm-portal-tip" + (portalTipState.side === "right" ? " lm-portal-tip--right" : "")
+              }
               role="tooltip"
               style={{ left: portalTipState.left, top: portalTipState.top }}
             >
