@@ -232,6 +232,17 @@ await step("git changes renders one section per root with its branch", async () 
   if (!body.includes("feat/lume-v1") || !body.includes("notes-v2")) throw new Error("branch labels missing from per-root sections");
   if (!body.includes("不是 Git 仓库")) throw new Error("non-git root is not labelled honestly");
   if (!body.includes("3 个文件夹")) throw new Error("header folder count missing");
+  // One click folds every root section, including root-level files.
+  await page.locator('[data-action="toggle-all-dirs"]').click();
+  await page.waitForTimeout(200);
+  if ((await page.locator(".git-root-body").count()) !== 0) {
+    throw new Error("collapse all git changes left root bodies visible");
+  }
+  await page.locator('[data-action="toggle-all-dirs"]').click();
+  await page.waitForTimeout(200);
+  if ((await page.locator(".git-root-body").count()) !== 3) {
+    throw new Error("expand all git changes did not restore root bodies");
+  }
   await page.screenshot({ path: ".screenshots/multiroot-git-ink.png" });
 });
 

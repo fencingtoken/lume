@@ -11,6 +11,8 @@ export const en = {
   "git.loading": "Reading git…",
   "git.error": "Cannot read git status",
   "git.refresh": "Refresh git",
+  "git.collapseAllDirs": "Collapse all folders",
+  "git.expandAllDirs": "Expand all folders",
   "git.commit": "Commit",
   "git.historyTitle": "Commit history",
   "git.noHistory": "No commits yet",

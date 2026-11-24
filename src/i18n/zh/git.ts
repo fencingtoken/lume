@@ -13,6 +13,8 @@ export const zh: Record<keyof typeof en, string> = {
   "git.loading": "正在读取 Git…",
   "git.error": "无法读取 Git 状态",
   "git.refresh": "刷新 Git",
+  "git.collapseAllDirs": "折叠所有目录",
+  "git.expandAllDirs": "展开所有目录",
   "git.commit": "提交",
   "git.historyTitle": "提交历史",
   "git.noHistory": "还没有提交",

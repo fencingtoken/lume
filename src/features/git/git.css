@@ -105,6 +105,21 @@
 
 .git-root-head {
   display: flex;
+  cursor: pointer;
+  border-radius: var(--radius-xs);
+}
+
+.git-root-head:hover {
+  background: var(--surface-2);
+}
+
+.git-root-head:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.git-root-head {
+  display: flex;
   align-items: center;
   gap: 5px;
   padding: 6px 8px;

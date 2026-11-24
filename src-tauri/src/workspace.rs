@@ -82,6 +82,105 @@ pub fn workspace_close(path: String) -> Result<(), String> {
     Ok(())
 }
 
+/// Strip JSONC comments and trailing commas so VS Code workspace files load.
+///
+/// The scanner is string-aware: `//` inside a URL or a glob is preserved, and
+/// escaped quotes do not end a string. Newlines are kept so serde error
+/// positions still point near the right line.
+fn strip_jsonc(input: &str) -> String {
+    let chars: Vec<char> = input.trim_start_matches('\u{feff}').chars().collect();
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0usize;
+    let mut in_string = false;
+    let mut escaped = false;
+
+    while i < chars.len() {
+        let current = chars[i];
+        if in_string {
+            out.push(current);
+            if escaped {
+                escaped = false;
+            } else if current == '\\' {
+                escaped = true;
+            } else if current == '"' {
+                in_string = false;
+            }
+            i += 1;
+            continue;
+        }
+        if current == '"' {
+            in_string = true;
+            out.push(current);
+            i += 1;
+            continue;
+        }
+        if current == '/' && chars.get(i + 1) == Some(&'/') {
+            i += 2;
+            while i < chars.len() && chars[i] != '\n' {
+                i += 1;
+            }
+            if i < chars.len() {
+                out.push('\n');
+                i += 1;
+            }
+            continue;
+        }
+        if current == '/' && chars.get(i + 1) == Some(&'*') {
+            i += 2;
+            while i < chars.len() && !(chars[i] == '*' && chars.get(i + 1) == Some(&'/')) {
+                i += 1;
+            }
+            i = (i + 2).min(chars.len());
+            continue;
+        }
+        out.push(current);
+        i += 1;
+    }
+
+    // Second pass: drop a comma when the next non-space character closes the
+    // current array/object. String contents are already opaque here because
+    // commas inside strings were emitted by the first pass, so skip strings.
+    let chars: Vec<char> = out.chars().collect();
+    let mut cleaned = String::with_capacity(out.len());
+    let mut i = 0usize;
+    let mut in_string = false;
+    let mut escaped = false;
+    while i < chars.len() {
+        let current = chars[i];
+        if in_string {
+            cleaned.push(current);
+            if escaped {
+                escaped = false;
+            } else if current == '\\' {
+                escaped = true;
+            } else if current == '"' {
+                in_string = false;
+            }
+            i += 1;
+            continue;
+        }
+        if current == '"' {
+            in_string = true;
+            cleaned.push(current);
+            i += 1;
+            continue;
+        }
+        if current == ',' {
+            let mut next = i + 1;
+            while next < chars.len() && chars[next].is_whitespace() {
+                next += 1;
+            }
+            if matches!(chars.get(next), Some('}') | Some(']')) {
+                i += 1;
+                continue;
+            }
+        }
+        cleaned.push(current);
+        i += 1;
+    }
+    cleaned
+}
+
 /// Parse a VS Code `.code-workspace` file without touching the filesystem scope.
 ///
 /// Accepts both `{ "folders": [{ "path": "…", "name": "…" }] }` and the compact
@@ -106,8 +205,8 @@ pub fn workspace_read_spec(path: String) -> Result<WorkspaceSpecInfo, String> {
     }
     let text =
         std::fs::read_to_string(&canonical).map_err(|e| format!("无法读取工作区文件（{e}）"))?;
-    let value: serde_json::Value =
-        serde_json::from_str(&text).map_err(|e| format!("无法解析工作区文件（{e}）"))?;
+    let value: serde_json::Value = serde_json::from_str(&strip_jsonc(&text))
+        .map_err(|e| format!("无法解析工作区文件（{e}）"))?;
     let entries = value
         .get("folders")
         .and_then(|folders| folders.as_array())
@@ -266,6 +365,32 @@ mod tests {
         );
         assert_eq!(info.folders[0].name, "docs");
         assert_eq!(info.skipped, 0);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn jsonc_comments_and_trailing_commas_are_accepted() {
+        let root = unique_dir("jsonc");
+        let docs = root.join("docs");
+        std::fs::create_dir_all(&docs).unwrap();
+        let spec = root.join("jsonc.code-workspace");
+        std::fs::write(
+            &spec,
+            r#"{
+                // the team workspace
+                "name": "Docs \"Team\"", /* block comment */
+                "folders": [
+                    { "path": "docs", "name": "https://example.com/a//b" },
+                ],
+            }"#,
+        )
+        .unwrap();
+
+        let info = workspace_read_spec(spec.to_string_lossy().to_string()).unwrap();
+        assert_eq!(info.name.as_deref(), Some("Docs \"Team\""));
+        assert_eq!(info.folders.len(), 1);
+        assert_eq!(info.folders[0].name, "https://example.com/a//b");
 
         let _ = std::fs::remove_dir_all(&root);
     }

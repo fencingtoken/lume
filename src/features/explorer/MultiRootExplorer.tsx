@@ -104,7 +104,6 @@ export function MultiRootExplorer({ workspace }: MultiRootExplorerProps) {
   const refreshToken = useAppStore((state) => state.refreshToken);
   const showIgnored = useAppStore((state) => state.settings.showIgnored);
   const updateSettings = useAppStore((state) => state.updateSettings);
-  const refreshWorkspace = useAppStore((state) => state.refreshWorkspace);
   const setExpanded = useAppStore((state) => state.setExpanded);
   const removeWorkspace = useAppStore((state) => state.removeWorkspace);
   const addRootToWorkspace = useAppStore((state) => state.addRootToWorkspace);
@@ -154,7 +153,6 @@ export function MultiRootExplorer({ workspace }: MultiRootExplorerProps) {
     });
   }, []);
 
-  const refresh = useCallback(() => refreshWorkspace(), [refreshWorkspace]);
   const requestExpandAll = useAppStore((state) => state.requestExpandAll);
 
   const collapseAll = useCallback(() => {
@@ -241,12 +239,6 @@ export function MultiRootExplorer({ workspace }: MultiRootExplorerProps) {
         if (workspace.specPath) void revealPath(workspace.specPath);
       },
     },
-    {
-      id: "refresh-group",
-      label: t("explorer.refresh"),
-      icon: RefreshCw,
-      onSelect: refresh,
-    },
   ];
 
   const rootMenuRoot = rootMenu ? roots.find((root) => root.id === rootMenu.rootId) ?? null : null;
@@ -271,12 +263,6 @@ export function MultiRootExplorer({ workspace }: MultiRootExplorerProps) {
           label: t("workspace.reveal"),
           icon: FolderOpen,
           onSelect: () => void revealPath(rootMenuRoot.path),
-        },
-        {
-          id: "refresh-root",
-          label: t("explorer.refresh"),
-          icon: RefreshCw,
-          onSelect: refresh,
         },
         { id: "root-sep-2", separator: true },
         {

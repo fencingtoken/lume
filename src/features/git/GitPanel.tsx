@@ -4,7 +4,11 @@ import {
   ArrowDown,
   ArrowUp,
   Check,
+  ChevronDown,
+  ChevronRight,
   CircleAlert,
+  ChevronsDown,
+  ChevronsUp,
   CircleCheck,
   Copy,
   ExternalLink,
@@ -38,6 +42,7 @@ import { Menu, type MenuEntry } from "@/ui/Menu";
 import { buildCommitPatch, commitAuthorTime, shortCommitHash } from "./commitActions";
 import { useGitCopy } from "./useGitCopy";
 import { ChangesSection, type GitRowAction, type GitSectionId } from "./ChangesTree";
+import { buildGitTree } from "./gitTree";
 import { CommitRefs } from "./CommitRefs";
 import { CommitComposer, type CommitRootOption } from "./CommitComposer";
 import { DiscardDialog, type DiscardRequest } from "./DiscardDialog";
@@ -141,6 +146,7 @@ export function GitPanel() {
   // Directory expansion survives status refreshes; the key is section + path so
   // the same folder can be open in Staged and closed in Untracked.
   const [expandedDirs, setExpandedDirs] = useState<Record<string, boolean>>({});
+  const [collapsedGitRoots, setCollapsedGitRoots] = useState<ReadonlySet<string>>(() => new Set());
   const [changesView, setChangesView] = useState<ChangesView>(() => readChangesView());
   const [writeBusy, setWriteBusy] = useState(false);
   const [writeError, setWriteError] = useState<string | null>(null);
@@ -234,6 +240,66 @@ export function GitPanel() {
         : changeEntries,
     [isMulti, gitRoots, rootGitStatus, changeEntries],
   );
+
+  // Every directory key currently present in the tree, across roots and
+  // sections. Used by the one-click collapse/expand action.
+  const allDirKeys = useMemo(() => {
+    const keys = new Set<string>();
+    const sources = isMulti
+      ? gitRoots.map((root) => rootGitStatus[root.id] ?? [])
+      : [changeEntries];
+    for (const statuses of sources) {
+      const groups = groupStatuses(statuses);
+      for (const [section, entries] of [
+        ["staged", groups.staged],
+        ["changes", groups.changed],
+        ["untracked", groups.untracked],
+        ["conflicted", groups.conflicted],
+      ] as const) {
+        const walk = (nodes: ReturnType<typeof buildGitTree>) => {
+          for (const node of nodes) {
+            if (node.kind !== "dir") continue;
+            keys.add(section + ":" + node.path);
+            walk(node.dirs);
+          }
+        };
+        walk(buildGitTree(entries));
+      }
+    }
+    return keys;
+  }, [isMulti, gitRoots, rootGitStatus, changeEntries, groupStatuses]);
+
+  const anyDirOpen = useMemo(
+    () => Array.from(allDirKeys).some((key) => expandedDirs[key] ?? true),
+    [allDirKeys, expandedDirs],
+  );
+
+  const anyGitRootOpen = roots.some((root) => !collapsedGitRoots.has(root.id));
+  const toggleGitRoot = (rootId: string) => {
+    setCollapsedGitRoots((current) => {
+      const next = new Set(current);
+      if (next.has(rootId)) next.delete(rootId);
+      else next.add(rootId);
+      return next;
+    });
+  };
+
+  const toggleAllChanges = () => {
+    if (isMulti) {
+      // Multi-root: fold each root section (even root-level files disappear),
+      // which is the only way to leave a clean root-only list.
+      setCollapsedGitRoots(
+        anyGitRootOpen ? new Set(roots.map((root) => root.id)) : new Set(),
+      );
+      return;
+    }
+    if (allDirKeys.size === 0) return;
+    const next = { ...expandedDirs };
+    for (const key of allDirKeys) next[key] = !anyDirOpen;
+    setExpandedDirs(next);
+  };
+
+  const allChangesCollapsed = isMulti ? !anyGitRootOpen : !anyDirOpen;
 
   const commitRoots: CommitRootOption[] = useMemo(
     () =>
@@ -630,9 +696,30 @@ export function GitPanel() {
           const rootInfo = rootGitInfo[root.id];
           const statuses = rootGitStatus[root.id] ?? [];
           const rootGrouped = groupStatuses(statuses);
+          const collapsed = collapsedGitRoots.has(root.id);
           return (
-            <section className="git-root-section" key={root.id} aria-label={root.name}>
-              <header className="git-root-head">
+            <section
+              className={clsx("git-root-section", collapsed && "is-collapsed")}
+              key={root.id}
+              aria-label={root.name}
+            >
+              <header
+                className="git-root-head"
+                role="button"
+                tabIndex={0}
+                aria-expanded={!collapsed}
+                onClick={() => toggleGitRoot(root.id)}
+                onKeyDown={(event) => {
+                  if (event.key !== "Enter" && event.key !== " ") return;
+                  event.preventDefault();
+                  toggleGitRoot(root.id);
+                }}
+              >
+                {collapsed ? (
+                  <ChevronRight size={11} strokeWidth={2} aria-hidden="true" />
+                ) : (
+                  <ChevronDown size={11} strokeWidth={2} aria-hidden="true" />
+                )}
                 <GitBranch size={11} strokeWidth={1.9} aria-hidden="true" />
                 <span className="git-root-name" title={root.path}>
                   {root.name}
@@ -644,6 +731,7 @@ export function GitPanel() {
                   <span className="git-root-count">{statuses.length}</span>
                 ) : null}
               </header>
+              {collapsed ? null : (
               <div className="git-root-body">
                 {!root.isGit ? (
                   <div className="git-root-empty">{t("git.noRepo")}</div>
@@ -660,6 +748,7 @@ export function GitPanel() {
                   renderSections(statuses, root.path)
                 )}
               </div>
+              )}
             </section>
           );
         })}
@@ -943,6 +1032,23 @@ export function GitPanel() {
               <List size={13} strokeWidth={1.9} aria-hidden="true" />
             </button>
           </div>
+          {changesView === "tree" ? (
+            <button
+              type="button"
+              className="git-action git-action--icon"
+              data-action="toggle-all-dirs"
+              aria-label={allChangesCollapsed ? t("git.expandAllDirs") : t("git.collapseAllDirs")}
+              title={allChangesCollapsed ? t("git.expandAllDirs") : t("git.collapseAllDirs")}
+              aria-pressed={allChangesCollapsed}
+              onClick={toggleAllChanges}
+            >
+              {allChangesCollapsed ? (
+                <ChevronsDown size={13} strokeWidth={1.9} aria-hidden="true" />
+              ) : (
+                <ChevronsUp size={13} strokeWidth={1.9} aria-hidden="true" />
+              )}
+            </button>
+          ) : null}
           <button
             type="button"
             className={clsx("git-action", "git-action--icon", refreshing && "is-busy")}
