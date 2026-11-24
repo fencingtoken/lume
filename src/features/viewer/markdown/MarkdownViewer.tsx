@@ -37,6 +37,7 @@ import {
   codeFontStack,
   codeHighlightExtension,
   codeTheme,
+  multiCursorExtensions,
   loadLanguageForPath,
 } from "@/features/viewer/code/editor";
 import { useDraftPersistence, useFileSave } from "@/features/viewer/code/useFileSave";
@@ -126,6 +127,7 @@ function MarkdownSourceEditor({
         compartments.wrap.of(wordWrap ? EditorView.lineWrapping : []),
         compartments.theme.of(codeTheme(dark)),
         compartments.language.of([]),
+        multiCursorExtensions,
         history(),
         search({ top: true }),
         EditorState.phrases.of({

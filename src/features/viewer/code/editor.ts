@@ -1,21 +1,24 @@
 import {
+  EditorSelection,
   StateEffect,
   StateField,
-  type EditorState,
+  EditorState,
   type Range,
 } from "@codemirror/state";
 import {
   Decoration,
   EditorView,
+  keymap,
   type DecorationSet,
 } from "@codemirror/view";
+import { addCursorAbove, addCursorBelow } from "@codemirror/commands";
 import {
   HighlightStyle,
   LanguageDescription,
   syntaxHighlighting,
   type LanguageSupport,
 } from "@codemirror/language";
-import { SearchQuery } from "@codemirror/search";
+import { SearchQuery, selectNextOccurrence } from "@codemirror/search";
 import { tags } from "@lezer/highlight";
 import { languages } from "@codemirror/language-data";
 import type { CodeFontId } from "@/types";
@@ -465,6 +468,41 @@ export const definitionHintExtension = [
       return false;
     },
   }),
+];
+
+/** Split a non-empty selection into one cursor per selected line. */
+const splitSelectionIntoLines = (view: EditorView): boolean => {
+  const selection = view.state.selection;
+  if (selection.ranges.every((range) => range.empty)) return false;
+  const cursors = [];
+  for (const range of selection.ranges) {
+    if (range.empty) continue;
+    const from = view.state.doc.lineAt(range.from);
+    const toLine = view.state.doc.lineAt(range.to);
+    for (let number = from.number; number <= toLine.number; number += 1) {
+      cursors.push(EditorSelection.cursor(view.state.doc.line(number).to));
+    }
+  }
+  if (cursors.length <= 1) return false;
+  view.dispatch({ selection: EditorSelection.create(cursors) });
+  return true;
+};
+
+export const multiCursorExtensions = [
+  EditorState.allowMultipleSelections.of(true),
+  // Cmd+Click is reserved for go-to-definition; Alt+Click is the
+  // Sublime/VS Code-style add-cursor gesture.
+  EditorView.clickAddsSelectionRange.of((event) => event.altKey),
+  keymap.of([
+    {
+      key: "Mod-d",
+      run: (view) =>
+        selectNextOccurrence({ state: view.state, dispatch: view.dispatch.bind(view) }),
+    },
+    { key: "Mod-Shift-l", run: splitSelectionIntoLines },
+    { key: "Mod-Alt-Up", run: addCursorAbove },
+    { key: "Mod-Alt-Down", run: addCursorBelow },
+  ]),
 ];
 /** Parses a line number from a location hash such as #L42 or #L42-L50. */
 export function lineFromHash(hash: string): number | null {
