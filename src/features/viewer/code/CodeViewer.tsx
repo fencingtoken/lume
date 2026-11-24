@@ -207,6 +207,9 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
 
   const path = tab.target.kind === "file" ? tab.target.path : "";
   const targetLine = tab.target.kind === "file" ? tab.target.line : undefined;
+  // Captured for the one-time editor mount decision. Reading the live state
+  // here would recreate the editor when a line target is consumed.
+  const initialTargetLineRef = useRef(targetLine);
 
   const [status, setStatus] = useState<LoadStatus>("loading");
   const [content, setContent] = useState<FileContent | null>(null);
@@ -497,7 +500,8 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
     const view = new EditorView({ state, parent: host });
     viewRef.current = view;
 
-    const hasLineTarget = targetLine != null || lineFromHash(window.location.hash) != null;
+    const hasLineTarget =
+      initialTargetLineRef.current != null || lineFromHash(window.location.hash) != null;
     if (!hasLineTarget) {
       window.requestAnimationFrame(() => {
         if (viewRef.current === view) restoreReading(view, "reading:" + tab.id);
@@ -520,7 +524,7 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
       if (viewRef.current === view) viewRef.current = null;
       compartmentsRef.current = null;
     };
-  }, [status, content, path, tab.id, tab.title, targetLine, editable, openFind, openGoToLine, closePanels]);
+  }, [status, content, path, tab.id, tab.title, editable, openFind, openGoToLine, closePanels]);
 
 
   // Validate the JSON document on load (including a restored draft), and
