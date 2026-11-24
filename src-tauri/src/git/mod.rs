@@ -55,6 +55,8 @@ pub(crate) use diff::{git_commit_diff_sync, git_worktree_diff_sync};
 pub(crate) use history::{git_commit_detail_sync, git_log_sync};
 #[cfg(test)]
 pub(crate) use status::{git_info_sync, git_status_sync};
+#[cfg(test)]
+pub(crate) use write::git_discard_sync;
 
 #[cfg(test)]
 pub(super) mod test_support {

@@ -390,12 +390,17 @@ await step("unstage a file returns it to Changes", async () => {
 });
 
 await step("Stage all stages changes and untracked files, Unstage all reverts them", async () => {
-  await page.locator('[data-action="stage-all"]').click();
+  // Stage-all now lives on each section header: Changes and Untracked each own
+  // their action, so a global "stage everything" click is two scoped clicks.
+  await page.locator('.git-section[data-section="changes"] [data-action="stage-all"]').click();
+  await page.waitForTimeout(250);
+  await page.locator('.git-section[data-section="untracked"] [data-action="stage-all"]').click();
   await page.locator('.git-section[data-section="changes"]').waitFor({ state: "detached", timeout: 9000 });
+  await page.locator('.git-section[data-section="untracked"]').waitFor({ state: "detached", timeout: 9000 });
   assert((await page.locator('.git-section[data-section="untracked"]').count()) === 0, "untracked remains after stage all");
   assert((await fileCount("staged")) === 9, "staged total after stage all " + (await fileCount("staged")));
 
-  await page.locator('[data-action="unstage-all"]').click();
+  await page.locator('.git-section[data-section="staged"] [data-action="unstage-all"]').click();
   await page.locator('.git-section[data-section="staged"]').waitFor({ state: "detached", timeout: 9000 });
   await waitVisible(section("changes"));
   assert((await fileCount("changes")) === 4, "changes after unstage all " + (await fileCount("changes")));
@@ -575,7 +580,7 @@ await step("paper tree and flat render at 1440px with zh labels", async () => {
   const placeholder = await page.locator(".git-commit-box__input").getAttribute("placeholder");
   assert(placeholder === "提交信息", "zh placeholder: " + placeholder);
   assert(await page.locator('[data-action="commit"]').isDisabled(), "zh commit should start disabled");
-  const stageAll = await page.locator('[data-action="stage-all"]').innerText();
+  const stageAll = await page.locator('.git-section [data-action="stage-all"]').first().innerText();
   assert(stageAll.includes("全部暂存"), "zh stage-all label: " + stageAll);
   await shot("e2e-git-write-tree-paper-1440");
   await setView("flat");

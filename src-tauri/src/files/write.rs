@@ -82,7 +82,15 @@ fn atomic_write(
 }
 
 #[tauri::command]
-pub fn fs_write(
+pub async fn fs_write(
+    path: String,
+    content: String,
+    expected_mtime: Option<i64>,
+) -> Result<WriteResult, String> {
+    crate::blocking::run(move || fs_write_sync(path, content, expected_mtime)).await
+}
+
+pub(crate) fn fs_write_sync(
     path: String,
     content: String,
     expected_mtime: Option<i64>,
@@ -115,6 +123,9 @@ pub fn fs_write(
 #[cfg(test)]
 mod tests {
     use super::*;
+    // The command wrapper only forwards to the blocking pool; the tests call the
+    // synchronous implementation directly.
+    use super::fs_write_sync as fs_write;
 
     use super::super::read::fs_read_file_sync;
     use super::super::test_support::temp_dir;

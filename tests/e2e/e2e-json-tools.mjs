@@ -228,7 +228,14 @@ await step("Tree view replaces the editor and keeps it mounted for scroll/undo",
   await page.locator('button[aria-label="树视图"]').click();
   await page.waitForTimeout(700);
   if ((await page.locator(".code-json-tree").count()) !== 1) throw new Error("tree view did not render");
-  const visibility = await page.locator(".code-editor").evaluate((element) => getComputedStyle(element).visibility);
+  // Cached text viewers stay mounted in a hidden pool. Pick the editor that is
+  // actually laid out (offsetParent) rather than every cached layer.
+  const visibility = await page.evaluate(() => {
+    const editor = Array.from(document.querySelectorAll(".code-editor")).find(
+      (element) => element.offsetParent !== null,
+    );
+    return editor ? getComputedStyle(editor).visibility : "missing";
+  });
   if (visibility !== "hidden") throw new Error("editor is not hidden behind the tree: " + visibility);
   if ((await page.locator(".code-json-node").count()) < 10) throw new Error("tree has too few rows");
   const expanded = await page.locator('button[aria-label="树视图"]').getAttribute("aria-pressed");

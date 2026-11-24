@@ -148,7 +148,11 @@ fn is_under(prefix: &str, path: &str) -> bool {
     path == prefix || path.starts_with(&format!("{prefix}/"))
 }
 #[tauri::command]
-pub fn git_stage(workspace_path: String, paths: Vec<String>) -> Result<usize, String> {
+pub async fn git_stage(workspace_path: String, paths: Vec<String>) -> Result<usize, String> {
+    crate::blocking::run(move || git_stage_sync(workspace_path, paths)).await
+}
+
+pub(crate) fn git_stage_sync(workspace_path: String, paths: Vec<String>) -> Result<usize, String> {
     let (repo, workspace, prefix) = open_for_write(&workspace_path)?;
     let targets = resolve_write_targets(&workspace, &prefix, &paths)?;
     let workdir = canonical_workdir(&repo)?;
@@ -211,7 +215,14 @@ pub fn git_stage(workspace_path: String, paths: Vec<String>) -> Result<usize, St
 }
 
 #[tauri::command]
-pub fn git_unstage(workspace_path: String, paths: Vec<String>) -> Result<usize, String> {
+pub async fn git_unstage(workspace_path: String, paths: Vec<String>) -> Result<usize, String> {
+    crate::blocking::run(move || git_unstage_sync(workspace_path, paths)).await
+}
+
+pub(crate) fn git_unstage_sync(
+    workspace_path: String,
+    paths: Vec<String>,
+) -> Result<usize, String> {
     let (repo, workspace, prefix) = open_for_write(&workspace_path)?;
     let targets = resolve_write_targets(&workspace, &prefix, &paths)?;
     let index = repo
@@ -258,7 +269,15 @@ pub fn git_unstage(workspace_path: String, paths: Vec<String>) -> Result<usize, 
 }
 
 #[tauri::command]
-pub fn git_discard(
+pub async fn git_discard(
+    workspace_path: String,
+    paths: Vec<String>,
+    include_untracked: bool,
+) -> Result<usize, String> {
+    crate::blocking::run(move || git_discard_sync(workspace_path, paths, include_untracked)).await
+}
+
+pub(crate) fn git_discard_sync(
     workspace_path: String,
     paths: Vec<String>,
     include_untracked: bool,
@@ -330,7 +349,17 @@ pub fn git_discard(
 }
 
 #[tauri::command]
-pub fn git_commit(workspace_path: String, message: String) -> Result<GitCommitResult, String> {
+pub async fn git_commit(
+    workspace_path: String,
+    message: String,
+) -> Result<GitCommitResult, String> {
+    crate::blocking::run(move || git_commit_sync(workspace_path, message)).await
+}
+
+pub(crate) fn git_commit_sync(
+    workspace_path: String,
+    message: String,
+) -> Result<GitCommitResult, String> {
     let (repo, _workspace, _prefix) = open_for_write(&workspace_path)?;
     let message = message.trim();
     if message.is_empty() {
@@ -397,6 +426,12 @@ pub fn git_commit(workspace_path: String, message: String) -> Result<GitCommitRe
 mod tests {
     use super::super::test_support::*;
     use super::*;
+    // The command wrappers above only forward to the blocking pool; the tests
+    // exercise the synchronous implementations directly.
+    use super::{
+        git_commit_sync as git_commit, git_discard_sync as git_discard,
+        git_stage_sync as git_stage, git_unstage_sync as git_unstage,
+    };
 
     use crate::git::{git_log_sync, git_status_sync};
 

@@ -175,7 +175,14 @@ fn normalize_branch_name(raw: &str) -> Result<String, String> {
 /// otherwise one is created at the remote tip with the remote configured as its
 /// upstream. A dirty working tree is always refused (no forced checkout).
 #[tauri::command]
-pub fn git_checkout(
+pub async fn git_checkout(
+    workspace_path: String,
+    branch_name: String,
+) -> Result<GitCheckoutResult, String> {
+    crate::blocking::run(move || git_checkout_sync(workspace_path, branch_name)).await
+}
+
+pub(crate) fn git_checkout_sync(
     workspace_path: String,
     branch_name: String,
 ) -> Result<GitCheckoutResult, String> {
@@ -259,8 +266,11 @@ pub fn git_checkout(
 mod tests {
     use super::super::test_support::*;
     use super::*;
+    // The checkout wrapper only forwards to the blocking pool; the tests call
+    // the synchronous implementation directly.
+    use super::git_checkout_sync as git_checkout;
 
-    use crate::git::git_discard;
+    use crate::git::git_discard_sync as git_discard;
     use std::fs;
 
     #[test]

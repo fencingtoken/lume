@@ -72,7 +72,11 @@ fn node_for(path: &Path) -> Result<FileNode, String> {
 /// clobber an existing file) and may not touch `.git`. Returns the new entry in
 /// the same shape as `fs_list_dir`.
 #[tauri::command]
-pub fn fs_create(path: String, kind: String) -> Result<FileNode, String> {
+pub async fn fs_create(path: String, kind: String) -> Result<FileNode, String> {
+    crate::blocking::run(move || fs_create_sync(path, kind)).await
+}
+
+pub(crate) fn fs_create_sync(path: String, kind: String) -> Result<FileNode, String> {
     let kind = kind.trim().to_string();
     if kind != "file" && kind != "dir" {
         return Err("不支持的类型".into());
@@ -125,7 +129,11 @@ pub fn fs_create(path: String, kind: String) -> Result<FileNode, String> {
 /// back to copy + delete; folders stay on one volume (the UI only offers
 /// in-workspace moves, which share a volume in practice).
 #[tauri::command]
-pub fn fs_rename(path: String, new_path: String) -> Result<FileNode, String> {
+pub async fn fs_rename(path: String, new_path: String) -> Result<FileNode, String> {
+    crate::blocking::run(move || fs_rename_sync(path, new_path)).await
+}
+
+pub(crate) fn fs_rename_sync(path: String, new_path: String) -> Result<FileNode, String> {
     let source_raw = path.trim();
     if source_raw.is_empty() {
         return Err("需要提供源路径".into());
@@ -247,7 +255,15 @@ fn copy_entry(source: &Path, target: &Path) -> Result<(), String> {
 /// rejected. Directories are copied recursively; a single file may be copied
 /// across volumes.
 #[tauri::command]
-pub fn fs_copy(
+pub async fn fs_copy(
+    source: String,
+    destination: String,
+    name: Option<String>,
+) -> Result<FileNode, String> {
+    crate::blocking::run(move || fs_copy_sync(source, destination, name)).await
+}
+
+pub(crate) fn fs_copy_sync(
     source: String,
     destination: String,
     name: Option<String>,
@@ -320,7 +336,11 @@ pub fn fs_copy(
 /// Workspace roots and anything inside `.git` are rejected; the target must
 /// live inside a registered workspace.
 #[tauri::command]
-pub fn fs_delete_to_trash(path: String) -> Result<(), String> {
+pub async fn fs_delete_to_trash(path: String) -> Result<(), String> {
+    crate::blocking::run(move || fs_delete_to_trash_sync(path)).await
+}
+
+pub(crate) fn fs_delete_to_trash_sync(path: String) -> Result<(), String> {
     let raw = path.trim();
     if raw.is_empty() {
         return Err("需要提供路径".into());
@@ -340,6 +360,12 @@ pub fn fs_delete_to_trash(path: String) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // The command wrappers only forward to the blocking pool; the tests call the
+    // synchronous implementations directly.
+    use super::{
+        fs_copy_sync as fs_copy, fs_create_sync as fs_create,
+        fs_delete_to_trash_sync as fs_delete_to_trash, fs_rename_sync as fs_rename,
+    };
 
     use super::super::test_support::{path_str, temp_dir};
 

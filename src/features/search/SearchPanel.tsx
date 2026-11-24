@@ -116,10 +116,17 @@ export function SearchPanel() {
     return () => window.clearTimeout(handle);
   }, [searchFocusToken]);
 
+  // Only one Rust scan runs at a time. Requests arriving while a scan is in
+  // flight replace each other and run once when it finishes, instead of
+  // stacking full-workspace scans behind every keystroke.
+  const searchRunningRef = useRef(false);
+  const queuedSearchRef = useRef<(() => void) | null>(null);
+
   // Debounced content search across the workspace roots.
   useEffect(() => {
     if (!workspace || roots.length === 0) {
       requestRef.current += 1;
+      queuedSearchRef.current = null;
       setResult(null);
       setError(null);
       setPending(false);
@@ -128,6 +135,7 @@ export function SearchPanel() {
     const text = query;
     if (!text.trim()) {
       requestRef.current += 1;
+      queuedSearchRef.current = null;
       setResult(null);
       setError(null);
       setPending(false);
@@ -136,7 +144,7 @@ export function SearchPanel() {
     const requestId = requestRef.current + 1;
     requestRef.current = requestId;
     setPending(true);
-    const timer = window.setTimeout(() => {
+    const execute = () => {
       void (async () => {
         try {
           const perRoot = Math.max(1, Math.ceil(MAX_RESULTS / Math.max(1, roots.length)));
@@ -180,8 +188,23 @@ export function SearchPanel() {
           setResult(null);
         } finally {
           if (requestRef.current === requestId) setPending(false);
+          searchRunningRef.current = false;
+          const queued = queuedSearchRef.current;
+          queuedSearchRef.current = null;
+          if (queued) {
+            searchRunningRef.current = true;
+            queued();
+          }
         }
       })();
+    };
+    const timer = window.setTimeout(() => {
+      if (searchRunningRef.current) {
+        queuedSearchRef.current = execute;
+        return;
+      }
+      searchRunningRef.current = true;
+      execute();
     }, SEARCH_DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
   }, [query, regex, caseSensitive, wholeWord, include, workspace?.path, rootsKey, ignoreKey, refreshToken, retryToken]);
