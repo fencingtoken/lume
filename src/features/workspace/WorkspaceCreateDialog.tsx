@@ -3,6 +3,7 @@ import { FolderPlus, FolderOpen, X } from "lucide-react";
 import { useT } from "@/i18n";
 import { pickFolder, pickSaveFile } from "@/lib/ipc";
 import { baseName, compactHomePath, dirName, normalizeSlashes } from "@/lib/path";
+import { nativeDialogTitle } from "@/lib/platform";
 import { defaultWorkspaceSavePath, useAppStore, type WorkspaceCreateFolder } from "@/store/appStore";
 import { Button } from "@/ui/Button";
 import { IconButton } from "@/ui/IconButton";
@@ -34,7 +35,7 @@ export function WorkspaceCreateDialog() {
   }, [draft]);
 
   const addFolder = async () => {
-    const picked = await pickFolder(t("workspace.createAddFolder"));
+    const picked = await pickFolder(nativeDialogTitle("添加文件夹到工作区", "Add Folder to Workspace"));
     if (!picked) return;
     const path = normalizeSlashes(picked);
     if (folders.some((folder) => folder.path === path)) return;
@@ -52,7 +53,7 @@ export function WorkspaceCreateDialog() {
   };
 
   const choosePath = async () => {
-    const picked = await pickSaveFile(t("workspace.createSaveTo"), savePath);
+    const picked = await pickSaveFile(nativeDialogTitle("保存工作区文件", "Save Workspace File"), savePath);
     if (!picked) return;
     setSavePath(picked);
     setCustomPath(true);

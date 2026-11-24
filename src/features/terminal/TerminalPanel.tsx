@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { ChevronDown, Eraser, FolderGit2, FolderOpen, Plus, RotateCw, X } from "lucide-react";
 import { useT, type TFn } from "@/i18n";
-import { isTauri } from "@/lib/platform";
+import { isTauri, nativeDialogTitle } from "@/lib/platform";
 import { dirName } from "@/lib/path";
 import { pickFolder } from "@/lib/ipc";
 import { rootsOf, useAppStore } from "@/store/appStore";
@@ -127,7 +127,7 @@ export function TerminalPanel({ visible = true }: { visible?: boolean }) {
   }, []);
 
   const chooseFolder = useCallback(async () => {
-    const picked = await pickFolder(t("terminal.chooseFolderTitle"));
+    const picked = await pickFolder(nativeDialogTitle("选择终端文件夹", "Choose terminal folder"));
     if (picked) addSession(picked);
   }, [addSession, t]);
 

@@ -39,6 +39,15 @@ export function shortcut(spec: string): string {
   return out;
 }
 
+/** Native AppKit panels follow the macOS locale, not Lume's language setting. */
+export function nativeDialogTitle(zh: string, en: string): string {
+  try {
+    return navigator.language.toLowerCase().startsWith("zh") ? zh : en;
+  } catch {
+    return en;
+  }
+}
+
 export function isModPressed(event: KeyboardEvent | React.KeyboardEvent): boolean {
   return isMac ? event.metaKey : event.ctrlKey;
 }

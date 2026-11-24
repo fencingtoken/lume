@@ -69,15 +69,16 @@ pub fn build(app: &AppHandle, lang: &str) -> tauri::Result<Menu<Wry>> {
         )?)
         .item(&custom(
             app,
-            "open-workspace-file",
-            text(lang, "打开工作区文件…", "Open Workspace File…"),
-            "CmdOrCtrl+Alt+O",
-        )?)
-        .item(&custom(
-            app,
             "open-folder",
             text(lang, "打开文件夹…", "Open Folder…"),
             "CmdOrCtrl+O",
+        )?)
+        .separator()
+        .item(&custom(
+            app,
+            "open-workspace-file",
+            text(lang, "打开工作区文件…", "Open Workspace File…"),
+            "CmdOrCtrl+Alt+O",
         )?)
         .item(&custom(
             app,
@@ -107,7 +108,10 @@ pub fn build(app: &AppHandle, lang: &str) -> tauri::Result<Menu<Wry>> {
         )?)
         .build()?;
 
-    let edit_menu = SubmenuBuilder::new(app, if zh { "编辑" } else { "Edit" })
+    // AppKit appends AutoFill / Dictation / Emoji to a submenu whose title is
+    // exactly "Edit" (or its localized equivalent). A zero-width space keeps the
+    // visible label while avoiding that exact match.
+    let edit_menu = SubmenuBuilder::new(app, if zh { "编辑\u{200b}" } else { "Edit\u{200b}" })
         // Custom items: CodeMirror owns its own history, while the native
         // undo:/redo: roles only reach WebKit's text fields.
         .item(&custom(
@@ -203,4 +207,63 @@ pub fn build(app: &AppHandle, lang: &str) -> tauri::Result<Menu<Wry>> {
         .item(&window_menu)
         .item(&help_menu)
         .build()
+}
+
+/// Remove macOS's automatically injected AutoFill/Dictation/Emoji items
+/// from the standard Edit menu. AppKit adds them after the menu is created;
+/// Tauri exposes no menu delegate hook, so prune the native NSMenu directly.
+#[cfg(target_os = "macos")]
+pub fn remove_system_edit_items() {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::NSApplication;
+
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let app = NSApplication::sharedApplication(mtm);
+    let Some(main_menu) = app.mainMenu() else {
+        return;
+    };
+    let top_count = main_menu.numberOfItems();
+    for top in 0..top_count {
+        let Some(item) = main_menu.itemAtIndex(top) else {
+            continue;
+        };
+        let Some(submenu) = item.submenu() else {
+            continue;
+        };
+        let title = strip_invisible(submenu.title().to_string());
+        if title != "Edit" && title != "编辑" {
+            continue;
+        }
+        prune_edit_submenu(&submenu);
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn strip_invisible(mut title: String) -> String {
+    title.retain(|ch| ch != '\u{200b}');
+    title.trim().to_string()
+}
+
+#[cfg(target_os = "macos")]
+fn prune_edit_submenu(menu: &objc2_app_kit::NSMenu) {
+    let count = menu.numberOfItems();
+    for index in (0..count).rev() {
+        let Some(item) = menu.itemAtIndex(index) else {
+            continue;
+        };
+        let title = strip_invisible(item.title().to_string());
+        let lower = title.to_lowercase();
+        let injected = lower.contains("autofill")
+            || title.contains("自动填充")
+            || lower.contains("dictation")
+            || title.contains("听写")
+            || lower.contains("emoji")
+            || title.contains("表情")
+            || title.contains("符号");
+        if injected {
+            menu.removeItemAtIndex(index);
+        }
+    }
 }

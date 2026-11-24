@@ -50,6 +50,9 @@
     "category": "DeveloperTool",
     "shortDescription": "Code & docs reader",
     "longDescription": "Lume is a quiet reader for code, markdown docs, diffs and AI artifacts.",
+    "resources": {
+      "zh-Hans.lproj/": "zh-Hans.lproj/"
+    },
     "macOS": {
       "minimumSystemVersion": "11.0"
     }

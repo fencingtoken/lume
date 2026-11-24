@@ -37,7 +37,7 @@ import {
   updateWorkspaceSpec,
 } from "@/lib/ipc";
 import { translate } from "@/i18n";
-import { isTauri } from "@/lib/platform";
+import { isTauri, nativeDialogTitle } from "@/lib/platform";
 import { DEFAULT_SESSION, DEFAULT_SETTINGS } from "@/lib/defaults";
 import { baseName, dirName, normalizeSlashes, relativePath } from "@/lib/path";
 import {
@@ -1930,14 +1930,14 @@ export const useAppStore = create<AppState>()((set, get) => ({
 
   async addWorkspaceInteractive() {
     const { pickFolder } = await import("@/lib/ipc");
-    const path = await pickFolder(get().settings.language === "zh" ? "打开文件夹" : "Open Folder");
+    const path = await pickFolder(nativeDialogTitle("打开文件夹", "Open Folder"));
     if (path) await get().addWorkspace(path);
   },
 
   async openFileInteractive() {
     const lang = get().settings.language;
     try {
-      const path = await pickFile(lang === "zh" ? "打开文件" : "Open File");
+      const path = await pickFile(nativeDialogTitle("打开文件", "Open File"));
       if (!path) return;
       await get().openStandaloneFile(path);
     } catch (error) {
@@ -2005,7 +2005,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
   async openWorkspaceFileInteractive() {
     const lang = get().settings.language;
     try {
-      const picked = await pickWorkspaceFile(lang === "zh" ? "打开工作区文件" : "Open Workspace File");
+      const picked = await pickWorkspaceFile(nativeDialogTitle("打开工作区文件", "Open Workspace File"));
       if (picked) await get().openWorkspaceSpecPath(picked);
     } catch (error) {
       set({ workspaceError: errorMessage(error) });
@@ -2175,7 +2175,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
   async openFolderAsWorkspaceInteractive() {
     const language = get().settings.language;
     const picked = await pickFolder(
-      language === "zh" ? "打开文件夹并作为工作区" : "Open Folder as Workspace",
+      nativeDialogTitle("打开文件夹并作为工作区", "Open Folder as Workspace"),
     );
     if (!picked) return;
     const path = pathKey(picked);
@@ -2213,7 +2213,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
     if (!workspace || workspace.kind !== "workspace") return;
     try {
       const picked = await pickFolder(
-        language === "zh" ? "添加文件夹到工作区" : "Add Folder to Workspace",
+        nativeDialogTitle("添加文件夹到工作区", "Add Folder to Workspace"),
       );
       if (!picked) return;
       const key = pathKey(picked);

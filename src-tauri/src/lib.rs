@@ -25,6 +25,8 @@ struct AppInfo {
 fn set_app_language(app: tauri::AppHandle, language: String) -> Result<(), String> {
     let menu = app_menu::build(&app, &language).map_err(|error| error.to_string())?;
     app.set_menu(menu).map_err(|error| error.to_string())?;
+    #[cfg(target_os = "macos")]
+    app_menu::remove_system_edit_items();
     Ok(())
 }
 
@@ -70,6 +72,8 @@ pub fn run() {
             // Localized menu; rebuilt by set_app_language when the UI language changes.
             let menu = app_menu::build(app.handle(), "zh")?;
             app.set_menu(menu)?;
+            #[cfg(target_os = "macos")]
+            app_menu::remove_system_edit_items();
             Ok(())
         })
         .register_uri_scheme_protocol("lume", |_app, request| protocol::handle(request))
