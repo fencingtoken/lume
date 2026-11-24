@@ -27,6 +27,7 @@ import {
 } from "lucide-react";
 import type { DocWidth, FileContent, ViewerProps } from "@/types";
 import { api, copyText, openPath, revealPath } from "@/lib/ipc";
+import { takePrefetchedFile } from "@/lib/filePrefetch";
 import { Compartment, EditorState } from "@codemirror/state";
 import { EditorView, drawSelection, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from "@codemirror/view";
 import { bracketMatching, foldGutter } from "@codemirror/language";
@@ -319,6 +320,19 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
     }
     let cancelled = false;
     setLoad({ status: "loading" });
+    const prefetched = takePrefetchedFile(filePath);
+    if (prefetched) {
+      useAppStore.getState().setTabMtime(tab.id, prefetched.mtime);
+      const storedDraft = useAppStore.getState().drafts[tab.id];
+      const initialText = typeof storedDraft === "string" ? storedDraft : prefetched.content;
+      latestTextRef.current = initialText;
+      contentRef.current = prefetched.content;
+      setEditorText(initialText);
+      setLoad({ status: "ready", file: prefetched });
+      return () => {
+        cancelled = true;
+      };
+    }
     api
       .readFile(filePath)
       .then((file) => {

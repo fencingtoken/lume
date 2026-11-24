@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import type { SearchHit, SearchResult } from "@/types";
 import { api } from "@/lib/ipc";
+import { prefetchFile } from "@/lib/filePrefetch";
 import { baseName, dirName } from "@/lib/path";
 import { isModPressed } from "@/lib/platform";
 import { FileTypeIcon } from "@/ui/FileTypeIcon";
@@ -243,6 +244,13 @@ export function SearchPanel() {
   const flatHits = useMemo(() => groups.flatMap((group) => group.hits), [groups]);
   const hasResult = result !== null && result.hits.length > 0;
 
+  // Warm the highlighted hit (mouse or keyboard) so Enter/click can switch
+  // without waiting for the first IPC read of that file.
+  useEffect(() => {
+    const hit = flatHits[activeIndex] ?? flatHits[0];
+    if (hit) void prefetchFile(hit.path).catch(() => undefined);
+  }, [flatHits, activeIndex]);
+
   const {
     replacing,
     toast: replaceToast,
@@ -271,14 +279,24 @@ export function SearchPanel() {
     });
   }, [groups]);
 
+  const openHitSequence = useRef(0);
   const openHit = useCallback(
     (hit: SearchHit) => {
-      useAppStore.getState().openFile(hit.path, {
-        line: hit.line,
-        workspaceId: useAppStore.getState().activeWorkspaceId ?? undefined,
-      });
-      const active = document.activeElement;
-      if (active instanceof HTMLElement) active.blur();
+      const sequence = openHitSequence.current + 1;
+      openHitSequence.current = sequence;
+      // Keep the current reader visible until the next file's bytes are ready;
+      // opening first would expose a blank viewer while the IPC read completes.
+      void prefetchFile(hit.path)
+        .catch(() => null)
+        .then(() => {
+          if (openHitSequence.current !== sequence) return;
+          useAppStore.getState().openFile(hit.path, {
+            line: hit.line,
+            workspaceId: useAppStore.getState().activeWorkspaceId ?? undefined,
+          });
+          const active = document.activeElement;
+          if (active instanceof HTMLElement) active.blur();
+        });
     },
     [],
   );
@@ -562,6 +580,7 @@ export function SearchPanel() {
                           className={clsx("search-hit", flatIndex === activeIndex && "is-active")}
                           title={t("search.openAtLine", { n: hit.line })}
                           onClick={() => openHit(hit)}
+                          onMouseEnter={() => void prefetchFile(hit.path).catch(() => undefined)}
                           onMouseMove={() => setActiveIndex(flatIndex)}
                         >
                           <span className="search-hit-line">{hit.line}</span>

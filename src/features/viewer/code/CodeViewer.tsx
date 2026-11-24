@@ -40,6 +40,7 @@ import {
 import type { FileContent, ViewerProps } from "@/types";
 import { useT } from "@/i18n";
 import { api, copyText, openPath, revealPath } from "@/lib/ipc";
+import { takePrefetchedFile } from "@/lib/filePrefetch";
 import { formatBytes } from "@/lib/format";
 import { useAppStore } from "@/store/appStore";
 import { Button } from "@/ui/Button";
@@ -346,6 +347,15 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
     if (jsonTimerRef.current !== null) {
       window.clearTimeout(jsonTimerRef.current);
       jsonTimerRef.current = null;
+    }
+    const prefetched = takePrefetchedFile(path);
+    if (prefetched) {
+      useAppStore.getState().setTabMtime(tab.id, prefetched.mtime);
+      setContent(prefetched);
+      setStatus("ready");
+      return () => {
+        cancelled = true;
+      };
     }
     api
       .readFile(path)
