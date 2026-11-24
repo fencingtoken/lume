@@ -7,6 +7,8 @@ export const zh: Record<keyof typeof en, string> = {
   "common.cancel": "取消",
   "common.close": "关闭",
   "common.confirm": "确认",
+  "common.reload": "重新加载",
+  "boot.stalled": "启动超时。开发服务器或本地后端可能没有响应，请重新加载。",
   "common.copy": "复制",
   "common.copied": "已复制",
   "common.remove": "移除",

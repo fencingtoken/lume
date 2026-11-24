@@ -123,6 +123,45 @@ export default function App() {
     void init();
   }, [init]);
 
+  // A boot that never resolves used to leave the static logo forever. In dev,
+  // reload once (HMR/WebView can be left in a bad state); if it stalls again,
+  // surface an actionable error instead of an infinite splash.
+  useEffect(() => {
+    if (hydrated) {
+      try {
+        window.sessionStorage.removeItem("lume:boot-auto-reload");
+      } catch {
+        // Storage can be unavailable; recovery still works without it.
+      }
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      if (useAppStore.getState().hydrated) return;
+      let retried = false;
+      try {
+        retried = window.sessionStorage.getItem("lume:boot-auto-reload") === "1";
+      } catch {
+        // Treat unavailable storage as already retried so we do not loop.
+        retried = true;
+      }
+      if (import.meta.env.DEV && !retried) {
+        try {
+          window.sessionStorage.setItem("lume:boot-auto-reload", "1");
+        } catch {
+          // Ignore and fall through.
+        }
+        window.location.reload();
+        return;
+      }
+      useAppStore.setState({
+        hydrated: true,
+        welcomeOpen: true,
+        bootError: t("boot.stalled"),
+      });
+    }, 6000);
+    return () => window.clearTimeout(timer);
+  }, [hydrated, t]);
+
   // Keep one read-only watcher per available workspace. Deriving the desired set
   // from the workspace list makes init, add, remove and "folder unavailable"
   // transitions idempotent: only the diff starts or stops a native watcher.
@@ -566,7 +605,7 @@ export default function App() {
         <div className="boot-screen__name">Lume</div>
         <p className="boot-screen__error">{bootError}</p>
         <button className="lm-btn lm-btn--soft" type="button" onClick={() => window.location.reload()}>
-          Reload
+          {t("common.reload")}
         </button>
       </div>
     );

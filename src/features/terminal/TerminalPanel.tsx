@@ -135,7 +135,7 @@ export function TerminalPanel({ visible = true }: { visible?: boolean }) {
     ...roots.map((root) => ({
       id: "terminal-cwd-" + root.id,
       label: root.name,
-      icon: root.isGit ? FolderGit2 : undefined,
+      icon: root.isGit ? FolderGit2 : FolderOpen,
       onSelect: () => addSession(root.path),
     })),
     { id: "terminal-cwd-sep", separator: true as const },

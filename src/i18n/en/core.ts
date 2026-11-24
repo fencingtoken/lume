@@ -5,6 +5,8 @@ export const en = {
   "common.cancel": "Cancel",
   "common.close": "Close",
   "common.confirm": "Confirm",
+  "common.reload": "Reload",
+  "boot.stalled": "Startup timed out. The dev server or local backend may not be responding. Reload to try again.",
   "common.copy": "Copy",
   "common.copied": "Copied",
   "common.remove": "Remove",

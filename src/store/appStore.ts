@@ -1661,14 +1661,6 @@ export const useAppStore = create<AppState>()((set, get) => ({
           }
 
           if (kind === "workspace") {
-            let specName: string | undefined;
-            if (base.specPath) {
-              try {
-                specName = (await readWorkspaceSpec(base.specPath)).name?.trim() || undefined;
-              } catch {
-                // The spec may be temporarily unavailable; keep the persisted name.
-              }
-            }
             const roots: WorkspaceRoot[] = [];
             const seen = new Set<string>();
             let missing = 0;
@@ -1705,10 +1697,9 @@ export const useAppStore = create<AppState>()((set, get) => ({
               roots,
               path: primary.path,
               name:
-                specName ||
-                (base.name && base.name !== baseName(base.specPath ?? "")
+                base.name && base.name !== baseName(base.specPath ?? "")
                   ? base.name
-                  : specDisplayName(base.specPath, undefined)),
+                  : specDisplayName(base.specPath, undefined),
               isGit: roots.some((root) => root.isGit),
               gitBranch: primary.gitBranch ?? null,
               gitRoot: primary.gitRoot ?? null,
