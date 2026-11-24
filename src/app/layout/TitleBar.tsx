@@ -27,6 +27,7 @@ export function TitleBar() {
 
   const dragStartRef = useRef<{ x: number; y: number } | null>(null);
   const dragListenersRef = useRef<(() => void) | null>(null);
+  const lastDoubleClickRef = useRef(0);
 
   const isInteractive = (target: EventTarget | null): boolean =>
     target instanceof HTMLElement &&
@@ -37,6 +38,10 @@ export function TitleBar() {
   // macOS uses for Zoom/Minimize.
   const beginWindowDrag = (event: ReactMouseEvent<HTMLElement>) => {
     if (!isMac || !isTauri || event.button !== 0 || isInteractive(event.target)) return;
+    if (event.detail >= 2) {
+      handleTitleBarDoubleClick(event);
+      return;
+    }
     dragStartRef.current = { x: event.clientX, y: event.clientY };
     dragListenersRef.current?.();
 
@@ -49,7 +54,7 @@ export function TitleBar() {
     const onMove = (moveEvent: MouseEvent) => {
       const start = dragStartRef.current;
       if (!start) return;
-      if (Math.hypot(moveEvent.clientX - start.x, moveEvent.clientY - start.y) < 4) return;
+      if (Math.hypot(moveEvent.clientX - start.x, moveEvent.clientY - start.y) < 8) return;
       cleanup();
       moveEvent.preventDefault();
       void import("@tauri-apps/api/window")
@@ -65,19 +70,13 @@ export function TitleBar() {
   const handleTitleBarDoubleClick = (event: ReactMouseEvent<HTMLElement>) => {
     if (!isMac || !isTauri || isInteractive(event.target)) return;
     event.preventDefault();
-    void (async () => {
-      try {
-        const { invoke } = await import("@tauri-apps/api/core");
-        const action = await invoke<string>("macos_double_click_action");
-        if (action === "none") return;
-        const { getCurrentWindow } = await import("@tauri-apps/api/window");
-        const window = getCurrentWindow();
-        if (action === "minimize") await window.minimize();
-        else await window.toggleMaximize();
-      } catch {
-        // Native window actions are an enhancement; never break the titlebar.
-      }
-    })();
+    const now = Date.now();
+    // mousedown detail=2 and dblclick can both arrive; run the action once.
+    if (now - lastDoubleClickRef.current < 500) return;
+    lastDoubleClickRef.current = now;
+    void import("@tauri-apps/api/core")
+      .then(({ invoke }) => invoke("macos_titlebar_double_click"))
+      .catch(() => undefined);
   };
 
   return (

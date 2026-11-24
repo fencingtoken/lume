@@ -30,11 +30,15 @@ fn set_app_language(app: tauri::AppHandle, language: String) -> Result<(), Strin
     Ok(())
 }
 
-/// The user's macOS "double-click a window's title bar to" preference.
+/// Perform the macOS titlebar double-click action on the key window.
+///
+/// Tauri's toggleMaximize is a no-op for our Overlay titlebar, while AppKit's
+/// performZoom is the same native action as Window -> Zoom.
 #[tauri::command]
-fn macos_double_click_action() -> String {
+fn macos_titlebar_double_click(app: tauri::AppHandle) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
+        let mut action = "zoom".to_string();
         if let Ok(output) = std::process::Command::new("defaults")
             .args(["read", "-g", "AppleActionOnDoubleClick"])
             .output()
@@ -42,15 +46,33 @@ fn macos_double_click_action() -> String {
             let value = String::from_utf8_lossy(&output.stdout)
                 .trim()
                 .to_lowercase();
-            if value == "minimize" {
-                return "minimize".into();
-            }
             if value == "none" {
-                return "none".into();
+                return Ok(());
+            }
+            if value == "minimize" {
+                action = "minimize".to_string();
             }
         }
+        app.run_on_main_thread(move || {
+            use objc2::MainThreadMarker;
+            use objc2_app_kit::NSApplication;
+            let Some(mtm) = MainThreadMarker::new() else {
+                return;
+            };
+            let application = NSApplication::sharedApplication(mtm);
+            let window = application.keyWindow().or_else(|| application.mainWindow());
+            let Some(window) = window else { return };
+            if action == "minimize" {
+                window.performMiniaturize(None);
+            } else {
+                window.performZoom(None);
+            }
+        })
+        .map_err(|error| error.to_string())?;
     }
-    "maximize".into()
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
+    Ok(())
 }
 
 #[tauri::command]
@@ -102,7 +124,7 @@ pub fn run() {
         .register_uri_scheme_protocol("lume", |_app, request| protocol::handle(request))
         .invoke_handler(tauri::generate_handler![
             app_info,
-            macos_double_click_action,
+            macos_titlebar_double_click,
             set_app_language,
             app_state::state_load,
             app_state::state_save,
