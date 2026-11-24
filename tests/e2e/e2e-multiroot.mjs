@@ -227,6 +227,9 @@ await step("git changes renders one section per root with its branch", async () 
   if (count !== 3) throw new Error("expected 3 git root sections, got " + count);
   const names = await page.locator(".git-root-name").allInnerTexts();
   if (names.join("|") !== "atlas|field-notes|research") throw new Error("git sections: " + names.join("|"));
+  if ((await page.locator(".git-head__branch").count()) !== 0) {
+    throw new Error("multi-root git header still shows a global branch");
+  }
   const body = await page.locator(".git-panel").innerText();
   if (!body.includes("feat/lume-v1") || !body.includes("notes-v2")) throw new Error("branch labels missing from per-root sections");
   if (!body.includes("不是 Git 仓库")) throw new Error("non-git root is not labelled honestly");

@@ -857,8 +857,12 @@ export function GitPanel() {
         <div className="git-head__text">
           <h2 className="git-head__title">{t("git.title")}</h2>
           <div className="git-head__repo">
-            <GitBranch size={12} strokeWidth={1.8} aria-hidden="true" />
-            <span className="git-head__branch">{branchLabel}</span>
+            {isMulti ? null : (
+              <>
+                <GitBranch size={12} strokeWidth={1.8} aria-hidden="true" />
+                <span className="git-head__branch">{branchLabel}</span>
+              </>
+            )}
             {isMulti ? (
               <span
                 className="git-root-total"
