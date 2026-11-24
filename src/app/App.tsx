@@ -310,6 +310,19 @@ export default function App() {
         case "save-all":
           state.requestSaveAll();
           break;
+        case "undo":
+        case "redo": {
+          const active = document.activeElement;
+          if (active instanceof HTMLElement && active.closest(".cm-editor")) {
+            window.dispatchEvent(
+              new CustomEvent("lume:editor-command", { detail: payload }),
+            );
+          } else {
+            // Native inputs/textareas still use WebKit's undo manager.
+            document.execCommand(payload);
+          }
+          break;
+        }
         case "toggle-sidebar":
           state.toggleSidebar();
           break;
@@ -371,7 +384,13 @@ export default function App() {
           const state = useAppStore.getState();
           // Unsaved edits are never dropped silently on quit.
           if (state.tabs.some((tab) => tab.dirty)) {
-            const confirmed = window.confirm(translate(state.settings.language, "edit.unsavedQuit"));
+            const { confirm } = await import("@tauri-apps/plugin-dialog");
+            const confirmed = await confirm(translate(state.settings.language, "edit.unsavedQuit"), {
+              title: "Lume",
+              kind: "warning",
+              okLabel: translate(state.settings.language, "common.confirm"),
+              cancelLabel: translate(state.settings.language, "common.cancel"),
+            });
             if (!confirmed) return;
           }
           try {

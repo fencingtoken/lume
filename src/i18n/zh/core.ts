@@ -44,6 +44,8 @@ export const zh: Record<keyof typeof en, string> = {
   "workspace.manage": "工作区操作",
   "workspace.manageHint": "文件夹、重新加载与移除",
   "workspace.rootActions": "「{name}」的操作",
+  "workspace.collapseRoots": "折叠所有文件夹",
+  "workspace.expandRoots": "展开所有文件夹",
   "workspace.addRoot": "添加文件夹到工作区…",
   "workspace.addRootHint": "该文件夹会成为此工作区的另一个根目录，磁盘上的文件不会移动。",
   "workspace.addFolderTitle": "添加文件夹到工作区",

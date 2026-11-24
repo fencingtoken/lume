@@ -42,6 +42,8 @@ export const en = {
   "workspace.manage": "Workspace actions",
   "workspace.manageHint": "Folders, reload and removal",
   "workspace.rootActions": "Actions for “{name}”",
+  "workspace.collapseRoots": "Collapse all folders",
+  "workspace.expandRoots": "Expand all folders",
   "workspace.addRoot": "Add folder to workspace…",
   "workspace.addRootHint": "The folder becomes another root of this workspace. Nothing on disk is moved.",
   "workspace.addFolderTitle": "Add folder to workspace",

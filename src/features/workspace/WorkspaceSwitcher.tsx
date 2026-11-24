@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import type { Workspace } from "@/types";
 import { useT } from "@/i18n";
+import { useConfirm } from "@/ui/useConfirm";
 import { compactHomePath } from "@/lib/path";
 import { rootsOf, useAppStore } from "@/store/appStore";
 import { Kbd } from "@/ui/Kbd";
@@ -47,6 +48,7 @@ function initialOf(workspace: Workspace | null): string {
 
 export function WorkspaceSwitcher({ compact }: WorkspaceSwitcherProps) {
   const t = useT();
+  const confirm = useConfirm();
   const workspaces = useAppStore((state) => state.workspaces);
   const activeWorkspaceId = useAppStore((state) => state.activeWorkspaceId);
   const selectWorkspace = useAppStore((state) => state.selectWorkspace);
@@ -154,12 +156,13 @@ export function WorkspaceSwitcher({ compact }: WorkspaceSwitcherProps) {
 
   const requestRemove = useCallback(
     (workspace: Workspace) => {
-      const confirmed = window.confirm(t("explorer.workspaceRemoveConfirm"));
-      if (!confirmed) return;
-      close();
-      removeWorkspace(workspace.id);
+      void (async () => {
+        if (!(await confirm(t("explorer.workspaceRemoveConfirm")))) return;
+        close();
+        removeWorkspace(workspace.id);
+      })();
     },
-    [close, removeWorkspace, t],
+    [close, confirm, removeWorkspace, t],
   );
 
   const toggle = useCallback(() => {

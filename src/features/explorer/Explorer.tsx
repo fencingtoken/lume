@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import type { Workspace } from "@/types";
 import { useT } from "@/i18n";
+import { useConfirm } from "@/ui/useConfirm";
 import { useAppStore } from "@/store/appStore";
 import { revealPath } from "@/lib/ipc";
 import { compactHomePath } from "@/lib/path";
@@ -128,6 +129,7 @@ function workspaceFrom(state: { workspaces: Workspace[]; activeWorkspaceId: stri
 
 export function Explorer() {
   const t = useT();
+  const confirm = useConfirm();
   const workspace = useAppStore(workspaceFrom);
   const refreshToken = useAppStore((state) => state.refreshToken);
   const showIgnored = useAppStore((state) => state.settings.showIgnored);
@@ -188,10 +190,12 @@ export function Explorer() {
 
   const removeUnavailableWorkspace = useCallback(
     (target: Workspace) => {
-      if (!window.confirm(t("explorer.workspaceRemoveConfirm"))) return;
-      removeWorkspace(target.id);
+      void (async () => {
+        if (!(await confirm(t("explorer.workspaceRemoveConfirm")))) return;
+        removeWorkspace(target.id);
+      })();
     },
-    [removeWorkspace, t],
+    [confirm, removeWorkspace, t],
   );
 
   const closeFilter = useCallback(() => {

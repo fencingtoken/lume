@@ -19,7 +19,6 @@ import {
   FolderGit2,
   FolderOpen,
   FolderPlus,
-  GitBranch,
   ListCollapse,
   ListTree,
   MoreHorizontal,
@@ -29,8 +28,8 @@ import {
 } from "lucide-react";
 import type { Workspace, WorkspaceManageNotice, WorkspaceRoot } from "@/types";
 import { useT, type TFn } from "@/i18n";
+import { useConfirm } from "@/ui/useConfirm";
 import { revealPath } from "@/lib/ipc";
-import { compactHomePath } from "@/lib/path";
 import { shortcut } from "@/lib/platform";
 import { useAppStore, expandedStateKey, rootsOf } from "@/store/appStore";
 import { Button } from "@/ui/Button";
@@ -99,6 +98,7 @@ function manageMessage(notice: WorkspaceManageNotice, t: TFn): string {
  */
 export function MultiRootExplorer({ workspace }: MultiRootExplorerProps) {
   const t = useT();
+  const confirm = useConfirm();
   const roots = rootsOf(workspace);
   const refreshToken = useAppStore((state) => state.refreshToken);
   const showIgnored = useAppStore((state) => state.settings.showIgnored);
@@ -171,9 +171,11 @@ export function MultiRootExplorer({ workspace }: MultiRootExplorerProps) {
   }, [reloadWorkspaceSpec, workspace.id]);
 
   const remove = useCallback(() => {
-    if (!window.confirm(t("explorer.workspaceRemoveConfirm"))) return;
-    removeWorkspace(workspace.id);
-  }, [removeWorkspace, t, workspace.id]);
+    void (async () => {
+      if (!(await confirm(t("explorer.workspaceRemoveConfirm")))) return;
+      removeWorkspace(workspace.id);
+    })();
+  }, [confirm, removeWorkspace, t, workspace.id]);
 
   // A notice belongs to the group that raised it; never render it on another one.
   const manage =
@@ -200,12 +202,26 @@ export function MultiRootExplorer({ workspace }: MultiRootExplorerProps) {
     [],
   );
 
+  const allRootsCollapsed =
+    roots.length > 0 && roots.every((root) => collapsedRoots.has(root.id));
+  const toggleAllRoots = () => {
+    setCollapsedRoots(
+      allRootsCollapsed ? new Set<string>() : new Set(roots.map((root) => root.id)),
+    );
+  };
+
   const groupMenuItems: MenuEntry[] = [
     {
       id: "add-folder",
       label: t("workspace.addRoot"),
       icon: FolderPlus,
       onSelect: addRoot,
+    },
+    {
+      id: "fold-roots",
+      label: allRootsCollapsed ? t("workspace.expandRoots") : t("workspace.collapseRoots"),
+      icon: allRootsCollapsed ? ListTree : ListCollapse,
+      onSelect: toggleAllRoots,
     },
     {
       id: "reload-spec",
@@ -437,12 +453,6 @@ export function MultiRootExplorer({ workspace }: MultiRootExplorerProps) {
                         )}
                       </span>
                       <span className="explorer-root__name">{root.name}</span>
-                      {available && root.isGit && root.gitBranch ? (
-                        <span className="explorer-root__branch" title={t("explorer.branch")}>
-                          <GitBranch size={10} strokeWidth={2} />
-                          <span className="explorer-root__branch-name">{root.gitBranch}</span>
-                        </span>
-                      ) : null}
                       {rootChanges > 0 ? (
                         <span
                           className="explorer-root__changes"
@@ -458,9 +468,6 @@ export function MultiRootExplorer({ workspace }: MultiRootExplorerProps) {
                         </span>
                       ) : null}
                     </button>
-                    <span className="explorer-root__path" title={root.path}>
-                      {compactHomePath(root.path)}
-                    </span>
                     <IconButton
                       size="sm"
                       icon={MoreHorizontal}

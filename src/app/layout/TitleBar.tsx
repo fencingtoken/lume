@@ -16,6 +16,11 @@ export function TitleBar() {
   const setQuickOpenOpen = useAppStore((state) => state.setQuickOpenOpen);
   const setSettingsOpen = useAppStore((state) => state.setSettingsOpen);
   const refreshWorkspace = useAppStore((state) => state.refreshWorkspace);
+  // A multi-root group has no single branch; show branch chips only for a
+  // plain folder/file workspace. Root branches stay inside their trees.
+  const activeWorkspace = useAppStore(
+    (state) => state.workspaces.find((item) => item.id === state.activeWorkspaceId) ?? null,
+  );
   const theme = useAppStore((state) => state.settings.theme);
   const updateSettings = useAppStore((state) => state.updateSettings);
   const themeLabel = resolveTheme(theme);
@@ -44,7 +49,7 @@ export function TitleBar() {
     >
       <div className="titlebar__left">
         <WorkspaceSwitcher />
-        <BranchSwitcher />
+        {activeWorkspace?.kind === "workspace" ? null : <BranchSwitcher />}
       </div>
       <div className="titlebar__center">
         <button

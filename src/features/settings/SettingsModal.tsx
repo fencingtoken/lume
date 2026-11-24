@@ -28,6 +28,7 @@ import {
 import clsx from "clsx";
 import { useAppStore } from "@/store/appStore";
 import { useT, type TKey } from "@/i18n";
+import { useConfirm } from "@/ui/useConfirm";
 import { Modal } from "@/ui/Modal";
 import { Switch } from "@/ui/Switch";
 import { Segmented } from "@/ui/Segmented";
@@ -134,6 +135,7 @@ function keywordsFor(keys: TKey[], t: (key: TKey, params?: Record<string, string
 
 export function SettingsModal() {
   const t = useT();
+  const confirm = useConfirm();
   const open = useAppStore((state) => state.settingsOpen);
   const setOpen = useAppStore((state) => state.setSettingsOpen);
   const settings = useAppStore((state) => state.settings);
@@ -611,7 +613,9 @@ export function SettingsModal() {
                   variant="ghost"
                   size="sm"
                   onClick={() => {
-                    if (window.confirm(t("settings.resetConfirm"))) resetSettings();
+                    void (async () => {
+                      if (await confirm(t("settings.resetConfirm"))) resetSettings();
+                    })();
                   }}
                 >
                   <RotateCcw size={13} />

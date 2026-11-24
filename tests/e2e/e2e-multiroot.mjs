@@ -7,7 +7,7 @@
 import { chromium } from "playwright";
 
 const base = process.env.LUME_URL ?? "http://127.0.0.1:5183";
-const GROUP = "lume.code-workspace";
+const GROUP = "lume";
 const ATLAS = "/Users/demo/atlas";
 const NOTES = "/Users/demo/field-notes";
 const RESEARCH = "/Users/demo/research";
@@ -109,10 +109,26 @@ await step("Open Workspace File creates one group with three roots", async () =>
   await menu("open-workspace-file");
   await waitToast("已打开工作区，包含 3 个文件夹");
   if ((await activeWorkspaceName()) !== GROUP) throw new Error("group was not activated");
+  if ((await page.locator(".titlebar .ws-branch-chip").count()) !== 0) {
+    throw new Error("multi-root workspace still shows a global branch chip");
+  }
   const sections = await rootSections();
   if (sections !== 3) throw new Error("expected 3 root sections, got " + sections);
   const names = await page.locator(".explorer-root__name").allInnerTexts();
   if (names.join("|") !== "atlas|field-notes|research") throw new Error("root order/names: " + names.join("|"));
+  // The group menu can fold every root into a single header at once.
+  await page.locator('[data-workspace-menu="group"]').click();
+  await page.locator('.lm-menu__item', { hasText: "折叠所有文件夹" }).click();
+  await page.waitForTimeout(250);
+  if ((await page.locator(".explorer-root.is-collapsed").count()) !== 3) {
+    throw new Error("collapse all roots did not fold every root");
+  }
+  await page.locator('[data-workspace-menu="group"]').click();
+  await page.locator('.lm-menu__item', { hasText: "展开所有文件夹" }).click();
+  await page.waitForTimeout(250);
+  if ((await page.locator(".explorer-root.is-collapsed").count()) !== 0) {
+    throw new Error("expand all roots did not restore every root");
+  }
   // One switcher entry, not three folder entries.
   await page.locator(".ws-switcher").click();
   await page.locator(".ws-switcher-pop").waitFor({ timeout: 3000 });
@@ -127,11 +143,14 @@ await step("Open Workspace File creates one group with three roots", async () =>
 /* ------------------------------------------------------------------ */
 /* 2. Per-root headers and cross-root tabs                             */
 /* ------------------------------------------------------------------ */
-await step("root headers show branch state and unavailable roots stay honest", async () => {
-  const atlasBranch = await rootSection(ATLAS).locator(".explorer-root__branch-name").innerText();
-  if (atlasBranch !== "feat/lume-v1") throw new Error("atlas branch: " + atlasBranch);
-  const researchBranch = await rootSection(RESEARCH).locator(".explorer-root__branch-name").innerText();
-  if (researchBranch !== "notes-v2") throw new Error("research branch: " + researchBranch);
+await step("root headers show the folder name, full path on hover and no branch", async () => {
+  if ((await page.locator(".explorer-root__branch").count()) !== 0) {
+    throw new Error("root headers still show a branch");
+  }
+  const atlasName = (await rootSection(ATLAS).locator(".explorer-root__name").innerText()).trim();
+  if (atlasName !== "atlas") throw new Error("atlas display name: " + atlasName);
+  const atlasTitle = await rootSection(ATLAS).locator(".explorer-root__toggle").getAttribute("title");
+  if (atlasTitle !== ATLAS) throw new Error("atlas full path title: " + atlasTitle);
   if ((await rootSection(NOTES).locator(".explorer-root__unavailable").count()) !== 0) {
     throw new Error("available non-git root marked unavailable");
   }

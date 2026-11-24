@@ -31,7 +31,7 @@ import { takePrefetchedFile } from "@/lib/filePrefetch";
 import { Compartment, EditorState } from "@codemirror/state";
 import { EditorView, drawSelection, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from "@codemirror/view";
 import { bracketMatching, foldGutter } from "@codemirror/language";
-import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { defaultKeymap, history, historyKeymap, indentWithTab, redo, undo } from "@codemirror/commands";
 import { openSearchPanel, search } from "@codemirror/search";
 import {
   codeFontStack,
@@ -230,6 +230,18 @@ function MarkdownSourceEditor({
       effects: compartments.wrap.reconfigure(wordWrap ? EditorView.lineWrapping : []),
     });
   }, [wordWrap]);
+
+  useEffect(() => {
+    const handler = (event: Event) => {
+      const command = (event as CustomEvent<string>).detail;
+      if (command !== "undo" && command !== "redo") return;
+      const view = viewRef.current;
+      if (!view || !hostRef.current?.contains(document.activeElement)) return;
+      (command === "undo" ? undo : redo)(view);
+    };
+    window.addEventListener("lume:editor-command", handler);
+    return () => window.removeEventListener("lume:editor-command", handler);
+  }, []);
 
   return <div className="md-source-editor" ref={hostRef} />;
 }

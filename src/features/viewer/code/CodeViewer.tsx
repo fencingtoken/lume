@@ -17,7 +17,7 @@ import {
   lineNumbers,
 } from "@codemirror/view";
 import { bracketMatching, foldGutter } from "@codemirror/language";
-import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { defaultKeymap, history, historyKeymap, indentWithTab, redo, undo } from "@codemirror/commands";
 import { highlightSelectionMatches } from "@codemirror/search";
 import clsx from "clsx";
 import {
@@ -375,6 +375,23 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
       cancelled = true;
     };
   }, [path, retryToken]);
+
+  useEffect(() => {
+    const handler = (event: Event) => {
+      const command = (event as CustomEvent<string>).detail;
+      if (command !== "undo" && command !== "redo") return;
+      const view = viewRef.current;
+      if (!view) return;
+      // Cached viewers stay mounted; only the focused/active one may act.
+      const focused = hostRef.current?.contains(document.activeElement) ?? false;
+      const state = useAppStore.getState();
+      const active = state.activeTabId === tab.id || state.secondaryTabId === tab.id;
+      if (!focused && !active) return;
+      (command === "undo" ? undo : redo)(view);
+    };
+    window.addEventListener("lume:editor-command", handler);
+    return () => window.removeEventListener("lume:editor-command", handler);
+  }, [tab.id]);
 
   const jumpToLine = useCallback((requested: number) => {
     const view = viewRef.current;

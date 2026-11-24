@@ -28,6 +28,7 @@ import type {
 } from "@/types";
 import { api, pickFile, pickFolder, pickWorkspaceFile, readWorkspaceSpec } from "@/lib/ipc";
 import { translate } from "@/i18n";
+import { isTauri } from "@/lib/platform";
 import { DEFAULT_SESSION, DEFAULT_SETTINGS } from "@/lib/defaults";
 import { baseName, dirName, normalizeSlashes, relativePath } from "@/lib/path";
 import {
@@ -152,8 +153,8 @@ interface AppState {
   clearCompareSelection: (workspaceId?: string) => void;
   /** Open (or focus) a read-only two-file comparison tab. */
   openFileCompare: (left: CompareFileRef, right: CompareFileRef, workspaceId?: string) => void;
-  closeTab: (id: string) => void;
-  closeOtherTabs: (id: string) => void;
+  closeTab: (id: string) => Promise<void>;
+  closeOtherTabs: (id: string) => Promise<void>;
   /** Mark a tab dirty / clean. No-op when the flag already matches. */
   setTabDirty: (tabId: string, dirty: boolean) => void;
   /** Clear the dirty flag and remember the mtime of the saved version. */
@@ -179,7 +180,7 @@ interface AppState {
   setTabDraft: (tabId: string, text: string) => void;
   clearTabDraft: (tabId: string) => void;
   dismissDraftNotice: () => void;
-  closeAllTabs: () => void;
+  closeAllTabs: () => Promise<void>;
   activateTab: (id: string) => void;
   /**
    * Show `tabId` in the secondary pane. Rejects unknown tabs and the active
@@ -639,15 +640,31 @@ function pathKey(path: string): string {
  * Confirm discarding unsaved edits. Closing a tab (or quitting) is the only
  * moment Lume throws local work away, so it always asks first.
  */
-function confirmDiscardTabs(tabs: Tab[]): boolean {
+async function confirmDiscardTabs(tabs: Tab[]): Promise<boolean> {
   const dirty = tabs.filter((tab) => tab.dirty);
   if (dirty.length === 0) return true;
-  if (typeof window === "undefined" || typeof window.confirm !== "function") return true;
   const language = useAppStore.getState().settings.language;
   const message =
     dirty.length === 1
       ? translate(language, "edit.unsavedClose", { name: dirty[0].title })
       : translate(language, "edit.unsavedCloseMany", { count: dirty.length });
+  // window.confirm() uses the WebView's native button labels, which stay
+  // English even when the UI is Chinese. Prefer the Tauri dialog with explicit
+  // localized labels; keep the browser fallback for mock/e2e.
+  if (isTauri) {
+    try {
+      const { confirm } = await import("@tauri-apps/plugin-dialog");
+      return await confirm(message, {
+        title: "Lume",
+        kind: "warning",
+        okLabel: translate(language, "common.confirm"),
+        cancelLabel: translate(language, "common.cancel"),
+      });
+    } catch {
+      // Fall through to the browser dialog if the native plugin is unavailable.
+    }
+  }
+  if (typeof window === "undefined" || typeof window.confirm !== "function") return true;
   return window.confirm(message);
 }
 
@@ -1502,6 +1519,14 @@ function closeTabsUnderRoots(
 }
 
 /** Rebuild the group-level fields that are derived from its roots. */
+/** Workspace title: explicit spec name, else the spec basename without its extension. */
+function specDisplayName(specPath: string | undefined, explicit?: string | null): string {
+  const named = explicit?.trim();
+  if (named) return named;
+  const file = baseName(specPath ?? "");
+  return file.replace(/\.code-workspace$/i, "") || "workspace";
+}
+
 function withRoots(workspace: Workspace, roots: WorkspaceRoot[], extra?: Partial<Workspace>): Workspace {
   const primary = roots[0];
   return {
@@ -1636,6 +1661,14 @@ export const useAppStore = create<AppState>()((set, get) => ({
           }
 
           if (kind === "workspace") {
+            let specName: string | undefined;
+            if (base.specPath) {
+              try {
+                specName = (await readWorkspaceSpec(base.specPath)).name?.trim() || undefined;
+              } catch {
+                // The spec may be temporarily unavailable; keep the persisted name.
+              }
+            }
             const roots: WorkspaceRoot[] = [];
             const seen = new Set<string>();
             let missing = 0;
@@ -1671,7 +1704,11 @@ export const useAppStore = create<AppState>()((set, get) => ({
               kind,
               roots,
               path: primary.path,
-              name: base.name || baseName(base.specPath ?? primary.path),
+              name:
+                specName ||
+                (base.name && base.name !== baseName(base.specPath ?? "")
+                  ? base.name
+                  : specDisplayName(base.specPath, undefined)),
               isGit: roots.some((root) => root.isGit),
               gitBranch: primary.gitBranch ?? null,
               gitRoot: primary.gitRoot ?? null,
@@ -2003,7 +2040,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
       const primary = roots[0];
       const group: Workspace = {
         id: groupId,
-        name: baseName(specPath) || "workspace",
+        name: specDisplayName(specPath, spec.name),
         path: primary.path,
         isGit: roots.some((root) => root.isGit),
         gitBranch: primary.gitBranch ?? null,
@@ -2285,7 +2322,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
         const target = current.workspaces.find((item) => item.id === workspaceId);
         if (!target) return {};
         const group = withRoots(target, roots, {
-          name: baseName(target.specPath ?? "") || target.name,
+          name: specDisplayName(target.specPath, spec.name),
         });
         // Tabs from surviving roots (even another root's copy of the same file)
         // keep their identity; only the removed paths are closed.
@@ -2622,9 +2659,9 @@ export const useAppStore = create<AppState>()((set, get) => ({
     schedulePersist();
   },
 
-  closeTab(id) {
+  async closeTab(id) {
     const closing = get().tabs.find((item) => item.id === id);
-    if (closing && !confirmDiscardTabs([closing])) return;
+    if (closing && !(await confirmDiscardTabs([closing]))) return;
     set((state) => {
       const tab = state.tabs.find((item) => item.id === id);
       if (!tab) return state;
@@ -2650,13 +2687,13 @@ export const useAppStore = create<AppState>()((set, get) => ({
     schedulePersist(DRAFT_FLUSH_DELAY);
   },
 
-  closeOtherTabs(id) {
+  async closeOtherTabs(id) {
     const target = get().tabs.find((item) => item.id === id);
     if (!target) return;
     const closing = get().tabs.filter(
       (item) => item.workspaceId === target.workspaceId && item.id !== id && !item.pinned,
     );
-    if (!confirmDiscardTabs(closing)) return;
+    if (!(await confirmDiscardTabs(closing))) return;
     set((state) => {
       const tab = state.tabs.find((item) => item.id === id);
       if (!tab) return state;
@@ -2675,11 +2712,11 @@ export const useAppStore = create<AppState>()((set, get) => ({
     schedulePersist(DRAFT_FLUSH_DELAY);
   },
 
-  closeAllTabs() {
+  async closeAllTabs() {
     const state = get();
     const workspaceId = state.activeWorkspaceId;
     const closing = state.tabs.filter((tab) => tab.workspaceId === workspaceId && !tab.pinned);
-    if (!confirmDiscardTabs(closing)) return;
+    if (!(await confirmDiscardTabs(closing))) return;
     set((previous) => {
       const tabs = previous.tabs.filter(
         (tab) => tab.workspaceId !== workspaceId || tab.pinned,

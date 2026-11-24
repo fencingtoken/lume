@@ -55,6 +55,8 @@ pub fn run() {
                     | "toggle-sidebar"
                     | "toggle-outline"
                     | "shortcuts"
+                    | "undo"
+                    | "redo"
             ) {
                 let _ = app.emit("lume://menu", id);
             }

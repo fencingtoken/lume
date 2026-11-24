@@ -9,7 +9,7 @@
 import { chromium } from "playwright";
 
 const base = process.env.LUME_URL ?? "http://127.0.0.1:5183";
-const GROUP = "lume.code-workspace";
+const GROUP = "lume";
 const GROUP_ID = "workspace:/Users/demo/lume.code-workspace";
 const SPEC = "/Users/demo/lume.code-workspace";
 const ATLAS = "/Users/demo/atlas";

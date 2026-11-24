@@ -41,8 +41,10 @@ export interface WorkspaceSpec {
   folders: WorkspaceSpecFolder[];
   /** Folders that were listed in the file but are missing or not directories. */
   skipped: number;
-  /** Canonical spec path: the multi-root group id and display name derive from it. */
+  /** Canonical spec path: the multi-root group id derives from it. */
   specPath?: string;
+  /** Top-level display name; falls back to the spec file name. */
+  name?: string;
 }
 
 /**

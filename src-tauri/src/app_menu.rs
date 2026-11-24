@@ -102,13 +102,19 @@ pub fn build(app: &AppHandle, lang: &str) -> tauri::Result<Menu<Wry>> {
         .build()?;
 
     let edit_menu = SubmenuBuilder::new(app, if zh { "编辑" } else { "Edit" })
-        .item(&PredefinedMenuItem::undo(
+        // Custom items: CodeMirror owns its own history, while the native
+        // undo:/redo: roles only reach WebKit's text fields.
+        .item(&custom(
             app,
-            Some(if zh { "撤销" } else { "Undo" }),
+            "undo",
+            text(lang, "撤销", "Undo"),
+            "CmdOrCtrl+Z",
         )?)
-        .item(&PredefinedMenuItem::redo(
+        .item(&custom(
             app,
-            Some(if zh { "重做" } else { "Redo" }),
+            "redo",
+            text(lang, "重做", "Redo"),
+            "CmdOrCtrl+Shift+Z",
         )?)
         .separator()
         .item(&PredefinedMenuItem::cut(

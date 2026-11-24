@@ -25,8 +25,10 @@ pub struct WorkspaceSpecInfo {
     pub folders: Vec<WorkspaceFolder>,
     /// Folders listed in the file that were missing, not directories, or malformed.
     pub skipped: usize,
-    /// Canonical spec path; the renderer derives the multi-root group id and name from it.
+    /// Canonical spec path; the renderer derives the multi-root group id from it.
     pub spec_path: String,
+    /// Optional top-level display name from the .code-workspace file.
+    pub name: Option<String>,
 }
 
 #[tauri::command]
@@ -160,10 +162,17 @@ pub fn workspace_read_spec(path: String) -> Result<WorkspaceSpecInfo, String> {
     if folders.is_empty() {
         return Err("工作区文件中没有可用的文件夹".into());
     }
+    let name = value
+        .get("name")
+        .and_then(|value| value.as_str())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
     Ok(WorkspaceSpecInfo {
         folders,
         skipped,
         spec_path: canonical.to_string_lossy().to_string(),
+        name,
     })
 }
 
