@@ -116,6 +116,8 @@ export const en = {
   "git.stageAllSuccess": "{n} files staged",
   "git.unstageAllSuccess": "{n} files unstaged",
   "git.writeError": "Git action failed",
+  "git.commitMinimize": "Minimize commit box",
+  "git.commitExpand": "Expand commit box",
   "git.commitTitle": "Commit",
   "git.commitRoot": "Commit to repository",
   "git.commitPlaceholder": "Commit message",

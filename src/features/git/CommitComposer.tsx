@@ -1,6 +1,6 @@
-import { useMemo, type KeyboardEvent } from "react";
+import { useMemo, useState, type KeyboardEvent } from "react";
 import clsx from "clsx";
-import { Check, CircleAlert, GitCommitHorizontal } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, CircleAlert, GitCommitHorizontal } from "lucide-react";
 import { useT } from "@/i18n";
 import { Button } from "@/ui/Button";
 import { Spinner } from "@/ui/Spinner";
@@ -40,6 +40,7 @@ export function CommitComposer({
   onSelectRoot,
 }: CommitComposerProps) {
   const t = useT();
+  const [collapsed, setCollapsed] = useState(false);
   const canCommit = message.trim().length > 0 && stagedCount > 0 && !busy;
   const multiRoot = (roots?.length ?? 0) > 1;
 
@@ -56,7 +57,11 @@ export function CommitComposer({
   };
 
   return (
-    <div className="git-commit-box" data-commit-box>
+    <div
+      className={clsx("git-commit-box", collapsed && "is-collapsed")}
+      data-commit-box
+      data-commit-collapsed={collapsed ? "true" : "false"}
+    >
       <div className="git-commit-box__head">
         <span className="git-commit-box__title">
           <GitCommitHorizontal size={13} strokeWidth={1.9} aria-hidden="true" />
@@ -69,8 +74,18 @@ export function CommitComposer({
           <Check size={11} strokeWidth={2.4} aria-hidden="true" />
           {t("git.commitStaged", { n: stagedCount })}
         </span>
+        <button
+          type="button"
+          className="git-commit-box__collapse"
+          aria-label={collapsed ? t("git.commitExpand") : t("git.commitMinimize")}
+          title={collapsed ? t("git.commitExpand") : t("git.commitMinimize")}
+          aria-expanded={!collapsed}
+          onClick={() => setCollapsed((value) => !value)}
+        >
+          {collapsed ? <ChevronRight size={12} strokeWidth={2} /> : <ChevronDown size={12} strokeWidth={2} />}
+        </button>
       </div>
-      {multiRoot ? (
+      {collapsed ? null : multiRoot ? (
         <div className="git-commit-box__roots" role="tablist" aria-label={t("git.commitRoot")}>
           {roots?.map((root) => (
             <button
@@ -89,6 +104,7 @@ export function CommitComposer({
           ))}
         </div>
       ) : null}
+      {collapsed ? null : (
       <textarea
         className="git-commit-box__input"
         rows={3}
@@ -100,12 +116,14 @@ export function CommitComposer({
         onKeyDown={onKeyDown}
         disabled={busy}
       />
-      {error ? (
+      )}
+      {collapsed ? null : error ? (
         <div className="git-commit-box__error" role="alert">
           <CircleAlert size={12.5} aria-hidden="true" />
           <span>{error}</span>
         </div>
       ) : null}
+      {collapsed ? null : (
       <div className="git-commit-box__foot">
         <span className="git-commit-box__hint">{hint}</span>
         <Button
@@ -120,6 +138,7 @@ export function CommitComposer({
           {t("git.commit")}
         </Button>
       </div>
+      )}
     </div>
   );
 }

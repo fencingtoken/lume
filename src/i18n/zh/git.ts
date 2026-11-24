@@ -118,6 +118,8 @@ export const zh: Record<keyof typeof en, string> = {
   "git.stageAllSuccess": "已暂存 {n} 个文件",
   "git.unstageAllSuccess": "已取消暂存 {n} 个文件",
   "git.writeError": "Git 操作失败",
+  "git.commitMinimize": "最小化提交框",
+  "git.commitExpand": "展开提交框",
   "git.commitTitle": "提交",
   "git.commitRoot": "提交到仓库",
   "git.commitPlaceholder": "提交信息",

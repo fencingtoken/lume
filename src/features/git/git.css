@@ -2424,6 +2424,30 @@ body.is-resizing-git-split * {
   font-weight: 600;
 }
 
+.git-commit-box__collapse {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin-left: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+}
+
+.git-commit-box__collapse:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.git-commit-box.is-collapsed {
+  padding-bottom: 8px;
+}
+
 .git-commit-box__count {
   display: inline-flex;
   align-items: center;
