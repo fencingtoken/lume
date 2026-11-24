@@ -247,7 +247,7 @@ function cssEscape(value: string): string {
   return value.replace(/["\\]/g, "\\$&");
 }
 
-export function MarkdownViewer({ tab, workspace }: ViewerProps) {
+export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
   const t = useT();
   const lang = useLanguage();
   const settings = useAppStore((state) => state.settings);
@@ -315,6 +315,9 @@ export function MarkdownViewer({ tab, workspace }: ViewerProps) {
           setLoad({ status: "error", message: file.kind + " · " + file.name });
           return;
         }
+        // Baseline mtime for optimistic saves and crash-recovered drafts; a
+        // dirty tab (restored draft) keeps the mtime recorded with the draft.
+        useAppStore.getState().setTabMtime(tab.id, file.mtime);
         const storedDraft = useAppStore.getState().drafts[tab.id];
         const initialText = typeof storedDraft === "string" ? storedDraft : file.content;
         latestTextRef.current = initialText;
@@ -540,22 +543,33 @@ export function MarkdownViewer({ tab, workspace }: ViewerProps) {
   }, [tab.id]);
 
   // Outline ----------------------------------------------------------------
+  // The outline store is a singleton. With a split view there can be two
+  // Markdown viewers mounted, so only the focused pane's viewer may publish
+  // headings or track the active heading; the other one stays silent until it
+  // receives focus.
+  const activeRef = useRef(active);
+  activeRef.current = active;
+
   useLayoutEffect(() => {
+    if (!active) return;
     resetOutline();
-  }, [filePath]);
+  }, [filePath, active]);
 
   useEffect(() => {
+    if (!active) return;
     if (!rendered) {
       resetOutline();
       return;
     }
     useOutlineStore.getState().setOutline(rendered.headings);
     useOutlineStore.getState().setActiveId(rendered.headings[0]?.id ?? null);
-  }, [rendered]);
+  }, [rendered, active]);
 
   useEffect(() => {
     return () => {
-      useOutlineStore.getState().reset();
+      // An unfocused duplicate unmounting (closing the split) must not wipe the
+      // focused document's outline.
+      if (activeRef.current) useOutlineStore.getState().reset();
     };
   }, []);
 
@@ -599,7 +613,12 @@ export function MarkdownViewer({ tab, workspace }: ViewerProps) {
     scrollToHeadingLocalRef.current = scrollToHeadingLocal;
   }, [scrollToHeadingLocal]);
 
-  useEffect(() => registerHeadingScroll(scrollToHeadingLocal), [scrollToHeadingLocal]);
+  // Only the focused viewer answers outline clicks; an unfocused split pane
+  // must not steal the shared scroll bridge.
+  useEffect(() => {
+    if (!active) return;
+    return registerHeadingScroll(scrollToHeadingLocal);
+  }, [active, scrollToHeadingLocal]);
 
   const headingLink = useCallback((slug: string) => relPath + "#" + slug, [relPath]);
 
@@ -647,7 +666,7 @@ export function MarkdownViewer({ tab, workspace }: ViewerProps) {
 
   // Active heading ---------------------------------------------------------
   useEffect(() => {
-    if (!rendered || mode !== "rendered") return;
+    if (!active || !rendered || mode !== "rendered") return;
     const container = scrollRef.current;
     const contentElement = contentNode;
     if (!container || !contentElement) return;
@@ -689,7 +708,7 @@ export function MarkdownViewer({ tab, workspace }: ViewerProps) {
       container.removeEventListener("scroll", schedule);
       if (frame) cancelAnimationFrame(frame);
     };
-  }, [rendered, mode, contentNode]);
+  }, [active, rendered, mode, contentNode]);
 
   // Mermaid ---------------------------------------------------------------
   useEffect(() => {
@@ -865,7 +884,9 @@ export function MarkdownViewer({ tab, workspace }: ViewerProps) {
     );
   }
 
-  if (isEmpty) {
+  // The empty state must not replace the whole body while the user is in edit
+  // mode: otherwise an empty Markdown file can never be filled in.
+  if (isEmpty && mode !== "edit") {
     return shell(
       <EmptyState icon={FileText} title={t("markdown.empty")} description={relPath} />,
     );

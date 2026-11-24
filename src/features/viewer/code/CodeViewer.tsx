@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -32,6 +33,7 @@ import {
   RefreshCw,
   Save,
   Search,
+  ShieldAlert,
   WrapText,
   X,
 } from "lucide-react";
@@ -48,6 +50,16 @@ import { TextField } from "@/ui/TextField";
 import { FindPanel } from "./FindPanel";
 import { errorMessage, useDraftPersistence, useFileSave } from "./useFileSave";
 import { readClipboard, viewerMenuItems } from "./contextMenu";
+import { jsonFlavorForPath, type JsonFlavor } from "./json/jsonFlavor";
+import { JsonToolbarGroup } from "./json/JsonToolbar";
+import { JsonTree } from "./json/JsonTreeView";
+import { buildJsonTree, type JsonTreeModel } from "./json/jsonTree";
+import {
+  formatJsonText,
+  minifyJsonText,
+  parseJsonText,
+  type JsonValidation,
+} from "./json/jsonUtils";
 import {
   buildLineAnchorDecorations,
   clampLine,
@@ -207,6 +219,13 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
   const [anchor, setAnchor] = useState<{ line: number; nonce: number } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
+  const jsonFlavor = jsonFlavorForPath(path);
+  const jsonFlavorRef = useRef<JsonFlavor | null>(jsonFlavor);
+  jsonFlavorRef.current = jsonFlavor;
+  const [jsonMode, setJsonMode] = useState<"editor" | "tree">("editor");
+  const [jsonState, setJsonState] = useState<JsonValidation>({ status: "unknown", text: "" });
+  const jsonTimerRef = useRef<number | null>(null);
+
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
   const compartmentsRef = useRef<EditorCompartments | null>(null);
@@ -246,14 +265,49 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
   const saveRef = useRef(save.save);
   saveRef.current = save.save;
 
+  const validateJsonText = useCallback((text: string) => {
+    const flavor = jsonFlavorRef.current;
+    if (!flavor) return;
+    const parsed = parseJsonText(text, flavor);
+    setJsonState(
+      parsed.ok
+        ? { status: "valid", text, value: parsed.value }
+        : { status: "invalid", text, error: parsed.error },
+    );
+  }, []);
+
+  // Validation runs on load and after a short quiet period while typing, so
+  // the status chip never flickers on every keystroke.
+  const scheduleJsonValidation = useCallback(
+    (text: string) => {
+      if (!jsonFlavorRef.current) return;
+      if (jsonTimerRef.current !== null) window.clearTimeout(jsonTimerRef.current);
+      jsonTimerRef.current = window.setTimeout(() => {
+        jsonTimerRef.current = null;
+        validateJsonText(text);
+      }, 240);
+    },
+    [validateJsonText],
+  );
+
+  useEffect(() => {
+    return () => {
+      if (jsonTimerRef.current !== null) {
+        window.clearTimeout(jsonTimerRef.current);
+        jsonTimerRef.current = null;
+      }
+    };
+  }, []);
+
   const onDocChanged = useCallback(
     (text: string) => {
       lastDocRef.current = text;
       if (suppressDirtyRef.current) return;
       useAppStore.getState().setTabDirty(tab.id, true);
       draft.schedule(text);
+      scheduleJsonValidation(text);
     },
-    [tab.id, draft],
+    [tab.id, draft, scheduleJsonValidation],
   );
   const onDocChangedRef = useRef(onDocChanged);
   onDocChangedRef.current = onDocChanged;
@@ -284,10 +338,18 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
     setGoLineOpen(false);
     setAnchor(null);
     setToast(null);
+    setJsonMode("editor");
+    setJsonState({ status: "unknown", text: "" });
+    if (jsonTimerRef.current !== null) {
+      window.clearTimeout(jsonTimerRef.current);
+      jsonTimerRef.current = null;
+    }
     api
       .readFile(path)
       .then((result) => {
         if (cancelled) return;
+        // Baseline mtime for optimistic saves and crash-recovered drafts.
+        useAppStore.getState().setTabMtime(tab.id, result.mtime);
         setContent(result);
         setStatus("ready");
       })
@@ -327,12 +389,14 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
         if (text.length > 0 && text.length <= 160 && !text.includes("\n")) seed = text;
       }
     }
+    setJsonMode("editor");
     setFindSeed(seed);
     setFindOpen(true);
     setGoLineOpen(false);
   }, []);
 
   const openGoToLine = useCallback(() => {
+    setJsonMode("editor");
     setGoLineOpen(true);
     setFindOpen(false);
   }, []);
@@ -457,6 +521,118 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
       compartmentsRef.current = null;
     };
   }, [status, content, path, tab.id, tab.title, targetLine, editable, openFind, openGoToLine, closePanels]);
+
+
+  // Validate the JSON document on load (including a restored draft), and
+  // whenever a reload or editor re-creation produces a new document.
+  useEffect(() => {
+    if (!jsonFlavor || status !== "ready") return;
+    if (!content || content.kind !== "text" || typeof content.content !== "string") return;
+    const view = viewRef.current;
+    const text = view ? view.state.doc.toString() : content.content;
+    if (jsonTimerRef.current !== null) {
+      window.clearTimeout(jsonTimerRef.current);
+      jsonTimerRef.current = null;
+    }
+    validateJsonText(text);
+  }, [jsonFlavor, status, docVersion, content, validateJsonText]);
+
+  // The tree only exists while the document is valid; a reload to invalid JSON
+  // must not leave the hidden editor as an empty pane.
+  useEffect(() => {
+    if (jsonMode === "tree" && jsonState.status !== "valid") setJsonMode("editor");
+  }, [jsonMode, jsonState.status]);
+
+  const jsonTree = useMemo<JsonTreeModel | null>(() => {
+    if (jsonMode !== "tree" || jsonState.status !== "valid") return null;
+    return buildJsonTree(jsonState.value);
+  }, [jsonMode, jsonState]);
+
+  const validateJsonNow = useCallback(() => {
+    const view = viewRef.current;
+    if (view) validateJsonText(view.state.doc.toString());
+  }, [validateJsonText]);
+
+  const applyJsonTransform = useCallback(
+    (kind: "format" | "minify") => {
+      const view = viewRef.current;
+      const flavor = jsonFlavorRef.current;
+      if (!view || !flavor || !editableRef.current) return;
+      const text = view.state.doc.toString();
+      const result =
+        kind === "format" ? formatJsonText(text, flavor) : minifyJsonText(text, flavor);
+      if (!result.ok) {
+        setJsonState({ status: "invalid", text, error: result.error });
+        return;
+      }
+      if (jsonTimerRef.current !== null) {
+        window.clearTimeout(jsonTimerRef.current);
+        jsonTimerRef.current = null;
+      }
+      // One transaction keeps the whole transform in a single undo step, marks
+      // the tab dirty through the update listener, and preserves scroll.
+      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: result.text } });
+      validateJsonText(result.text);
+      setToast(tRef.current(kind === "format" ? "code.json.formatted" : "code.json.minified"));
+      view.focus();
+    },
+    [validateJsonText],
+  );
+
+  const toggleJsonTree = useCallback(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    if (jsonMode === "tree") {
+      setJsonMode("editor");
+      window.requestAnimationFrame(() => viewRef.current?.focus());
+      return;
+    }
+    const flavor = jsonFlavorRef.current;
+    if (!flavor) return;
+    const text = view.state.doc.toString();
+    const parsed = parseJsonText(text, flavor);
+    if (!parsed.ok) {
+      setJsonState({ status: "invalid", text, error: parsed.error });
+      return;
+    }
+    if (jsonTimerRef.current !== null) {
+      window.clearTimeout(jsonTimerRef.current);
+      jsonTimerRef.current = null;
+    }
+    setJsonState({ status: "valid", text, value: parsed.value });
+    setFindOpen(false);
+    setGoLineOpen(false);
+    setJsonMode("tree");
+  }, [jsonMode]);
+
+  const jumpToJsonError = useCallback(() => {
+    const view = viewRef.current;
+    if (!view || jsonState.status !== "invalid") return;
+    const { offset, line } = jsonState.error;
+    const apply = () => {
+      const current = viewRef.current;
+      if (!current) return;
+      const from = Math.min(Math.max(0, offset), current.state.doc.length);
+      const to = Math.min(from + 1, current.state.doc.length);
+      const lineStart = current.state.doc.lineAt(from).from;
+      current.dispatch({
+        selection: { anchor: from, head: to },
+        effects: [
+          EditorView.scrollIntoView(from, { y: "center", yMargin: 40 }),
+          setLineAnchor.of(buildLineAnchorDecorations(lineStart)),
+        ],
+      });
+      anchorNonceRef.current += 1;
+      setAnchor({ line, nonce: anchorNonceRef.current });
+      current.focus();
+    };
+    if (jsonMode === "tree") {
+      setJsonMode("editor");
+      window.requestAnimationFrame(apply);
+    } else {
+      apply();
+    }
+  }, [jsonMode, jsonState]);
 
   // Persist the reading position, debounced, on every editor instance.
   useEffect(() => {
@@ -803,12 +979,19 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
 
         {status === "ready" && content ? (
           showEditor ? (
-            <div
-              className="code-editor"
-              ref={hostRef}
-              onContextMenu={handleContextMenu}
-              onKeyDown={handleMenuKey}
-            />
+            <>
+              <div
+                className={clsx("code-editor", jsonMode === "tree" && "is-json-hidden")}
+                ref={hostRef}
+                inert={jsonMode === "tree"}
+                aria-hidden={jsonMode === "tree" ? true : undefined}
+                onContextMenu={handleContextMenu}
+                onKeyDown={handleMenuKey}
+              />
+              {jsonMode === "tree" && jsonTree && jsonFlavor ? (
+                <JsonTree model={jsonTree} flavor={jsonFlavor} onNotify={setToast} />
+              ) : null}
+            </>
           ) : content.kind === "binary" ? (
             <div className="code-state">
               <EmptyState
@@ -866,7 +1049,7 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
           <div
             className={clsx(
               "code-toolbar",
-              (findOpen || goLineOpen || editable) && "is-visible",
+              (findOpen || goLineOpen || editable || Boolean(jsonFlavor)) && "is-visible",
             )}
           >
             {editable ? (
@@ -917,6 +1100,19 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
               aria-pressed={settings.wordWrap}
               onClick={toggleWrap}
             />
+            {jsonFlavor ? (
+              <JsonToolbarGroup
+                flavor={jsonFlavor}
+                validation={jsonState}
+                editable={editable}
+                treeMode={jsonMode === "tree"}
+                onFormat={() => applyJsonTransform("format")}
+                onMinify={() => applyJsonTransform("minify")}
+                onValidate={validateJsonNow}
+                onJumpToError={jumpToJsonError}
+                onToggleTree={toggleJsonTree}
+              />
+            ) : null}
             <span className="code-toolbar__separator" aria-hidden="true" />
             <IconButton
               icon={Link2}
@@ -933,6 +1129,25 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
               onClick={openDefaultApp}
             />
           </div>
+
+          {jsonFlavor && jsonState.status === "invalid" && !findOpen && !goLineOpen ? (
+            <button
+              type="button"
+              className="code-json-error"
+              title={jsonState.error.message}
+              aria-label={t("code.json.invalidHint")}
+              onClick={jumpToJsonError}
+            >
+              <ShieldAlert size={13} aria-hidden="true" />
+              <span className="code-json-error__where">
+                {t("code.json.lineColumn", {
+                  line: jsonState.error.line,
+                  column: jsonState.error.column,
+                })}
+              </span>
+              <span className="code-json-error__msg">{jsonState.error.message}</span>
+            </button>
+          ) : null}
 
           {findOpen ? (
             <FindPanel

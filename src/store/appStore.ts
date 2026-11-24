@@ -1,12 +1,20 @@
 import { create } from "zustand";
 import type {
   AppSettings,
+  ClipboardItem,
+  CompareFileRef,
+  CompareFileSelection,
+  DraftNotice,
+  FileClipboard,
   FileNode,
   FileOpNotice,
   FsChangeEvent,
   GitCommitResult,
   GitInfo,
   GitStatusEntry,
+  Language,
+  PaneFocus,
+  PersistedDraft,
   PersistedSession,
   PersistedState,
   SidebarView,
@@ -22,6 +30,15 @@ import { api, pickFile, pickFolder, pickWorkspaceFile, readWorkspaceSpec } from 
 import { translate } from "@/i18n";
 import { DEFAULT_SESSION, DEFAULT_SETTINGS } from "@/lib/defaults";
 import { baseName, dirName, normalizeSlashes, relativePath } from "@/lib/path";
+import {
+  DRAFT_MAX_BYTES,
+  DRAFT_TOTAL_MAX_BYTES,
+  draftByteLength,
+  draftKeyFor,
+  normalizePersistedDrafts,
+  tabDraftKey,
+} from "@/lib/drafts";
+import { requestExplorerFocus } from "@/features/explorer/focus";
 
 interface OpenFileOptions {
   line?: number;
@@ -37,9 +54,29 @@ interface AppState {
   activeWorkspaceId: string | null;
   tabs: Tab[];
   activeTabId: string | null;
+  /**
+   * Tab rendered in the secondary split pane. It is always a different tab
+   * from `activeTabId` and always belongs to the active workspace; the store
+   * normalises it after every mutation (see the subscription at the bottom).
+   * Runtime-only: the split itself is not restored across launches.
+   */
+  secondaryTabId: string | null;
+  /** Pane that owns the focused context (outline, save-from-menu). */
+  focusedPane: PaneFocus;
+  /**
+   * Width share of the secondary pane, 0.25–0.75. Persisted in localStorage
+   * (not in the session blob) so the divider keeps its place across launches.
+   */
+  splitRatio: number;
   activeTabByWorkspace: Record<string, string>;
   expanded: Record<string, string[]>;
   reading: Record<string, number>;
+  /**
+   * The file picked with "Select for Compare". VS Code semantics: at most one
+   * per workspace, cleared on workspace switch/close and before opening a
+   * comparison. Never persisted across launches.
+   */
+  compareSelection: CompareFileSelection | null;
   settings: AppSettings;
   sidebarView: SidebarView;
   sidebarOpen: boolean;
@@ -74,10 +111,14 @@ interface AppState {
   /** Timestamp of the last "File updated" toast; null when nothing is showing. */
   fsNotice: number | null;
   /**
-   * In-memory unsaved editor drafts, keyed by tab id. Switching tabs unmounts the
-   * viewer, so the draft is what lets an edit survive a tab switch. Never persisted.
+   * Unsaved editor drafts, keyed by runtime tab id. Switching tabs unmounts the
+   * viewer, so the draft is what lets an edit survive a tab switch. A debounced
+   * copy is also written to the persisted state file (keyed by stable file
+   * identity, see PersistedDraft) so a crash or relaunch can restore it.
    */
   drafts: Record<string, string>;
+  /** Transient toast for restored drafts / drafts skipped by the size caps. */
+  draftNotice: DraftNotice | null;
 
   init: () => Promise<void>;
   addWorkspace: (path: string) => Promise<Workspace | null>;
@@ -105,12 +146,24 @@ interface AppState {
   openFile: (path: string, options?: OpenFileOptions) => void;
   openDiff: (path: string, status: GitStatusEntry["status"], commitId?: string, workspaceId?: string) => void;
   openCommit: (commitId: string, options?: { workspaceId?: string; rootPath?: string }) => void;
+  /** Mark one file as the left side of the next comparison. */
+  selectForCompare: (file: CompareFileSelection) => void;
+  /** Drop the pending selection (optionally only when it belongs to a workspace). */
+  clearCompareSelection: (workspaceId?: string) => void;
+  /** Open (or focus) a read-only two-file comparison tab. */
+  openFileCompare: (left: CompareFileRef, right: CompareFileRef, workspaceId?: string) => void;
   closeTab: (id: string) => void;
   closeOtherTabs: (id: string) => void;
   /** Mark a tab dirty / clean. No-op when the flag already matches. */
   setTabDirty: (tabId: string, dirty: boolean) => void;
   /** Clear the dirty flag and remember the mtime of the saved version. */
   markTabSaved: (tabId: string, mtime: number) => void;
+  /**
+   * Remember the mtime of the version an editor loaded, without touching the
+   * dirty flag. It is the baseline for optimistic saves and rides along with a
+   * persisted draft so a restart can still detect an external change.
+   */
+  setTabMtime: (tabId: string, mtime: number) => void;
   /** Ask the active editor for a tab to save (increments saveToken). */
   requestSave: (tabId: string) => void;
   /** Ask every dirty text tab in the active workspace to save. */
@@ -120,8 +173,31 @@ interface AppState {
   /** Keep the latest unsaved editor text so a tab switch cannot lose it. */
   setTabDraft: (tabId: string, text: string) => void;
   clearTabDraft: (tabId: string) => void;
+  dismissDraftNotice: () => void;
   closeAllTabs: () => void;
   activateTab: (id: string) => void;
+  /**
+   * Show `tabId` in the secondary pane. Rejects unknown tabs and the active
+   * tab itself (both panes never show the same file); with no active tab it
+   * simply activates the target instead.
+   */
+  openInSplit: (tabId: string) => void;
+  /**
+   * Command-palette form of open-to-side: with no split yet, the active tab
+   * moves to the secondary pane and its left neighbour becomes primary; when a
+   * split is already open the two panes swap.
+   */
+  openActiveInSplit: () => void;
+  /** Close the secondary pane; the tab itself stays open in the tab bar. */
+  closeSplit: () => void;
+  /** Swap the primary and secondary tabs without closing either. */
+  swapPanes: () => void;
+  /** Move the focused-pane marker (outline and save commands follow it). */
+  setFocusedPane: (pane: PaneFocus) => void;
+  /** Clamp to 25–75% and persist the divider position in localStorage. */
+  setSplitRatio: (ratio: number) => void;
+  /** Save the focused pane's tab, used by the palette / native menu. */
+  requestSaveFocused: () => void;
   pinTab: (id: string) => void;
   reorderTab: (id: string, toIndex: number) => void;
   updateSettings: (patch: Partial<AppSettings>) => void;
@@ -167,10 +243,45 @@ interface AppState {
   movePath: (path: string, destinationDir: string, options?: FileOpOptions) => Promise<FileNode>;
   /** Move a file/folder to the system Trash and close the tabs it owned. */
   deletePath: (path: string, options?: FileOpOptions) => Promise<void>;
-  /** Last create/rename/move/trash notice, rendered by the explorer. */
+  /** Last create/rename/move/trash/clipboard notice, rendered by the explorer. */
   fileOpNotice: FileOpNotice | null;
   dismissFileOpNotice: () => void;
+  /**
+   * Explorer copy/cut buffer. In-memory only: it is never persisted and never
+   * written to the system clipboard (it holds file paths, not text).
+   */
+  clipboard: FileClipboard | null;
+  /** Put entries on the clipboard in copy mode; the sources stay in place. */
+  copySelection: (items: ClipboardItem[]) => void;
+  /** Put entries on the clipboard in cut mode; pasting moves them. */
+  cutSelection: (items: ClipboardItem[]) => void;
+  /**
+   * Paste the clipboard into `targetDir`. Copy mode never overwrites a file:
+   * a conflicting name becomes "name copy", "name copy 2"…; cut mode moves
+   * through the existing rename rules, so an existing target name is refused.
+   * Returns the first new entry (or null when empty / failed) and never opens it.
+   */
+  pasteClipboard: (targetDir: string, options?: FileOpOptions) => Promise<FileNode | null>;
+  /** Copy `item` next to itself under a generated "copy" name. */
+  duplicateSelection: (item: ClipboardItem, options?: FileOpOptions) => Promise<FileNode | null>;
+  clearClipboard: () => void;
   persistNow: (force?: boolean) => Promise<void>;
+}
+
+/** One-entry clipboard payload for an explorer row. */
+export function clipboardItemFor(
+  node: Pick<FileNode, "path" | "relPath" | "name" | "kind">,
+  workspaceId: string,
+  rootPath: string,
+): ClipboardItem {
+  return {
+    path: node.path,
+    relPath: node.relPath,
+    name: node.name,
+    kind: node.kind === "dir" ? "dir" : "file",
+    workspaceId,
+    rootPath,
+  };
 }
 
 /** Optional routing for an explorer file operation (multi-root needs the group id). */
@@ -216,13 +327,63 @@ let persistPending = false;
 let saveChain: Promise<void> = Promise.resolve();
 const gitRequests: Record<string, number> = {};
 
-function schedulePersist(): void {
+const PERSIST_DELAY = 700;
+/** LocalStorage key for the split-view divider position (0.25–0.75). */
+export const SPLIT_RATIO_KEY = "lume.split.ratio";
+export const SPLIT_RATIO_MIN = 0.25;
+export const SPLIT_RATIO_MAX = 0.75;
+
+/** Clamp any divider value into the supported 25–75% band. */
+export function clampSplitRatio(value: number): number {
+  if (!Number.isFinite(value)) return 0.5;
+  return Math.min(SPLIT_RATIO_MAX, Math.max(SPLIT_RATIO_MIN, value));
+}
+
+/** Restore the last divider position; missing/broken storage falls back to 50%. */
+function readSplitRatio(): number {
+  try {
+    const raw = Number.parseFloat(window.localStorage.getItem(SPLIT_RATIO_KEY) ?? "");
+    return Number.isFinite(raw) ? clampSplitRatio(raw) : 0.5;
+  } catch {
+    return 0.5;
+  }
+}
+
+/** Persisting the divider preference is best effort, like the diff ratio. */
+function persistSplitRatio(value: number): void {
+  try {
+    window.localStorage.setItem(SPLIT_RATIO_KEY, String(clampSplitRatio(value)));
+  } catch {
+    // Ignore storage failures (private mode / disabled storage).
+  }
+}
+/** Typing is bursty, so an unsaved draft gets a shorter quiet period (~400 ms). */
+const DRAFT_PERSIST_DELAY = 400;
+/** Clearing a draft must reach the state file quickly so a crash cannot resurrect it. */
+const DRAFT_FLUSH_DELAY = 60;
+
+/** Most recent draft edit per runtime tab id, used for `updatedAt` in the payload. */
+const draftEditedAt: Record<string, number> = {};
+let draftNoticeKey: string | null = null;
+
+function schedulePersist(delay = PERSIST_DELAY): void {
   persistPending = true;
   if (persistTimer !== null) window.clearTimeout(persistTimer);
   persistTimer = window.setTimeout(() => {
     persistTimer = null;
     void useAppStore.getState().persistNow();
-  }, 700);
+  }, delay);
+}
+
+/**
+ * Publish a draft toast at most once per distinct payload. Dismissing it does
+ * not make the next persist show it again; a changed overflow count does.
+ */
+function publishDraftNotice(notice: DraftNotice): void {
+  const key = notice.kind + ":" + notice.count + ":" + ("limit" in notice ? notice.limit : "");
+  if (key === draftNoticeKey) return;
+  draftNoticeKey = key;
+  useAppStore.setState({ draftNotice: notice });
 }
 
 function tabIdFor(target: TabTarget): string {
@@ -232,7 +393,74 @@ function tabIdFor(target: TabTarget): string {
     // multi-root commit tab is keyed by its root as well.
     return "commit:" + (target.rootPath ? target.rootPath + ":" : "") + target.commitId;
   }
+  if (target.kind === "file-diff") {
+    // Order matters: A-vs-B and B-vs-A are different sides of the same pair.
+    return "file-diff:" + target.left.path + "\u0000" + target.right.path;
+  }
   return "diff:" + (target.commitId ?? "wt") + ":" + target.path;
+}
+
+/** The valid secondary tab, or null when no usable split exists. */
+export function splitTabOf(
+  state: Pick<AppState, "tabs" | "activeTabId" | "secondaryTabId" | "activeWorkspaceId">,
+): Tab | null {
+  const { secondaryTabId, activeTabId, tabs } = state;
+  if (!secondaryTabId || secondaryTabId === activeTabId) return null;
+  const tab = tabs.find((item) => item.id === secondaryTabId);
+  if (!tab) return null;
+  const active = activeTabId ? tabs.find((item) => item.id === activeTabId) : null;
+  if (!active || active.workspaceId !== tab.workspaceId) return null;
+  if (state.activeWorkspaceId !== tab.workspaceId) return null;
+  return tab;
+}
+
+/**
+ * Tab that owns the focused context. The primary pane is the active tab; the
+ * secondary pane's tab wins while it has focus, so the outline and save
+ * commands follow the pane the user last touched.
+ */
+export function focusedTabIdOf(
+  state: Pick<AppState, "tabs" | "activeTabId" | "secondaryTabId" | "focusedPane">,
+): string | null {
+  if (state.focusedPane === "secondary" && state.secondaryTabId) {
+    if (state.tabs.some((tab) => tab.id === state.secondaryTabId)) return state.secondaryTabId;
+  }
+  return state.activeTabId;
+}
+
+/**
+ * Repair the split invariant after any state mutation: the secondary tab must
+ * exist, differ from the active tab and belong to the active workspace. When
+ * it fails, the split closes and focus returns to the primary pane. Returns
+ * null when the state is already valid (the common case).
+ */
+function normalizeSplitPatch(
+  state: AppState,
+): Pick<AppState, "secondaryTabId" | "focusedPane"> | null {
+  const active = state.activeTabId
+    ? state.tabs.find((tab) => tab.id === state.activeTabId)
+    : null;
+  const secondary = splitTabOf(state);
+  const valid = Boolean(active && secondary && secondary.id !== active.id);
+  const secondaryTabId = valid ? (secondary as Tab).id : null;
+  const focusedPane: PaneFocus = secondaryTabId ? state.focusedPane : "primary";
+  if (secondaryTabId === state.secondaryTabId && focusedPane === state.focusedPane) return null;
+  return { secondaryTabId, focusedPane };
+}
+
+/** Tab label for a comparison: names only; paths live in the tooltip/subtitle. */
+function compareTitle(target: Extract<TabTarget, { kind: "file-diff" }>): string {
+  return target.left.name + " ↔ " + target.right.name;
+}
+
+function compareSubtitle(target: Extract<TabTarget, { kind: "file-diff" }>): string {
+  const leftDir = dirName(target.left.relPath);
+  const rightDir = dirName(target.right.relPath);
+  const describe = (dir: string, name: string) => (dir && dir !== name ? dir : "");
+  const parts = [describe(leftDir, target.left.relPath), describe(rightDir, target.right.relPath)].filter(
+    Boolean,
+  );
+  return parts.length > 0 ? "Compare · " + parts.join(" ↔ ") : "Compare";
 }
 
 function buildTab(workspaceId: string, target: TabTarget, pinned: boolean, preview: boolean): Tab {
@@ -241,15 +469,22 @@ function buildTab(workspaceId: string, target: TabTarget, pinned: boolean, previ
     id: tabIdFor(target),
     workspaceId,
     target,
-    title: target.kind === "commit" ? target.commitId.slice(0, 7) : baseName(path),
+    title:
+      target.kind === "commit"
+        ? target.commitId.slice(0, 7)
+        : target.kind === "file-diff"
+          ? compareTitle(target)
+          : baseName(path),
     subtitle:
       target.kind === "commit"
         ? "Commit"
-        : target.kind === "git-diff"
-          ? "Diff · " + dirName(target.relPath)
-          : dirName(target.relPath) === target.relPath
-            ? ""
-            : dirName(target.relPath),
+        : target.kind === "file-diff"
+          ? compareSubtitle(target)
+          : target.kind === "git-diff"
+            ? "Diff · " + dirName(target.relPath)
+            : dirName(target.relPath) === target.relPath
+              ? ""
+              : dirName(target.relPath),
     preview,
     pinned,
     revealToken: 0,
@@ -422,6 +657,120 @@ function withoutDrafts(drafts: Record<string, string>, ids: Iterable<string>): R
   return next ?? drafts;
 }
 
+/** True when `path` still belongs to a workspace whose owning root is available. */
+function draftOwnerAvailable(workspace: Workspace, path: string): boolean {
+  if (workspace.available === false) return false;
+  const owner = pathOwnerIn(workspace, path);
+  if (!owner) return false;
+  const root = rootsOf(workspace).find(
+    (item) => item.path === owner.rootPath || item.id === owner.rootPath,
+  );
+  return !root || root.available !== false;
+}
+
+interface DraftHydration {
+  tabs: Tab[];
+  drafts: Record<string, string>;
+  restored: number;
+  dropped: number;
+}
+
+/**
+ * Reattach persisted drafts to restored tabs (task-43). A qualifying draft marks
+ * its tab dirty and keeps the recorded mtime so a later save still detects an
+ * external change; drafts whose tab/path no longer exists, whose workspace or
+ * root is gone, or that exceed the caps are dropped.
+ */
+function hydratePersistedDrafts(
+  workspaces: Workspace[],
+  tabs: Tab[],
+  raw: unknown,
+): DraftHydration {
+  const records = normalizePersistedDrafts(raw);
+  if (records.length === 0) return { tabs, drafts: {}, restored: 0, dropped: 0 };
+  const byKey = new Map(records.map((record) => [record.key, record]));
+  const byId = new Map(workspaces.map((workspace) => [workspace.id, workspace]));
+  const drafts: Record<string, string> = {};
+  let total = 0;
+  let restored = 0;
+  const nextTabs = tabs.map((tab) => {
+    const key = tabDraftKey(tab);
+    if (!key) return tab;
+    const record = byKey.get(key);
+    if (!record) return tab;
+    const workspace = byId.get(tab.workspaceId);
+    if (!workspace || !draftOwnerAvailable(workspace, record.path)) return tab;
+    const bytes = draftByteLength(record.text);
+    if (bytes > DRAFT_MAX_BYTES || total + bytes > DRAFT_TOTAL_MAX_BYTES) return tab;
+    total += bytes;
+    restored += 1;
+    drafts[tab.id] = record.text;
+    return {
+      ...tab,
+      dirty: true,
+      savedMtime: typeof record.savedMtime === "number" ? record.savedMtime : tab.savedMtime,
+    };
+  });
+  return { tabs: nextTabs, drafts, restored, dropped: records.length - restored };
+}
+
+interface DraftPayload {
+  drafts: PersistedDraft[];
+  skippedSize: number;
+  skippedTotal: number;
+}
+
+/**
+ * Serialize the qualifying drafts of the current state. The active tab is
+ * written first so it wins the total cap; oversized drafts are skipped (the
+ * in-memory draft survives) and reported through a toast by persistNow.
+ */
+function collectPersistedDrafts(
+  state: Pick<AppState, "drafts" | "tabs" | "workspaces" | "activeTabId">,
+): DraftPayload {
+  const byId = new Map(state.workspaces.map((workspace) => [workspace.id, workspace]));
+  const active = state.activeTabId ? state.tabs.find((tab) => tab.id === state.activeTabId) : null;
+  const ordered = active ? [active, ...state.tabs.filter((tab) => tab.id !== active.id)] : state.tabs;
+  const drafts: PersistedDraft[] = [];
+  let total = 0;
+  let skippedSize = 0;
+  let skippedTotal = 0;
+  for (const tab of ordered) {
+    const text = state.drafts[tab.id];
+    if (typeof text !== "string" || text.length === 0) continue;
+    // Only dirty editable-file tabs carry recoverable drafts; preview, diff,
+    // commit, image, PDF, Office and media tabs never do.
+    if (!tab.dirty || tab.preview) continue;
+    if (tab.target.kind !== "file" || !tab.target.path) continue;
+    const workspace = byId.get(tab.workspaceId);
+    if (!workspace || !draftOwnerAvailable(workspace, tab.target.path)) continue;
+    const bytes = draftByteLength(text);
+    if (bytes > DRAFT_MAX_BYTES) {
+      skippedSize += 1;
+      continue;
+    }
+    if (total + bytes > DRAFT_TOTAL_MAX_BYTES) {
+      skippedTotal += 1;
+      continue;
+    }
+    total += bytes;
+    drafts.push({
+      key: draftKeyFor(tab.workspaceId, "file", tab.target.path),
+      workspaceId: tab.workspaceId,
+      kind: "file",
+      path: tab.target.path,
+      tabId: tab.id,
+      text,
+      savedMtime: tab.savedMtime,
+      updatedAt: draftEditedAt[tab.id] ?? Date.now(),
+    });
+  }
+  for (const id of Object.keys(draftEditedAt)) {
+    if (!(id in state.drafts)) delete draftEditedAt[id];
+  }
+  return { drafts, skippedSize, skippedTotal };
+}
+
 function isStandaloneWorkspace(workspace: Workspace): boolean {
   return workspace.kind === "file" && typeof workspace.entryFile === "string" && workspace.entryFile.length > 0;
 }
@@ -586,6 +935,50 @@ function bumpWorkspaceRevision(
   };
 }
 
+/** Drop a pending compare selection that points inside one of `paths`. */
+function pruneCompareSelection(
+  selection: CompareFileSelection | null,
+  paths: string[],
+): CompareFileSelection | null {
+  if (!selection) return null;
+  for (const path of paths) {
+    if (path && isSameOrInside(selection.path, path)) return null;
+  }
+  return selection;
+}
+
+/** Follow a rename/move for the pending compare selection. */
+function remapCompareSelection(
+  selection: CompareFileSelection | null,
+  workspaces: Workspace[],
+  fromPath: string,
+  toPath: string,
+): CompareFileSelection | null {
+  if (!selection || !isSameOrInside(selection.path, fromPath)) return selection;
+  const nextPath = toPath + selection.path.slice(fromPath.length);
+  const workspace = workspaces.find((item) => item.id === selection.workspaceId);
+  return {
+    ...selection,
+    path: nextPath,
+    relPath: workspace
+      ? relativePath(rootPathForFile(workspace, nextPath), nextPath)
+      : selection.relPath,
+    name: baseName(nextPath),
+  };
+}
+
+/** True when a tab shows (or compares) content inside `path`. */
+function tabTouchesPath(tab: Tab, path: string): boolean {
+  if (tab.target.kind === "file") return isSameOrInside(tab.target.path, path);
+  if (tab.target.kind === "file-diff") {
+    return (
+      isSameOrInside(tab.target.left.path, path) ||
+      isSameOrInside(tab.target.right.path, path)
+    );
+  }
+  return false;
+}
+
 /** Create an empty file or folder, expand its parent and tell the UI. */
 async function createEntry(
   get: StoreGet,
@@ -629,7 +1022,39 @@ async function renameEntry(
   const node = await api.renamePath(path, newPath);
   set((state) => {
     const mapping = new Map<string, string>();
+    const remapCompareSide = (
+      ref: CompareFileRef,
+      workspaceId: string,
+    ): CompareFileRef | null => {
+      if (!isSameOrInside(ref.path, path)) return null;
+      const nextPath = node.path + ref.path.slice(path.length);
+      const owner = state.workspaces.find((item) => item.id === workspaceId);
+      return {
+        path: nextPath,
+        relPath: owner ? relativePath(rootPathForFile(owner, nextPath), nextPath) : ref.relPath,
+        name: baseName(nextPath),
+      };
+    };
     const tabs = state.tabs.map((tab) => {
+      if (tab.target.kind === "file-diff") {
+        const left = remapCompareSide(tab.target.left, tab.workspaceId);
+        const right = remapCompareSide(tab.target.right, tab.workspaceId);
+        if (!left && !right) return tab;
+        const nextTarget = {
+          ...tab.target,
+          left: left ?? tab.target.left,
+          right: right ?? tab.target.right,
+        };
+        const nextId = tabIdFor(nextTarget);
+        mapping.set(tab.id, nextId);
+        return {
+          ...tab,
+          id: nextId,
+          target: nextTarget,
+          title: compareTitle(nextTarget),
+          subtitle: compareSubtitle(nextTarget),
+        };
+      }
       if (tab.target.kind !== "file" || !isSameOrInside(tab.target.path, path)) return tab;
       const nextPath = node.path + tab.target.path.slice(path.length);
       const workspace = state.workspaces.find((item) => item.id === tab.workspaceId);
@@ -692,6 +1117,7 @@ async function renameEntry(
       drafts,
       reading,
       expanded,
+      compareSelection: remapCompareSelection(state.compareSelection, state.workspaces, path, node.path),
       ...bumpWorkspaceRevision(state, workspace.id),
       fileOpNotice: {
         kind: dirName(path) === dirName(node.path) ? "renamed" : "moved",
@@ -702,7 +1128,8 @@ async function renameEntry(
   });
   const workspace = get().workspaces.find((item) => item.id === target.workspace.id);
   if (workspace?.isGit || workspace?.kind === "workspace") void get().refreshGit(workspace.id);
-  schedulePersist();
+  // Rename/move remapped the draft to its new identity; persist it promptly.
+  schedulePersist(DRAFT_FLUSH_DELAY);
   return node;
 }
 
@@ -718,9 +1145,7 @@ async function deleteEntry(
   await api.deleteToTrash(path);
   const name = baseName(path);
   set((state) => {
-    const doomed = state.tabs.filter(
-      (tab) => tab.target.kind === "file" && isSameOrInside(tab.target.path, path),
-    );
+    const doomed = state.tabs.filter((tab) => tabTouchesPath(tab, path));
     const doomedIds = new Set(doomed.map((tab) => tab.id));
     const tabs = state.tabs.filter((tab) => !doomedIds.has(tab.id));
 
@@ -768,13 +1193,192 @@ async function deleteEntry(
       drafts: withoutDrafts(state.drafts, doomedIds),
       reading,
       expanded: pruneExpandedPaths(state.expanded, state.workspaces, path),
+      compareSelection: pruneCompareSelection(state.compareSelection, [path]),
       ...bumpWorkspaceRevision(state, workspace.id),
       fileOpNotice: { kind: "trashed", name, path },
     };
   });
   const workspace = get().workspaces.find((item) => item.id === target.workspace.id);
   if (workspace?.isGit || workspace?.kind === "workspace") void get().refreshGit(workspace.id);
+  // Deletion closed the tab, so its draft must leave the recovery payload now.
+  schedulePersist(DRAFT_FLUSH_DELAY);
+}
+
+/** Suffix candidates tried for a conflicting copy name before giving up. */
+const COPY_NAME_ATTEMPTS = 50;
+
+/**
+ * Name of the n-th copy of `name`: "README.md" → "README copy.md", then
+ * "README copy 2.md"; "docs" → "docs copy", "docs copy 2". The extension stays
+ * at the end so a copied file keeps its type icon and opens in the same viewer.
+ * The suffix comes from i18n (en "copy", zh "副本").
+ */
+function copyNameFor(name: string, index: number, suffix: string): string {
+  const dot = name.lastIndexOf(".");
+  const hasExtension = dot > 0 && dot < name.length - 1;
+  const stem = hasExtension ? name.slice(0, dot) : name;
+  const extension = hasExtension ? name.slice(dot) : "";
+  const label = index === 0 ? stem + " " + suffix : stem + " " + suffix + " " + (index + 1);
+  return label + extension;
+}
+
+/** Native file-op failure text in the UI language (mirrors the dialog mapping). */
+function localizeFileOpError(language: Language, error: unknown): string {
+  const message = errorMessage(error);
+  if (message.includes("已存在")) return translate(language, "file.exists");
+  if (message.includes(".git")) return translate(language, "file.reserved");
+  if (message.includes("根目录")) return translate(language, "file.rootProtected");
+  if (message.includes("outside")) return translate(language, "file.outsideScope");
+  if (message.includes("自身")) return translate(language, "file.copyIntoSelf");
+  if (message.includes("目标文件夹不存在")) return translate(language, "file.notFolder");
+  return message;
+}
+
+/** Label for a copy/cut toast: the single entry's name, or a count. */
+function clipboardLabel(language: Language, items: ClipboardItem[]): string {
+  if (items.length === 1) return items[0].name;
+  return translate(language, "file.itemCount", { count: items.length });
+}
+
+/**
+ * Copy one entry into `targetDir`, trying the original name first and then
+ * "name copy", "name copy 2"… The backend stays the source of truth for name
+ * conflicts (it also refuses roots, `.git` and self-descendants), so a "已存在"
+ * error simply advances to the next candidate instead of guessing from a
+ * possibly filtered directory listing.
+ */
+async function copyWithUniqueName(
+  item: ClipboardItem,
+  targetDir: string,
+  suffix: string,
+): Promise<FileNode> {
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt <= COPY_NAME_ATTEMPTS; attempt += 1) {
+    const name = attempt === 0 ? null : copyNameFor(item.name, attempt - 1, suffix);
+    try {
+      return await api.copyPath(item.path, targetDir, name);
+    } catch (error) {
+      lastError = error;
+      if (!errorMessage(error).includes("已存在")) throw error;
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error("COPY_NAME_CONFLICT");
+}
+
+/** Refresh git + persistence after a clipboard write touched `workspaceId`. */
+async function refreshAfterClipboardOp(get: StoreGet, workspaceId: string): Promise<void> {
+  const workspace = get().workspaces.find((item) => item.id === workspaceId);
+  if (workspace?.isGit || workspace?.kind === "workspace") void get().refreshGit(workspace.id);
   schedulePersist();
+}
+
+/** Failure toast for a clipboard action; the UI never has to catch. */
+function clipErrorNotice(language: Language, path: string, error: unknown): Partial<AppState> {
+  return {
+    fileOpNotice: {
+      kind: "error",
+      name: "",
+      path,
+      message: localizeFileOpError(language, error),
+    },
+  };
+}
+
+/** Paste the clipboard into a folder; see `pasteClipboard` on the store. */
+async function pasteClipboardInto(
+  get: StoreGet,
+  set: StoreSet,
+  targetDir: string,
+  options?: FileOpOptions,
+): Promise<FileNode | null> {
+  const before = get();
+  const clipboard = before.clipboard;
+  if (!clipboard || clipboard.items.length === 0) return null;
+  const language = before.settings.language;
+
+  let target: { workspace: Workspace; rootPath: string };
+  try {
+    target = fileOpTarget(before, targetDir, options?.workspaceId);
+  } catch (error) {
+    set(clipErrorNotice(language, targetDir, error));
+    return null;
+  }
+
+  try {
+    if (clipboard.mode === "copy") {
+      const suffix = translate(language, "file.copySuffix");
+      const nodes: FileNode[] = [];
+      for (const item of clipboard.items) {
+        nodes.push(await copyWithUniqueName(item, targetDir, suffix));
+      }
+      const first = nodes[0] ?? null;
+      set((state) => {
+        const workspace =
+          state.workspaces.find((item) => item.id === target.workspace.id) ?? target.workspace;
+        return {
+          expanded: expandPathIn(state.expanded, workspace, targetDir),
+          ...bumpWorkspaceRevision(state, workspace.id),
+          fileOpNotice: first ? { kind: "pasted", name: first.name, path: first.path } : null,
+        };
+      });
+      if (first) requestExplorerFocus(first.path);
+      await refreshAfterClipboardOp(get, target.workspace.id);
+      return first;
+    }
+
+    // Cut: move through the existing rename path so open tabs, drafts and
+    // reading positions follow the entry. Cross-workspace cuts are refused:
+    // the moved tab's relative path would no longer belong to its workspace.
+    if (clipboard.items.some((item) => item.workspaceId !== target.workspace.id)) {
+      throw new Error(translate(language, "file.cutCrossWorkspace"));
+    }
+    let created: FileNode | null = null;
+    for (const item of clipboard.items) {
+      const node = await get().renamePath(
+        item.path,
+        joinChildPath(targetDir, item.name),
+        { workspaceId: target.workspace.id },
+      );
+      created ??= node;
+    }
+    set({ clipboard: null });
+    if (created) requestExplorerFocus(created.path);
+    return created;
+  } catch (error) {
+    set(clipErrorNotice(get().settings.language, targetDir, error));
+    return null;
+  }
+}
+
+/** Copy an entry beside itself under a generated "copy" name. */
+async function duplicateClipboardItem(
+  get: StoreGet,
+  set: StoreSet,
+  item: ClipboardItem,
+  options?: FileOpOptions,
+): Promise<FileNode | null> {
+  const before = get();
+  const parent = dirName(item.path);
+  try {
+    const suffix = translate(before.settings.language, "file.copySuffix");
+    const node = await copyWithUniqueName(item, parent, suffix);
+    const target = fileOpTarget(before, parent, options?.workspaceId ?? item.workspaceId);
+    set((state) => {
+      const workspace =
+        state.workspaces.find((entry) => entry.id === target.workspace.id) ?? target.workspace;
+      return {
+        expanded: expandPathIn(state.expanded, workspace, parent),
+        ...bumpWorkspaceRevision(state, workspace.id),
+        fileOpNotice: { kind: "duplicated", name: node.name, path: node.path },
+      };
+    });
+    requestExplorerFocus(node.path);
+    await refreshAfterClipboardOp(get, target.workspace.id);
+    return node;
+  } catch (error) {
+    set(clipErrorNotice(get().settings.language, item.path, error));
+    return null;
+  }
 }
 
 /**
@@ -818,6 +1422,9 @@ function tabLivesUnderRoot(tab: Tab, rootPath: string): boolean {
     return key === root || key.startsWith(root + "/");
   };
   if (tab.target.kind === "file" || tab.target.kind === "git-diff") return under(tab.target.path);
+  if (tab.target.kind === "file-diff") {
+    return under(tab.target.left.path) || under(tab.target.right.path);
+  }
   // A commit tab without a remembered root cannot be attributed: keep it.
   if (tab.target.kind === "commit") return under(tab.target.rootPath);
   return false;
@@ -926,9 +1533,13 @@ export const useAppStore = create<AppState>()((set, get) => ({
   activeWorkspaceId: null,
   tabs: [],
   activeTabId: null,
+  secondaryTabId: null,
+  focusedPane: "primary",
+  splitRatio: readSplitRatio(),
   activeTabByWorkspace: {},
   expanded: {},
   reading: {},
+  compareSelection: null,
   settings: DEFAULT_SETTINGS,
   sidebarView: "files",
   sidebarOpen: true,
@@ -953,7 +1564,9 @@ export const useAppStore = create<AppState>()((set, get) => ({
   fsChangedPaths: {},
   fsNotice: null,
   fileOpNotice: null,
+  clipboard: null,
   drafts: {},
+  draftNotice: null,
 
   async init() {
     try {
@@ -1105,8 +1718,20 @@ export const useAppStore = create<AppState>()((set, get) => ({
       for (const stored of session.tabs ?? []) {
         if (!stored?.target || !validWorkspaceIds.has(stored.workspaceId)) continue;
         if (targetHasPath(stored.target) && !stored.target.path) continue;
+        // A compare tab without both sides or an owner cannot be rebuilt.
+        if (
+          stored.target.kind === "file-diff" &&
+          (!stored.target.left?.path || !stored.target.right?.path || !stored.target.workspaceId)
+        ) {
+          continue;
+        }
         tabs.push(buildTab(stored.workspaceId, stored.target, Boolean(stored.pinned), false));
       }
+
+      // Crash-safe drafts (task-43): reattach persisted unsaved text to the tabs
+      // that still exist. A restored draft marks its tab dirty and keeps the
+      // saved mtime so a later save still detects an external change.
+      const restored = hydratePersistedDrafts(workspaces, tabs, (session as PersistedSession).drafts);
 
       const activeTabByWorkspace: Record<string, string> = {};
       for (const [workspaceId, tabId] of Object.entries(session.activeTabByWorkspace ?? {})) {
@@ -1125,9 +1750,12 @@ export const useAppStore = create<AppState>()((set, get) => ({
         settings,
         workspaces,
         activeWorkspaceId,
-        tabs,
+        tabs: restored.tabs,
         activeTabId,
         activeTabByWorkspace,
+        drafts: restored.drafts,
+        draftNotice:
+          restored.restored > 0 ? { kind: "restored", count: restored.restored } : null,
         expanded: session.expanded ?? {},
         reading: session.reading ?? {},
         sidebarView: session.sidebarView ?? "files",
@@ -1144,6 +1772,10 @@ export const useAppStore = create<AppState>()((set, get) => ({
       document.addEventListener("visibilitychange", () => {
         if (document.visibilityState === "hidden") void get().persistNow();
       });
+
+      // Stale draft records (closed tab / removed root / oversized) are dropped
+      // from the state file instead of lingering until the next user action.
+      if (restored.dropped > 0) void get().persistNow(true);
 
       await get().refreshGit(activeWorkspaceId ?? undefined);
     } catch (error) {
@@ -1562,6 +2194,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
         reading: cleanup.reading,
         drafts: withoutDrafts(current.drafts, cleanup.closedIds),
         expanded,
+        compareSelection: pruneCompareSelection(current.compareSelection, [root.path]),
         rootGitInfo,
         rootGitStatus,
         workspaceManage: {
@@ -1575,7 +2208,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
       };
     });
     void get().refreshGit(workspaceId);
-    schedulePersist();
+    schedulePersist(DRAFT_FLUSH_DELAY);
   },
 
   async reloadWorkspaceSpec(workspaceId) {
@@ -1667,6 +2300,10 @@ export const useAppStore = create<AppState>()((set, get) => ({
           reading: cleanup.reading,
           drafts: withoutDrafts(current.drafts, cleanup.closedIds),
           expanded,
+          compareSelection: pruneCompareSelection(
+            current.compareSelection,
+            stale.map((item) => item.path),
+          ),
           rootGitInfo,
           rootGitStatus,
           workspaceManage: {
@@ -1681,7 +2318,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
         };
       });
       void get().refreshGit(workspaceId);
-      schedulePersist();
+      schedulePersist(DRAFT_FLUSH_DELAY);
     } catch (error) {
       set((state) => {
         const current = state.workspaces.find((item) => item.id === workspaceId);
@@ -1753,10 +2390,12 @@ export const useAppStore = create<AppState>()((set, get) => ({
         activeTabId,
         activeTabByWorkspace,
         drafts: withoutDrafts(state.drafts, removedTabIds),
+        compareSelection:
+          state.compareSelection?.workspaceId === id ? null : state.compareSelection,
         welcomeOpen: workspaces.length === 0,
       };
     });
-    schedulePersist();
+    schedulePersist(DRAFT_FLUSH_DELAY);
   },
 
   selectWorkspace(id) {
@@ -1774,6 +2413,11 @@ export const useAppStore = create<AppState>()((set, get) => ({
       activeWorkspaceId: id,
       activeTabId: nextActive,
       welcomeOpen: false,
+      // A selection never crosses workspaces: switching drops it.
+      compareSelection:
+        state.compareSelection && state.compareSelection.workspaceId !== id
+          ? null
+          : state.compareSelection,
       workspaces: state.workspaces.map((item) => (item.id === id ? { ...item, lastOpenedAt: Date.now() } : item)),
     });
     if (nextActive) {
@@ -1914,6 +2558,64 @@ export const useAppStore = create<AppState>()((set, get) => ({
     schedulePersist();
   },
 
+  selectForCompare(file) {
+    if (!file?.path) return;
+    const state = get();
+    if (state.compareSelection?.path === file.path) return;
+    set({ compareSelection: { ...file } });
+  },
+
+  clearCompareSelection(workspaceId) {
+    const current = get().compareSelection;
+    if (!current) return;
+    if (workspaceId && current.workspaceId !== workspaceId) return;
+    set({ compareSelection: null });
+  },
+
+  openFileCompare(left, right, workspaceId) {
+    if (!left?.path || !right?.path || left.path === right.path) return;
+    const state = get();
+    const preferred =
+      workspaceId ?? state.compareSelection?.workspaceId ?? state.activeWorkspaceId;
+    const leftOwner = resolvePathOwner(state.workspaces, left.path, preferred);
+    const rightOwner = resolvePathOwner(state.workspaces, right.path, preferred);
+    const workspace =
+      leftOwner?.workspace ??
+      rightOwner?.workspace ??
+      (preferred ? state.workspaces.find((item) => item.id === preferred) : null) ??
+      state.workspaces.find((item) => item.id === state.activeWorkspaceId);
+    if (!workspace) return;
+
+    // Normalise both sides against their own root so a multi-root comparison
+    // keeps meaningful relative paths even across roots.
+    const normalize = (ref: CompareFileRef, owner: PathOwner | null): CompareFileRef => ({
+      path: ref.path,
+      relPath:
+        owner && owner.workspace.id === workspace.id
+          ? owner.relPath
+          : ref.relPath || relativePath(rootPathForFile(workspace, ref.path), ref.path),
+      name: ref.name || baseName(ref.path),
+    });
+    const target: TabTarget = {
+      kind: "file-diff",
+      left: normalize(left, leftOwner),
+      right: normalize(right, rightOwner),
+      workspaceId: workspace.id,
+    };
+    const id = tabIdFor(target);
+    const existing = state.tabs.find((tab) => tab.id === id);
+    const nextTab = existing ?? buildTab(workspace.id, target, false, false);
+    set((s) => ({
+      tabs: existing ? s.tabs : [...s.tabs, nextTab],
+      activeTabId: id,
+      activeTabByWorkspace: { ...s.activeTabByWorkspace, [workspace.id]: id },
+      // VS Code clears the pending selection once the comparison is open.
+      compareSelection: null,
+      welcomeOpen: false,
+    }));
+    schedulePersist();
+  },
+
   closeTab(id) {
     const closing = get().tabs.find((item) => item.id === id);
     if (closing && !confirmDiscardTabs([closing])) return;
@@ -1939,7 +2641,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
         drafts: withoutDrafts(state.drafts, [id]),
       };
     });
-    schedulePersist();
+    schedulePersist(DRAFT_FLUSH_DELAY);
   },
 
   closeOtherTabs(id) {
@@ -1964,7 +2666,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
         drafts: withoutDrafts(state.drafts, removed),
       };
     });
-    schedulePersist();
+    schedulePersist(DRAFT_FLUSH_DELAY);
   },
 
   closeAllTabs() {
@@ -1998,18 +2700,29 @@ export const useAppStore = create<AppState>()((set, get) => ({
         drafts: withoutDrafts(previous.drafts, removed),
       };
     });
-    schedulePersist();
+    schedulePersist(DRAFT_FLUSH_DELAY);
   },
 
   setTabDirty(tabId, dirty) {
     const tab = get().tabs.find((item) => item.id === tabId);
     if (!tab || Boolean(tab.dirty) === dirty) return;
     set((state) => ({
-      tabs: state.tabs.map((item) => (item.id === tabId ? { ...item, dirty } : item)),
+      tabs: state.tabs.map((item) =>
+        item.id === tabId
+          ? {
+              ...item,
+              dirty,
+              // Editing a preview tab makes it permanent (VS Code behaviour); a
+              // preview tab is never written to the crash-recovery payload.
+              ...(dirty && item.preview ? { preview: false } : {}),
+            }
+          : item,
+      ),
     }));
   },
 
   markTabSaved(tabId, mtime) {
+    delete draftEditedAt[tabId];
     set((state) => ({
       tabs: state.tabs.map((item) =>
         item.id === tabId
@@ -2017,6 +2730,20 @@ export const useAppStore = create<AppState>()((set, get) => ({
           : item,
       ),
       drafts: withoutDrafts(state.drafts, [tabId]),
+    }));
+    // The saved text must disappear from the recovery payload immediately.
+    schedulePersist(DRAFT_FLUSH_DELAY);
+  },
+
+  setTabMtime(tabId, mtime) {
+    if (!Number.isFinite(mtime)) return;
+    const tab = get().tabs.find((item) => item.id === tabId);
+    // A dirty tab is a restored draft: its recorded baseline mtime is what makes
+    // the next save detect an external change, so the freshly read disk mtime
+    // must not replace it.
+    if (!tab || tab.dirty || tab.savedMtime === mtime) return;
+    set((state) => ({
+      tabs: state.tabs.map((item) => (item.id === tabId ? { ...item, savedMtime: mtime } : item)),
     }));
   },
 
@@ -2054,12 +2781,22 @@ export const useAppStore = create<AppState>()((set, get) => ({
     const tab = get().tabs.find((item) => item.id === tabId);
     if (!tab || !tab.dirty) return;
     if (get().drafts[tabId] === text) return;
+    draftEditedAt[tabId] = Date.now();
     set((state) => ({ drafts: { ...state.drafts, [tabId]: text } }));
+    // Debounced so a keystroke storm writes the state file at most ~2.5×/s.
+    schedulePersist(DRAFT_PERSIST_DELAY);
   },
 
   clearTabDraft(tabId) {
+    delete draftEditedAt[tabId];
     if (!(tabId in get().drafts)) return;
     set((state) => ({ drafts: withoutDrafts(state.drafts, [tabId]) }));
+    schedulePersist(DRAFT_FLUSH_DELAY);
+  },
+
+  dismissDraftNotice() {
+    if (get().draftNotice === null) return;
+    set({ draftNotice: null });
   },
 
   activateTab(id) {
@@ -2070,6 +2807,95 @@ export const useAppStore = create<AppState>()((set, get) => ({
       activeTabByWorkspace: { ...state.activeTabByWorkspace, [tab.workspaceId]: id },
     }));
     schedulePersist();
+  },
+
+  openInSplit(tabId) {
+    const state = get();
+    const tab = state.tabs.find((item) => item.id === tabId);
+    if (!tab) return;
+    // Nothing is open in the primary pane yet: just activate the tab.
+    if (!state.activeTabId) {
+      get().activateTab(tabId);
+      return;
+    }
+    // Both panes never show the same tab.
+    if (tabId === state.activeTabId) return;
+    // Only tabs of the visible workspace can occupy the visible split.
+    if (tab.workspaceId !== state.activeWorkspaceId) return;
+    if (state.secondaryTabId === tabId) {
+      if (state.focusedPane !== "secondary") set({ focusedPane: "secondary" });
+      return;
+    }
+    set({ secondaryTabId: tabId, focusedPane: "secondary" });
+  },
+
+  openActiveInSplit() {
+    const state = get();
+    const active = state.tabs.find((tab) => tab.id === state.activeTabId);
+    if (!active) return;
+    if (state.secondaryTabId) {
+      // A split already exists: swapping is the same intent. Focus follows the
+      // active tab into the secondary pane.
+      get().swapPanes();
+      if (get().focusedPane !== "secondary") set({ focusedPane: "secondary" });
+      return;
+    }
+    const siblings = state.tabs.filter((tab) => tab.workspaceId === active.workspaceId);
+    if (siblings.length < 2) return;
+    const index = siblings.findIndex((tab) => tab.id === active.id);
+    // VS Code opens the left neighbour as the new primary; fall back to the right.
+    const neighbour = siblings[index - 1] ?? siblings[index + 1];
+    if (!neighbour) return;
+    set({
+      activeTabId: neighbour.id,
+      secondaryTabId: active.id,
+      focusedPane: "secondary",
+      activeTabByWorkspace: {
+        ...state.activeTabByWorkspace,
+        [active.workspaceId]: neighbour.id,
+      },
+    });
+    schedulePersist();
+  },
+
+  closeSplit() {
+    if (!get().secondaryTabId) return;
+    set({ secondaryTabId: null, focusedPane: "primary" });
+  },
+
+  swapPanes() {
+    const state = get();
+    const active = state.tabs.find((tab) => tab.id === state.activeTabId);
+    const secondary = splitTabOf(state);
+    if (!active || !secondary) return;
+    set({
+      activeTabId: secondary.id,
+      secondaryTabId: active.id,
+      activeTabByWorkspace: {
+        ...state.activeTabByWorkspace,
+        [active.workspaceId]: secondary.id,
+      },
+    });
+    schedulePersist();
+  },
+
+  setFocusedPane(pane) {
+    if (pane === "secondary" && !splitTabOf(get())) return;
+    if (get().focusedPane === pane) return;
+    set({ focusedPane: pane });
+  },
+
+  setSplitRatio(ratio) {
+    const next = clampSplitRatio(ratio);
+    persistSplitRatio(next);
+    if (get().splitRatio === next) return;
+    set({ splitRatio: next });
+  },
+
+  requestSaveFocused() {
+    const state = get();
+    const id = focusedTabIdOf(state);
+    if (id) state.requestSave(id);
   },
 
   pinTab(id) {
@@ -2286,6 +3112,37 @@ export const useAppStore = create<AppState>()((set, get) => ({
     set({ fileOpNotice: null });
   },
 
+  copySelection(items) {
+    if (items.length === 0) return;
+    const language = get().settings.language;
+    set({
+      clipboard: { mode: "copy", items },
+      fileOpNotice: { kind: "copied", name: clipboardLabel(language, items), path: items[0].path },
+    });
+  },
+
+  cutSelection(items) {
+    if (items.length === 0) return;
+    const language = get().settings.language;
+    set({
+      clipboard: { mode: "cut", items },
+      fileOpNotice: { kind: "cut", name: clipboardLabel(language, items), path: items[0].path },
+    });
+  },
+
+  pasteClipboard(targetDir, options) {
+    return pasteClipboardInto(get, set, targetDir, options);
+  },
+
+  duplicateSelection(item, options) {
+    return duplicateClipboardItem(get, set, item, options);
+  },
+
+  clearClipboard() {
+    if (get().clipboard === null) return;
+    set({ clipboard: null });
+  },
+
   refreshWorkspace() {
     set((state) => ({ refreshToken: state.refreshToken + 1 }));
     void get().refreshGit();
@@ -2343,7 +3200,24 @@ export const useAppStore = create<AppState>()((set, get) => ({
 
     set((previous) => {
       const tabs = previous.tabs.map((tab) => {
-        if (!affectedIds.has(tab.workspaceId) || tab.target.kind !== "file") return tab;
+        if (!affectedIds.has(tab.workspaceId)) return tab;
+        if (tab.target.kind === "file-diff") {
+          const workspace = previous.workspaces.find((item) => item.id === tab.workspaceId);
+          if (!workspace) return tab;
+          const touches = (ref: CompareFileRef): boolean => {
+            const rootPath = rootPathForFile(workspace, ref.path);
+            if (pathKey(rootPath) !== rootKey) return false;
+            return (
+              changed.has(normalizeSlashes(relativePath(rootPath, ref.path))) ||
+              changed.has(normalizeSlashes(ref.path))
+            );
+          };
+          if (!touches(tab.target.left) && !touches(tab.target.right)) return tab;
+          if (!autoRefresh) return tab;
+          // No dirty concept for a comparison: always safe to re-read both sides.
+          return { ...tab, reloadToken: (tab.reloadToken ?? 0) + 1 };
+        }
+        if (tab.target.kind !== "file") return tab;
         const workspace = previous.workspaces.find((item) => item.id === tab.workspaceId);
         const rootPath = workspace ? rootPathForFile(workspace, tab.target.path) : event.workspace;
         // Only react to tabs that live under the root that reported the change.
@@ -2393,6 +3267,10 @@ export const useAppStore = create<AppState>()((set, get) => ({
     }
     persistPending = false;
     const state = get();
+    // Unsaved drafts ride in the session blob: the native state.json keeps the
+    // session as opaque JSON, so no Rust schema change is needed and the browser
+    // mock persists them in localStorage for free.
+    const drafts = state.hydrated ? collectPersistedDrafts(state) : null;
     const session: PersistedSession = {
       activeWorkspaceId: state.activeWorkspaceId,
       tabs: state.tabs.map((tab) => ({ workspaceId: tab.workspaceId, target: tab.target, pinned: tab.pinned })),
@@ -2403,7 +3281,14 @@ export const useAppStore = create<AppState>()((set, get) => ({
       sidebarOpen: state.sidebarOpen,
       outlineOpen: state.outlineOpen,
       terminalOpen: state.terminalOpen,
+      // Always present: an empty array is what erases a draft after save/close.
+      drafts: drafts?.drafts ?? [],
     };
+    if (drafts && drafts.skippedSize > 0) {
+      publishDraftNotice({ kind: "size", count: drafts.skippedSize, limit: DRAFT_MAX_BYTES });
+    } else if (drafts && drafts.skippedTotal > 0) {
+      publishDraftNotice({ kind: "total", count: drafts.skippedTotal, limit: DRAFT_TOTAL_MAX_BYTES });
+    }
     const payload: PersistedState = {
       settings: state.settings,
       workspaces: state.workspaces,
@@ -2421,6 +3306,30 @@ export const useAppStore = create<AppState>()((set, get) => ({
   },
 }));
 
+/**
+ * Keep the split invariant after *every* mutation instead of re-deriving it in
+ * each action: closing a tab, deleting a file, closing a workspace, switching
+ * workspaces and activating the secondary tab all funnel through here. The
+ * extra notification is a no-op when the state is already valid.
+ */
+useAppStore.subscribe((state, previous) => {
+  const patch = normalizeSplitPatch(state);
+  if (patch) {
+    useAppStore.setState(patch);
+    return;
+  }
+  // Opening / activating a tab targets the primary pane, so focus follows it
+  // there. Both-pane changes (swap, open-to-side) keep their explicit focus.
+  if (
+    state.focusedPane === "secondary" &&
+    state.activeTabId !== previous.activeTabId &&
+    state.secondaryTabId === previous.secondaryTabId
+  ) {
+    useAppStore.setState({ focusedPane: "primary" });
+  }
+});
+
 function targetHasPath(target: TabTarget): target is Extract<TabTarget, { kind: "file" | "git-diff" }> {
+
   return target.kind === "file" || target.kind === "git-diff";
 }

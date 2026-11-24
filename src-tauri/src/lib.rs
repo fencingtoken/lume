@@ -88,6 +88,7 @@ pub fn run() {
             files::fs_read_binary,
             files::fs_file_index,
             files::fs_write,
+            files::fs_copy,
             files::fs_create,
             files::fs_rename,
             files::fs_delete_to_trash,

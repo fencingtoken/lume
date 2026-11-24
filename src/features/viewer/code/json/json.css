@@ -1,0 +1,391 @@
+/* JSON tools (task-39). Surfaces follow the shared theme tokens. */
+
+.code-json-group {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+}
+
+.code-json-flavor {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+}
+
+.code-json-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 21px;
+  margin: 0 2px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text-3);
+  font-family: var(--font-ui);
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+button.code-json-status {
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast) var(--ease),
+    border-color var(--motion-fast) var(--ease),
+    color var(--motion-fast) var(--ease);
+}
+
+.code-json-status.is-valid {
+  background: color-mix(in srgb, var(--git-added) 13%, var(--surface));
+  color: var(--git-added);
+}
+
+button.code-json-status.is-valid:hover {
+  border-color: color-mix(in srgb, var(--git-added) 45%, var(--border));
+}
+
+.code-json-status.is-invalid {
+  background: color-mix(in srgb, var(--git-deleted) 13%, var(--surface));
+  color: var(--git-deleted);
+}
+
+button.code-json-status.is-invalid:hover {
+  border-color: color-mix(in srgb, var(--git-deleted) 55%, var(--border));
+}
+
+.code-json-status.is-pending {
+  color: var(--text-3);
+}
+
+/* Invalid JSON detail strip: absolutely positioned, so it never shifts the
+   document when a debounced validation flips from valid to invalid. */
+.code-json-error {
+  position: absolute;
+  top: 50px;
+  right: 14px;
+  z-index: 8;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: max-content;
+  max-width: min(460px, calc(100% - 28px));
+  padding: 8px 11px;
+  border: 1px solid color-mix(in srgb, var(--git-deleted) 42%, var(--border));
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-3);
+  color: var(--text-2);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  line-height: 1.45;
+  text-align: left;
+  animation: lm-fade-in 120ms var(--ease-out);
+}
+
+.code-json-error svg {
+  flex: none;
+  margin-top: 1px;
+  color: var(--git-deleted);
+}
+
+.code-json-error__where {
+  flex: none;
+  color: var(--git-deleted);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.code-json-error__msg {
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.code-json-error:hover {
+  border-color: var(--git-deleted);
+  color: var(--text);
+}
+
+/* The editor stays mounted (state, scroll and undo survive) but is visually
+   replaced by the tree. visibility keeps its layout box and scroll offset. */
+.code-editor.is-json-hidden {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* Tree view ---------------------------------------------------------------- */
+
+.code-json-tree {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--code-bg);
+  color: var(--text);
+  animation: lm-fade-in 140ms var(--ease-out);
+}
+
+.code-json-tree__head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  /* Leave the floating code toolbar its own strip at the top. */
+  padding: 46px 14px 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.code-json-tree__search {
+  width: min(300px, 52%);
+  min-width: 140px;
+}
+
+.code-json-tree__hits {
+  color: var(--text-3);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.code-json-tree__hits.is-empty {
+  color: var(--git-deleted);
+}
+
+.code-json-tree__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+}
+
+.code-json-tree__total {
+  margin-left: auto;
+  color: var(--text-3);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.code-json-tree__body {
+  flex: 1;
+  min-height: 0;
+  padding: 6px 0 40px;
+  overflow: auto;
+  outline: none;
+  overscroll-behavior: contain;
+}
+
+.code-json-node {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding-right: 14px;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 24px;
+  white-space: nowrap;
+  cursor: default;
+}
+
+.code-json-node.is-branch {
+  cursor: pointer;
+}
+
+.code-json-node:hover {
+  background: var(--surface-2);
+}
+
+.code-json-node:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.code-json-node__twist {
+  display: inline-flex;
+  flex: none;
+  justify-content: center;
+  width: 14px;
+  color: var(--text-3);
+  transition: transform var(--motion-fast) var(--ease);
+}
+
+.code-json-node__twist.is-open {
+  transform: rotate(90deg);
+}
+
+.code-json-node__key {
+  flex: none;
+  max-width: 34%;
+  overflow: hidden;
+  color: var(--syn-variable);
+  text-overflow: ellipsis;
+}
+
+.code-json-node__key {
+  font-weight: 550;
+}
+
+.code-json-node__type {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 15px;
+  padding: 0 5px;
+  border-radius: var(--radius-xs);
+  background: var(--surface-2);
+  color: var(--text-3);
+  font-family: var(--font-ui);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: lowercase;
+}
+
+.code-json-node__type.is-object {
+  background: color-mix(in srgb, var(--syn-type) 15%, var(--surface));
+  color: var(--syn-type);
+}
+
+.code-json-node__type.is-array {
+  background: color-mix(in srgb, var(--syn-function) 15%, var(--surface));
+  color: var(--syn-function);
+}
+
+.code-json-node__type.is-string {
+  background: color-mix(in srgb, var(--syn-string) 15%, var(--surface));
+  color: var(--syn-string);
+}
+
+.code-json-node__type.is-number {
+  background: color-mix(in srgb, var(--syn-constant) 15%, var(--surface));
+  color: var(--syn-constant);
+}
+
+.code-json-node__type.is-boolean {
+  background: color-mix(in srgb, var(--syn-keyword) 15%, var(--surface));
+  color: var(--syn-keyword);
+}
+
+.code-json-node__type.is-null {
+  color: var(--text-3);
+}
+
+.code-json-node__value {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-2);
+  text-overflow: ellipsis;
+}
+
+.code-json-node__value.is-string {
+  color: var(--syn-string);
+}
+
+.code-json-node__value.is-number {
+  color: var(--syn-constant);
+}
+
+.code-json-node__value.is-boolean {
+  color: var(--syn-keyword);
+}
+
+.code-json-node__value.is-null {
+  color: var(--text-3);
+}
+
+.code-json-node__count {
+  flex: none;
+  color: var(--text-3);
+  font-family: var(--font-ui);
+  font-size: 9.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.code-json-node__actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 1px;
+  margin-left: auto;
+  padding-left: 8px;
+  opacity: 0;
+  transition: opacity var(--motion-fast) var(--ease);
+}
+
+.code-json-node:hover .code-json-node__actions,
+.code-json-node:focus-within .code-json-node__actions {
+  opacity: 1;
+}
+
+.code-json-tree__empty {
+  padding: 26px 18px;
+  color: var(--text-3);
+  font-size: 11.5px;
+  text-align: center;
+}
+
+.code-json-tree__cap {
+  flex: none;
+  padding: 7px 14px;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-3);
+  font-size: 10.5px;
+  line-height: 1.4;
+}
+
+@media (max-width: 980px) {
+  .code-json-tree__search {
+    width: min(220px, 62%);
+  }
+
+  .code-json-tree__total {
+    display: none;
+  }
+}
+
+@media (max-width: 760px) {
+  .code-json-tree__search {
+    width: 100%;
+  }
+}
+
+:root[data-reduce-motion="true"] .code-json-tree,
+:root[data-reduce-motion="true"] .code-json-node__twist,
+:root[data-reduce-motion="true"] .code-json-node__actions,
+:root[data-reduce-motion="true"] .code-json-status,
+:root[data-reduce-motion="true"] .code-json-error {
+  animation: none;
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .code-json-tree,
+  .code-json-node__twist,
+  .code-json-node__actions,
+  .code-json-status,
+  .code-json-error {
+    animation: none;
+    transition: none;
+  }
+}

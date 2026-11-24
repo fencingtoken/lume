@@ -65,6 +65,10 @@ const NOTES = "/Users/demo/field-notes";
  * produces the same CONFLICT error the Rust command returns.
  */
 const MOCK_EDITS_KEY = "lume.mock.edits.v1";
+// Initial mtimes are persisted too: a file that was never saved must report the
+// same mtime after a reload, otherwise a restored draft would look like a
+// conflict and the save path could not be tested (task-43).
+const MOCK_MTIMES_KEY = "lume.mock.mtimes.v1";
 const mockEdits = new Map<string, { content: string; mtime: number }>();
 const mockMtimes = new Map<string, number>();
 
@@ -82,9 +86,27 @@ try {
         }
       }
     }
+    const rawMtimes = sessionStorage.getItem(MOCK_MTIMES_KEY);
+    if (rawMtimes) {
+      const parsed = JSON.parse(rawMtimes) as Record<string, number>;
+      for (const [path, value] of Object.entries(parsed)) {
+        if (typeof value === "number" && Number.isFinite(value) && !mockMtimes.has(path)) {
+          mockMtimes.set(path, value);
+        }
+      }
+    }
   }
 } catch {
   // A broken storage must never break the mock.
+}
+
+function persistMockMtimes() {
+  try {
+    if (typeof sessionStorage === "undefined") return;
+    sessionStorage.setItem(MOCK_MTIMES_KEY, JSON.stringify(Object.fromEntries(mockMtimes)));
+  } catch {
+    // best effort
+  }
 }
 
 function persistMockEdits() {
@@ -103,6 +125,9 @@ function mockMtime(path: string): number {
   if (initial === undefined) {
     initial = Date.now() - 1000 * 60 * 42;
     mockMtimes.set(path, initial);
+    // Stable across reloads so a restored draft's recorded mtime still matches
+    // the "disk" version until a test explicitly bumps it.
+    persistMockMtimes();
   }
   return initial;
 }
@@ -120,14 +145,45 @@ function exposeMockTouch() {
     if (edit) mockEdits.set(path, { content: edit.content, mtime: next });
     mockMtimes.set(path, next);
     persistMockEdits();
+    persistMockMtimes();
   };
 }
 exposeMockTouch();
+
+/**
+ * Search & replace test seams.
+ *
+ * `__lumeMockExternalChangeOnNextWrite(path)` simulates another program saving
+ * the file *between* the replace's fs_read_file and its fs_write, which is the
+ * only way to exercise the optimistic mtime CONFLICT branch deterministically.
+ * `__lumeMockResetEdits()` restores every fixture by dropping saved text.
+ */
+const mockWriteTouches = new Set<string>();
+function exposeMockReplaceSeams() {
+  if (typeof window === "undefined") return;
+  window.__lumeMockExternalChangeOnNextWrite = (path: string) => {
+    mockWriteTouches.add(path);
+  };
+  window.__lumeMockResetEdits = () => {
+    mockEdits.clear();
+    mockMtimes.clear();
+    try {
+      if (typeof sessionStorage !== "undefined") sessionStorage.removeItem(MOCK_EDITS_KEY);
+    } catch {
+      // best effort
+    }
+  };
+}
+exposeMockReplaceSeams();
 
 declare global {
   interface Window {
     /** e2e helper: bump a mock file's mtime to simulate an external save. */
     __lumeMockTouch?: (path: string) => void;
+    /** e2e helper: make the next fs_write for a path report CONFLICT. */
+    __lumeMockExternalChangeOnNextWrite?: (path: string) => void;
+    /** e2e helper: drop every saved mock edit and restore the fixtures. */
+    __lumeMockResetEdits?: () => void;
   }
 }
 
@@ -250,7 +306,7 @@ function settingsForScene(): AppSettings {
   const lang = params.get("lang");
   return {
     ...DEFAULT_SETTINGS,
-    theme: theme === "paper" || theme === "linen" || theme === "ink" || theme === "slate" ? theme : "system",
+    theme: theme === "paper" || theme === "linen" || theme === "ink" || theme === "slate" ? theme : DEFAULT_SETTINGS.theme,
     language: lang === "en" ? "en" : "zh",
     ignorePatterns: DEFAULT_SETTINGS.ignorePatterns,
   };
@@ -368,6 +424,33 @@ function isMockRemoved(path: string): boolean {
     if (path === removed || path.startsWith(removed + "/")) return true;
   }
   return false;
+}
+
+/**
+ * e2e seam: hide / restore a seed file in the mock filesystem. Hiding a path
+ * makes `fs_read_file` fail like a file deleted outside Lume, which is how the
+ * comparison error state is covered without a real disk.
+ */
+function exposeMockPathVisibility() {
+  if (typeof window === "undefined") return;
+  window.__lumeMockRemovePath = (path: string) => {
+    mockRemoved.add(path);
+    persistMockFileOps();
+  };
+  window.__lumeMockRestorePath = (path: string) => {
+    mockRemoved.delete(path);
+    persistMockFileOps();
+  };
+}
+exposeMockPathVisibility();
+
+declare global {
+  interface Window {
+    /** e2e helper: pretend a file vanished from disk. */
+    __lumeMockRemovePath?: (path: string) => void;
+    /** e2e helper: undo __lumeMockRemovePath. */
+    __lumeMockRestorePath?: (path: string) => void;
+  }
 }
 
 function mockRootOf(path: string): string {
@@ -492,7 +575,12 @@ function mockNodeKind(path: string): "file" | "dir" | null {
 function mockNodeResponse(path: string, kind: "file" | "dir"): FileNode {
   const root = mockRootOf(path);
   const rel = path.startsWith(root + "/") ? path.slice(root.length + 1) : nameOf(path);
-  const size = kind === "file" ? new TextEncoder().encode(mockEdits.get(path)?.content ?? "").length : 0;
+  const size =
+    kind === "file"
+      ? new TextEncoder().encode(
+          mockEdits.get(path)?.content ?? mockExtraFiles.get(path)?.content ?? "",
+        ).length
+      : 0;
   return {
     name: nameOf(path),
     path,
@@ -552,7 +640,22 @@ function mockRename(path: string, newPath: string): FileNode {
   // move. Anything else (fixed fixtures, or a fixture already relocated by an
   // earlier move) is recorded in the move map so later renames chain correctly.
   const overlayOnly = mockExtraFiles.has(path) || mockExtraDirs.has(path);
-  if (!overlayOnly) mockMoves.set(path, newPath);
+  if (!overlayOnly) {
+    mockMoves.set(path, newPath);
+    // A cross-root move of a seeded fixture would otherwise vanish: the fixture
+    // list is per root and mapped paths stop matching their source root. Seed a
+    // real overlay file at the destination so the target tree/index see it.
+    if (mockRootOf(newPath) !== mockRootOf(path) && kind === "file") {
+      const seed = mockEffectiveFiles(mockRootOf(path)).find((entry) => entry.abs === path);
+      const mtime = Math.max(Date.now(), mockMtime(path) + 1);
+      mockExtraFiles.set(newPath, {
+        content: seed?.content ?? "",
+        kind: seed?.kind,
+        createdAt: mtime,
+      });
+      mockMtimes.set(newPath, mtime);
+    }
+  }
   rekeyOverlay(mockExtraFiles, path, newPath);
   rekeyOverlay(mockEdits, path, newPath);
   rekeyOverlay(mockMtimes, path, newPath);
@@ -569,6 +672,67 @@ function mockRename(path: string, newPath: string): FileNode {
   return mockNodeResponse(newPath, kind);
 }
 
+/**
+ * Browser-mock fs_copy: deep-copies a fixture/overlay entry into a folder.
+ *
+ * Mirrors the Rust command: destination is a folder, the copy keeps the source
+ * name unless `name` overrides it, existing targets / workspace roots / .git /
+ * self-descendants / scope escapes are refused, and nested .git metadata is
+ * skipped. The whole tree (including files created earlier in this session) is
+ * materialised in the overlay so the tree, filter index and search agree.
+ */
+function mockCopy(source: string, destination: string, name?: string | null): FileNode {
+  if (!workspaceForPath(source)) throw new Error("This file is outside the opened workspaces");
+  const kind = mockNodeKind(source);
+  if (!kind) throw new Error("无法访问该文件或文件夹");
+  const sourceRoot = mockRootOf(source);
+  if (source === sourceRoot) throw new Error("不能复制工作区根目录");
+  if (hasGitComponent(source)) throw new Error("不能复制 .git 中的内容");
+  if (!destination.startsWith("/")) throw new Error("目标路径必须是绝对路径");
+  const destinationDir = destination.replace(/\/+$/, "");
+  if (mockNodeKind(destinationDir) !== "dir") throw new Error("目标文件夹不存在");
+  if (!workspaceForPath(destinationDir)) throw new Error("This file is outside the opened workspaces");
+  if (hasGitComponent(destinationDir)) throw new Error("不能修改 .git 中的内容");
+  const targetName = (name ?? "").trim() || nameOf(source);
+  if (!mockValidEntryName(targetName)) throw new Error("名称不能为空，也不能是 . 或 ..");
+  const target = destinationDir + "/" + targetName;
+  if (mockNodeKind(target) !== null) throw new Error("目标位置已存在同名文件或文件夹");
+  if (kind === "dir" && (target === source || target.startsWith(source + "/"))) {
+    throw new Error("不能把文件夹复制到它自身内部");
+  }
+
+  const { files, dirs } = mockInventory(sourceRoot);
+  const createdAt = Math.max(Date.now(), mockMtime(source) + 1);
+  const insideSource = (path: string) => path === source || path.startsWith(source + "/");
+  const copiedPath = (path: string) => target + path.slice(source.length);
+  if (kind === "dir") {
+    mockExtraDirs.add(target);
+    for (const dir of dirs) {
+      if (!insideSource(dir) || dir === source) continue;
+      // Never clone nested Git metadata.
+      if (hasGitComponent(dir.slice(source.length))) continue;
+      mockExtraDirs.add(copiedPath(dir));
+    }
+    for (const file of files.values()) {
+      if (!insideSource(file.abs)) continue;
+      if (hasGitComponent(file.abs.slice(source.length))) continue;
+      mockExtraFiles.set(copiedPath(file.abs), {
+        content: file.content ?? "",
+        kind: file.kind,
+        createdAt,
+      });
+      mockMtimes.set(copiedPath(file.abs), createdAt);
+    }
+  } else {
+    const file = files.get(source);
+    if (!file) throw new Error("无法访问该文件或文件夹");
+    mockExtraFiles.set(target, { content: file.content ?? "", kind: file.kind, createdAt });
+  }
+  mockMtimes.set(target, createdAt);
+  persistMockFileOps();
+  return mockNodeResponse(target, kind);
+}
+
 function mockTrash(path: string): void {
   if (!workspaceForPath(path)) throw new Error("This file is outside the opened workspaces");
   const kind = mockNodeKind(path);
@@ -583,6 +747,9 @@ function mockTrash(path: string): void {
 function tabIdForTarget(target: TabTarget): string {
   if (target.kind === "file") return "file:" + target.path;
   if (target.kind === "commit") return "commit:" + target.commitId;
+  if (target.kind === "file-diff") {
+    return "file-diff:" + target.left.path + "\u0000" + target.right.path;
+  }
   return "diff:" + (target.commitId ?? "wt") + ":" + target.path;
 }
 
@@ -609,6 +776,24 @@ function mockTabs(): { workspaceId: string; target: TabTarget; pinned: boolean }
       return [
         tab({ kind: "commit", commitId: "9f2c1a7d3b2e4f6a8c0d1e2f3a4b5c6d7e8f9a0b" }),
         tab({ kind: "file", path: ATLAS + "/README.md", relPath: "README.md" }),
+      ];
+    case "compare":
+      // Ready-made two-file comparison for screenshots and navigation checks.
+      return [
+        tab({
+          kind: "file-diff",
+          workspaceId: ATLAS,
+          left: {
+            path: ATLAS + "/examples/compare-left.txt",
+            relPath: "examples/compare-left.txt",
+            name: "compare-left.txt",
+          },
+          right: {
+            path: ATLAS + "/examples/compare-right.txt",
+            relPath: "examples/compare-right.txt",
+            name: "compare-right.txt",
+          },
+        }),
       ];
     case "code":
       return [tab({ kind: "file", path: ATLAS + "/src/main.rs", relPath: "src/main.rs" })];
@@ -1045,12 +1230,21 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
       if (saved && !params.has("scene")) {
         return delay(savedWithOverrides(saved) as unknown as T);
       }
+      const session = mockSession() as unknown as PersistedState["session"];
+      // Unsaved drafts are merged even when a scene pins the rest of the state:
+      // that is what lets e2e reload the page and prove crash recovery without
+      // giving up deterministic scene fixtures. The store drops records whose
+      // tab/workspace/root no longer exists.
+      const savedDrafts = saved?.session?.drafts;
+      if (Array.isArray(savedDrafts) && savedDrafts.length > 0) {
+        session.drafts = savedDrafts;
+      }
       return delay({
         settings: settingsForScene(),
         // The multiroot scene opens one group (three roots, one tab set) so it
         // can be screenshotted and hydrated without a dialog.
         workspaces: scene === "multiroot" ? [MOCK_MULTIROOT_GROUP] : MOCK_WORKSPACES,
-        session: mockSession() as unknown as PersistedState["session"],
+        session,
       } as PersistedState) as unknown as T;
     }
     case "state_save":
@@ -1169,6 +1363,14 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
       if (!root) throw new Error("This file is outside the opened workspaces");
       const file = mockEffectiveFiles(root).find((entry) => entry.abs === path);
       if (!file) throw new Error("mock file not found: " + path);
+      if (mockWriteTouches.delete(path)) {
+        // Pretend an external save landed after the caller's read.
+        const bumped = Math.max(Date.now(), mockMtime(path) + 1000);
+        const prior = mockEdits.get(path);
+        if (prior) mockEdits.set(path, { content: prior.content, mtime: bumped });
+        mockMtimes.set(path, bumped);
+        persistMockEdits();
+      }
       const current = mockMtime(path);
       if (expected !== null && Math.abs(current - expected) > 1) {
         throw new Error("CONFLICT: 文件已在磁盘上被修改，请重新加载后再保存");
@@ -1190,6 +1392,14 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
     case "fs_rename":
       return delay(
         mockRename(String(a.path ?? ""), String(a.newPath ?? "")) as unknown as T,
+      );
+    case "fs_copy":
+      return delay(
+        mockCopy(
+          String(a.source ?? ""),
+          String(a.destination ?? ""),
+          typeof a.name === "string" ? a.name : null,
+        ) as unknown as T,
       );
     case "fs_delete_to_trash": {
       mockTrash(String(a.path ?? ""));

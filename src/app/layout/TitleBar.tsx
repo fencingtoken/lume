@@ -1,11 +1,12 @@
+import type { MouseEvent as ReactMouseEvent } from "react";
 import { Search, RefreshCw, Settings2, PanelLeft, Sun, Moon } from "lucide-react";
 import { useAppStore } from "@/store/appStore";
 import { useT } from "@/i18n";
 import { IconButton } from "@/ui/IconButton";
 import { Kbd } from "@/ui/Kbd";
 import { WorkspaceSwitcher } from "@/features/workspace/WorkspaceSwitcher";
-import { BranchSwitcher } from "@/app/layout/BranchSwitcher";
-import { isMac } from "@/lib/platform";
+import { BranchSwitcher } from "@/features/git/BranchSwitcher";
+import { isMac, isTauri } from "@/lib/platform";
 import { resolveTheme, THEME_IDS } from "@/lib/theme";
 
 export function TitleBar() {
@@ -19,13 +20,29 @@ export function TitleBar() {
   const updateSettings = useAppStore((state) => state.updateSettings);
   const themeLabel = resolveTheme(theme);
 
+  // data-tauri-drag-region only covers the header element itself; every child
+  // wrapper blocks it. Delegate mousedown from non-interactive space so the
+  // whole titlebar is a drag handle while buttons keep working.
+  const beginWindowDrag = (event: ReactMouseEvent<HTMLElement>) => {
+    if (!isMac || !isTauri || event.button !== 0) return;
+    const target = event.target as HTMLElement;
+    if (target.closest('button, a, input, textarea, select, [role="button"], [data-no-drag]')) {
+      return;
+    }
+    event.preventDefault();
+    void import("@tauri-apps/api/window")
+      .then(({ getCurrentWindow }) => getCurrentWindow().startDragging())
+      .catch(() => undefined);
+  };
+
   return (
     <header
       className="titlebar drag-region"
       data-tauri-drag-region
       style={{ paddingLeft: isMac ? 82 : 12 }}
+      onMouseDown={beginWindowDrag}
     >
-      <div className="titlebar__left no-drag">
+      <div className="titlebar__left">
         <WorkspaceSwitcher />
         <BranchSwitcher />
       </div>
@@ -41,7 +58,7 @@ export function TitleBar() {
           <Kbd keys="mod+p" />
         </button>
       </div>
-      <div className="titlebar__right no-drag">
+      <div className="titlebar__right">
         <IconButton icon={RefreshCw} label={t("common.refresh")} onClick={() => refreshWorkspace()} />
         <IconButton
           icon={themeLabel === "ink" || themeLabel === "slate" ? Moon : Sun}

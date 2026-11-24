@@ -78,9 +78,11 @@ The command is registered in `lib.rs` (`generate_handler!`). `lume://`,
 - `requestSave(tabId)` / `requestSaveAll()` — bump `saveToken` on dirty text tabs; every
   editor watches the token, so ⌘S, the native **File → Save** menu, the command
   palette and the Save button all take the same path;
-- `setTabDraft(tabId, text)` / `clearTabDraft(tabId)` — unsaved editor text is kept in
-  memory (never persisted to disk), because switching tabs unmounts the viewer. Up to
-  one draft per dirty tab (≤ 8 MiB each); closing the tab drops its draft;
+- `setTabDraft(tabId, text)` / `clearTabDraft(tabId)` — unsaved editor text is kept
+  in memory (switching tabs unmounts the viewer) **and** mirrored into the persisted
+  state file on a 400 ms debounce, so a crash or relaunch restores it as a dirty tab
+  (see §9). Clearing (save, close/discard, revert, delete) removes the persisted copy
+  within 60 ms; a rename moves it to the new identity;
 - `setTabExternalChange(tabId, value)` — a watcher batch touched a tab that has unsaved
   edits. The store **does not** bump `reloadToken` for dirty tabs; it flags
   `externalChange` and the editor shows “Changed on disk” with **Reload from disk** /
@@ -126,6 +128,47 @@ conflict behaviour; Preview re-renders the current source, including unsaved tex
 Relative images, links and the outline keep working. Returning to a dirty tab
 re-opens Edit mode.
 
+**JSON tools (task-39).** `.json` and `.jsonc` files get a JSON toolbar
+cluster in the floating toolbar: **Format**, **Minify**, a validation chip and a
+**Tree view** toggle. YAML, JS object literals and notebooks are deliberately
+excluded. The feature lives in `src/features/viewer/code/json/`:
+
+| File | Responsibility |
+| --- | --- |
+| `jsonFlavor.ts` | `.json` / `.jsonc` detection; everything else is untouched |
+| `jsonUtils.ts` | pure parsing, JSONC masking, line/column mapping, format/minify |
+| `jsonTree.ts` | pure tree model, filter, flatten and the visible-row cap |
+| `JsonToolbar.tsx` | format/minify/status/tree controls and the JSONC badge |
+| `JsonTreeView.tsx` | read-only collapsible tree with search, copy and keyboard nav |
+| `json.css` | token-based tree/chip styles, reduced-motion handling |
+
+- **Format** pretty-prints with a 2-space indent. The document EOL (`\n` or
+  `\r\n`) and the trailing-newline state are preserved. It is one CodeMirror
+  transaction, so ⌘Z undoes the whole transform, the tab turns dirty and ⌘S
+  saves it. **Minify** writes compact one-line JSON with the same transaction,
+  undo, dirty and trailing-newline rules.
+- **Validate** runs on load and after a 240 ms debounce while editing. The chip
+  shows `Valid` (or `Line n:m` when invalid); the invalid chip is a button that
+  selects the offending character and scrolls to it, and a floating strip shows
+  the full parser message. When `JSON.parse` omits a position (trailing commas
+  in V8), a small built-in scanner recovers the offset.
+- **Strict vs JSONC.** `.json` uses strict JSON, so comments and trailing commas
+  are errors. `.jsonc` masks `//` and `/* */` comments and trailing commas
+  before parsing while preserving every offset/newline, and the toolbar labels
+  it **JSONC**. Format/minify on a JSONC file necessarily drop comments; the
+  tooltip says so.
+- **Tree view** renders objects/arrays with key, type badge, primitive preview
+  and child count. Expand/collapse one row or all rows; search keys and
+  primitive values (matches force-expand their ancestor chain); copy a row's
+  JSONPath (`$.items[6].sku`) or compact JSON value. The tree is read-only.
+  Very large documents stop at 2,000 visible rows (and 20,000 built nodes) with
+  a notice — collapse or search to narrow the view.
+- The CodeMirror editor stays mounted behind the tree (`visibility: hidden`),
+  so switching Tree view back preserves scroll, selection and undo history. The
+  floating toolbar remains above the tree in both modes.
+- **Read-only JSON** (editing setting off, non-UTF-8, truncated, empty) disables
+  Format/Minify with a native hint; validation and the tree remain available.
+
 ## 5. Document width
 
 `settings.docWidth` now has three values: `narrow` (720 px measure), `wide`
@@ -156,6 +199,9 @@ pnpm typecheck
 cd src-tauri && cargo test        # includes 4 fs_write tests
 cd src-tauri && cargo check --all-targets
 node tests/e2e/e2e-edit.mjs         # 21 browser steps, screenshots in .screenshots/
+node tests/e2e/e2e-json-tools.mjs   # 18 JSON steps: format/minify/validate/jump/tree
+node tests/e2e/e2e-draft-recovery.mjs # 10 draft steps: persist/reload/restore, save,
+                                    # conflict mtime, rename remap, stale-drop, oversize
 ```
 
 Rust tests: scoped write to a temp file (content + fresh mtime + no temp leftovers),
@@ -170,6 +216,15 @@ narrow/wide/full widths, wide code/table breakout with scrolling, full-width sou
 pane at 980 px, read-only fallback when the setting is off, and unsaved drafts
 surviving a tab switch.
 
+JSON fixtures live in `src/mock/fixtures.ts` under `config/`:
+`app.json` (compact nested/unicode), `workspace.jsonc` (comments + trailing
+commas), `broken.json` (invalid, line 6:3), `settings.yaml` (gating) and a
+generated 600-record `inventory.json` (tree search + node cap). The suite checks
+JSON-only toolbar gating, Format (2-space indent, trailing newline, dirty,
+undo/redo, ⌘S save + reload), Minify, strict vs JSONC validation, the line:column
+error jump, tree expand/collapse/search/copy/2,000-row cap, keyboard navigation,
+read-only JSON, linen theme + English labels and the 980 px minimum width.
+
 Screenshots: `.screenshots/edit-code-dirty-ink.png`, `edit-conflict-ink.png`,
 `edit-stale-ink.png`, `edit-context-ink.png`, `edit-context-paper.png`,
 `edit-context-md-ink.png`, `edit-context-md-edit-ink.png`,
@@ -177,6 +232,11 @@ Screenshots: `.screenshots/edit-code-dirty-ink.png`, `edit-conflict-ink.png`,
 `edit-markdown-paper.png`, `edit-code-paper.png`, `edit-width-full-ink.png`,
 `edit-source-980-ink.png`, `edit-wide-980-ink.png`,
 `edit-source-readonly-980-ink.png`, `edit-draft-restored-980-ink.png`, `edit-readonly-980-ink.png`.
+
+JSON screenshots: `.screenshots/json-tools-ink.png`, `json-tree-ink.png`,
+`json-tree-search-ink.png`, `json-tree-cap-ink.png`, `json-invalid-ink.png`,
+`json-readonly-ink.png`, `json-tools-linen.png`, `json-tree-linen.png`,
+`json-tree-980.png`.
 
 ## 7. Manual smoke (packaged app)
 
@@ -200,6 +260,15 @@ Screenshots: `.screenshots/edit-code-dirty-ink.png`, `edit-conflict-ink.png`,
 8. Security: try to open a symlink inside the workspace that points to a file outside
    it, edit and save — the write must be rejected; the original outside file must be
    unchanged.
+9. JSON: open a `.json` file — the floating toolbar shows Format, Minify, a Valid
+   chip and Tree view. Format indents by 2 spaces and ⌘Z undoes it; ⌘S saves and the
+   dirty dot clears. Open a JSONC file with comments: it validates and is labelled
+   JSONC. Open invalid JSON: the chip shows line:column, clicking it jumps to the
+   error, and a floating strip shows the parser message. Toggle Tree view: expand a
+   branch, search a key/value (matches auto-expand), copy a path and a value, expand
+   all on a large file (the 2,000-row notice appears), then return to the editor —
+   scroll and undo still work. Turn off Settings → Code → Enable text editing: Format
+   and Minify are disabled but validation and Tree view still work.
 
 ## 8. Known gaps
 
@@ -215,3 +284,102 @@ Screenshots: `.screenshots/edit-code-dirty-ink.png`, `edit-conflict-ink.png`,
   this task's write scope).
 - The status bar still shows the global “Read only” label (owned by the shell); it
   should become per-tab (“Editable” for text, “Read only” for previews).
+- JSON format/minify drop comments and trailing commas in `.jsonc` files. There is
+  no comment-preserving CST; validation is the only non-destructive JSONC path.
+- Formatting normalizes number notation (`1e6` → `1000000`) and keeps
+  `JSON.stringify`'s insertion-ordered keys; it does not sort keys.
+- The tree builds up to 20,000 nodes in memory and renders up to 2,000 rows; very
+  large documents are not virtualized (search or collapse is the escape hatch).
+- JSON tooling is extension-gated: YAML, JSON5, `.ipynb` and JS object literals keep
+  the plain code viewer.
+
+## 9. Crash-safe drafts (task-43)
+
+Unsaved editor text is no longer only in memory: a debounced copy rides in the
+**persisted state file**, so a full quit, a crash or a page reload restores it as a
+dirty tab with the exact text.
+
+### 9.1 Where it lives
+
+- Transport: the existing `state_save` payload. Drafts live inside `session.drafts`
+  (`PersistedDraft[]`) — the native `state.json` keeps `session` as opaque JSON, so
+  no Rust schema change is needed. The browser mock persists the same blob in
+  `localStorage` (`lume.mock.state.v1`), and the e2e suite reads it directly.
+- Identity: `workspaceId + kind + absolute path` (`draftKeyFor`), **not** the runtime
+  tab id. `tabId` is stored for debugging only and recomputed on hydrate, so a draft
+  follows a file across a rename and across a restart. Helpers: `src/lib/drafts.ts`.
+- Runtime: `drafts: Record<tabId, text>` still feeds the editors (tab switch), while
+  `collectPersistedDrafts` serialises only dirty, non-preview, `kind: "file"` tabs
+  whose path still belongs to an available root. Binary/diff/commit/preview tabs are
+  never serialised.
+- Size caps: **512 KiB per draft** and **2 MiB total** (UTF-8 bytes). The active tab
+  wins the total cap; a skipped draft stays in memory and a localized toast
+  (`edit.draftTooLarge` / `edit.draftTooMuch`) explains why it will not survive a
+  restart.
+- Timing: editor → store hops at 200 ms, store → state file at 400 ms (a keystroke
+  storm writes the file at most ~2.5×/s), and clearing (save/close/rename/delete)
+  flushes in 60 ms. `beforeunload`/`pagehide` flush the last un-hopped text and force
+  a persist; the native quit handler calls `flushPendingDrafts()` before its forced
+  persist. Nothing blocks the UI and no file is ever written automatically.
+
+### 9.2 Hydration rules
+
+On launch each restored tab is matched by identity. A matching record:
+
+1. must still belong to an **available** workspace and an available root (standalone
+   file workspaces use `entryFile`); otherwise it is dropped;
+2. must be non-empty and within the caps; otherwise it is dropped;
+3. otherwise it becomes `drafts[tab.id]`, the tab is marked **dirty**, and the
+   recorded `savedMtime` is restored as the save baseline.
+
+Dropped records are pruned from the state file immediately (a forced persist runs
+when anything was dropped). The active tab, tab order, reading positions and sidebar
+state still come from the normal session restore. A restored dirty tab keeps the
+usual close/quit confirmation. A restored draft **never** overwrites the file: the
+editor shows the text and marks the tab dirty; the first save still uses the
+optimistic mtime check, so a file that changed while Lume was closed produces the
+normal CONFLICT banner (Reload from disk / Overwrite).
+
+If the file's tab was closed before the crash (so it is not in the persisted
+session), its draft record is dropped — closed tabs do not resurrect.
+
+### 9.3 Clearing triggers
+
+| Event | Effect |
+| --- | --- |
+| Save (⌘S / button / menu) | draft removed in memory + state file within 60 ms (`markTabSaved`) |
+| Reload from disk / overwrite | draft removed (`markTabSaved` / `clearTabDraft`) |
+| Close tab / close others / close all | draft removed (after the dirty confirmation) |
+| Rename or move | draft remapped to the new identity |
+| Delete to Trash / remove root / remove workspace | drafts for the closed tabs removed |
+| App quit | pending text flushed, then a forced persist |
+
+`setTabMtime(tabId, mtime)` records the mtime of the version an editor loaded, without
+touching the dirty flag. It is skipped for dirty tabs, so a restored draft keeps the
+mtime that was captured with it and the first save can still detect an external
+change.
+
+### 9.4 Tests
+
+`tests/e2e/e2e-draft-recovery.mjs` (browser mock, 10 steps, no console errors):
+
+- typing writes a draft with the stable key, `tabId`, `savedMtime` and `updatedAt`,
+  and the tab is persisted alongside it;
+- a full reload restores a dirty tab with the exact editor text and the
+  “Unsaved edits restored” toast;
+- saving removes the persisted draft immediately and a reload shows clean disk text;
+- an external mtime bump while “closed” still yields the CONFLICT banner after a
+  restore (the draft text is kept);
+- Markdown restores into edit mode and saves/renders again (Linen screenshot);
+- rename remaps the draft identity and a session restore (plain URL, no scene
+  fixture) reopens the renamed tab dirty;
+- a ghost draft record without a matching/valid tab is dropped **and pruned** from
+  the state file; a draft whose persisted tab was removed is not restored;
+- a 540 KiB draft is skipped, reported by a localized toast and does not come back;
+- the payload only ever contains absolute text-file paths.
+
+Screenshots: `.screenshots/draft-recovery-code-ink.png`,
+`draft-recovery-conflict-linen.png`, `draft-recovery-markdown-linen.png`,
+`draft-recovery-oversize-linen.png`, `draft-recovery-rename-ink.png`.
+
+Packaged-app smoke is listed in `docs/QA.md` (“Crash recovery for unsaved drafts”).

@@ -75,7 +75,7 @@ await step("command palette opens settings and applies Paper theme", async () =>
   await page.locator(".lm-modal").waitFor({ timeout: 3000 });
   await page.waitForTimeout(500);
   await page.screenshot({ path: ".screenshots/e2e-settings.png" });
-  await page.locator(".theme-card", { hasText: "Paper" }).first().click();
+  await page.locator('.theme-card[data-theme="paper"]').click();
   await page.waitForTimeout(500);
   const theme = await page.evaluate(() => document.documentElement.dataset.theme);
   if (theme !== "paper") throw new Error("theme=" + theme);

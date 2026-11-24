@@ -4,13 +4,16 @@ import {
   AlertTriangle,
   Ban,
   CaseSensitive,
+  Check,
   ChevronDown,
   ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
+  CircleAlert,
   FolderSearch,
   ListFilter,
   Regex,
+  Replace,
   Search,
   SearchX,
   WholeWord,
@@ -19,6 +22,7 @@ import {
 import type { SearchHit, SearchResult } from "@/types";
 import { api } from "@/lib/ipc";
 import { baseName, dirName } from "@/lib/path";
+import { isModPressed } from "@/lib/platform";
 import { FileTypeIcon } from "@/ui/FileTypeIcon";
 import { useT } from "@/i18n";
 import { rootsOf, useAppStore } from "@/store/appStore";
@@ -26,8 +30,10 @@ import { Button } from "@/ui/Button";
 import { EmptyState } from "@/ui/EmptyState";
 import { IconButton } from "@/ui/IconButton";
 import { Kbd } from "@/ui/Kbd";
+import { Modal } from "@/ui/Modal";
 import { Spinner } from "@/ui/Spinner";
 import { TextField } from "@/ui/TextField";
+import { useSearchReplace } from "./useSearchReplace";
 import "./search.css";
 
 const SEARCH_DEBOUNCE_MS = 220;
@@ -72,6 +78,7 @@ export function SearchPanel() {
   const searchFocusToken = useAppStore((state) => state.searchFocusToken);
 
   const [query, setQuery] = useState("");
+  const [replaceText, setReplaceText] = useState("");
   const [caseSensitive, setCaseSensitive] = useState(false);
   const [wholeWord, setWholeWord] = useState(false);
   const [regex, setRegex] = useState(false);
@@ -86,6 +93,7 @@ export function SearchPanel() {
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
 
   const inputRef = useRef<HTMLInputElement>(null);
+  const replaceInputRef = useRef<HTMLInputElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const requestRef = useRef(0);
 
@@ -210,6 +218,22 @@ export function SearchPanel() {
   );
 
   const flatHits = useMemo(() => groups.flatMap((group) => group.hits), [groups]);
+  const hasResult = result !== null && result.hits.length > 0;
+
+  const {
+    replacing,
+    toast: replaceToast,
+    confirm: replaceConfirm,
+    dismissToast,
+    replaceCurrent,
+    replaceAll,
+    confirmReplace,
+    cancelConfirm,
+  } = useSearchReplace({ query, regex, caseSensitive, wholeWord, hits: flatHits });
+
+  // Replace is available exactly while there is something to replace; the
+  // buttons mirror search state so they never fire against stale results.
+  const canReplace = hasResult && !pending && !replacing && !error;
 
   // A primitive key for the collapsed set keeps effect dependencies stable
   // (same length, comparable values) across every render.
@@ -293,6 +317,15 @@ export function SearchPanel() {
         handleEscape();
         return;
       }
+      if (event.key === "Enter" && isModPressed(event)) {
+        // ⌘↵ from the search field replaces all visible matches; plain ↵ still
+        // opens the active hit (search navigation is unchanged).
+        if (hasResult) {
+          event.preventDefault();
+          replaceAll(replaceText);
+        }
+        return;
+      }
       if (event.key === "Enter") {
         const hit = flatHits[activeIndex] ?? flatHits[0];
         if (hit) {
@@ -311,7 +344,26 @@ export function SearchPanel() {
         moveActive(-1);
       }
     },
-    [activeIndex, flatHits, handleEscape, moveActive, openHit],
+    [activeIndex, flatHits, handleEscape, hasResult, moveActive, openHit, replaceAll, replaceText],
+  );
+
+  const handleReplaceKeyDown = useCallback(
+    (event: ReactKeyboardEvent<HTMLInputElement>) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        if (replaceText) {
+          setReplaceText("");
+          return;
+        }
+        inputRef.current?.focus();
+        return;
+      }
+      if (event.key !== "Enter") return;
+      event.preventDefault();
+      if (isModPressed(event)) replaceAll(replaceText);
+      else replaceCurrent(flatHits[activeIndex] ?? flatHits[0], replaceText);
+    },
+    [activeIndex, flatHits, replaceAll, replaceCurrent, replaceText],
   );
 
   const allGroupsCollapsed = groups.length > 0 && groups.every((group) => collapsed.has(group.key));
@@ -347,7 +399,6 @@ export function SearchPanel() {
 
   const filtersActive = caseSensitive || wholeWord || regex || Boolean(include.trim()) || Boolean(exclude.trim());
   const isRegexError = Boolean(error && error.toLowerCase().startsWith("invalid regular expression"));
-  const hasResult = result !== null && result.hits.length > 0;
   const searching = Boolean(workspace) && Boolean(query.trim()) && !error && (pending || result === null);
 
   const renderPreview = (hit: SearchHit) => {
@@ -566,6 +617,7 @@ export function SearchPanel() {
           <span className="search-toolbar-divider" aria-hidden="true" />
           <IconButton
             size="sm"
+            className="search-include-toggle"
             icon={ListFilter}
             label={t("search.include")}
             active={includeOpen || Boolean(include.trim())}
@@ -577,6 +629,66 @@ export function SearchPanel() {
             </button>
           ) : null}
         </div>
+        {query.trim() ? (
+          <div className="search-replace" data-testid="search-replace">
+            <TextField
+              ref={replaceInputRef}
+              inputSize="sm"
+              className="search-replace-input"
+              icon={<Replace size={13} />}
+              placeholder={t("search.replacePlaceholder")}
+              aria-label={t("search.replacePlaceholder")}
+              value={replaceText}
+              spellCheck={false}
+              autoComplete="off"
+              autoCorrect="off"
+              onChange={(event) => setReplaceText(event.target.value)}
+              onKeyDown={handleReplaceKeyDown}
+            />
+            <div className="search-replace-actions">
+              <span
+                className={clsx("search-replace-count", replacing && "is-busy")}
+                aria-live="polite"
+                data-testid="search-replace-count"
+              >
+                {replacing ? (
+                  <>
+                    <Spinner size={11} />
+                    <span>{t("search.replacing")}</span>
+                  </>
+                ) : hasResult ? (
+                  t("search.replaceMatches", { n: result?.hits.length ?? 0, m: groups.length })
+                ) : result ? (
+                  t("search.noResults")
+                ) : pending ? (
+                  t("search.searching")
+                ) : null}
+              </span>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="search-replace-current"
+                disabled={!canReplace}
+                title={t("search.replaceTitle")}
+                aria-keyshortcuts="Enter"
+                onClick={() => replaceCurrent(flatHits[activeIndex] ?? flatHits[0], replaceText)}
+              >
+                {t("search.replace")}
+              </Button>
+              <Button
+                size="sm"
+                variant="soft"
+                className="search-replace-all"
+                disabled={!canReplace}
+                title={t("search.replaceAllTitle")}
+                aria-keyshortcuts="Meta+Enter Control+Enter"
+                onClick={() => replaceAll(replaceText)}
+              >
+                {t("search.replaceAll")}
+              </Button>
+            </div>
+          </div>
+        ) : null}
         {includeOpen ? (
           <>
             <TextField
@@ -665,8 +777,75 @@ export function SearchPanel() {
             <Kbd keys="escape" />
             <span>{t("search.hintClose")}</span>
           </span>
+          {query.trim() ? (
+            <>
+              <span className="search-foot-item">
+                <Kbd keys="enter" />
+                <span>{t("search.hintReplace")}</span>
+              </span>
+              <span className="search-foot-item">
+                <Kbd keys="mod+enter" />
+                <span>{t("search.hintReplaceAll")}</span>
+              </span>
+            </>
+          ) : null}
         </div>
       ) : null}
+      {replaceToast ? (
+        <div
+          className={clsx("search-toast", "is-" + replaceToast.kind)}
+          role={replaceToast.kind === "error" ? "alert" : "status"}
+          aria-live="polite"
+        >
+          {replaceToast.kind === "success" ? (
+            <Check size={13} strokeWidth={2.2} aria-hidden="true" />
+          ) : (
+            <CircleAlert size={13} strokeWidth={2.1} aria-hidden="true" />
+          )}
+          <div className="search-toast__body">
+            <span className="search-toast__message">{replaceToast.message}</span>
+            {replaceToast.detail ? (
+              <span className="search-toast__detail">{replaceToast.detail}</span>
+            ) : null}
+          </div>
+          <IconButton size="sm" icon={X} label={t("common.close")} onClick={dismissToast} />
+        </div>
+      ) : null}
+      <Modal
+        open={replaceConfirm !== null}
+        onClose={cancelConfirm}
+        title={t("search.replaceDirtyTitle")}
+        size="sm"
+        className="search-confirm"
+        footer={
+          <>
+            <Button variant="ghost" size="sm" onClick={cancelConfirm}>
+              {t("common.cancel")}
+            </Button>
+            <Button variant="primary" size="sm" onClick={() => confirmReplace(replaceText)}>
+              {t("search.replaceConfirm")}
+            </Button>
+          </>
+        }
+      >
+        <p className="search-confirm__desc">
+          {t("search.replaceDirtyDesc", { count: replaceConfirm?.dirty.length ?? 0 })}
+        </p>
+        <ul className="search-confirm__list">
+          {(replaceConfirm?.dirty ?? []).slice(0, 6).map((file) => (
+            <li key={file.path} title={file.path}>
+              <FileTypeIcon name={file.name} size={13} />
+              <span>{file.name}</span>
+            </li>
+          ))}
+          {(replaceConfirm?.dirty.length ?? 0) > 6 ? (
+            <li className="search-confirm__more">
+              +{(replaceConfirm?.dirty.length ?? 0) - 6}
+            </li>
+          ) : null}
+        </ul>
+        <p className="search-confirm__hint">{t("search.replaceDirtyHint")}</p>
+      </Modal>
     </aside>
   );
 }

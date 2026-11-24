@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from "react";
 import clsx from "clsx";
 import { ListTree } from "lucide-react";
-import { useAppStore } from "@/store/appStore";
+import { focusedTabIdOf, useAppStore } from "@/store/appStore";
 import { isMarkdownPath } from "@/lib/language";
 import { useT } from "@/i18n";
 import { EmptyState } from "@/ui/EmptyState";
@@ -16,12 +16,13 @@ function cssEscape(value: string): string {
 export function OutlinePanel() {
   const t = useT();
   const tabs = useAppStore((state) => state.tabs);
-  const activeTabId = useAppStore((state) => state.activeTabId);
+  // The outline follows the focused split pane, not always the primary one.
+  const focusedTabId = useAppStore((state) => focusedTabIdOf(state));
   const headings = useOutlineStore((state) => state.headings);
   const activeId = useOutlineStore((state) => state.activeId);
   const listRef = useRef<HTMLDivElement | null>(null);
 
-  const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? null;
+  const activeTab = tabs.find((tab) => tab.id === focusedTabId) ?? null;
   const activePath = activeTab?.target.kind === "file" ? activeTab.target.path : null;
   const isMarkdown = activePath !== null && isMarkdownPath(activePath);
 

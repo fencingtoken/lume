@@ -154,6 +154,16 @@ export const MOCK_ATLAS_FILES: MockFile[] = [
     "path": "assets/lume-cover.png",
     "kind": "image"
   },
+  // Two text files with several separated edits, used by the file-comparison
+  // scene and e2e: enough change chunks to exercise prev/next navigation.
+  {
+    "path": "examples/compare-left.txt",
+    "content": "# Release notes — compare fixture\n\nLume keeps the reading surface deliberately small.\n\n## Reading\n\n- Markdown and Mermaid render inline.\n- The outline follows the document.\n- Reading positions are remembered.\n\n## Review\n\n- Diffs are read-only.\n- Changes are grouped by file.\n\n## Performance\n\n- The tree loads lazily.\n- Search runs in Rust.\n\n## Limits\n\n- No terminal yet.\n- No remote branch list yet.\n"
+  },
+  {
+    "path": "examples/compare-right.txt",
+    "content": "# Release notes — compare fixture\n\nLume keeps the reading surface deliberately small.\n\n## Reading\n\n- Markdown, Mermaid and KaTeX render inline.\n- The outline follows the document.\n- Reading positions are remembered.\n- Tables scroll instead of clipping.\n\n## Review\n\n- Diffs and file comparisons are read-only.\n- Changes are grouped by file.\n\n## Performance\n\n- The tree loads lazily.\n- Search runs in Rust.\n\n## Limits\n\n- Terminals keep running while hidden.\n- No remote branch list yet.\n"
+  },
   {
     "path": "assets/architecture.svg",
     "kind": "image"
@@ -170,6 +180,90 @@ export const MOCK_ATLAS_FILES: MockFile[] = [
   { "path": "media/agent-demo.mp4", "kind": "binary" },
   { "path": "media/ambient.mp3", "kind": "binary" }
 ];
+
+/** Compact JSON fixture: nested objects/arrays, unicode and a trailing newline. */
+const MOCK_APP_JSON =
+  JSON.stringify({
+    name: "Lume",
+    version: "0.1.0",
+    nested: {
+      unicode: "你好，世界 🌙",
+      accented: "café naïve · résumé",
+      numbers: [1, 2.5, -3, 1e6, 0.0001],
+      flags: { dark: true, beta: false, legacy: null },
+      empty: {},
+    },
+    people: [
+      { id: 1, name: "Ada", roles: ["admin", "reader"] },
+      { id: 2, name: "Lin", roles: ["reader"], note: "日本語のテキスト" },
+    ],
+    tags: ["json", "tools", "阅读"],
+    meta: { generated: 1764000000000, path: "/Users/demo/atlas/config/app.json" },
+  }) + "\n";
+
+/** Deliberately invalid JSON (trailing comma in an array) for the error jump test. */
+const MOCK_BROKEN_JSON = `{
+  "name": "broken",
+  "items": [
+    1,
+    2,
+  ],
+  "ok": true
+}
+`;
+
+/** JSONC: comments and trailing commas are accepted, and the UI labels it JSONC. */
+const MOCK_WORKSPACE_JSONC = `// Workspace defaults for the atlas demo.
+{
+  "name": "atlas",
+  "roots": [
+    "../atlas", // primary folder
+    "../field-notes",
+  ],
+  "settings": {
+    /* JSONC keeps comments and trailing commas. */
+    "theme": "ink",
+    "showHidden": false,
+  },
+}
+`;
+
+/** A YAML file that must NOT get the JSON toolbar. */
+const MOCK_SETTINGS_YAML = `# YAML is not JSON: the JSON tools stay hidden.
+theme: ink
+language: zh
+roots:
+  - ../atlas
+  - ../field-notes
+editor:
+  wordWrap: true
+`;
+
+/** Long JSON file (600 nested records) used for tree search and the node cap. */
+function mockInventoryJson(): string {
+  const items = Array.from({ length: 600 }, (_, index) => {
+    const id = index + 1;
+    return {
+      id,
+      sku: "LM-" + String(id).padStart(4, "0"),
+      name: index % 7 === 0 ? "阅读器 " + id + " 号" : "Reading lamp " + id,
+      zone: ["north", "south", "east", "west"][index % 4],
+      stock: (index * 37) % 240,
+      tags: index % 5 === 0 ? ["review", "quiet"] : ["shelf"],
+      dimensions: { width: 12 + (index % 9), height: 30 + (index % 11), unit: "cm" },
+    };
+  });
+  return JSON.stringify({ generatedAt: "2026-11-24T09:30:00Z", count: items.length, items }, null, 2) + "\n";
+}
+
+/** Fixtures for the JSON tooling e2e suite (task-39). */
+MOCK_ATLAS_FILES.push(
+  { path: "config/app.json", content: MOCK_APP_JSON },
+  { path: "config/workspace.jsonc", content: MOCK_WORKSPACE_JSONC },
+  { path: "config/broken.json", content: MOCK_BROKEN_JSON },
+  { path: "config/settings.yaml", content: MOCK_SETTINGS_YAML },
+  { path: "config/inventory.json", content: mockInventoryJson() },
+);
 
 
 export const MOCK_RESEARCH_FILES: MockFile[] = [

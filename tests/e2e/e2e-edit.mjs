@@ -309,13 +309,23 @@ await step("Markdown conflict banner offers Reload and discards local text", asy
 const width = (selector) =>
   page.locator(selector).last().evaluate((element) => Math.round(element.getBoundingClientRect().width));
 
-await step("narrow prose keeps the measure while code and tables break out", async () => {
+await step("narrow keeps one centred column for prose, code and tables", async () => {
   const prose = await width(".md-content > p");
   const code = await width(".md-content > .md-code");
   const table = await width(".md-content > .md-table-wrap");
-  if (!(code > prose && table > prose)) {
-    throw new Error("wide blocks do not break out: prose=" + prose + " code=" + code + " table=" + table);
+  if (Math.abs(code - prose) > 2 || Math.abs(table - prose) > 2) {
+    throw new Error("narrow blocks disagree: prose=" + prose + " code=" + code + " table=" + table);
   }
+});
+
+await step("wide is wider than narrow", async () => {
+  const narrow = await width(".md-content > p");
+  await page.locator(".md-toolbar .lm-segmented__item", { hasText: "宽" }).first().click();
+  await page.waitForTimeout(500);
+  const wide = await width(".md-content > p");
+  // With the outline open, "wide" can already be capped by the viewer width;
+  // the invariant is that it never becomes narrower than "narrow".
+  if (!(wide > narrow)) throw new Error("wide did not widen the column: " + narrow + " -> " + wide);
 });
 
 await step("full width mode widens the prose column", async () => {

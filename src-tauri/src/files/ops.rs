@@ -193,6 +193,128 @@ pub fn fs_rename(path: String, new_path: String) -> Result<FileNode, String> {
     node_for(&target)
 }
 
+/// Copy one entry into `target` recursively.
+///
+/// Symlinks are recreated as links (never followed) so a copy cannot pull in
+/// content from outside the opened workspaces, and nested `.git` metadata is
+/// skipped: Lume never clones Git metadata it did not create. Directory
+/// permissions are applied after their children exist, so a read-only source
+/// folder is still copyable.
+fn copy_entry(source: &Path, target: &Path) -> Result<(), String> {
+    let metadata = fs::symlink_metadata(source).map_err(|e| format!("无法读取文件信息（{e}）"))?;
+    if metadata.file_type().is_symlink() {
+        #[cfg(unix)]
+        {
+            let link = fs::read_link(source).map_err(|e| format!("无法读取符号链接（{e}）"))?;
+            std::os::unix::fs::symlink(&link, target)
+                .map_err(|e| format!("无法创建符号链接（{e}）"))?;
+        }
+        #[cfg(not(unix))]
+        {
+            // Windows symlinks need privileges; skipping is safer than following
+            // the link and copying a target that may live outside the scope.
+            let _ = target;
+        }
+        return Ok(());
+    }
+    if metadata.is_dir() {
+        fs::create_dir(target).map_err(|e| format!("无法创建文件夹（{e}）"))?;
+        let entries = fs::read_dir(source).map_err(|e| format!("无法读取文件夹（{e}）"))?;
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            // Never copy nested Git metadata; Lume does not write .git contents.
+            if name == ".git" {
+                continue;
+            }
+            copy_entry(&entry.path(), &target.join(&name))?;
+        }
+        fs::set_permissions(target, metadata.permissions())
+            .map_err(|e| format!("无法复制文件夹权限（{e}）"))?;
+        return Ok(());
+    }
+    // std::fs::copy preserves the permission bits and works across volumes.
+    fs::copy(source, target).map_err(|e| format!("无法复制文件（{e}）"))?;
+    Ok(())
+}
+
+/// Copy a file or folder into a destination folder inside an opened workspace.
+///
+/// `destination` is the destination **directory** (not a full path); the copy
+/// reuses the source name unless `name` overrides it, which is what the explorer
+/// uses to resolve conflicts ("README copy.md", "README copy 2.md"…). Source and
+/// destination are canonicalised and must be in scope. Workspace roots, `.git`
+/// contents, existing target names and copying a folder into itself are
+/// rejected. Directories are copied recursively; a single file may be copied
+/// across volumes.
+#[tauri::command]
+pub fn fs_copy(
+    source: String,
+    destination: String,
+    name: Option<String>,
+) -> Result<FileNode, String> {
+    let source_raw = source.trim();
+    if source_raw.is_empty() {
+        return Err("需要提供源路径".into());
+    }
+    let source =
+        fs::canonicalize(source_raw).map_err(|e| format!("无法访问该文件或文件夹（{e}）"))?;
+    crate::scope::require(&source)?;
+    if crate::scope::is_root(&source) {
+        return Err("不能复制工作区根目录".into());
+    }
+    if path_has_git_component(&source) {
+        return Err("不能复制 .git 中的内容".into());
+    }
+
+    let destination_raw = destination.trim();
+    if destination_raw.is_empty() {
+        return Err("需要提供目标文件夹".into());
+    }
+    let destination_dir = PathBuf::from(destination_raw);
+    if !destination_dir.is_absolute() {
+        return Err("目标路径必须是绝对路径".into());
+    }
+    let destination_dir =
+        fs::canonicalize(&destination_dir).map_err(|_| "目标文件夹不存在".to_string())?;
+    if !destination_dir.is_dir() {
+        return Err("目标路径不是文件夹".into());
+    }
+    crate::scope::require(&destination_dir)?;
+    if path_has_git_component(&destination_dir) {
+        return Err("不能修改 .git 中的内容".into());
+    }
+
+    let name = match name {
+        Some(value) => value.trim().to_string(),
+        None => source
+            .file_name()
+            .map(|value| value.to_string_lossy().to_string())
+            .ok_or_else(|| "需要提供名称".to_string())?,
+    };
+    validate_entry_name(&name)?;
+    let target = destination_dir.join(&name);
+    if fs::symlink_metadata(&target).is_ok() {
+        return Err("目标位置已存在同名文件或文件夹".into());
+    }
+    if target == source {
+        return Err("目标位置已存在同名文件或文件夹".into());
+    }
+    if source.is_dir() && target.starts_with(&source) {
+        return Err("不能把文件夹复制到它自身内部".into());
+    }
+
+    if let Err(error) = copy_entry(&source, &target) {
+        // Do not leave a half-copied tree behind when a nested entry fails.
+        let _ = if source.is_dir() {
+            fs::remove_dir_all(&target)
+        } else {
+            fs::remove_file(&target)
+        };
+        return Err(error);
+    }
+    node_for(&target)
+}
+
 /// Move a file or folder to the system Trash. Never deletes permanently.
 ///
 /// Workspace roots and anything inside `.git` are rejected; the target must
@@ -444,5 +566,238 @@ mod tests {
         // Missing paths fail before touching the Trash.
         assert!(fs_delete_to_trash(path_str(&root.join("missing.md"))).is_err());
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn copies_files_and_generates_names_inside_scope() {
+        let root = temp_dir("copy-file");
+        let dest = root.join("backup");
+        fs::create_dir_all(&dest).unwrap();
+        fs::write(root.join("note.md"), "hello").unwrap();
+
+        let copied = fs_copy(path_str(&root.join("note.md")), path_str(&dest), None).unwrap();
+        assert_eq!(copied.name, "note.md");
+        assert_eq!(copied.kind, "file");
+        assert_eq!(copied.rel_path, "backup/note.md");
+        assert_eq!(fs::read_to_string(dest.join("note.md")).unwrap(), "hello");
+        // Copy, not move: the source is untouched.
+        assert_eq!(fs::read_to_string(root.join("note.md")).unwrap(), "hello");
+
+        // An explicit name is what the explorer uses for "note copy.md" conflicts.
+        let renamed = fs_copy(
+            path_str(&root.join("note.md")),
+            path_str(&dest),
+            Some("note copy.md".into()),
+        )
+        .unwrap();
+        assert_eq!(renamed.name, "note copy.md");
+        assert_eq!(renamed.rel_path, "backup/note copy.md");
+        assert!(dest.join("note copy.md").is_file());
+
+        // Duplicates are still rejected, and invalid override names never reach disk.
+        let duplicate = fs_copy(
+            path_str(&root.join("note.md")),
+            path_str(&dest),
+            Some("note copy.md".into()),
+        )
+        .unwrap_err();
+        assert!(
+            duplicate.contains("已存在"),
+            "unexpected error: {duplicate}"
+        );
+        assert!(fs_copy(
+            path_str(&root.join("note.md")),
+            path_str(&dest),
+            Some("a/b".into())
+        )
+        .is_err());
+        assert!(fs_copy(
+            path_str(&root.join("note.md")),
+            path_str(&dest),
+            Some(".git".into())
+        )
+        .is_err());
+        // A destination folder that does not exist is refused.
+        assert!(fs_copy(
+            path_str(&root.join("note.md")),
+            path_str(&root.join("missing")),
+            None
+        )
+        .is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn copies_folders_recursively_and_skips_git_metadata() {
+        let root = temp_dir("copy-dir");
+        fs::create_dir_all(root.join("docs/guide/deep")).unwrap();
+        fs::write(root.join("docs/README.md"), "top").unwrap();
+        fs::write(root.join("docs/guide/intro.md"), "intro").unwrap();
+        fs::write(root.join("docs/guide/deep/tail.md"), "tail").unwrap();
+        fs::create_dir_all(root.join("docs/.git/objects")).unwrap();
+        fs::write(root.join("docs/.git/HEAD"), "ref").unwrap();
+        let dest = root.join("backup");
+        fs::create_dir_all(&dest).unwrap();
+
+        let copied = fs_copy(path_str(&root.join("docs")), path_str(&dest), None).unwrap();
+        assert_eq!(copied.kind, "dir");
+        assert_eq!(copied.name, "docs");
+        assert_eq!(copied.rel_path, "backup/docs");
+        assert_eq!(
+            fs::read_to_string(dest.join("docs/README.md")).unwrap(),
+            "top"
+        );
+        assert_eq!(
+            fs::read_to_string(dest.join("docs/guide/intro.md")).unwrap(),
+            "intro"
+        );
+        assert_eq!(
+            fs::read_to_string(dest.join("docs/guide/deep/tail.md")).unwrap(),
+            "tail"
+        );
+        assert!(dest.join("docs/guide/deep").is_dir());
+        // Nested Git metadata is never cloned.
+        assert!(!dest.join("docs/.git").exists());
+        // The source tree is untouched.
+        assert!(root.join("docs/guide/deep/tail.md").is_file());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn copy_preserves_file_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = temp_dir("copy-perms");
+        let dest = root.join("out");
+        fs::create_dir_all(&dest).unwrap();
+        fs::write(root.join("script.sh"), "#!/bin/sh\n").unwrap();
+        fs::set_permissions(root.join("script.sh"), fs::Permissions::from_mode(0o750)).unwrap();
+        fs_copy(path_str(&root.join("script.sh")), path_str(&dest), None).unwrap();
+        let mode = fs::metadata(dest.join("script.sh"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o750);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn copy_rejects_roots_self_descendants_and_scope_escapes() {
+        let root = temp_dir("copy-guard");
+        fs::create_dir_all(root.join("docs/inner")).unwrap();
+        fs::write(root.join("docs/note.md"), "x").unwrap();
+
+        let into_self = fs_copy(
+            path_str(&root.join("docs")),
+            path_str(&root.join("docs/inner")),
+            None,
+        )
+        .unwrap_err();
+        assert!(into_self.contains("自身"), "unexpected error: {into_self}");
+        assert!(!root.join("docs/inner/docs").exists());
+
+        let root_copy = fs_copy(path_str(&root), path_str(&root.join("docs")), None).unwrap_err();
+        assert!(
+            root_copy.contains("根目录"),
+            "unexpected error: {root_copy}"
+        );
+
+        let outside = std::env::temp_dir().join(format!(
+            "lume-fsx-copy-outside-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = fs::remove_dir_all(&outside);
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("secret.md"), "secret").unwrap();
+
+        let escape_dest = fs_copy(
+            path_str(&root.join("docs/note.md")),
+            path_str(&outside),
+            None,
+        )
+        .unwrap_err();
+        assert!(
+            escape_dest.contains("outside"),
+            "unexpected error: {escape_dest}"
+        );
+        assert!(!outside.join("note.md").exists());
+        let escape_source = fs_copy(
+            path_str(&outside.join("secret.md")),
+            path_str(&root.join("docs")),
+            None,
+        )
+        .unwrap_err();
+        assert!(
+            escape_source.contains("outside"),
+            "unexpected error: {escape_source}"
+        );
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn copy_rejects_git_paths() {
+        let root = temp_dir("copy-git");
+        fs::create_dir_all(root.join(".git/objects")).unwrap();
+        fs::write(root.join(".git/objects/loose"), "x").unwrap();
+        fs::create_dir_all(root.join("out")).unwrap();
+
+        let git_source = fs_copy(
+            path_str(&root.join(".git/objects/loose")),
+            path_str(&root.join("out")),
+            None,
+        )
+        .unwrap_err();
+        assert!(
+            git_source.contains(".git"),
+            "unexpected error: {git_source}"
+        );
+        assert!(!root.join("out/loose").exists());
+
+        let git_destination = fs_copy(
+            path_str(&root.join("out")),
+            path_str(&root.join(".git")),
+            None,
+        )
+        .unwrap_err();
+        assert!(
+            git_destination.contains(".git"),
+            "unexpected error: {git_destination}"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn copies_between_registered_workspace_roots() {
+        let first = temp_dir("copy-root-a");
+        let second = temp_dir("copy-root-b");
+        fs::create_dir_all(first.join("pkg/src")).unwrap();
+        fs::write(first.join("pkg/src/lib.rs"), "pub fn a() {}").unwrap();
+
+        let file = fs_copy(
+            path_str(&first.join("pkg/src/lib.rs")),
+            path_str(&second),
+            None,
+        )
+        .unwrap();
+        assert_eq!(file.rel_path, "lib.rs");
+        assert_eq!(
+            fs::read_to_string(second.join("lib.rs")).unwrap(),
+            "pub fn a() {}"
+        );
+
+        let folder = fs_copy(path_str(&first.join("pkg")), path_str(&second), None).unwrap();
+        assert_eq!(folder.rel_path, "pkg");
+        assert_eq!(
+            fs::read_to_string(second.join("pkg/src/lib.rs")).unwrap(),
+            "pub fn a() {}"
+        );
+        let _ = fs::remove_dir_all(&first);
+        let _ = fs::remove_dir_all(&second);
     }
 }

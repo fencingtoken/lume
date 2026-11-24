@@ -208,6 +208,7 @@ export function SettingsModal() {
                 <button
                   type="button"
                   className={clsx("theme-card", settings.theme === "system" && "is-active")}
+                  data-theme="system"
                   aria-pressed={settings.theme === "system"}
                   onClick={() => updateSettings({ theme: "system" })}
                 >
@@ -225,6 +226,7 @@ export function SettingsModal() {
                   <button
                     key={theme.id}
                     type="button"
+                    data-theme={theme.id}
                     className={clsx("theme-card", settings.theme === theme.id && "is-active")}
                     aria-pressed={settings.theme === theme.id}
                     onClick={() => updateSettings({ theme: theme.id as ThemePreference })}

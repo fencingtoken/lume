@@ -11,24 +11,31 @@ import clsx from "clsx";
 import {
   Check,
   ChevronRight,
+  ClipboardPaste,
   Copy,
+  CopyPlus,
   CornerDownLeft,
   Eye,
+  FileDiff,
   FilePlus2,
   FolderInput,
   FolderOpen,
   FolderPlus,
   FolderSearch,
+  GitCompareArrows,
   Link2,
   Pencil,
+  Scissors,
   Trash2,
   TriangleAlert,
+  X,
 } from "lucide-react";
 import type { FileNode, GitStatusEntry, Workspace } from "@/types";
 import { useT } from "@/i18n";
 import { api, copyText, revealPath } from "@/lib/ipc";
-import { isTauri } from "@/lib/platform";
-import { useAppStore } from "@/store/appStore";
+import { baseName, dirName } from "@/lib/path";
+import { isModPressed, isTauri, shortcut } from "@/lib/platform";
+import { clipboardItemFor, useAppStore } from "@/store/appStore";
 import { Button } from "@/ui/Button";
 import { EmptyState } from "@/ui/EmptyState";
 import { Menu, type MenuEntry } from "@/ui/Menu";
@@ -170,6 +177,15 @@ export function ExplorerTree({
   const expandedPaths = useAppStore((state) => state.expanded[stateKey]) ?? EMPTY_PATHS;
   const setExpanded = useAppStore((state) => state.setExpanded);
   const openFile = useAppStore((state) => state.openFile);
+  const compareSelection = useAppStore((state) => state.compareSelection);
+  const selectForCompare = useAppStore((state) => state.selectForCompare);
+  const clearCompareSelection = useAppStore((state) => state.clearCompareSelection);
+  const openFileCompare = useAppStore((state) => state.openFileCompare);
+  const clipboard = useAppStore((state) => state.clipboard);
+  const copySelection = useAppStore((state) => state.copySelection);
+  const cutSelection = useAppStore((state) => state.cutSelection);
+  const pasteClipboard = useAppStore((state) => state.pasteClipboard);
+  const duplicateSelection = useAppStore((state) => state.duplicateSelection);
   const ignorePatterns = useAppStore((state) => state.settings.ignorePatterns);
   const showIgnored = useAppStore((state) => state.settings.showIgnored);
   const storedEntries = useAppStore((state) => state.gitStatus[workspace.id]);
@@ -197,7 +213,8 @@ export function ExplorerTree({
   const fsRefreshTimer = useRef<number | null>(null);
   const [focusedIndex, setFocusedIndex] = useState(-1);
   const [keyboardFocus, setKeyboardFocus] = useState(false);
-  const [menu, setMenu] = useState<{ x: number; y: number; node: FileNode } | null>(null);
+  // `node === null` is the tree background / root area: its menu only offers Paste.
+  const [menu, setMenu] = useState<{ x: number; y: number; node: FileNode | null } | null>(null);
   const [copied, setCopied] = useState(false);
   // Transient motion bookkeeping. `revealing` holds folders whose children are
   // in their entrance stagger; `collapsing` holds folders whose children are
@@ -611,10 +628,36 @@ export function ExplorerTree({
     copiedTimer.current = window.setTimeout(() => setCopied(false), 1500);
   }, []);
 
+  /** Where a paste should land for the focused row: folder itself, or a file's parent. */
+  const pasteDirFor = (current: Row | null): string => {
+    if (!current || current.type !== "node") return treePath;
+    return current.node.kind === "dir" ? current.node.path : dirName(current.node.path);
+  };
+
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     setKeyboardFocus(true);
-    if (!rows.length) return;
     const current = focusedIndex >= 0 && focusedIndex < rows.length ? rows[focusedIndex] : null;
+    // Explorer clipboard shortcuts. Only the focused tree handles them, so the
+    // editor and every input keep their native ⌘C/⌘X/⌘V.
+    if (isModPressed(event) && !event.altKey && !event.shiftKey) {
+      const key = event.key.toLowerCase();
+      if (key === "c" || key === "x") {
+        if (!current || current.type !== "node") return;
+        event.preventDefault();
+        event.stopPropagation();
+        const item = clipboardItemFor(current.node, openIn, treePath);
+        if (key === "c") copySelection([item]);
+        else cutSelection([item]);
+        return;
+      }
+      if (key === "v") {
+        event.preventDefault();
+        event.stopPropagation();
+        void pasteClipboard(pasteDirFor(current), { workspaceId: openIn });
+        return;
+      }
+    }
+    if (!rows.length) return;
     switch (event.key) {
       case "ArrowDown":
         event.preventDefault();
@@ -673,9 +716,23 @@ export function ExplorerTree({
 
   const menuItems = useMemo<MenuEntry[]>(() => {
     if (!menu) return [];
+    const items: MenuEntry[] = [];
+    const hasClipboard = (clipboard?.items.length ?? 0) > 0;
+    // Background / root area: VS Code's "Paste" for the folder being viewed.
+    if (!menu.node) {
+      items.push({
+        id: "paste-here",
+        label: t("file.pasteHere"),
+        icon: ClipboardPaste,
+        shortcut: shortcut("mod+v"),
+        disabled: !hasClipboard,
+        onSelect: () => void pasteClipboard(treePath, { workspaceId: openIn }),
+      });
+      return items;
+    }
     const node = menu.node;
     const target = fileOpTargetOf(node);
-    const items: MenuEntry[] = [];
+    const compareRef = () => ({ path: node.path, relPath: node.relPath, name: node.name });
     if (node.kind === "file") {
       items.push({
         id: "open",
@@ -690,6 +747,34 @@ export function ExplorerTree({
         onSelect: () => openFile(node.path, { preview: true, workspaceId: openIn }),
       });
       items.push({ id: "separator-1", separator: true });
+
+      // VS Code-style comparison: one file is remembered per workspace, and a
+      // second file can be compared against it. Directories never participate.
+      if (compareSelection?.path === node.path) {
+        items.push({
+          id: "compare-clear",
+          label: t("compare.clear"),
+          icon: X,
+          onSelect: () => clearCompareSelection(openIn),
+        });
+      } else {
+        if (compareSelection && compareSelection.workspaceId === openIn) {
+          items.push({
+            id: "compare-with",
+            label: t("compare.with", { name: compareSelection.name }),
+            icon: FileDiff,
+            onSelect: () => openFileCompare(compareSelection, compareRef(), openIn),
+          });
+        }
+        items.push({
+          id: "compare-select",
+          label: t("compare.select"),
+          icon: GitCompareArrows,
+          onSelect: () =>
+            selectForCompare({ ...compareRef(), workspaceId: openIn, rootPath: treePath }),
+        });
+      }
+      items.push({ id: "separator-compare", separator: true });
     }
     if (node.kind === "dir") {
       items.push({
@@ -708,6 +793,44 @@ export function ExplorerTree({
       });
       items.push({ id: "separator-create", separator: true });
     }
+
+    // Clipboard: Copy / Cut / Paste / Duplicate. A file row pastes into its
+    // parent folder as a convenience; a folder row pastes inside itself.
+    const clipItem = clipboardItemFor(node, openIn, treePath);
+    const pasteDir = node.kind === "dir" ? node.path : dirName(node.path);
+    items.push({
+      id: "copy-entry",
+      label: t("file.copy"),
+      icon: Copy,
+      shortcut: shortcut("mod+c"),
+      onSelect: () => copySelection([clipItem]),
+    });
+    items.push({
+      id: "cut-entry",
+      label: t("file.cut"),
+      icon: Scissors,
+      shortcut: shortcut("mod+x"),
+      onSelect: () => cutSelection([clipItem]),
+    });
+    items.push({
+      id: "paste-entry",
+      label:
+        node.kind === "dir"
+          ? t("file.paste")
+          : t("file.pasteInto", { name: baseName(pasteDir) }),
+      icon: ClipboardPaste,
+      shortcut: shortcut("mod+v"),
+      disabled: !hasClipboard,
+      onSelect: () => void pasteClipboard(pasteDir, { workspaceId: openIn }),
+    });
+    items.push({
+      id: "duplicate-entry",
+      label: t("file.duplicate"),
+      icon: CopyPlus,
+      onSelect: () => void duplicateSelection(clipItem, { workspaceId: openIn }),
+    });
+    items.push({ id: "separator-clipboard", separator: true });
+
     items.push({
       id: "rename",
       label: t("file.rename"),
@@ -751,7 +874,28 @@ export function ExplorerTree({
       onSelect: () => copy(node.relPath),
     });
     return items;
-  }, [menu, t, activate, openFile, copy, openIn, onCreate, onRename, onMove, onDelete]);
+  }, [
+    menu,
+    t,
+    activate,
+    openFile,
+    copy,
+    openIn,
+    treePath,
+    onCreate,
+    onRename,
+    onMove,
+    onDelete,
+    compareSelection,
+    selectForCompare,
+    clearCompareSelection,
+    openFileCompare,
+    clipboard,
+    copySelection,
+    cutSelection,
+    pasteClipboard,
+    duplicateSelection,
+  ]);
 
   const root = dirs[""];
 
@@ -792,7 +936,14 @@ export function ExplorerTree({
 
   if (!rows.length) {
     return (
-      <div className="explorer-tree-host">
+      <div
+        className="explorer-tree-host"
+        onContextMenu={(event) => {
+          // An empty folder still has a background Paste target.
+          event.preventDefault();
+          setMenu({ x: event.clientX, y: event.clientY, node: null });
+        }}
+      >
         <EmptyState
           icon={FolderOpen}
           title={t("explorer.empty")}
@@ -804,6 +955,7 @@ export function ExplorerTree({
             </Button>
           }
         />
+        {menu ? <Menu x={menu.x} y={menu.y} items={menuItems} onClose={() => setMenu(null)} /> : null}
       </div>
     );
   }
@@ -820,6 +972,13 @@ export function ExplorerTree({
         tabIndex={0}
         onKeyDown={handleKeyDown}
         onPointerDown={() => setKeyboardFocus(false)}
+        onContextMenu={(event) => {
+          // Rows stop propagation, so this is the empty area below the tree /
+          // root background: offer Paste here for the folder being viewed.
+          event.preventDefault();
+          event.stopPropagation();
+          setMenu({ x: event.clientX, y: event.clientY, node: null });
+        }}
       >
         {rows.map((row, index) => {
           if (hiddenRows.has(row.key)) return null;
@@ -897,6 +1056,7 @@ export function ExplorerTree({
           const fileStatus = statusIndex.files.get(node.relPath);
           const dirStatus = statusIndex.dirs.get(node.relPath);
           const selected = node.path === activePath;
+          const compareSelected = !isDir && compareSelection?.path === node.path;
           return (
             <div
               key={row.key}
@@ -912,6 +1072,7 @@ export function ExplorerTree({
                 "explorer-row",
                 isDir && "is-dir",
                 selected && "is-active",
+                compareSelected && "is-compare-selected",
                 index === focusedIndex && "is-focused",
                 node.hidden && "is-hidden-file",
                 reveal && "is-revealing",
@@ -919,7 +1080,10 @@ export function ExplorerTree({
                 leavingRows.has(row.key) && "is-leaving",
               )}
               style={revealStyle}
-              onMouseDown={() => containerRef.current?.focus()}
+              // preventScroll: focusing a long tree otherwise scrolls it into view
+              // between mousedown and contextmenu, which makes a right-click open
+              // the menu for a neighbouring row.
+              onMouseDown={() => containerRef.current?.focus({ preventScroll: true })}
               onClick={() => {
                 setFocusedIndex(index);
                 activate(node, false);
@@ -968,6 +1132,16 @@ export function ExplorerTree({
               {node.isSymlink ? (
                 <span className="explorer-symlink" title={t("explorer.symlink")}>
                   <Link2 size={10.5} strokeWidth={2} />
+                </span>
+              ) : null}
+              {compareSelected ? (
+                <span
+                  className="explorer-compare-mark"
+                  role="img"
+                  aria-label={t("compare.selected")}
+                  title={t("compare.selected")}
+                >
+                  <GitCompareArrows size={11} strokeWidth={1.9} />
                 </span>
               ) : null}
               {fileStatus ? (

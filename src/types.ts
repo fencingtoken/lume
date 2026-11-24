@@ -1,4 +1,7 @@
 export type ThemeId = "paper" | "linen" | "ink" | "slate";
+
+/** Which split-view pane owns the focused context (outline, save commands). */
+export type PaneFocus = "primary" | "secondary";
 export type ThemePreference = "system" | ThemeId;
 export type Language = "zh" | "en";
 export type CodeFontId = "jetbrains" | "system-mono" | "menlo";
@@ -154,16 +157,62 @@ export interface WriteResult {
   size: number;
 }
 
-/** Kind of a completed explorer file operation, for the sidebar toast. */
-export type FileOpNoticeKind = "created" | "renamed" | "moved" | "trashed";
+/**
+ * Kind of a completed explorer file operation, for the sidebar toast.
+ * `error` carries a localized failure message instead of a name.
+ */
+export type FileOpNoticeKind =
+  | "created"
+  | "renamed"
+  | "moved"
+  | "trashed"
+  | "copied"
+  | "cut"
+  | "pasted"
+  | "duplicated"
+  | "error";
 
-/** Transient notice raised after create / rename / move / trash in the explorer. */
+/** Transient notice raised after a create / rename / move / trash / clipboard action. */
 export interface FileOpNotice {
   kind: FileOpNoticeKind;
   /** Display name of the affected entry (the new name after a rename). */
   name: string;
   /** Absolute path of the affected entry (the new path after a rename). */
   path: string;
+  /** Localized failure text; only set when `kind === "error"`. */
+  message?: string;
+}
+
+/** Explorer clipboard mode: copy leaves the source, cut moves it on paste. */
+export type FileClipboardMode = "copy" | "cut";
+
+/**
+ * One entry held by the explorer file clipboard. The owning workspace and root
+ * are captured so a multi-root group can paste into another root without
+ * re-resolving the path, and so a rename of the source is not required.
+ */
+export interface ClipboardItem {
+  /** Absolute, canonical path of the copied/cut entry. */
+  path: string;
+  /** Path relative to the folder root that owns it. */
+  relPath: string;
+  /** Display name (basename) at the time of the copy/cut. */
+  name: string;
+  kind: "file" | "dir";
+  /** Workspace (folder, standalone file or multi-root group) that owns the entry. */
+  workspaceId: string;
+  /** Absolute folder root the entry lives under. */
+  rootPath: string;
+}
+
+/**
+ * In-memory copy/cut buffer for the explorer. Never persisted: a relaunch
+ * starts with an empty clipboard. `items` is an array so a future multi-select
+ * can paste several entries at once; the current UI puts one entry on it.
+ */
+export interface FileClipboard {
+  mode: FileClipboardMode;
+  items: ClipboardItem[];
 }
 
 export interface TerminalInfo {
@@ -327,12 +376,41 @@ export interface SearchResult {
   filesScanned: number;
 }
 
+/** One side of a two-file comparison. */
+export interface CompareFileRef {
+  /** Absolute, canonical file path. */
+  path: string;
+  /** Path relative to the folder root that owns it. */
+  relPath: string;
+  /** Display name (basename). */
+  name: string;
+}
+
+/**
+ * The file chosen with "Select for Compare". Lume keeps at most one per
+ * workspace and drops it when that workspace is switched or closed.
+ */
+export interface CompareFileSelection extends CompareFileRef {
+  /** Workspace (folder, standalone file or multi-root group) that owns the file. */
+  workspaceId: string;
+  /** Absolute folder root the file lives under (multi-root groups have several). */
+  rootPath: string;
+}
+
 export type TabTarget =
   | { kind: "file"; path: string; relPath: string; line?: number }
   | { kind: "git-diff"; path: string; relPath: string; status: GitFileStatus; commitId?: string }
   // A multi-root workspace can show commits from several repositories, so a
   // commit tab remembers which root it came from. Older sessions omit it.
-  | { kind: "commit"; commitId: string; rootPath?: string };
+  | { kind: "commit"; commitId: string; rootPath?: string }
+  // VS Code-style "Compare with Selected": two arbitrary text files side by
+  // side. Read-only: never dirty, never saved. Both sides belong to workspaceId.
+  | {
+      kind: "file-diff";
+      left: CompareFileRef;
+      right: CompareFileRef;
+      workspaceId: string;
+    };
 
 export interface Tab {
   id: string;
@@ -377,7 +455,49 @@ export interface PersistedSession {
   sidebarOpen: boolean;
   outlineOpen: boolean;
   terminalOpen: boolean;
+  /**
+   * Unsaved editor drafts that survived the last persist (task-43). They are
+   * keyed by stable file identity, not by runtime tab id, and are re-attached to
+   * the restored tabs on launch. Absent in sessions written by older builds.
+   */
+  drafts?: PersistedDraft[];
 }
+
+/**
+ * One unsaved editor draft as written to the persisted state file.
+ *
+ * The identity is `workspaceId` + `kind` + `path` (see `draftKeyFor`), so a
+ * draft follows a file across a rename and can be re-attached after a restart
+ * even when the runtime tab id changed. Only editable text files produce drafts:
+ * diff, commit, image, PDF, Office, media, archive and notebook tabs never do.
+ */
+export interface PersistedDraft {
+  /** Stable identity string: `workspaceId\0kind\0path`. */
+  key: string;
+  /** Workspace (folder, standalone file or multi-root group) that owns the file. */
+  workspaceId: string;
+  /** Tab target kind; only `"file"` is persistable. */
+  kind: "file";
+  /** Absolute, canonical file path of the tab the draft belongs to. */
+  path: string;
+  /** Runtime tab id at persist time; informational, recomputed on hydrate. */
+  tabId: string;
+  /** The unsaved editor text. */
+  text: string;
+  /** mtime (ms) of the disk version the editor loaded/saved last (conflict detection). */
+  savedMtime?: number;
+  /** Epoch ms of the last draft update; newest record wins when duplicates exist. */
+  updatedAt: number;
+}
+
+/**
+ * Transient toast for draft recovery: either "unsaved edits were restored" on
+ * launch or "some drafts are too large to keep" when the size caps are hit.
+ */
+export type DraftNotice =
+  | { kind: "restored"; count: number }
+  | { kind: "size"; count: number; limit: number }
+  | { kind: "total"; count: number; limit: number };
 
 export interface PersistedState {
   settings: AppSettings;

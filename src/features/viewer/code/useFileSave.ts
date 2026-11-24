@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FileContent, Tab } from "@/types";
 import { api } from "@/lib/ipc";
+import { registerDraftFlusher } from "@/lib/drafts";
 import { useAppStore } from "@/store/appStore";
 
 export type SavePhase = "idle" | "saving" | "saved" | "error" | "conflict";
@@ -150,9 +151,18 @@ export function useFileSave({ tab, path, initialMtime, getText, onReload }: File
 /**
  * Debounced draft persistence: typed text lands in the store so switching tabs
  * (which unmounts the viewer) cannot lose unsaved edits.
+ *
+ * The store copies drafts into the persisted state file on its own debounce
+ * (task-43). This hook only guards the shorter in-memory hop and flushes the
+ * pending text on unmount, pagehide and beforeunload so a reload or quit cannot
+ * drop the last keystrokes. `registerDraftFlusher` lets the native quit path
+ * flush every mounted editor before it forces a persist.
  */
+const DRAFT_HOP_MS = 200;
+
 export function useDraftPersistence(tabId: string) {
   const timer = useRef<number | null>(null);
+  const pending = useRef<string | null>(null);
   const cancel = useCallback(() => {
     if (timer.current !== null) {
       window.clearTimeout(timer.current);
@@ -160,26 +170,63 @@ export function useDraftPersistence(tabId: string) {
     }
   }, []);
 
+  /** Write the unflushed text into the store immediately. Returns true when it did. */
+  const flushPending = useCallback(() => {
+    cancel();
+    const text = pending.current;
+    pending.current = null;
+    if (text === null) return false;
+    useAppStore.getState().setTabDraft(tabId, text);
+    return true;
+  }, [cancel, tabId]);
+
   const schedule = useCallback(
     (text: string) => {
+      pending.current = text;
       cancel();
       timer.current = window.setTimeout(() => {
         timer.current = null;
+        pending.current = null;
         useAppStore.getState().setTabDraft(tabId, text);
-      }, 180);
+      }, DRAFT_HOP_MS);
     },
     [cancel, tabId],
   );
 
   const flush = useCallback(
     (text: string | null) => {
+      if (text !== null) {
+        pending.current = null;
+        cancel();
+        useAppStore.getState().setTabDraft(tabId, text);
+        return;
+      }
       cancel();
-      if (text !== null) useAppStore.getState().setTabDraft(tabId, text);
+      pending.current = null;
     },
     [cancel, tabId],
   );
 
-  useEffect(() => cancel, [cancel]);
+  useEffect(() => {
+    const unregister = registerDraftFlusher(() => {
+      flushPending();
+    });
+    const onUnload = () => {
+      // Flush first, then a forced persist: the store's own beforeunload handler
+      // may already have run, so this second write is what carries the last text.
+      if (flushPending()) void useAppStore.getState().persistNow(true);
+    };
+    window.addEventListener("beforeunload", onUnload);
+    window.addEventListener("pagehide", onUnload);
+    return () => {
+      window.removeEventListener("beforeunload", onUnload);
+      window.removeEventListener("pagehide", onUnload);
+      unregister();
+      // Flush on unmount (tab switch) before the viewer effect cleanup runs.
+      flushPending();
+      cancel();
+    };
+  }, [cancel, flushPending]);
 
   return useMemo(() => ({ schedule, flush, cancel }), [cancel, flush, schedule]);
 }

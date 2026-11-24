@@ -71,8 +71,11 @@ export function useGlobalShortcuts(): void {
         if (key === "c") {
           const tab = state.tabs.find((item) => item.id === state.activeTabId);
           if (tab && (tab.target.kind === "file" || tab.target.kind === "git-diff")) {
+            // Capture the path before the async import: narrowing does not survive
+            // the closure once TabTarget gained the pathless "file-diff" kind.
+            const path = tab.target.path;
             event.preventDefault();
-            void import("@/lib/ipc").then(({ copyText }) => copyText(tab.target.kind === "commit" ? "" : tab.target.path));
+            void import("@/lib/ipc").then(({ copyText }) => copyText(path));
           }
           return;
         }

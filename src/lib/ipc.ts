@@ -136,6 +136,16 @@ export const api = {
    */
   renamePath: (path: string, newPath: string) =>
     invoke<FileNode>("fs_rename", { path, newPath }),
+  /**
+   * Copy a file or folder into `destination`, a folder inside an opened
+   * workspace (not a full path). The copy keeps the source name unless `name`
+   * overrides it, which is how the explorer resolves "name copy" conflicts.
+   * Directories copy recursively (nested `.git` metadata is skipped); existing
+   * target names, workspace roots, self-descendants and scope escapes are
+   * refused by the native side.
+   */
+  copyPath: (source: string, destination: string, name?: string | null) =>
+    invoke<FileNode>("fs_copy", { source, destination, name: name ?? null }),
   /** Move a file or folder to the system Trash (never a permanent delete). */
   deleteToTrash: (path: string) => invoke<void>("fs_delete_to_trash", { path }),
   fileIndex: (workspacePath: string, ignore: string[], limit?: number) =>

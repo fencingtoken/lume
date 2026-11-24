@@ -36,3 +36,20 @@
 :root[data-reduce-motion="true"] .tabbar__dirty {
   animation: none;
 }
+
+/* Split-view marker on the tab shown in the secondary pane (task-44). */
+.tabbar__split {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  color: var(--accent);
+  opacity: 0.72;
+  margin-left: 1px;
+}
+
+.tabbar__tab:hover .tabbar__split,
+.tabbar__tab:focus-visible .tabbar__split,
+.tabbar__tab.is-split .tabbar__split {
+  opacity: 1;
+}

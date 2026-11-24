@@ -12,6 +12,7 @@ import {
   ChevronDown,
   ChevronRight,
   CircleAlert,
+  ClipboardPaste,
   Eye,
   EyeOff,
   FilePlus2,
@@ -29,6 +30,7 @@ import type { Workspace, WorkspaceManageNotice, WorkspaceRoot } from "@/types";
 import { useT, type TFn } from "@/i18n";
 import { revealPath } from "@/lib/ipc";
 import { compactHomePath } from "@/lib/path";
+import { shortcut } from "@/lib/platform";
 import { useAppStore, expandedStateKey, rootsOf } from "@/store/appStore";
 import { Button } from "@/ui/Button";
 import { IconButton } from "@/ui/IconButton";
@@ -110,11 +112,16 @@ export function MultiRootExplorer({ workspace }: MultiRootExplorerProps) {
   const dismissWorkspaceManage = useAppStore((state) => state.dismissWorkspaceManage);
   const rootGitStatus = useAppStore((state) => state.rootGitStatus);
   const changesCount = useAppStore((state) => state.gitStatus[workspace.id]?.length ?? 0);
+  const clipboard = useAppStore((state) => state.clipboard);
+  const pasteClipboard = useAppStore((state) => state.pasteClipboard);
+  const hasClipboard = (clipboard?.items.length ?? 0) > 0;
 
   const [collapsedRoots, setCollapsedRoots] = useState<ReadonlySet<string>>(() => new Set());
   const [newMenu, setNewMenu] = useState<MenuAnchor | null>(null);
   const [groupMenu, setGroupMenu] = useState<MenuAnchor | null>(null);
   const [rootMenu, setRootMenu] = useState<{ anchor: MenuAnchor; rootId: string } | null>(null);
+  // Right-click on a root header: the VS Code "Paste here" for that folder.
+  const [pasteMenu, setPasteMenu] = useState<{ x: number; y: number; path: string } | null>(null);
   const [pendingRemove, setPendingRemove] = useState<WorkspaceRoot | null>(null);
   const newButtonRef = useRef<HTMLButtonElement>(null);
   const openFile = useAppStore((state) => state.openFile);
@@ -397,7 +404,15 @@ export function MultiRootExplorer({ workspace }: MultiRootExplorerProps) {
                   key={root.id}
                   data-root={root.id}
                 >
-                  <div className="explorer-root__head">
+                  <div
+                    className="explorer-root__head"
+                    onContextMenu={(event) => {
+                      // A root can receive a paste from another root of the group.
+                      event.preventDefault();
+                      event.stopPropagation();
+                      setPasteMenu({ x: event.clientX, y: event.clientY, path: root.path });
+                    }}
+                  >
                     <button
                       type="button"
                       className="explorer-root__toggle"
@@ -539,6 +554,25 @@ export function MultiRootExplorer({ workspace }: MultiRootExplorerProps) {
           y={rootMenu.anchor.y}
           items={rootMenuItems}
           onClose={() => setRootMenu(null)}
+        />
+      ) : null}
+      {pasteMenu ? (
+        <Menu
+          x={pasteMenu.x}
+          y={pasteMenu.y}
+          items={
+            [
+              {
+                id: "paste-root",
+                label: t("file.pasteHere"),
+                icon: ClipboardPaste,
+                shortcut: shortcut("mod+v"),
+                disabled: !hasClipboard,
+                onSelect: () => void pasteClipboard(pasteMenu.path, { workspaceId: workspace.id }),
+              },
+            ] as MenuEntry[]
+          }
+          onClose={() => setPasteMenu(null)}
         />
       ) : null}
       <ConfirmDialog

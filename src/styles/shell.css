@@ -801,13 +801,93 @@
 
 .app-viewer {
   position: relative;
+  display: flex;
+  flex-direction: row;
   flex: 1 1 auto;
+  min-width: 0;
   min-height: 0;
   overflow: hidden;
 }
 
-.app-viewer > * {
+/* Every viewer lives inside a pane so the primary and secondary surfaces can
+   share the width without changing any viewer's own layout assumptions. */
+.app-viewer__pane {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+  /* Viewer toolbars can tighten themselves when a split pane is narrow. */
+  container-type: inline-size;
+  container-name: viewer-pane;
+}
+
+.app-viewer__pane-body {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.app-viewer__pane-body > * {
   animation: lm-viewer-in var(--motion-slow) var(--motion-ease-emphasized) both;
+}
+
+.app-viewer[data-split="true"] .app-viewer__pane--primary {
+  flex: 1 1 0;
+}
+
+.app-viewer[data-split="true"] .app-viewer__pane--secondary {
+  flex: 0 0 var(--split-percent, 50%);
+  animation: lm-viewer-in var(--motion-slow) var(--motion-ease-emphasized) both;
+}
+
+/* Divider: a 5 px hit area straddling the panes, with a quiet 1 px line. */
+.app-splitter {
+  position: relative;
+  flex: 0 0 5px;
+  width: 5px;
+  margin: 0 -2px;
+  z-index: 14;
+  cursor: col-resize;
+  background: transparent;
+  touch-action: none;
+  outline: none;
+}
+
+.app-splitter::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  width: 1px;
+  background: var(--hairline);
+  transition: background var(--motion-fast) var(--motion-ease-standard);
+}
+
+.app-splitter:hover::after,
+.app-splitter:focus-visible::after,
+.app-splitter.is-dragging::after,
+.app[data-resizing-split="true"] .app-splitter::after {
+  background: rgb(var(--accent-rgb) / 0.6);
+}
+
+.app-splitter:focus-visible {
+  box-shadow: inset 0 0 0 1px rgb(var(--accent-rgb) / 0.32);
+  border-radius: 2px;
+}
+
+.app[data-resizing-split="true"] {
+  cursor: col-resize;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 .app-outline {

@@ -30,7 +30,7 @@ export const DEFAULT_IGNORE_PATTERNS = [
 ];
 
 export const DEFAULT_SETTINGS: AppSettings = {
-  theme: "system",
+  theme: "linen",
   language: "zh",
   codeFontSize: 13,
   codeFontFamily: "jetbrains",

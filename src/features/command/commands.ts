@@ -1,5 +1,6 @@
 import type { LucideIcon } from "lucide-react";
 import {
+  Columns2,
   FileSearch,
   Search,
   Files,
@@ -7,6 +8,7 @@ import {
   House,
   PanelLeft,
   PanelRight,
+  PanelRightClose,
   X,
   FilePlus,
   FolderOpen,
@@ -127,6 +129,22 @@ export const COMMANDS: CommandDef[] = [
     run: () => store().closeAllTabs(),
   },
   {
+    id: "open-active-to-side",
+    group: "view",
+    titleKey: "cmd.openActiveToSide",
+    icon: Columns2,
+    keywords: "split side pane two files beside",
+    run: () => store().openActiveInSplit(),
+  },
+  {
+    id: "close-split",
+    group: "view",
+    titleKey: "cmd.closeSplit",
+    icon: PanelRightClose,
+    keywords: "split pane unsplit close",
+    run: () => store().closeSplit(),
+  },
+  {
     id: "open-file",
     group: "workspace",
     titleKey: "cmd.openFile",
@@ -159,10 +177,7 @@ export const COMMANDS: CommandDef[] = [
     icon: Save,
     shortcut: "mod+s",
     keywords: "write save disk editable text",
-    run: () => {
-      const state = store();
-      if (state.activeTabId) state.requestSave(state.activeTabId);
-    },
+    run: () => store().requestSaveFocused(),
   },
   {
     id: "save-all",

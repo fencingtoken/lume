@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { GitBranch, Search } from "lucide-react";
-import { rootsOf, useAppStore } from "@/store/appStore";
+import { clampSplitRatio, rootsOf, useAppStore } from "@/store/appStore";
 import { useThemeSync } from "@/app/useTheme";
 import { useGlobalShortcuts } from "@/app/shortcuts";
 import { TitleBar } from "@/app/layout/TitleBar";
@@ -9,6 +9,7 @@ import { Sidebar } from "@/app/layout/Sidebar";
 import { StatusBar } from "@/app/layout/StatusBar";
 import { TabBar } from "@/features/tabs/TabBar";
 import { ViewerPane } from "@/features/viewer/ViewerPane";
+import { SplitPane } from "@/features/viewer/SplitPane";
 import { EmptyViewer } from "@/features/viewer/EmptyViewer";
 import { Welcome } from "@/features/workspace/Welcome";
 import { OutlinePanel } from "@/features/outline/OutlinePanel";
@@ -23,6 +24,8 @@ import { isMarkdownPath } from "@/lib/language";
 import { isTauri } from "@/lib/platform";
 import { translate, useT } from "@/i18n";
 import { api } from "@/lib/ipc";
+import { flushPendingDrafts } from "@/lib/drafts";
+import { formatBytes } from "@/lib/format";
 import { Button } from "@/ui/Button";
 import { EmptyState } from "@/ui/EmptyState";
 import { MOTION, usePresence, useReducedMotion } from "@/hooks/useMotion";
@@ -67,6 +70,15 @@ export default function App() {
   const [sidebarHidden, setSidebarHidden] = useState(false);
   const [terminalHeight, setTerminalHeight] = useState(260);
   const [resizingTerminal, setResizingTerminal] = useState(false);
+  // Split divider: `dragSplitRatio` is the live value while dragging; the store
+  // (and localStorage) only receives the committed value on pointer-up.
+  const splitRef = useRef<HTMLElement | null>(null);
+  const [dragSplitRatio, setDragSplitRatio] = useState<number | null>(null);
+  // At narrow widths the outline is hidden while split so both viewers keep a
+  // usable measure (the reader can close the split or resize the window).
+  const [narrowViewport, setNarrowViewport] = useState(
+    () => typeof window !== "undefined" && window.innerWidth < 1100,
+  );
 
   const hydrated = useAppStore((state) => state.hydrated);
   const bootError = useAppStore((state) => state.bootError);
@@ -87,9 +99,19 @@ export default function App() {
   const setWorkspaceError = useAppStore((state) => state.setWorkspaceError);
   const tabs = useAppStore((state) => state.tabs);
   const activeTabId = useAppStore((state) => state.activeTabId);
+  const secondaryTabId = useAppStore((state) => state.secondaryTabId);
+  const focusedPane = useAppStore((state) => state.focusedPane);
+  const splitRatio = useAppStore((state) => state.splitRatio);
+  const setFocusedPane = useAppStore((state) => state.setFocusedPane);
+  const setSplitRatio = useAppStore((state) => state.setSplitRatio);
+  const closeSplit = useAppStore((state) => state.closeSplit);
+  const swapPanes = useAppStore((state) => state.swapPanes);
+  const requestSaveFocused = useAppStore((state) => state.requestSaveFocused);
   const updateSettings = useAppStore((state) => state.updateSettings);
   const fsNotice = useAppStore((state) => state.fsNotice);
   const dismissFsNotice = useAppStore((state) => state.dismissFsNotice);
+  const draftNotice = useAppStore((state) => state.draftNotice);
+  const dismissDraftNotice = useAppStore((state) => state.dismissDraftNotice);
 
   useThemeSync();
   useGlobalShortcuts();
@@ -186,6 +208,17 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [notice, dismissNotice]);
 
+  // Draft recovery / overflow toast: "restored" is informational, overflow
+  // warns that some unsaved text will not survive a restart.
+  useEffect(() => {
+    if (!draftNotice) return;
+    const timer = window.setTimeout(
+      () => dismissDraftNotice(),
+      draftNotice.kind === "restored" ? 4500 : 9000,
+    );
+    return () => window.clearTimeout(timer);
+  }, [draftNotice, dismissDraftNotice]);
+
   useEffect(() => {
     setSidebarWidth(settings.sidebarWidth);
   }, [settings.sidebarWidth]);
@@ -197,6 +230,14 @@ export default function App() {
   useEffect(() => {
     setTerminalHeight(settings.terminalHeight);
   }, [settings.terminalHeight]);
+
+  useEffect(() => {
+    const query = window.matchMedia("(max-width: 1099px)");
+    const update = () => setNarrowViewport(query.matches);
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
 
   useEffect(() => {
     if (sidebarOpen) {
@@ -262,7 +303,8 @@ export default function App() {
           state.refreshWorkspace();
           break;
         case "save":
-          if (state.activeTabId) state.requestSave(state.activeTabId);
+          // The focused split pane owns the save command.
+          state.requestSaveFocused();
           break;
         case "save-all":
           state.requestSaveAll();
@@ -332,6 +374,9 @@ export default function App() {
             if (!confirmed) return;
           }
           try {
+            // Flush any debounced editor text before the forced persist so a
+            // quit right after typing still restores the last keystrokes.
+            flushPendingDrafts();
             await Promise.race([
               useAppStore.getState().persistNow(true),
               new Promise((resolve) => window.setTimeout(resolve, 1200)),
@@ -351,6 +396,42 @@ export default function App() {
       unlisten?.();
     };
   }, []);
+
+  // Divider drag: pointer position relative to the viewers container, with the
+  // secondary pane's share clamped to 25–75%. Committed on pointer-up so the
+  // preference is written once per drag.
+  const draggingSplit = dragSplitRatio !== null;
+  const splitRatioLive = dragSplitRatio ?? splitRatio;
+  const splitRatioLiveRef = useRef(splitRatioLive);
+  splitRatioLiveRef.current = splitRatioLive;
+
+  useEffect(() => {
+    if (!draggingSplit) return;
+    const onMove = (event: PointerEvent) => {
+      const element = splitRef.current;
+      if (!element) return;
+      const rect = element.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      setDragSplitRatio(clampSplitRatio((rect.right - event.clientX) / rect.width));
+    };
+    const onUp = () => {
+      const next = splitRatioLiveRef.current;
+      setDragSplitRatio(null);
+      setSplitRatio(next);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+    };
+  }, [draggingSplit, setSplitRatio]);
 
   useEffect(() => {
     if (!resizing) return;
@@ -376,11 +457,22 @@ export default function App() {
 
   const workspace = workspaces.find((item) => item.id === activeWorkspaceId) ?? null;
   const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? null;
-  const activeFilePath = activeTab?.target.kind === "file" ? activeTab.target.path : null;
+  // The store normalises the split on every mutation; this guard keeps the
+  // first render after a race from ever mounting a duplicate or missing tab.
+  const secondaryTab =
+    secondaryTabId && secondaryTabId !== activeTabId
+      ? (tabs.find((tab) => tab.id === secondaryTabId) ?? null)
+      : null;
+  // Outline and save-from-menu follow the focused pane.
+  const focusedTab = focusedPane === "secondary" && secondaryTab ? secondaryTab : activeTab;
+  const activeFilePath = focusedTab?.target.kind === "file" ? focusedTab.target.path : null;
+  const splitOpen = !(welcomeOpen || !workspace) && Boolean(secondaryTab);
   const showOutline =
     outlineOpen &&
     !welcomeOpen &&
     settings.showOutline &&
+    // Narrow windows give the two viewers the outline's space instead.
+    !(splitOpen && narrowViewport) &&
     activeFilePath !== null &&
     isMarkdownPath(activeFilePath);
 
@@ -412,13 +504,13 @@ export default function App() {
   }, [reducedMotion]);
 
   useEffect(() => {
-    if (!activeTab || activeTab.target.kind === "commit") {
+    if (!focusedTab || focusedTab.target.kind === "commit") {
       document.title = "Lume";
       return;
     }
-    const name = activeTab.target.kind === "file" ? activeTab.target.path.split(/[\\/]/).pop() : activeTab.title + " · Diff";
+    const name = focusedTab.target.kind === "file" ? focusedTab.target.path.split(/[\\/]/).pop() : focusedTab.title + " · Diff";
     document.title = name ? name + " — Lume" : "Lume";
-  }, [activeTab]);
+  }, [focusedTab]);
 
   if (!hydrated) {
     return (
@@ -444,12 +536,14 @@ export default function App() {
   }
 
   const showWelcome = welcomeOpen || !workspace;
+  const primaryFocused = !splitOpen || focusedPane === "primary";
 
   return (
     <div
       className="app"
       data-resizing={resizing ? "true" : "false"}
       data-resizing-terminal={resizingTerminal ? "true" : "false"}
+      data-resizing-split={draggingSplit ? "true" : "false"}
     >
       <TitleBar />
       <div className="app-body">
@@ -483,20 +577,79 @@ export default function App() {
         ) : null}
         <main className="app-main">
           <TabBar />
-          <section className="app-viewer">
-            {showWelcome ? (
-              <Welcome />
-            ) : activeTab ? (
-              // Remount on an external file change so the viewer re-reads from
-              // disk; readers restore their saved position on mount.
-              <ViewerPane
-                key={activeTab.id + ":" + (activeTab.reloadToken ?? 0)}
-                tab={activeTab}
-                workspace={workspace}
-              />
-            ) : (
-              <EmptyViewer workspace={workspace} />
-            )}
+          <section
+            className="app-viewer"
+            ref={splitRef}
+            data-split={splitOpen ? "true" : "false"}
+            data-split-ratio={splitRatioLive.toFixed(3)}
+            data-focused-pane={splitOpen ? focusedPane : "primary"}
+            style={
+              { "--split-percent": (splitRatioLive * 100).toFixed(2) + "%" } as CSSProperties
+            }
+          >
+            <div
+              className={
+                "app-viewer__pane app-viewer__pane--primary" + (primaryFocused ? " is-focused" : "")
+              }
+              data-pane="primary"
+              data-tab-id={activeTab?.id ?? ""}
+              onPointerDownCapture={() => {
+                if (splitOpen) setFocusedPane("primary");
+              }}
+            >
+              <div className="app-viewer__pane-body">
+                {showWelcome ? (
+                  <Welcome />
+                ) : activeTab ? (
+                  // Remount on an external file change so the viewer re-reads
+                  // from disk; readers restore their saved position on mount.
+                  <ViewerPane
+                    key={activeTab.id + ":" + (activeTab.reloadToken ?? 0)}
+                    tab={activeTab}
+                    workspace={workspace}
+                    active={primaryFocused}
+                  />
+                ) : (
+                  <EmptyViewer workspace={workspace} />
+                )}
+              </div>
+            </div>
+            {splitOpen && secondaryTab && workspace ? (
+              <>
+                <div
+                  className={"app-splitter" + (draggingSplit ? " is-dragging" : "")}
+                  role="separator"
+                  aria-orientation="vertical"
+                  aria-label={t("split.resizeHint")}
+                  aria-valuemin={25}
+                  aria-valuemax={75}
+                  aria-valuenow={Math.round(splitRatioLive * 100)}
+                  title={t("split.resizeHint")}
+                  tabIndex={0}
+                  data-split-ratio={splitRatioLive.toFixed(3)}
+                  onPointerDown={(event) => {
+                    event.preventDefault();
+                    setDragSplitRatio(splitRatioLive);
+                  }}
+                  onDoubleClick={() => setSplitRatio(0.5)}
+                  onKeyDown={(event) => {
+                    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+                    event.preventDefault();
+                    // Moving the divider left widens the secondary pane.
+                    setSplitRatio(splitRatioLive + (event.key === "ArrowLeft" ? 0.02 : -0.02));
+                  }}
+                />
+                <SplitPane
+                  key={secondaryTab.id + ":" + (secondaryTab.reloadToken ?? 0)}
+                  tab={secondaryTab}
+                  workspace={workspace}
+                  active={focusedPane === "secondary"}
+                  onFocus={() => setFocusedPane("secondary")}
+                  onSwap={swapPanes}
+                  onClose={closeSplit}
+                />
+              </>
+            ) : null}
           </section>
         </main>
         {outline.mounted && workspace ? (
@@ -595,6 +748,41 @@ export default function App() {
             type="button"
             className="app-toast__close"
             onClick={() => dismissFsNotice()}
+            aria-label={t("common.close")}
+          >
+            ×
+          </button>
+        </div>
+      ) : null}
+      {draftNotice ? (
+        <div
+          className="app-toast app-toast--draft"
+          // Keep clear of the error / notice / watcher toasts at the same edge.
+          style={
+            workspaceError || notice || fsNotice !== null
+              ? { bottom: "calc(var(--statusbar-h) + 58px)" }
+              : undefined
+          }
+          role="status"
+          aria-live="polite"
+        >
+          <span className="app-toast__text">
+            {draftNotice.kind === "restored"
+              ? t("edit.draftRestoredCount", { count: draftNotice.count })
+              : draftNotice.kind === "size"
+                ? t("edit.draftTooLarge", {
+                    count: draftNotice.count,
+                    size: formatBytes(draftNotice.limit),
+                  })
+                : t("edit.draftTooMuch", {
+                    count: draftNotice.count,
+                    size: formatBytes(draftNotice.limit),
+                  })}
+          </span>
+          <button
+            type="button"
+            className="app-toast__close"
+            onClick={() => dismissDraftNotice()}
             aria-label={t("common.close")}
           >
             ×

@@ -56,7 +56,10 @@ export function systemPrefersDark(): boolean {
 }
 
 export function resolveTheme(preference: ThemePreference): ThemeId {
-  if (preference === "system") return systemPrefersDark() ? "ink" : "paper";
+  // "Follow system" deliberately maps to the two neutral themes: linen for
+  // light appearance and slate for dark. Paper/ink stay available as manual
+  // choices but are not the system defaults.
+  if (preference === "system") return systemPrefersDark() ? "slate" : "linen";
   return preference;
 }
 
@@ -72,7 +75,7 @@ export function applyTheme(preference: ThemePreference): ThemeId {
   root.style.colorScheme = themeMode(themeId);
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) {
-    meta.setAttribute("content", THEMES.find((theme) => theme.id === themeId)?.background ?? "#0e1015");
+    meta.setAttribute("content", THEMES.find((theme) => theme.id === themeId)?.background ?? "#f1f3f5");
   }
   return themeId;
 }

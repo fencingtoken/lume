@@ -12,18 +12,26 @@ import { XlsxViewer } from "./xlsx/XlsxViewer";
 import { ZipViewer } from "./zip/ZipViewer";
 import { MediaViewer } from "./media/MediaViewer";
 import { DiffViewer } from "@/features/git/DiffViewer";
+import { FileCompareViewer } from "@/features/git/FileCompareViewer";
 import { CommitView } from "@/features/git/CommitView";
 import { PatchViewer } from "@/features/git/PatchViewer";
 
 interface ViewerPaneProps {
   tab: Tab;
   workspace: Workspace;
+  /**
+   * True for the pane that owns the focused context. Markdown viewers use it
+   * to publish outline headings only while their pane is focused, so two open
+   * documents never fight over the shared outline.
+   */
+  active?: boolean;
 }
 
-export function ViewerPane({ tab, workspace }: ViewerPaneProps) {
-  const props = { tab, workspace, active: true };
+export function ViewerPane({ tab, workspace, active = true }: ViewerPaneProps) {
+  const props = { tab, workspace, active };
 
   if (tab.target.kind === "git-diff") return <DiffViewer {...props} />;
+  if (tab.target.kind === "file-diff") return <FileCompareViewer {...props} />;
   if (tab.target.kind === "commit") return <CommitView {...props} />;
 
   const kind = viewerKindForPath(tab.target.path);

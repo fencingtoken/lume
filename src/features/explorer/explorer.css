@@ -318,6 +318,32 @@
   font-weight: 550;
 }
 
+/* "Select for Compare": a quiet second marker. Deliberately not the active-tab
+   treatment — the file may be open elsewhere, and this is a pending choice. */
+.explorer-row.is-compare-selected {
+  background: var(--surface-2);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+.explorer-row.is-compare-selected .explorer-name {
+  color: var(--text);
+}
+
+.explorer-compare-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  margin-left: auto;
+  color: var(--accent);
+  opacity: 0.92;
+}
+
+.explorer-compare-mark + .explorer-badge {
+  margin-left: 2px;
+}
+
 .explorer-row.is-dir .explorer-name {
   color: var(--text);
 }
@@ -2107,6 +2133,27 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Clipboard failures can be longer than a success label (native error text). */
+.explorer-toast--fileop.is-error {
+  align-items: flex-start;
+  border-color: color-mix(in srgb, var(--git-deleted) 42%, var(--border-strong));
+  background: var(--surface-3);
+  color: var(--git-deleted);
+  font-weight: 550;
+  line-height: 1.45;
+  white-space: normal;
+}
+
+.explorer-toast--fileop.is-error > svg {
+  flex: 0 0 auto;
+  margin-top: 1.5px;
+}
+
+.explorer-toast--fileop.is-error .explorer-toast__text {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .explorer-root__path {

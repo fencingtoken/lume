@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type WheelEvent as ReactWheelEvent } from "react";
 import {
+  Columns2,
   Ellipsis,
+  FileDiff,
   GitCommitHorizontal,
   GitCompareArrows,
+  PanelRightClose,
   Pin,
   X,
 } from "lucide-react";
@@ -18,6 +21,20 @@ import { FileTypeIcon } from "@/ui/FileTypeIcon";
 import { MOTION, useReducedMotion } from "@/hooks/useMotion";
 import { runViewTransition } from "@/hooks/viewTransition";
 import "./tabs.css";
+
+/** Full-path tooltip for a tab; a comparison shows both sides. */
+function tabTooltip(tab: Tab): string {
+  if (tab.target.kind === "file-diff") {
+    return tab.target.left.path + " ↔ " + tab.target.right.path;
+  }
+  if (tab.target.kind === "file" || tab.target.kind === "git-diff") return tab.target.path;
+  return tab.title;
+}
+
+/** The tab target when it has exactly one file path (copy/reveal actions). */
+function pathTargetOf(tab: Tab): { path: string; relPath: string } | null {
+  return tab.target.kind === "file" || tab.target.kind === "git-diff" ? tab.target : null;
+}
 
 /** Measured once when closing starts; the next frame collapses it to 0. */
 interface ClosingTab {
@@ -36,7 +53,12 @@ export function TabBar() {
   const reorderTab = useAppStore((state) => state.reorderTab);
   const closeAllTabs = useAppStore((state) => state.closeAllTabs);
   const closeOtherTabs = useAppStore((state) => state.closeOtherTabs);
+  const secondaryTabId = useAppStore((state) => state.secondaryTabId);
+  const openInSplit = useAppStore((state) => state.openInSplit);
+  const closeSplit = useAppStore((state) => state.closeSplit);
   const tabBarMode = useAppStore((state) => state.settings.tabBarMode);
+  // Defensive: the store normalises this, but the bar renders in the same tick.
+  const splitTabId = secondaryTabId && secondaryTabId !== activeTabId ? secondaryTabId : null;
 
   const [menu, setMenu] = useState<{ x: number; y: number; tab: Tab } | null>(null);
   const [moreMenu, setMoreMenu] = useState<{ x: number; y: number } | null>(null);
@@ -125,65 +147,87 @@ export function TabBar() {
     [tabBarMode],
   );
 
-  const tabMenuItems = (tab: Tab): MenuEntry[] => [
-    {
-      id: "close",
-      label: t("tabs.close"),
-      icon: X,
-      shortcut: shortcut("mod+w"),
-      onSelect: () => requestClose(tab.id),
-    },
-    {
-      id: "close-others",
-      label: t("tabs.closeOthers"),
-      onSelect: () => closeOtherTabs(tab.id),
-    },
-    {
-      id: "close-all",
-      label: t("tabs.closeAll"),
-      onSelect: () => closeAllTabs(),
-    },
-    { id: "sep-1", separator: true },
-    {
-      id: "pin",
-      label: tab.pinned ? t("tabs.unpin") : t("tabs.pin"),
-      icon: Pin,
-      onSelect: () => pinTab(tab.id),
-    },
-    { id: "sep-2", separator: true },
-    {
-      id: "copy-path",
-      label: t("tabs.copyPath"),
-      onSelect: () => {
-        if (tab.target.kind === "commit") return;
-        void copyText(tab.target.path);
+  const tabMenuItems = (tab: Tab): MenuEntry[] => {
+    const pathTarget = pathTargetOf(tab);
+    return [
+      {
+        id: "close",
+        label: t("tabs.close"),
+        icon: X,
+        shortcut: shortcut("mod+w"),
+        onSelect: () => requestClose(tab.id),
       },
-    },
-    {
-      id: "copy-rel",
-      label: t("tabs.copyRelativePath"),
-      disabled: tab.target.kind === "commit",
-      onSelect: () => {
-        if (tab.target.kind === "commit") return;
-        void copyText(tab.target.relPath);
+      {
+        id: "close-others",
+        label: t("tabs.closeOthers"),
+        onSelect: () => closeOtherTabs(tab.id),
       },
-    },
-    {
-      id: "reveal",
-      label: t("tabs.reveal"),
-      disabled: tab.target.kind === "commit",
-      onSelect: () => {
-        if (tab.target.kind === "commit") return;
-        void revealPath(tab.target.path);
+      {
+        id: "close-all",
+        label: t("tabs.closeAll"),
+        onSelect: () => closeAllTabs(),
       },
-    },
-  ];
+      { id: "sep-1", separator: true },
+      {
+        id: "pin",
+        label: tab.pinned ? t("tabs.unpin") : t("tabs.pin"),
+        icon: Pin,
+        onSelect: () => pinTab(tab.id),
+      },
+      { id: "sep-split", separator: true },
+      {
+        id: "open-in-split",
+        label: t("tabs.openToSide"),
+        icon: Columns2,
+        // The active tab already owns the primary pane, and the secondary tab
+        // is already on the side; both would duplicate a pane.
+        disabled: tab.id === activeTabId || tab.id === splitTabId,
+        onSelect: () => openInSplit(tab.id),
+      },
+      ...(splitTabId
+        ? [
+            {
+              id: "close-split",
+              label: t("tabs.closeSplit"),
+              icon: PanelRightClose,
+              onSelect: () => closeSplit(),
+            },
+          ]
+        : []),
+      { id: "sep-2", separator: true },
+      {
+        id: "copy-path",
+        label: t("tabs.copyPath"),
+        disabled: !pathTarget,
+        onSelect: () => {
+          if (pathTarget) void copyText(pathTarget.path);
+        },
+      },
+      {
+        id: "copy-rel",
+        label: t("tabs.copyRelativePath"),
+        disabled: !pathTarget,
+        onSelect: () => {
+          if (pathTarget) void copyText(pathTarget.relPath);
+        },
+      },
+      {
+        id: "reveal",
+        label: t("tabs.reveal"),
+        disabled: !pathTarget,
+        onSelect: () => {
+          if (pathTarget) void revealPath(pathTarget.path);
+        },
+      },
+    ];
+  };
 
   return (
     <div className={"tabbar tabbar--" + tabBarMode} data-tab-mode={tabBarMode}>
       <div className="tabbar__track" ref={trackRef} role="tablist" onWheel={handleWheel}>
         {visibleTabs.map((tab, index) => {
           const active = tab.id === activeTabId;
+          const inSplit = tab.id === splitTabId;
           const closingTab = closing[tab.id];
           const closingStyle = closingTab
             ? ({
@@ -198,6 +242,7 @@ export function TabBar() {
               data-tab-id={tab.id}
               role="tab"
               aria-selected={active}
+              title={tabTooltip(tab)}
               tabIndex={active ? 0 : -1}
               draggable={!closingTab}
               className={
@@ -205,6 +250,7 @@ export function TabBar() {
                 (active ? " is-active" : "") +
                 (tab.preview ? " is-preview" : "") +
                 (tab.pinned ? " is-pinned" : "") +
+                (inSplit ? " is-split" : "") +
                 (closingTab ? " is-closing" : "")
               }
               style={closingStyle}
@@ -249,6 +295,8 @@ export function TabBar() {
                 <FileTypeIcon name={baseName(tab.target.path)} size={15} className="tabbar__icon" />
               ) : tab.target.kind === "git-diff" ? (
                 <GitCompareArrows size={15} strokeWidth={1.7} className="tabbar__icon" />
+              ) : tab.target.kind === "file-diff" ? (
+                <FileDiff size={15} strokeWidth={1.7} className="tabbar__icon" />
               ) : (
                 <GitCommitHorizontal size={15} strokeWidth={1.7} className="tabbar__icon" />
               )}
@@ -259,6 +307,16 @@ export function TabBar() {
                     ? t("tabs.commitLabel", { id: tab.title })
                     : tab.title}
               </span>
+              {inSplit ? (
+                <span
+                  className="tabbar__split"
+                  role="img"
+                  title={t("tabs.splitMarker")}
+                  aria-label={t("tabs.splitMarker")}
+                >
+                  <Columns2 size={11} strokeWidth={1.8} aria-hidden="true" />
+                </span>
+              ) : null}
               {tab.dirty ? (
                 <span
                   className="tabbar__dirty"
