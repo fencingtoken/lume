@@ -342,13 +342,6 @@ export function Explorer() {
                 disabled={!workspace || workspaceUnavailable || Boolean(singleFile)}
                 onClick={openNewMenu}
               />
-              <IconButton
-                size="sm"
-                tipPos="right"
-                icon={FolderPlus}
-                label={t("explorer.addFolder")}
-                onClick={addFolder}
-              />
             </div>
           )}
         </div>

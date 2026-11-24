@@ -239,6 +239,14 @@ export function MultiRootExplorer({ workspace }: MultiRootExplorerProps) {
         if (workspace.specPath) void revealPath(workspace.specPath);
       },
     },
+    { id: "group-sep-2", separator: true },
+    {
+      id: "close-workspace",
+      label: t("workspace.close"),
+      icon: X,
+      danger: true,
+      onSelect: () => removeWorkspace(workspace.id),
+    },
   ];
 
   const rootMenuRoot = rootMenu ? roots.find((root) => root.id === rootMenu.rootId) ?? null : null;
@@ -270,6 +278,7 @@ export function MultiRootExplorer({ workspace }: MultiRootExplorerProps) {
           label: t("workspace.removeRoot"),
           icon: Trash2,
           danger: true,
+          disabled: roots.length <= 1,
           onSelect: () => setPendingRemove(rootMenuRoot),
         },
       ]
@@ -321,6 +330,13 @@ export function MultiRootExplorer({ workspace }: MultiRootExplorerProps) {
               label={t("file.new")}
               disabled={availableRoots.length === 0}
               onClick={openNewMenu}
+            />
+            <IconButton
+              size="sm"
+              tipPos="right"
+              icon={FolderPlus}
+              label={t("workspace.addRoot")}
+              onClick={addRoot}
             />
             <IconButton
               size="sm"

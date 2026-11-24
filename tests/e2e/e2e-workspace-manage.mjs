@@ -179,7 +179,7 @@ await step("group overflow menu lists add, reload and reveal; Escape and outside
   await page.locator('[data-workspace-menu="group"]').waitFor({ timeout: 5000 });
   await groupMenu();
   const labels = await menuLabels();
-  for (const expected of ["添加文件夹到工作区…", "重新加载工作区文件", "在访达中显示工作区文件", "刷新文件"]) {
+  for (const expected of ["添加文件夹到工作区…", "重新加载工作区文件", "在访达中显示工作区文件", "关闭工作区"]) {
     if (!labels.some((label) => label.includes(expected))) {
       throw new Error("missing menu item " + expected + " in " + labels.join(" | "));
     }
@@ -195,7 +195,7 @@ await step("group overflow menu lists add, reload and reveal; Escape and outside
 await step("root overflow menu exposes reveal, refresh and the dangerous remove action", async () => {
   await rootMenu(ATLAS);
   const labels = await menuLabels();
-  for (const expected of ["添加文件夹到工作区…", "重新加载工作区文件", "在访达中显示", "刷新文件", "从工作区移除文件夹"]) {
+  for (const expected of ["添加文件夹到工作区…", "重新加载工作区文件", "在访达中显示", "从工作区移除文件夹"]) {
     if (!labels.some((label) => label.includes(expected))) {
       throw new Error("missing root menu item " + expected + " in " + labels.join(" | "));
     }
@@ -431,21 +431,21 @@ await step("switcher exposes current-group actions and still closes on Escape or
 /* ------------------------------------------------------------------ */
 /* 11. Remove the last root → group closes, Welcome returns            */
 /* ------------------------------------------------------------------ */
-await step("removing the last root closes the group and returns to Welcome", async () => {
+await step("the last root cannot be removed; closing the workspace returns to Welcome", async () => {
   await rootMenu(NOTES);
   await clickMenu("从工作区移除文件夹");
   await confirmRemoveRoot({ expectName: "field-notes" });
   await waitManageToast("已从工作区移除「field-notes」");
   if ((await rootSections()) !== 1) throw new Error("expected a single remaining root");
   await rootMenu(ATLAS);
-  await clickMenu("从工作区移除文件夹");
-  await page.locator(".lm-modal").waitFor({ timeout: 4000 });
-  const modalText = await page.locator(".lm-modal").innerText();
-  if (!modalText.includes("最后一个文件夹")) throw new Error("last-root explanation missing: " + modalText.slice(0, 200));
+  const removeItem = page.locator('.lm-menu .lm-menu__item', { hasText: "从工作区移除文件夹" }).first();
+  if (!(await removeItem.isDisabled())) throw new Error("last root was removable");
+  await closeMenu();
   await page.screenshot({ path: ".screenshots/workspace-manage-last-root-ink.png" });
-  await page.locator(".lm-modal .lm-btn--danger").click();
+  await groupMenu();
+  await clickMenu("关闭工作区");
   await page.locator(".welcome-screen").waitFor({ timeout: 8000 });
-  if ((await page.locator(".explorer-root").count()) !== 0) throw new Error("roots survived the last-root removal");
+  if ((await page.locator(".explorer-root").count()) !== 0) throw new Error("roots survived the workspace close");
   await openSwitcher();
   if ((await page.locator(".ws-switcher-pop__empty").count()) !== 1) throw new Error("closed group is still listed");
   await closeSwitcher();

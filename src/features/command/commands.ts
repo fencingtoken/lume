@@ -4,6 +4,7 @@ import {
   FileSearch,
   Search,
   Files,
+  FolderGit2,
   GitBranch,
   House,
   PanelLeft,
@@ -161,6 +162,15 @@ export const COMMANDS: CommandDef[] = [
     shortcut: "mod+alt+o",
     keywords: "code-workspace workspace file multi root folders",
     run: () => void store().openWorkspaceFileInteractive(),
+  },
+  {
+    id: "open-folder-as-workspace",
+    group: "workspace",
+    titleKey: "cmd.openFolderAsWorkspace",
+    icon: FolderGit2,
+    shortcut: "mod+alt+shift+o",
+    keywords: "folder workspace create descriptor code-workspace",
+    run: () => void store().openFolderAsWorkspaceInteractive(),
   },
   {
     id: "open-folder",

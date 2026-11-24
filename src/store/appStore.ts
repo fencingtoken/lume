@@ -26,7 +26,16 @@ import type {
   WorkspaceNotice,
   WorkspaceRoot,
 } from "@/types";
-import { api, pickFile, pickFolder, pickWorkspaceFile, readWorkspaceSpec } from "@/lib/ipc";
+import {
+  api,
+  createWorkspaceSpec,
+  pickFile,
+  pickFolder,
+  pickSaveFile,
+  pickWorkspaceFile,
+  readWorkspaceSpec,
+  updateWorkspaceSpec,
+} from "@/lib/ipc";
 import { translate } from "@/i18n";
 import { isTauri } from "@/lib/platform";
 import { DEFAULT_SESSION, DEFAULT_SETTINGS } from "@/lib/defaults";
@@ -40,6 +49,17 @@ import {
   tabDraftKey,
 } from "@/lib/drafts";
 import { requestExplorerFocus } from "@/features/explorer/focus";
+
+export interface WorkspaceCreateFolder {
+  path: string;
+  name: string;
+}
+
+export interface WorkspaceCreateDraft {
+  folders: WorkspaceCreateFolder[];
+  name: string;
+  savePath: string;
+}
 
 interface OpenFileOptions {
   line?: number;
@@ -132,6 +152,17 @@ interface AppState {
   openStandaloneFile: (path: string) => Promise<void>;
   /** ⌘⌥O: parse a .code-workspace file and open ONE multi-root workspace group. */
   openWorkspaceFileInteractive: () => Promise<void>;
+  /** Mount an existing spec path (used by the picker and the create wizard). */
+  openWorkspaceSpecPath: (path: string) => Promise<void>;
+  /** In-progress "Open Folder as Workspace" wizard. */
+  workspaceCreate: WorkspaceCreateDraft | null;
+  openFolderAsWorkspaceInteractive: () => Promise<void>;
+  closeWorkspaceCreate: () => void;
+  finishWorkspaceCreate: (
+    folders: WorkspaceCreateFolder[],
+    name: string,
+    savePath: string,
+  ) => Promise<void>;
   /** Add another folder as a root of an open `.code-workspace` group. */
   addRootToWorkspace: (workspaceId: string) => Promise<void>;
   /**
@@ -1521,6 +1552,21 @@ function closeTabsUnderRoots(
 }
 
 /** Rebuild the group-level fields that are derived from its roots. */
+/** Pick the default .code-workspace location from the selected roots. */
+export function defaultWorkspaceSavePath(folders: { path: string }[], name: string): string {
+  const dirs = folders.map((folder) => dirName(folder.path)).filter(Boolean);
+  const first = dirs[0] ?? "/";
+  let parts = first.split("/").filter(Boolean);
+  for (const dir of dirs.slice(1)) {
+    const other = dir.split("/").filter(Boolean);
+    let keep = 0;
+    while (keep < parts.length && keep < other.length && parts[keep] === other[keep]) keep += 1;
+    parts = parts.slice(0, keep);
+  }
+  const parent = parts.length > 0 ? "/" + parts.join("/") : first;
+  const base = name.trim().replace(/[\\/:*?"<>|]+/g, "-").replace(/\.code-workspace$/i, "") || "workspace";
+  return parent.replace(/\/+$/, "") + "/" + base + ".code-workspace";
+}
 /** Workspace title: explicit spec name, else the spec basename without its extension. */
 function specDisplayName(specPath: string | undefined, explicit?: string | null): string {
   const named = explicit?.trim();
@@ -1561,6 +1607,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
   hydrated: false,
   bootError: null,
   workspaceError: null,
+  workspaceCreate: null,
   workspaces: [],
   activeWorkspaceId: null,
   tabs: [],
@@ -1959,8 +2006,16 @@ export const useAppStore = create<AppState>()((set, get) => ({
     const lang = get().settings.language;
     try {
       const picked = await pickWorkspaceFile(lang === "zh" ? "打开工作区文件" : "Open Workspace File");
-      if (!picked) return;
-      const spec = await readWorkspaceSpec(picked);
+      if (picked) await get().openWorkspaceSpecPath(picked);
+    } catch (error) {
+      set({ workspaceError: errorMessage(error) });
+    }
+  },
+
+  async openWorkspaceSpecPath(path) {
+    const lang = get().settings.language;
+    try {
+      const spec = await readWorkspaceSpec(path);
       if (!spec.folders.length) {
         set({
           workspaceError:
@@ -1972,7 +2027,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
       }
       // The group identity is the canonical spec path; the native parser
       // reports it, the browser mock falls back to the picked path.
-      const specPath = pathKey(spec.specPath ?? picked);
+      const specPath = pathKey(spec.specPath ?? path);
       const groupId = "workspace:" + specPath;
 
       // Dedupe folders by canonical path before registering anything: a spec
@@ -2117,6 +2172,41 @@ export const useAppStore = create<AppState>()((set, get) => ({
     }
   },
 
+  async openFolderAsWorkspaceInteractive() {
+    const language = get().settings.language;
+    const picked = await pickFolder(
+      language === "zh" ? "打开文件夹并作为工作区" : "Open Folder as Workspace",
+    );
+    if (!picked) return;
+    const path = pathKey(picked);
+    if (!path) return;
+    const name = baseName(path);
+    const folder = { path, name };
+    set({
+      workspaceCreate: {
+        folders: [folder],
+        name,
+        savePath: defaultWorkspaceSavePath([folder], name),
+      },
+      workspaceError: null,
+    });
+  },
+
+  closeWorkspaceCreate() {
+    set({ workspaceCreate: null });
+  },
+
+  async finishWorkspaceCreate(folders, name, savePath) {
+    const language = get().settings.language;
+    try {
+      await createWorkspaceSpec(savePath, folders, name.trim() || null);
+      set({ workspaceCreate: null, workspaceError: null });
+      await get().openWorkspaceSpecPath(savePath);
+    } catch (error) {
+      set({ workspaceError: errorMessage(error) });
+      throw error;
+    }
+  },
   async addRootToWorkspace(workspaceId) {
     const language = get().settings.language;
     const workspace = get().workspaces.find((item) => item.id === workspaceId);
@@ -2145,6 +2235,14 @@ export const useAppStore = create<AppState>()((set, get) => ({
       }
       const info = await api.workspaceOpen(key);
       const root = rootFromInfo(info);
+      if (!before.specPath) throw new Error("Workspace has no descriptor file");
+      const folders = [
+        ...rootsOf(before).map((item) => ({ path: item.path, name: item.name })),
+        { path: root.path, name: root.name },
+      ];
+      // The descriptor is authoritative: write it before mutating the UI so a
+      // failed/read-only spec can never leave the two views disagreeing.
+      await updateWorkspaceSpec(before.specPath, folders, null);
       set((state) => {
         const current = state.workspaces.find((item) => item.id === workspaceId);
         if (!current) return {};
@@ -2200,13 +2298,45 @@ export const useAppStore = create<AppState>()((set, get) => ({
       (item) => item.id === rootId || pathKey(item.path) === pathKey(rootId),
     );
     if (!root) return;
-    // Documented behaviour (docs/WORKSPACE.md): removing the last root closes the
-    // group, and the Welcome screen returns when it was the only workspace.
+    const language = get().settings.language;
     if (roots.length <= 1) {
-      // removeWorkspace releases every root scope (with its own shared-path guard)
-      // and returns to Welcome when this was the only workspace.
-      set({ workspaceManage: null });
-      get().removeWorkspace(workspaceId);
+      set({
+        workspaceManage: {
+          kind: "error",
+          workspaceId,
+          count: roots.length,
+          message: translate(language, "workspace.keepOneRoot"),
+        },
+      });
+      return;
+    }
+    if (!workspace.specPath) {
+      set({
+        workspaceManage: {
+          kind: "error",
+          workspaceId,
+          count: roots.length,
+          message: translate(language, "workspace.noSpec"),
+        },
+      });
+      return;
+    }
+    const remainingRoots = roots.filter((item) => item.id !== root.id);
+    try {
+      await updateWorkspaceSpec(
+        workspace.specPath,
+        remainingRoots.map((item) => ({ path: item.path, name: item.name })),
+        null,
+      );
+    } catch (error) {
+      set({
+        workspaceManage: {
+          kind: "error",
+          workspaceId,
+          count: roots.length,
+          message: translate(language, "workspace.updateSpecFailed") + " " + errorMessage(error),
+        },
+      });
       return;
     }
     releaseWorkspaceScopes(state.workspaces, [root.path], workspaceId);

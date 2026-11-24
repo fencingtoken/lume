@@ -13,6 +13,7 @@ import { SplitPane } from "@/features/viewer/SplitPane";
 import { EmptyViewer } from "@/features/viewer/EmptyViewer";
 import { CachedViewerLayer, useTextViewerCache } from "@/features/viewer/ViewerCache";
 import { Welcome } from "@/features/workspace/Welcome";
+import { WorkspaceCreateDialog } from "@/features/workspace/WorkspaceCreateDialog";
 import { OutlinePanel } from "@/features/outline/OutlinePanel";
 import { CommandPalette } from "@/features/command/CommandPalette";
 import { QuickOpen } from "@/features/search/QuickOpen";
@@ -338,6 +339,9 @@ export default function App() {
           break;
         case "open-folder":
           void state.addWorkspaceInteractive();
+          break;
+        case "open-folder-as-workspace":
+          void state.openFolderAsWorkspaceInteractive();
           break;
         case "refresh":
           state.refreshWorkspace();
@@ -826,6 +830,7 @@ export default function App() {
       <CommandPalette />
       <QuickOpen />
       <SettingsModal />
+      <WorkspaceCreateDialog />
       <ShortcutsModal />
       {workspaceError ? (
         <div className="app-toast" role="alert">

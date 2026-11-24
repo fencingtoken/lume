@@ -57,6 +57,8 @@ export interface MockOpenDialogState {
   folder?: string | null;
   workspaceFile?: string | null;
   workspaceSpec?: WorkspaceSpec | null;
+  /** Browser-mock path returned by the create-workspace save dialog. */
+  workspaceSavePath?: string | null;
   /**
    * Per-spec fixture map, keyed by the spec path. `readWorkspaceSpec` prefers it
    * over `workspaceSpec` so a root-management test can model the workspace file
@@ -274,6 +276,61 @@ export async function readWorkspaceSpec(path: string): Promise<WorkspaceSpec> {
   return invoke<WorkspaceSpec>("workspace_read_spec", { path });
 }
 
+function mockWriteSpec(
+  path: string,
+  folders: WorkspaceSpecFolder[],
+  name: string | null,
+  create: boolean,
+): WorkspaceSpec {
+  const existing = mockDialogValue("specFiles")?.[path];
+  if (create && existing) throw new Error("The workspace file already exists");
+  const state = typeof window === "undefined" ? undefined : window.__lumeMockOpen;
+  if (state) {
+    state.specFiles = {
+      ...(state.specFiles ?? {}),
+      [path]: {
+        folders,
+        skipped: 0,
+        specPath: path,
+        ...(name ? { name } : {}),
+      },
+    };
+  }
+  return { folders, skipped: 0, specPath: path, ...(name ? { name } : {}) };
+}
+
+export async function createWorkspaceSpec(
+  path: string,
+  folders: WorkspaceSpecFolder[],
+  name: string | null,
+): Promise<WorkspaceSpec> {
+  if (!isTauri) return mockWriteSpec(path, folders, name, true);
+  return invoke<WorkspaceSpec>("workspace_create_spec", { path, folders, name });
+}
+
+export async function updateWorkspaceSpec(
+  path: string,
+  folders: WorkspaceSpecFolder[],
+  name: string | null,
+): Promise<WorkspaceSpec> {
+  if (!isTauri) return mockWriteSpec(path, folders, name, false);
+  return invoke<WorkspaceSpec>("workspace_update_spec", { path, folders, name });
+}
+
+export async function pickSaveFile(title: string, defaultPath: string): Promise<string | null> {
+  if (!isTauri) {
+    const override = mockDialogValue("workspaceSavePath");
+    if (override !== undefined) return override;
+    return defaultPath;
+  }
+  const { save } = await import("@tauri-apps/plugin-dialog");
+  const result = await save({
+    title,
+    defaultPath,
+    filters: [{ name: "Workspace", extensions: ["code-workspace"] }],
+  });
+  return typeof result === "string" ? result : null;
+}
 export async function revealPath(path: string): Promise<void> {
   if (!isTauri) return;
   const { revealItemInDir } = await import("@tauri-apps/plugin-opener");

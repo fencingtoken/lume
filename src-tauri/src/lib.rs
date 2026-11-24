@@ -49,6 +49,7 @@ pub fn run() {
                 "open-file"
                     | "open-workspace-file"
                     | "open-folder"
+                    | "open-folder-as-workspace"
                     | "refresh"
                     | "save"
                     | "save-all"
@@ -80,6 +81,8 @@ pub fn run() {
             workspace::workspace_open,
             workspace::workspace_close,
             workspace::workspace_read_spec,
+            workspace::workspace_create_spec,
+            workspace::workspace_update_spec,
             file_watcher::fs_watch_start,
             file_watcher::fs_watch_stop,
             terminal::terminal_create,

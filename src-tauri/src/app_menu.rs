@@ -79,6 +79,12 @@ pub fn build(app: &AppHandle, lang: &str) -> tauri::Result<Menu<Wry>> {
             text(lang, "打开文件夹…", "Open Folder…"),
             "CmdOrCtrl+O",
         )?)
+        .item(&custom(
+            app,
+            "open-folder-as-workspace",
+            text(lang, "打开文件夹并作为工作区…", "Open Folder as Workspace…"),
+            "CmdOrCtrl+Alt+Shift+O",
+        )?)
         .separator()
         .item(&custom(
             app,
