@@ -163,6 +163,15 @@ fn spawn_pty(
     }
     command.cwd(cwd);
     command.env("TERM", "xterm-256color");
+    // Finder launches the app without a locale; without UTF-8 LC_CTYPE the
+    // shell escapes Chinese input bytes as \u00XX in the terminal.
+    #[cfg(not(windows))]
+    {
+        command.env("LC_CTYPE", "UTF-8");
+        if std::env::var_os("LANG").is_none() {
+            command.env("LANG", "en_US.UTF-8");
+        }
+    }
 
     let child = pair
         .slave
