@@ -297,7 +297,7 @@ export const zh: Record<keyof typeof en, string> = {
   "settings.tabBarMode.wrap": "换行",
   "settings.tabBarWrap": "多行标签页",
   "settings.tabBarWrap.desc": "标签过多时换到下一行，而不是横向滚动。",
-  "file.new": "新建…",
+  "file.new": "新建文件或文件夹",
   "file.newFile": "新建文件",
   "file.newFolder": "新建文件夹",
   "file.rename": "重命名…",

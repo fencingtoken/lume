@@ -300,7 +300,7 @@ export const en = {
   "settings.tabBarMode.wrap": "Wrap",
   "settings.tabBarWrap": "Wrap tabs",
   "settings.tabBarWrap.desc": "Put extra tabs on new rows instead of scrolling horizontally.",
-  "file.new": "New…",
+  "file.new": "New file or folder",
   "file.newFile": "New file",
   "file.newFolder": "New folder",
   "file.rename": "Rename…",
