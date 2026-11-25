@@ -1,0 +1,82 @@
+/* ---------- title bar ---------- */
+
+.titlebar {
+  position: relative;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: var(--titlebar-h);
+  flex: 0 0 auto;
+  padding-right: 10px;
+  background: var(--material-bg);
+  border-bottom: 1px solid var(--hairline);
+  backdrop-filter: var(--material-blur);
+  -webkit-backdrop-filter: var(--material-blur);
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.titlebar__left {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+.ws-branch-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 240px;
+  height: 30px;
+  padding: 0 7px 0 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12.5px;
+  line-height: 1;
+  transition:
+    background var(--motion-fast) var(--motion-ease-standard),
+    color var(--motion-fast) var(--motion-ease-standard),
+    border-color var(--motion-fast) var(--motion-ease-standard);
+}
+
+.ws-branch-chip:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.ws-branch-chip.is-open {
+  background: var(--surface-2);
+  border-color: var(--border);
+  color: var(--text);
+}
+
+.ws-branch-chip__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ws-branch-chip__count {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+
+
+.ws-branch-chip__chevron {
+  flex: 0 0 auto;
+  color: var(--text-3);
+  transition: transform 130ms var(--ease);
+}
+
+.ws-branch-chip.is-open .ws-branch-chip__chevron {
+  transform: rotate(180deg);
+}
+

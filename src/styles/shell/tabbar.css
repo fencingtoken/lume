@@ -1,0 +1,210 @@
+/* ---------- tab bar ---------- */
+
+.tabbar {
+  display: flex;
+  align-items: stretch;
+  height: 38px;
+  flex: 0 0 auto;
+  border-bottom: 1px solid var(--hairline);
+  background: rgb(var(--bg-rgb) / 0.55);
+  backdrop-filter: var(--material-blur);
+  -webkit-backdrop-filter: var(--material-blur);
+  position: relative;
+  z-index: 6;
+}
+
+.tabbar__track {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  padding: 0 6px;
+  gap: 1px;
+}
+
+.tabbar__track::-webkit-scrollbar {
+  display: none;
+}
+
+/* One row: tabs may grow wider and the strip scrolls horizontally. */
+.tabbar--scroll .tabbar__tab {
+  max-width: 280px;
+}
+
+/* Multiple rows: the tab bar grows in height, the viewer keeps the rest. */
+.tabbar--wrap {
+  height: auto;
+  min-height: 38px;
+  align-items: flex-start;
+}
+
+.tabbar--wrap .tabbar__track {
+  flex-wrap: wrap;
+  align-items: center;
+  align-content: flex-start;
+  overflow-x: visible;
+  overflow-y: visible;
+  row-gap: 3px;
+  padding: 5px 6px;
+}
+
+.tabbar--wrap .tabbar__tab {
+  max-width: 260px;
+}
+
+.tabbar--wrap .tabbar__actions {
+  align-self: flex-start;
+  padding-top: 5px;
+}
+
+.tabbar__tab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  flex: 0 0 auto;
+  min-width: 98px;
+  max-width: 230px;
+  padding: 0 5px 0 9px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1;
+  animation: lm-tab-in var(--motion-base) var(--motion-ease-spring) both;
+  transition:
+    background var(--motion-base) var(--motion-ease-standard),
+    color var(--motion-base) var(--motion-ease-standard),
+    border-color var(--motion-base) var(--motion-ease-standard),
+    transform var(--motion-fast) var(--motion-ease-spring),
+    opacity var(--motion-fast) var(--motion-ease-standard);
+}
+
+.tabbar__tab:active {
+  transform: scale(0.975);
+}
+
+/* Closing is the one place a tab animates its box: the width collapse lets the
+   neighbours close the gap, then TabBar removes it from the store. */
+.tabbar__tab.is-closing {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: none;
+  padding-left: 0;
+  padding-right: 0;
+  border-width: 0;
+  overflow: hidden;
+  pointer-events: none;
+  animation: lm-tab-out var(--motion-fast) var(--motion-ease-exit) both;
+  transition:
+    width var(--motion-fast) var(--motion-ease-standard),
+    padding var(--motion-fast) var(--motion-ease-standard);
+}
+
+@keyframes lm-tab-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes lm-tab-in {
+  from {
+    opacity: 0;
+    transform: translateY(2px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.tabbar__tab:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.tabbar__tab.is-active {
+  background: var(--surface);
+  border-color: var(--hairline);
+  color: var(--text);
+  box-shadow: var(--shadow-1), inset 0 1px 0 rgb(255 255 255 / 0.04);
+}
+
+.tabbar__tab.is-preview .tabbar__label {
+  font-style: italic;
+}
+
+.tabbar__tab.is-pinned {
+  min-width: 0;
+  max-width: 176px;
+}
+
+.tabbar__icon {
+  flex: 0 0 auto;
+  color: var(--text-3);
+}
+
+.tabbar__tab.is-active .tabbar__icon {
+  color: var(--accent);
+}
+
+.tabbar__label {
+  flex: 1 1 auto;
+  min-width: 0;
+  /* line-height:1 inherits from the tab and its overflow:hidden clips the
+     descender of g/j/y; the tab is 28px tall, so give the text room. */
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tabbar__pin {
+  color: var(--accent);
+  flex: 0 0 auto;
+  opacity: 0.8;
+}
+
+.tabbar__close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+  border-radius: 4px;
+  color: var(--text-3);
+  opacity: 0;
+  transition: opacity 120ms var(--ease), background 120ms var(--ease), color 120ms var(--ease);
+}
+
+.tabbar__tab:hover .tabbar__close,
+.tabbar__tab.is-active .tabbar__close,
+.tabbar__tab:focus-visible .tabbar__close {
+  opacity: 1;
+}
+
+.tabbar__close:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.tabbar__placeholder {
+  flex: 1;
+}
+
+.tabbar__actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 7px;
+  flex: 0 0 auto;
+}
+

@@ -1,0 +1,144 @@
+/* ------------------------------------------------------------------ */
+/* Shell                                                               */
+/* ------------------------------------------------------------------ */
+
+.explorer {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  color: var(--text);
+}
+
+.explorer-head {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px 6px 7px 12px;
+}
+
+.explorer-head__row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 24px;
+}
+
+.explorer-label {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+/* At a narrow sidebar the view identity already comes from the activity rail;
+   drop the redundant heading instead of wrapping it or squeezing the actions. */
+@container (max-width: 232px) {
+  .explorer-label {
+    display: none;
+  }
+}
+
+.explorer-changes {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px 1px 6px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text-3);
+  font-size: 11.5px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+.explorer-changes__dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--git-modified);
+}
+
+.explorer-head__spacer {
+  flex: 1;
+}
+
+.explorer-actions {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+}
+
+.explorer-actions .lm-icon-btn {
+  color: var(--text-3);
+}
+
+.explorer-actions .lm-icon-btn:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.explorer-actions .lm-icon-btn.is-active {
+  color: var(--accent);
+}
+
+.explorer-filterbar {
+  padding-right: 6px;
+}
+
+.explorer-filterbar .lm-textfield {
+  background: var(--surface-2);
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.explorer-filterbar .lm-textfield:focus-within {
+  background: var(--surface);
+  border-color: var(--border-strong);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.explorer-filterbar .lm-textfield__input {
+  font-size: 12px;
+}
+
+.explorer-filter-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--radius-xs);
+  color: var(--text-3);
+  transition: color 120ms var(--ease), background 120ms var(--ease);
+}
+
+.explorer-filter-clear:hover {
+  color: var(--text);
+  background: var(--surface-3);
+}
+
+.explorer-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.explorer-body__center {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding-bottom: 36px;
+}
+

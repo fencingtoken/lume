@@ -1,0 +1,260 @@
+/* ---------- shared diff chrome ---------- */
+
+.diff-root {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--bg);
+}
+
+.diff-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 9px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-elev);
+}
+
+.diff-head__main {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex: 1;
+  min-width: 0;
+}
+
+.diff-head__names {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  min-width: 0;
+}
+
+.diff-head__name {
+  font-size: 12.8px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.diff-head__dir {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+}
+
+.diff-head__status,
+.commit-diff__status {
+  font-size: 10.8px;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+.diff-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.diff-badge[data-status="modified"] {
+  color: var(--git-modified);
+  border-color: var(--git-modified);
+}
+
+.diff-badge[data-status="added"] {
+  color: var(--git-added);
+  border-color: var(--git-added);
+}
+
+.diff-badge[data-status="deleted"] {
+  color: var(--git-deleted);
+  border-color: var(--git-deleted);
+}
+
+.diff-badge[data-status="untracked"] {
+  color: var(--git-untracked);
+  border-color: var(--git-untracked);
+}
+
+.diff-badge[data-status="renamed"] {
+  color: var(--git-untracked);
+  border-color: var(--git-untracked);
+}
+
+.diff-badge[data-status="conflicted"] {
+  color: var(--git-conflicted);
+  border-color: var(--git-conflicted);
+}
+
+.diff-stats,
+.commit-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.diff-stats__add,
+.commit-stats__add,
+.patch-stat--add,
+.commit-file__add {
+  color: var(--git-added);
+}
+
+.diff-stats__del,
+.commit-stats__del,
+.patch-stat--del,
+.commit-file__del {
+  color: var(--git-deleted);
+}
+
+.diff-head__actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-left: auto;
+}
+
+/* Previous/next change control shared by the diff and commit toolbars. */
+.diff-nav {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding: 1px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+
+.diff-nav__count {
+  min-width: 38px;
+  padding: 0 3px;
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  white-space: nowrap;
+}
+
+/* Keep the mode switch on one line even in the narrow commit diff toolbar. */
+.diff-head__actions .lm-segmented,
+.commit-diff__actions .lm-segmented {
+  flex: 0 0 auto;
+}
+
+.diff-head__actions .lm-segmented__item,
+.commit-diff__actions .lm-segmented__item {
+  white-space: nowrap;
+}
+
+.diff-head__actions .is-busy svg,
+.commit-diff__actions .is-busy svg {
+  animation: lm-spin 800ms linear infinite;
+}
+
+.diff-commit-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+}
+
+.diff-commit-chip:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.diff-commit-chip__hash {
+  letter-spacing: 0.02em;
+}
+
+.diff-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.diff-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  height: 100%;
+  padding: 40px 24px;
+  color: var(--text-3);
+  font-size: 12px;
+  text-align: center;
+}
+
+.diff-state--error {
+  color: var(--text-2);
+}
+
+.diff-state--error svg {
+  color: var(--git-deleted);
+}
+
+.diff-state__title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.diff-state__detail {
+  max-width: 560px;
+  margin: 0;
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.diff-note {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  max-width: calc(100% - 32px);
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+

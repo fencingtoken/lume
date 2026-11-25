@@ -1,0 +1,227 @@
+/* ---------- status bar ---------- */
+
+.app-terminal {
+  flex: 0 0 auto;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--code-bg);
+  border-top: 1px solid var(--hairline);
+  animation: lm-terminal-in var(--motion-slow) var(--motion-ease-emphasized) both;
+}
+
+.app-terminal.is-closing {
+  animation: lm-terminal-out var(--motion-base) var(--motion-ease-exit) both;
+  pointer-events: none;
+}
+
+@keyframes lm-terminal-in {
+  from {
+    height: 0;
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    height: var(--terminal-height);
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes lm-terminal-out {
+  from {
+    height: var(--terminal-height);
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    height: 0;
+    opacity: 0;
+    transform: translateY(14px);
+  }
+}
+
+.app-terminal-resizer {
+  flex: 0 0 auto;
+  height: 6px;
+  margin-bottom: -3px;
+  z-index: 16;
+  position: relative;
+  cursor: row-resize;
+  background: transparent;
+  transition: background var(--motion-base) var(--motion-ease-standard), opacity var(--motion-fast) var(--motion-ease-standard);
+}
+
+.app-terminal-resizer.is-closing {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.app-terminal-resizer:hover,
+.app[data-resizing-terminal="true"] .app-terminal-resizer {
+  background: rgb(var(--accent-rgb) / 0.22);
+}
+
+.app[data-resizing-terminal="true"] .app-terminal {
+  animation: none !important;
+}
+
+.statusbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  height: var(--statusbar-h);
+  flex: 0 0 auto;
+  padding: 0 8px;
+  background: var(--material-bg);
+  border-top: 1px solid var(--hairline);
+  backdrop-filter: var(--material-blur);
+  -webkit-backdrop-filter: var(--material-blur);
+  color: var(--text-3);
+  font-size: 11px;
+  -webkit-user-select: none;
+  user-select: none;
+  z-index: 20;
+}
+
+.statusbar__left,
+.statusbar__right {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  min-width: 0;
+}
+
+.statusbar__right {
+  flex: 0 0 auto;
+}
+
+.app-toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--statusbar-h) + 14px);
+  transform: translateX(-50%);
+  z-index: 160;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: min(560px, calc(100vw - 48px));
+  padding: 9px 10px 9px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-3);
+  color: var(--text);
+  font-size: 12px;
+  animation: lm-pop-in 260ms var(--ease-spring) both;
+}
+
+.app-toast__text {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.45;
+}
+
+.app-toast__close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  flex: 0 0 auto;
+  border-radius: var(--radius-sm);
+  color: var(--text-3);
+  font-size: 16px;
+  line-height: 1;
+}
+
+.app-toast__close:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.statusbar__item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 4px;
+  color: var(--text-2);
+  white-space: nowrap;
+  min-width: 0;
+  transition: background var(--motion-fast) var(--motion-ease-standard), color var(--motion-fast) var(--motion-ease-standard);
+}
+
+.statusbar__button:hover,
+.statusbar__branch:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.statusbar__readonly.statusbar__editable {
+  color: var(--text-2);
+}
+
+.statusbar__unsaved {
+  margin-left: 6px;
+  padding-left: 7px;
+  border-left: 1px solid var(--border);
+  color: var(--accent);
+}
+
+.statusbar__readonly {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 17px;
+  padding: 0 6px;
+  margin-right: 3px;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 550;
+  letter-spacing: 0.01em;
+}
+
+.statusbar__branch-name {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.statusbar__changes {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 9.5px;
+  font-weight: 600;
+}
+
+.statusbar__ahead,
+.statusbar__behind {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  color: var(--text-3);
+  font-size: 9.5px;
+}
+
+.statusbar__path {
+  max-width: 46vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-3);
+}
+
+.statusbar__muted {
+  color: var(--text-3);
+  opacity: 0.7;
+}
+

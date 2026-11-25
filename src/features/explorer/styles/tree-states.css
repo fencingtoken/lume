@@ -1,0 +1,97 @@
+/* Loading skeletons -------------------------------------------------- */
+
+.explorer-skeleton-row {
+  display: flex;
+  align-items: center;
+  height: 30px;
+  padding-right: 12px;
+}
+
+.explorer-skeleton-row--flat {
+  padding-left: 14px;
+}
+
+.explorer-skeleton-row--flat .explorer-skeleton-bar {
+  width: auto;
+}
+
+.explorer-skeleton-bar {
+  display: block;
+  height: 7px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    var(--surface-2) 0%,
+    var(--surface-3) 42%,
+    var(--surface-2) 84%
+  );
+  background-size: 320px 100%;
+  animation: lm-shimmer 1.35s linear infinite;
+  opacity: 0.85;
+}
+
+/* Root states -------------------------------------------------------- */
+
+.explorer-state {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 44px 22px;
+  text-align: center;
+}
+
+.explorer-state__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  margin-bottom: 2px;
+  border-radius: var(--radius-lg);
+  background: var(--surface-2);
+  color: var(--git-deleted);
+}
+
+.explorer-state__title {
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--text);
+}
+
+.explorer-state__detail {
+  max-width: 226px;
+  color: var(--text-3);
+  font-size: 11px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.explorer-state .lm-btn {
+  margin-top: 8px;
+}
+
+.explorer-toast {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface-3);
+  color: var(--text);
+  font-size: 11px;
+  box-shadow: var(--shadow-2);
+  transform: translateX(-50%);
+  animation: lm-fade-in 140ms var(--ease-out);
+  pointer-events: none;
+}
+

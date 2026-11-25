@@ -1,0 +1,510 @@
+/* ------------------------------------------------------------------ */
+/* Tree                                                                */
+/* ------------------------------------------------------------------ */
+
+.explorer-tree-host {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.explorer-tree {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 1px 0 16px;
+  outline: none;
+}
+
+/* Focus is shown on the active row (keyboard only), never as a frame around
+   the entire tree. */
+
+.explorer-row {
+  /* Off-screen rows (thousands in a large expanded folder) skip layout and
+     paint; the fixed 30px intrinsic size keeps the scrollbar stable. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 30px;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  margin: 0 6px 0 3px;
+  padding: 0 8px 0 10px;
+  border-radius: var(--radius-sm);
+  color: var(--text-2);
+  font-size: 13.5px;
+  line-height: 30px;
+  cursor: default;
+  -webkit-user-select: none;
+  user-select: none;
+  transform-origin: left center;
+  transition:
+    background var(--motion-fast) var(--motion-ease-standard),
+    color var(--motion-fast) var(--motion-ease-standard),
+    box-shadow var(--motion-fast) var(--motion-ease-standard);
+}
+
+/* Expand: children enter with opacity + 3px rise + a hair of scale.
+   Stagger is capped at 8 steps (<=96ms) so big directories stay instant. */
+.explorer-skeleton-row--nested {
+  /* Local directories usually resolve in a few frames. Delay the skeleton so a
+     fast expand goes straight to the real rows instead of flashing a loader. */
+  opacity: 0;
+  animation: explorer-skeleton-in 120ms var(--motion-ease-standard) 110ms forwards;
+}
+
+@keyframes explorer-skeleton-in {
+  to {
+    opacity: 1;
+  }
+}
+
+.explorer-row.is-revealing,
+.explorer-skeleton-row.is-revealing {
+  animation: explorer-reveal 110ms var(--motion-ease-emphasized) both;
+  animation-delay: calc(min(var(--reveal-index, 0), var(--motion-stagger-cap)) * 5ms);
+}
+
+/* Collapse: the transient collapsing set keeps children mounted for ~120ms. */
+.explorer-row.is-collapsing,
+.explorer-skeleton-row.is-collapsing {
+  /* Rows are unmounted sequentially by ExplorerTree; keep each row's height
+     unchanged and only disable interaction while the count drops. */
+  pointer-events: none;
+}
+
+.explorer-row.is-leaving,
+.explorer-skeleton-row.is-leaving {
+  pointer-events: none;
+  animation: explorer-row-leave 110ms var(--motion-ease-exit) both;
+}
+
+@keyframes explorer-row-leave {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.998);
+  }
+}
+
+@keyframes explorer-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(5px) scale(0.997);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Nested folder loading: one quiet spinner on the folder row, never a
+   skeleton row that the real children later replace. */
+.explorer-row__loading {
+  width: 11px;
+  height: 11px;
+  margin-left: auto;
+  flex: 0 0 auto;
+  border: 1.5px solid var(--border-strong);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: explorer-spin 700ms linear infinite;
+}
+
+@keyframes explorer-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes explorer-collapse {
+  from {
+    height: 30px;
+    min-height: 30px;
+    transform: translateY(0);
+  }
+  to {
+    height: 0;
+    min-height: 0;
+    padding-top: 0;
+    padding-bottom: 0;
+    transform: translateY(-8px);
+  }
+}
+
+.explorer-row:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.explorer-row.is-focused {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+/* The focus ring is keyboard-only; a mouse click should not paint a box around
+   the row (it looked like a leftover web focus outline). */
+.explorer-tree.is-keyboard .explorer-row.is-focused {
+  box-shadow: inset 0 0 0 1px var(--focus-ring);
+}
+
+.explorer-row.is-active {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.explorer-row.is-active::before {
+  content: "";
+  position: absolute;
+  left: -3px;
+  top: 6px;
+  bottom: 6px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+.explorer-row.is-active .explorer-name {
+  font-weight: 550;
+}
+
+/* "Select for Compare": a quiet second marker. Deliberately not the active-tab
+   treatment — the file may be open elsewhere, and this is a pending choice. */
+.explorer-row.is-compare-selected {
+  background: var(--surface-2);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+.explorer-row.is-compare-selected .explorer-name {
+  color: var(--text);
+}
+
+.explorer-compare-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  margin-left: auto;
+  color: var(--accent);
+  opacity: 0.92;
+}
+
+.explorer-compare-mark + .explorer-badge {
+  margin-left: 2px;
+}
+
+.explorer-row.is-dir .explorer-name {
+  color: var(--text);
+}
+
+.explorer-row.is-hidden-file .explorer-name,
+.explorer-row.is-hidden-file .explorer-ic {
+  opacity: 0.58;
+}
+
+.explorer-guides {
+  display: flex;
+  align-self: stretch;
+  flex: 0 0 auto;
+  /* The row's 7px flex gap sits after this block; cancel it so each guide cell
+     advances exactly one chevron pitch (14px), as the line math assumes. */
+  margin-right: -7px;
+  pointer-events: none;
+}
+
+.explorer-guide {
+  position: relative;
+  width: 14px;
+  align-self: stretch;
+}
+
+/* The line sits on the parent chevron's centre (8px into the 16px chevron),
+   not on the guide cell's left edge. */
+.explorer-guide::before {
+  content: "";
+  position: absolute;
+  left: 8px;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--border-strong);
+  opacity: 0.7;
+}
+
+.explorer-row:hover .explorer-guide::before,
+.explorer-row.is-active .explorer-guide::before {
+  opacity: 1;
+}
+
+.explorer-row__chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  color: var(--text-3);
+  transition:
+    transform var(--motion-base) var(--motion-ease-spring),
+    color var(--motion-fast) var(--motion-ease-standard);
+}
+
+.explorer-row__chevron.is-open {
+  transform: rotate(90deg);
+}
+
+.explorer-row:hover .explorer-row__chevron {
+  color: var(--text-2);
+}
+
+.explorer-ic {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  flex: 0 0 auto;
+  opacity: 0.92;
+}
+
+/* Folder glyph crossfade: chevron and glyph flip immediately on toggle while
+   the revealed children run their own entrance. */
+.explorer-ic--dir {
+  position: relative;
+}
+
+.explorer-ic__glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition:
+    opacity var(--motion-fast) var(--motion-ease-standard),
+    transform var(--motion-base) var(--motion-ease-spring);
+}
+
+.explorer-ic__glyph--open {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transform: scale(0.86);
+}
+
+.explorer-ic--dir.is-open .explorer-ic__glyph--closed {
+  opacity: 0;
+  transform: scale(0.86);
+}
+
+.explorer-ic--dir.is-open .explorer-ic__glyph--open {
+  opacity: 1;
+  transform: none;
+}
+
+.explorer-ic--muted {
+  color: var(--text-3);
+}
+
+.explorer-ic--md {
+  color: var(--accent);
+}
+
+.explorer-ic--code {
+  color: var(--syn-function);
+}
+
+.explorer-ic--json {
+  color: var(--syn-attribute);
+}
+
+.explorer-ic--config {
+  color: var(--syn-operator);
+}
+
+.explorer-ic--style {
+  color: var(--syn-keyword);
+}
+
+.explorer-ic--html {
+  color: var(--syn-tag);
+}
+
+.explorer-ic--image {
+  color: var(--syn-type);
+}
+
+.explorer-ic--script {
+  color: var(--syn-string);
+}
+
+.explorer-ic--patch {
+  color: var(--git-modified);
+}
+
+.explorer-ic--notebook {
+  color: var(--syn-number);
+}
+
+.explorer-ic--pdf {
+  color: var(--git-deleted);
+}
+
+.explorer-ic--archive {
+  color: var(--text-3);
+}
+
+.explorer-name {
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.explorer-symlink {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-3);
+  flex: 0 0 auto;
+}
+
+
+/* File status is a solid 16px rounded-square badge: a bold letter on the
+   status colour with the theme background as the letter colour, which stays
+   high-contrast in all four themes. Directories get a small ring aggregate. */
+.explorer-badge {
+  display: inline-grid;
+  place-items: center;
+  align-content: center;
+  justify-content: center;
+  margin-left: auto;
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border-radius: 5px;
+  background: var(--surface-3);
+  color: var(--text-2);
+  font-family: var(--font-ui);
+  font-size: 9.5px;
+  font-weight: 760;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  letter-spacing: 0;
+  text-align: center;
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+
+.explorer-badge.is-modified,
+.explorer-badge.is-added,
+.explorer-badge.is-deleted,
+.explorer-badge.is-untracked,
+.explorer-badge.is-renamed,
+.explorer-badge.is-conflicted {
+  color: var(--bg);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+.explorer-badge.is-modified {
+  background: var(--git-modified);
+}
+
+.explorer-badge.is-added {
+  background: var(--git-added);
+}
+
+.explorer-badge.is-deleted {
+  background: var(--git-deleted);
+}
+
+.explorer-badge.is-untracked {
+  background: var(--git-untracked);
+}
+
+.explorer-badge.is-renamed {
+  background: var(--syn-type);
+}
+
+.explorer-badge.is-conflicted {
+  background: var(--git-conflicted);
+}
+
+.explorer-dot {
+  /* Directory aggregate: one solid status dot. A ring + inner dot looked
+     off-centre at 1x because two circles had to share a fractional pixel
+     grid. A single filled dot has no concentric alignment to get wrong. */
+  display: block;
+  margin-left: auto;
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 16%, transparent);
+  color: var(--git-modified);
+}
+
+.explorer-dot.is-modified {
+  color: var(--git-modified);
+}
+
+.explorer-dot.is-added {
+  color: var(--git-added);
+}
+
+.explorer-dot.is-deleted {
+  color: var(--git-deleted);
+}
+
+.explorer-dot.is-untracked {
+  color: var(--git-untracked);
+}
+
+.explorer-dot.is-renamed {
+  color: var(--syn-type);
+}
+
+.explorer-dot.is-conflicted {
+  color: var(--git-conflicted);
+}
+
+.explorer-row--error {
+  color: var(--git-deleted);
+  font-size: 12.5px;
+  gap: 7px;
+}
+
+.explorer-row--empty {
+  color: var(--text-3);
+  font-size: 12.5px;
+  font-style: italic;
+}
+
+.explorer-row__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.explorer-row__retry {
+  margin-left: auto;
+  flex: 0 0 auto;
+  padding: 0 4px;
+  border-radius: var(--radius-xs);
+  color: var(--accent);
+  font-size: 10.5px;
+  line-height: 18px;
+  transition: background 120ms var(--ease);
+}
+
+.explorer-row__retry:hover {
+  background: var(--accent-soft);
+}
+

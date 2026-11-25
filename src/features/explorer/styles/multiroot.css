@@ -1,0 +1,190 @@
+/* ------------------------------------------------------------------ */
+/* Multi-root workspace groups                                          */
+/* ------------------------------------------------------------------ */
+
+.explorer-multiroot__meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 2px 2px 0 1px;
+  color: var(--text-3);
+  font-size: 10.5px;
+}
+
+.explorer-multiroot__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+}
+
+.explorer-multiroot__count {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text-3);
+  font-size: 9.5px;
+  line-height: 14px;
+  white-space: nowrap;
+}
+
+.explorer-multiroot__fold {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+  margin-left: auto;
+  padding: 1px 4px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-3);
+  font: inherit;
+  font-size: 9.5px;
+  line-height: 14px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.explorer-multiroot__fold:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.explorer-multiroot__fold .is-flipped {
+  transform: rotate(180deg);
+}
+
+.explorer--multiroot .explorer-body {
+  overflow: hidden;
+}
+
+/* One scroll container for every root section, so the roots read as one tree. */
+.explorer-multiroot {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 1px 0 18px;
+}
+
+.explorer-root {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.explorer-root + .explorer-root {
+  margin-top: 2px;
+  border-top: 1px solid var(--border);
+}
+
+.explorer-root__head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  margin: 3px 6px 0 4px;
+  padding: 2px 4px 2px 2px;
+}
+
+.explorer-root__toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 120ms var(--ease), color 120ms var(--ease);
+}
+
+.explorer-root__toggle:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.explorer-root__toggle:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.explorer-root__chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  flex: 0 0 auto;
+  color: var(--text-3);
+}
+
+.explorer-root__chevron.is-open {
+  color: var(--text-2);
+}
+
+.explorer-root__icon {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  color: var(--text-3);
+}
+
+.explorer-root.is-unavailable .explorer-root__icon {
+  color: var(--text-3);
+  opacity: 0.7;
+}
+
+.explorer-root__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.015em;
+}
+
+.explorer-root.is-unavailable .explorer-root__name {
+  color: var(--text-2);
+}
+
+.explorer-root__branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: 0 0 auto;
+  max-width: 96px;
+  color: var(--text-3);
+  font-size: 9.5px;
+  line-height: 14px;
+}
+
+.explorer-root__branch-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.explorer-root__changes {
+  flex: 0 0 auto;
+  min-width: 16px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--git-modified);
+  font-size: 9.5px;
+  line-height: 14px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+

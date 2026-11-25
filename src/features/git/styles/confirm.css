@@ -1,0 +1,47 @@
+/* Destructive-action confirmation. */
+.git-discard-dialog .lm-modal__body {
+  padding-top: 2px;
+}
+
+.git-discard-dialog__body {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  gap: 6px 10px;
+  align-items: start;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.git-discard-dialog__body p {
+  grid-column: 2;
+  margin: 0;
+}
+
+.git-discard-dialog__icon {
+  grid-column: 1;
+  grid-row: 1 / span 4;
+  align-self: start;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--diff-del-bg);
+  color: var(--git-deleted);
+}
+
+.git-discard-dialog__warning {
+  color: var(--git-deleted);
+  font-weight: 550;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .git-tree__chevron,
+  .git-row__actions,
+  .git-row__action {
+    transition: none;
+  }
+}
+

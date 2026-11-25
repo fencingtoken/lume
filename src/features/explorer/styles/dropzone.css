@@ -1,0 +1,80 @@
+/* ------------------------------------------------------------------ */
+/* Drag & drop overlay                                                 */
+/* ------------------------------------------------------------------ */
+
+.explorer-drop {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: var(--overlay);
+  backdrop-filter: blur(7px);
+  -webkit-backdrop-filter: blur(7px);
+  pointer-events: none;
+  animation: lm-fade-in 120ms var(--ease-out);
+}
+
+.explorer-drop__frame {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  width: 100%;
+  height: 100%;
+  border: 1.5px dashed var(--accent);
+  border-radius: var(--radius-xl);
+  color: var(--text);
+  animation: lm-fade-in 160ms var(--ease-out);
+}
+
+.explorer-drop__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 56px;
+  margin-bottom: 2px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.explorer-drop__title {
+  font-family: var(--font-serif);
+  font-size: 21px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+
+.explorer-drop__hint {
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.explorer-drop-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 28px;
+  z-index: 320;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 13px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  box-shadow: var(--shadow-3);
+  transform: translateX(-50%);
+  animation: lm-fade-in 140ms var(--ease-out);
+}
+
+.explorer-drop-toast svg {
+  color: var(--git-modified);
+}
+

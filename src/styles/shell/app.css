@@ -1,0 +1,57 @@
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  width: 100vw;
+  /* clip (not hidden) keeps tooltip overflow from ever scrolling the shell
+     sideways — hidden still allows programmatic/anchor scrolling. */
+  overflow: hidden;
+  overflow: clip;
+  background:
+    radial-gradient(1200px 680px at 14% -12%, rgb(var(--accent-rgb) / 0.07), transparent 62%),
+    radial-gradient(1000px 620px at 104% 0%, rgb(var(--accent-rgb) / 0.045), transparent 58%),
+    var(--bg);
+  color: var(--text);
+}
+
+.agent-stub {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  padding: 24px;
+  color: var(--text-3);
+  font-size: 12px;
+}
+
+.boot-screen {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  height: 100vh;
+  background: var(--bg);
+  color: var(--text-2);
+}
+
+.boot-screen__name {
+  font-family: var(--font-serif);
+  font-size: 24px;
+  letter-spacing: 0.01em;
+  color: var(--text);
+}
+
+.boot-screen__hint {
+  font-size: 12px;
+  color: var(--text-3);
+  animation: lm-fade-in 800ms var(--ease) infinite alternate;
+}
+
+.boot-screen__error {
+  max-width: 460px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--git-deleted);
+}
+

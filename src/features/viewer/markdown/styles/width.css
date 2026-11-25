@@ -1,0 +1,162 @@
+/* ==========================================================================
+   Width modes, wide-content breakout and editable source (task-29)
+   ========================================================================== */
+
+/* The document column is full width; the prose measure applies to text blocks
+   only, so code/table/mermaid can use the whole viewer. */
+.md-doc {
+  max-width: none;
+  margin: 0;
+}
+
+.md-content > * {
+  max-width: var(--md-measure);
+  margin-left: auto;
+  margin-right: auto;
+}
+
+.md-content > .md-code,
+.md-content > .md-mermaid,
+.md-content > .katex-display,
+.md-content > .md-figure {
+  max-width: 100%;
+}
+
+.md-doc[data-width="full"] {
+  padding-left: 30px;
+  padding-right: 30px;
+}
+
+.md-doc[data-width="full"] .md-content > * {
+  max-width: 100%;
+}
+
+/* Tables follow the same measure as prose, so “narrow” is never wider than
+   “wide”; they wrap inside the column and only scroll for a minimum width
+   that truly cannot fit (many unbreakable columns). */
+.md-table {
+  width: 100%;
+  min-width: 100%;
+}
+
+/* Mermaid: center when it fits, scroll horizontally when it is wider. */
+.md-mermaid__body {
+  justify-content: center;
+}
+
+.md-mermaid__svg {
+  width: 100%;
+  max-width: 100%;
+}
+
+.md-mermaid__svg svg {
+  /* WebKit does not reliably resolve width:auto for an inline SVG that carries
+     width="100%" + viewBox, and can collapse its height to 0 (blank card).
+     Give it an explicit column width and let the viewBox determine height. */
+  display: block;
+  width: 100%;
+  max-width: 100% !important;
+  height: auto;
+}
+
+/* Editable source / read-only source: full viewer width, code padding. */
+
+.md-editor-pane {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--code-bg);
+}
+
+.md-editor-bar {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 7px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+
+.md-editor-bar__path {
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.md-editor-bar__dirty {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.md-source--full {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+}
+
+.md-source--full .md-source__pre {
+  min-height: 100%;
+  margin: 0;
+  padding: 18px 22px 40px;
+  border: 0;
+  border-radius: 0;
+}
+
+.md-source-editor {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.md-source-editor .cm-editor {
+  height: 100%;
+}
+
+.md-source-editor .cm-scroller {
+  overflow: auto;
+}
+
+.md-source-editor .cm-line {
+  white-space: pre;
+}
+
+.md-viewer[data-mode="edit"] .md-progress,
+.md-viewer[data-mode="source"] .md-progress {
+  opacity: 0;
+}
+
+/* Toolbar: allow both segmented controls to survive a narrow viewer. */
+.md-toolbar {
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.md-toolbar::-webkit-scrollbar {
+  display: none;
+}
+
+.md-toolbar > * {
+  flex: 0 0 auto;
+}
+
+.md-toolbar__spacer {
+  min-width: 6px;
+}
+

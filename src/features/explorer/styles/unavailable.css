@@ -1,0 +1,113 @@
+/* ------------------------------------------------------------------ */
+/* Unavailable workspaces                                              */
+/* ------------------------------------------------------------------ */
+
+.ws-switcher.is-unavailable .ws-switcher__avatar {
+  background: var(--surface-2);
+  color: var(--text-3);
+}
+
+.ws-switcher.is-unavailable .ws-switcher__name {
+  color: var(--text-2);
+}
+
+.ws-switcher__unavailable {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 150px;
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: 9.5px;
+  line-height: 1.25;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.ws-switcher__unavailable svg {
+  flex: 0 0 auto;
+  color: var(--git-modified);
+  opacity: 0.85;
+}
+
+.ws-switcher-item.is-unavailable .ws-switcher-item__avatar {
+  background: var(--surface-2);
+  color: var(--text-3);
+}
+
+.ws-switcher-item.is-unavailable .ws-switcher-item__name {
+  color: var(--text-2);
+}
+
+.ws-switcher-item__unavailable,
+.welcome-recent-item__unavailable {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text-3);
+  font-size: 9.5px;
+  line-height: 15px;
+  white-space: nowrap;
+}
+
+.ws-switcher-item__unavailable svg,
+.welcome-recent-item__unavailable svg {
+  color: var(--git-modified);
+  opacity: 0.85;
+}
+
+.welcome-recent-item.is-unavailable {
+  background: var(--surface);
+}
+
+.welcome-recent-item.is-unavailable:hover {
+  background: var(--surface-2);
+}
+
+.welcome-recent-item.is-unavailable.is-current {
+  background: var(--surface-2);
+}
+
+.welcome-recent-item.is-unavailable .welcome-recent-item__avatar {
+  background: var(--surface-2);
+  color: var(--text-3);
+}
+
+.welcome-recent-item.is-unavailable .welcome-recent-item__name {
+  color: var(--text-2);
+}
+
+.welcome-recent-item.is-unavailable .welcome-recent-item__path {
+  color: var(--text-3);
+}
+
+.explorer-state--unavailable .explorer-state__icon {
+  color: var(--text-3);
+}
+
+.explorer-state__path {
+  max-width: 246px;
+  padding: 2px 7px;
+  overflow-wrap: anywhere;
+  border-radius: var(--radius-xs);
+  background: var(--surface-2);
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+.explorer-state__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.explorer-state__actions .lm-btn {
+  margin-top: 0;
+}
+

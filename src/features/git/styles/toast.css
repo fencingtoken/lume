@@ -1,0 +1,39 @@
+/* ---------- copy feedback toast ---------- */
+
+.git-toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--statusbar-h) + 14px);
+  z-index: 165;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  max-width: min(480px, calc(100vw - 40px));
+  padding: 7px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  box-shadow: var(--shadow-2);
+  color: var(--text);
+  font-size: 11.8px;
+  line-height: 1.4;
+  transform: translateX(-50%);
+  animation: lm-pop-in 220ms var(--ease-spring) both;
+  pointer-events: none;
+}
+
+.git-toast svg {
+  flex: 0 0 auto;
+}
+
+.git-toast--ok svg {
+  color: var(--git-added);
+}
+
+.git-toast--error {
+  border-color: var(--git-deleted);
+}
+
+.git-toast--error svg {
+  color: var(--git-deleted);
+}

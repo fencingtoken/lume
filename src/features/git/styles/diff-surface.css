@@ -1,0 +1,218 @@
+/* ---------- code mirror diff surface ---------- */
+
+.diff-surface {
+  position: relative;
+  height: 100%;
+  min-height: 0;
+  background: var(--code-bg);
+}
+
+.diff-surface__host {
+  height: 100%;
+  min-height: 0;
+}
+
+.diff-surface__state {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: var(--code-bg);
+  color: var(--text-3);
+  font-size: 12px;
+}
+
+.diff-surface__state--error {
+  color: var(--git-deleted);
+}
+
+.diff-surface .cm-mergeView {
+  height: 100%;
+  overflow: auto;
+}
+
+/* Split mode uses an explicit two-column grid so the divider can set a custom
+   left/right ratio (persisted in localStorage) instead of a fixed 50/50. */
+.diff-surface.is-split .cm-mergeViewEditors {
+  display: grid;
+  grid-template-columns: calc(var(--diff-split-ratio, 0.5) * 100%) minmax(0, 1fr);
+  align-items: stretch;
+}
+
+.diff-surface.is-split .cm-mergeViewEditor {
+  flex: initial;
+  min-width: 0;
+}
+
+.diff-split-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--diff-split-ratio, 0.5) * 100%);
+  z-index: 6;
+  width: 11px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  transform: translateX(-50%);
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.diff-split-handle::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  background: var(--border);
+  transform: translateX(-50%);
+  transition:
+    width 120ms var(--ease),
+    background 120ms var(--ease);
+}
+
+.diff-split-handle:hover::before,
+.diff-split-handle:focus-visible::before,
+.diff-surface.is-resizing .diff-split-handle::before {
+  width: 2px;
+  background: var(--accent);
+}
+
+.diff-split-handle::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--text-3);
+  transform: translate(-50%, -50%);
+  box-shadow:
+    0 -7px 0 var(--text-3),
+    0 7px 0 var(--text-3);
+  opacity: 0;
+  transition: opacity 120ms var(--ease);
+}
+
+.diff-split-handle:hover::after,
+.diff-split-handle:focus-visible::after,
+.diff-surface.is-resizing .diff-split-handle::after {
+  opacity: 0.55;
+}
+
+.diff-split-handle:focus-visible {
+  outline: none;
+}
+
+.diff-split-handle:disabled {
+  cursor: default;
+}
+
+.diff-split-handle:disabled::before {
+  background: var(--border);
+}
+
+/* While dragging the divider the whole window is in resize mode: no text
+   selection, no text cursor flicker over the editors. */
+body.is-resizing-git-split,
+body.is-resizing-git-split * {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+
+.diff-surface .cm-mergeViewEditor > .cm-editor {
+  height: auto;
+  min-width: 0;
+}
+
+.diff-surface .cm-mergeViewEditor + .cm-mergeViewEditor {
+  border-left: 1px solid var(--border);
+}
+
+.diff-surface .cm-mergeViewEditor .cm-scroller {
+  /* The merge view itself owns vertical scrolling; each side may scroll
+     horizontally on its own so long lines stay reachable in split mode. */
+  overflow-x: auto !important;
+  overflow-y: visible !important;
+}
+
+/* The unified editor mounts inside .diff-surface__host, so constrain it there
+   (a direct-child selector never matched and left the whole page scrolling). */
+.diff-surface.is-unified .diff-surface__host > .cm-editor {
+  height: 100%;
+}
+
+.diff-surface.is-unified .cm-scroller {
+  overflow: auto;
+}
+
+.diff-surface .cm-editor {
+  background: var(--code-bg);
+}
+
+.diff-surface .cm-gutters {
+  background: var(--code-gutter);
+  color: var(--text-3);
+  border-right: 1px solid var(--border);
+}
+
+.diff-surface .cm-changedLine {
+  background-color: var(--diff-add-bg) !important;
+}
+
+.diff-surface .cm-merge-a .cm-changedLine {
+  background-color: var(--diff-del-bg) !important;
+}
+
+.diff-surface .cm-changedText {
+  background: var(--diff-add-word) !important;
+}
+
+.diff-surface .cm-merge-a .cm-changedText,
+.diff-surface .cm-deletedText {
+  background: var(--diff-del-word) !important;
+}
+
+.diff-surface .cm-deletedChunk {
+  padding: 2px 0 2px 12px !important;
+  background-color: var(--diff-del-bg) !important;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  font-family: var(--git-code-font, var(--font-mono));
+  font-size: var(--git-code-size, 12.75px);
+}
+
+.diff-surface .cm-deletedChunk .cm-deletedLine {
+  color: var(--text-2);
+}
+
+.diff-surface .cm-insertedLine,
+.diff-surface .cm-deletedLine,
+.diff-surface .cm-deletedLine del {
+  text-decoration: none;
+}
+
+.diff-surface .cm-changeGutter {
+  width: 4px;
+  padding-left: 1px;
+}
+
+.diff-surface .cm-changedLineGutter,
+.diff-surface .cm-deletedLineGutter {
+  background: transparent !important;
+}
+
+.diff-surface .cm-scroller {
+  font-family: var(--git-code-font, var(--font-mono));
+  font-size: var(--git-code-size, 12.75px);
+}
+
+.diff-surface ::selection {
+  background: var(--selection);
+}
+

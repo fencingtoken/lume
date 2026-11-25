@@ -1,0 +1,144 @@
+/* ------------------------------------------------------------------ */
+/* Filter results                                                      */
+/* ------------------------------------------------------------------ */
+
+.explorer-filter-meta {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 1px 14px 6px;
+  color: var(--text-3);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.explorer-filter-meta__count {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.explorer-filter-meta__hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.explorer-filter-meta__hint .lm-kbd {
+  height: 16px;
+  min-width: 16px;
+  padding: 0 4px;
+  font-size: 9.5px;
+}
+
+.explorer-flat {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 6px 16px;
+}
+
+.explorer-flat-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 29px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  color: var(--text-2);
+  font-size: 13px;
+  cursor: default;
+  -webkit-user-select: none;
+  user-select: none;
+  transition: background 120ms var(--ease), color 120ms var(--ease);
+}
+
+.explorer-flat-row:hover {
+  background: var(--surface-2);
+}
+
+.explorer-flat-row.is-selected {
+  background: var(--surface-2);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+
+.explorer-flat-row__icon {
+  color: var(--text-3);
+}
+
+.explorer-flat-row__path {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.explorer-flat-row__dir {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-3);
+}
+
+.explorer-flat-row__name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text);
+}
+
+.explorer-hit {
+  background: transparent;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.explorer-index-error {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 34px 22px;
+  text-align: center;
+}
+
+.explorer-index-error__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  color: var(--git-deleted);
+}
+
+.explorer-index-error__title {
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--text);
+}
+
+.explorer-index-error__detail {
+  max-width: 230px;
+  color: var(--text-3);
+  font-size: 11px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.explorer-index-error .lm-btn {
+  margin-top: 6px;
+}
+

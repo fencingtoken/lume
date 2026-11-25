@@ -1,0 +1,160 @@
+/* ------------------------------------------------------------------ */
+/* File operation dialogs (create / rename / move / delete to Trash)   */
+/* ------------------------------------------------------------------ */
+
+.explorer-dialog .lm-modal__body {
+  padding-top: 4px;
+}
+
+.explorer-dialog__form {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.explorer-dialog__label {
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+.explorer-dialog .lm-textfield {
+  background: var(--surface-2);
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.explorer-dialog .lm-textfield:focus-within {
+  background: var(--surface);
+  border-color: var(--border-strong);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.explorer-dialog .lm-textfield__input {
+  font-size: 13px;
+}
+
+.explorer-dialog__hint {
+  color: var(--text-3);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+.explorer-dialog__desc {
+  margin: 0 0 12px;
+  color: var(--text-2);
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+
+.explorer-dialog__warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin-bottom: 10px;
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+.explorer-dialog__warning svg {
+  flex: 0 0 auto;
+  margin-top: 1.5px;
+  color: var(--git-modified);
+}
+
+.explorer-dialog__error {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 2px;
+  color: var(--git-deleted);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+.explorer-dialog__error svg {
+  flex: 0 0 auto;
+  margin-top: 2px;
+}
+
+.explorer-toast--fileop {
+  max-width: calc(100% - 26px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Clipboard failures can be longer than a success label (native error text). */
+.explorer-toast--fileop.is-error {
+  align-items: flex-start;
+  border-color: color-mix(in srgb, var(--git-deleted) 42%, var(--border-strong));
+  background: var(--surface-3);
+  color: var(--git-deleted);
+  font-weight: 550;
+  line-height: 1.45;
+  white-space: normal;
+}
+
+.explorer-toast--fileop.is-error > svg {
+  flex: 0 0 auto;
+  margin-top: 1.5px;
+}
+
+.explorer-toast--fileop.is-error .explorer-toast__text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.explorer-root__path {
+  flex: 0 1 auto;
+  max-width: 44%;
+  overflow: hidden;
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  line-height: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.explorer-root__unavailable {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: 0 0 auto;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--git-modified);
+  font-size: 9.5px;
+  line-height: 14px;
+  white-space: nowrap;
+}
+
+.explorer-root__missing {
+  padding: 4px 12px 10px 28px;
+  color: var(--text-3);
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.explorer-root-warning {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 8px 4px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--git-modified);
+  font-size: 10.5px;
+  line-height: 1.4;
+}
+

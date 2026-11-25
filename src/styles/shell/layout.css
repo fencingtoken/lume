@@ -1,0 +1,348 @@
+/* ---------- body layout ---------- */
+
+.app-body {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  position: relative;
+}
+
+.activity-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: var(--rail-w);
+  flex: 0 0 auto;
+  padding: 12px 0 10px;
+  background: var(--material-bg);
+  border-right: 1px solid var(--hairline);
+  backdrop-filter: var(--material-blur);
+  -webkit-backdrop-filter: var(--material-blur);
+  z-index: 12;
+}
+
+.activity-rail__logo {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  margin-bottom: 9px;
+  opacity: 0.95;
+}
+
+.activity-rail__group {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.activity-rail__group--bottom {
+  margin-top: auto;
+}
+
+.activity-rail__item {
+  position: relative;
+}
+
+.activity-rail__item .lm-icon-btn {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+}
+
+.activity-rail__item .lm-icon-btn.is-active {
+  color: var(--accent);
+  background: rgb(var(--accent-rgb) / 0.16);
+  box-shadow:
+    inset 0 0 0 1px rgb(var(--accent-rgb) / 0.18),
+    0 1px 2px rgb(0 0 0 / 0.06);
+}
+
+.activity-rail__dot {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--bg-elev);
+  pointer-events: none;
+}
+
+.app-sidebar {
+  flex: 0 0 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--material-bg);
+  border-right: 1px solid var(--hairline);
+  overflow: hidden;
+  z-index: 10;
+  transition: width 260ms var(--ease-spring);
+  animation: lm-sidebar-in 260ms var(--ease-spring);
+}
+
+@keyframes lm-sidebar-in {
+  from {
+    width: 0;
+    opacity: 0;
+  }
+  to {
+    width: var(--sidebar-width, 300px);
+    opacity: 1;
+  }
+}
+
+.app[data-resizing="true"] .app-sidebar {
+  transition: none;
+}
+
+.app-sidebar[data-closed="true"] {
+  border-right-color: transparent;
+  pointer-events: none;
+}
+
+/* Drag-resize must never fight an entrance animation or hover transition. */
+.app[data-resizing="true"] .sidebar-pane,
+.app[data-resizing="true"] .sidebar-pane *,
+.app[data-resizing="true"] .explorer-row {
+  animation: none !important;
+  transition: none !important;
+}
+
+.sidebar-stack {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.sidebar-pane {
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.sidebar-pane[hidden] {
+  display: none;
+}
+
+/* Panes enter in rail order: forward = from below (+4px), back = from above.
+   Hidden panes keep their state; the animation restarts when a pane is shown. */
+.sidebar-pane:not([hidden]) {
+  animation: lm-pane-in var(--motion-base) var(--motion-ease-emphasized) both;
+}
+
+.sidebar-pane.is-enter-forward:not([hidden]) {
+  animation-name: lm-pane-in-forward;
+}
+
+.sidebar-pane.is-enter-back:not([hidden]) {
+  animation-name: lm-pane-in-back;
+}
+
+@keyframes lm-pane-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes lm-pane-in-forward {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes lm-pane-in-back {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.app-resizer {
+  flex: 0 0 auto;
+  width: 6px;
+  margin-left: -3px;
+  z-index: 14;
+  cursor: col-resize;
+  background: transparent;
+  transition: background 160ms var(--ease);
+}
+
+.app-resizer:hover,
+.app[data-resizing="true"] .app-resizer {
+  background: rgb(var(--accent-rgb) / 0.22);
+}
+
+.app[data-resizing="true"] {
+  cursor: col-resize;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.app-main {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  background: var(--bg);
+}
+
+.app-viewer {
+  position: relative;
+  display: flex;
+  flex-direction: row;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Every viewer lives inside a pane so the primary and secondary surfaces can
+   share the width without changing any viewer's own layout assumptions. */
+.app-viewer__pane {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+  /* Viewer toolbars can tighten themselves when a split pane is narrow. */
+  container-type: inline-size;
+  container-name: viewer-pane;
+}
+
+.app-viewer__pane-body {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.app-viewer__pane-body > * {
+  animation: lm-viewer-in var(--motion-slow) var(--motion-ease-emphasized) both;
+}
+
+.app-viewer[data-split="true"] .app-viewer__pane--primary {
+  flex: 1 1 0;
+}
+
+.app-viewer[data-split="true"] .app-viewer__pane--secondary {
+  flex: 0 0 var(--split-percent, 50%);
+  animation: lm-viewer-in var(--motion-slow) var(--motion-ease-emphasized) both;
+}
+
+/* Divider: a 5 px hit area straddling the panes, with a quiet 1 px line. */
+.app-splitter {
+  position: relative;
+  flex: 0 0 5px;
+  width: 5px;
+  margin: 0 -2px;
+  z-index: 14;
+  cursor: col-resize;
+  background: transparent;
+  touch-action: none;
+  outline: none;
+}
+
+.app-splitter::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  width: 1px;
+  background: var(--hairline);
+  transition: background var(--motion-fast) var(--motion-ease-standard);
+}
+
+.app-splitter:hover::after,
+.app-splitter:focus-visible::after,
+.app-splitter.is-dragging::after,
+.app[data-resizing-split="true"] .app-splitter::after {
+  background: rgb(var(--accent-rgb) / 0.6);
+}
+
+.app-splitter:focus-visible {
+  box-shadow: inset 0 0 0 1px rgb(var(--accent-rgb) / 0.32);
+  border-radius: 2px;
+}
+
+.app[data-resizing-split="true"] {
+  cursor: col-resize;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.app-outline {
+  flex: 0 0 auto;
+  min-width: 0;
+  background: var(--material-bg);
+  border-left: 1px solid var(--hairline);
+  backdrop-filter: var(--material-blur);
+  -webkit-backdrop-filter: var(--material-blur);
+  overflow: hidden;
+  animation: lm-outline-in var(--motion-slow) var(--motion-ease-emphasized) both;
+}
+
+.app-outline.is-closing {
+  animation: lm-outline-out var(--motion-base) var(--motion-ease-exit) both;
+  pointer-events: none;
+}
+
+@keyframes lm-outline-in {
+  from {
+    width: 0;
+    opacity: 0;
+    transform: translateX(6px);
+  }
+  to {
+    width: var(--outline-width);
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes lm-outline-out {
+  from {
+    width: var(--outline-width);
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    width: 0;
+    opacity: 0;
+    transform: translateX(6px);
+  }
+}
+
+@media (max-width: 1240px) {
+  .app-outline {
+    max-width: 208px;
+  }
+}
+
+
+
