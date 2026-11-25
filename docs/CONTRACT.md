@@ -123,7 +123,7 @@ State: `workspaces`, `activeWorkspaceId`, `tabs`, `activeTabId`, `activeTabByWor
 Actions: `init`, `addWorkspace(path)`, `addWorkspaceInteractive()`, `removeWorkspace`, `selectWorkspace`,
 `openFile(path, { line?, preview?, workspaceId? })`, `openDiff(path, status, commitId?, workspaceId?)`,
 `openCommit(commitId, { workspaceId?, rootPath? })`, `openFileInteractive()`, `openWorkspaceFileInteractive()`,
-`closeTab`, `closeOtherTabs`, `closeAllTabs`, `activateTab`, `pinTab`, `reorderTab`,
+`closeTab`, `closeOtherTabs`, `closeAllTabs`, `activateTab`, `keepTab`, `reorderTab`,
 `updateSettings(patch)`, `resetSettings`, `setSidebarView`, `toggleSidebar`, `setOutlineOpen`, `toggleOutline`,
 `setPaletteOpen`, `setQuickOpenOpen`, `setSettingsOpen`, `setShortcutsOpen`, `setWelcomeOpen`,
 `refreshGit(workspaceId?)`, `refreshWorkspace()`, `setExpanded(workspaceId, paths)`, `setReading(key, offset)`, `getActiveWorkspace()`,

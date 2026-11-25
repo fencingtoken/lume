@@ -83,7 +83,7 @@ export function compareSubtitle(target: Extract<TabTarget, { kind: "file-diff" }
   return parts.length > 0 ? "Compare · " + parts.join(" ↔ ") : "Compare";
 }
 
-export function buildTab(workspaceId: string, target: TabTarget, pinned: boolean, preview: boolean): Tab {
+export function buildTab(workspaceId: string, target: TabTarget, preview: boolean): Tab {
   const path = target.kind === "file" ? target.path : target.kind === "git-diff" ? target.path : "";
   return {
     id: tabIdFor(target),
@@ -106,7 +106,6 @@ export function buildTab(workspaceId: string, target: TabTarget, pinned: boolean
               ? ""
               : dirName(target.relPath),
     preview,
-    pinned,
     revealToken: 0,
   };
 }

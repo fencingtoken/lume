@@ -30,7 +30,7 @@ export interface ExplorerSlice {
   createFolder: (parentPath: string, name: string, options?: FileOpOptions) => Promise<FileNode>;
   /**
    * Rename or move a file/folder. Open file tabs (and nested descendants) are
-   * remapped to the new path, keeping id, active and pinned state; reading
+   * remapped to the new path, keeping id, active and preview state; reading
    * positions and drafts follow the tab id.
    */
   renamePath: (path: string, newPath: string, options?: FileOpOptions) => Promise<FileNode>;

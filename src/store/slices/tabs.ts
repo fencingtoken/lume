@@ -30,7 +30,8 @@ export interface TabsSlice {
   closeOtherTabs: (id: string) => Promise<void>;
   closeAllTabs: () => Promise<void>;
   activateTab: (id: string) => void;
-  pinTab: (id: string) => void;
+  /** Turn a preview (italic) tab into a kept one; kept tabs are unchanged. */
+  keepTab: (id: string) => void;
   reorderTab: (id: string, toIndex: number) => void;
 }
 
@@ -83,7 +84,9 @@ export const createTabsSlice: StateCreator<AppState, [], [], TabsSlice> = (set, 
                   column,
                 },
                 revealToken: shouldReveal ? tab.revealToken + 1 : tab.revealToken,
-                preview: tab.pinned ? false : (options.preview ?? tab.preview),
+                // A kept tab never falls back to preview; a preview tab is kept
+                // once something opens it without the preview flag.
+                preview: tab.preview && options.preview !== false,
                 external: options.external ?? tab.external,
               }
             : tab,
@@ -103,13 +106,13 @@ export const createTabsSlice: StateCreator<AppState, [], [], TabsSlice> = (set, 
       column: options.line !== undefined ? options.column : undefined,
     };
     const preview = Boolean(options.preview);
-    const built = buildTab(workspace.id, target, false, preview);
+    const built = buildTab(workspace.id, target, preview);
     const tab = options.external ? { ...built, external: true } : built;
 
     set((s) => {
       let tabs = [...s.tabs];
       if (preview) {
-        const existingPreview = tabs.find((item) => item.workspaceId === workspace.id && item.preview && !item.pinned);
+        const existingPreview = tabs.find((item) => item.workspaceId === workspace.id && item.preview);
         if (existingPreview) {
           tabs = tabs.filter((item) => item.id !== existingPreview.id && item.id !== tab.id);
           const index = s.tabs.findIndex((item) => item.id === existingPreview.id);
@@ -152,7 +155,7 @@ export const createTabsSlice: StateCreator<AppState, [], [], TabsSlice> = (set, 
       }));
       return;
     }
-    const tab = buildTab(workspace.id, target, false, false);
+    const tab = buildTab(workspace.id, target, false);
     set((s) => ({
       tabs: [...s.tabs, tab],
       activeTabId: tab.id,
@@ -178,7 +181,7 @@ export const createTabsSlice: StateCreator<AppState, [], [], TabsSlice> = (set, 
       }));
       return;
     }
-    const tab = buildTab(workspace.id, target, false, false);
+    const tab = buildTab(workspace.id, target, false);
     set((s) => ({
       tabs: [...s.tabs, tab],
       activeTabId: tab.id,
@@ -234,7 +237,7 @@ export const createTabsSlice: StateCreator<AppState, [], [], TabsSlice> = (set, 
     };
     const id = tabIdFor(target);
     const existing = state.tabs.find((tab) => tab.id === id);
-    const nextTab = existing ?? buildTab(workspace.id, target, false, false);
+    const nextTab = existing ?? buildTab(workspace.id, target, false);
     set((s) => ({
       tabs: existing ? s.tabs : [...s.tabs, nextTab],
       activeTabId: id,
@@ -278,14 +281,14 @@ export const createTabsSlice: StateCreator<AppState, [], [], TabsSlice> = (set, 
     const target = get().tabs.find((item) => item.id === id);
     if (!target) return;
     const closing = get().tabs.filter(
-      (item) => item.workspaceId === target.workspaceId && item.id !== id && !item.pinned,
+      (item) => item.workspaceId === target.workspaceId && item.id !== id,
     );
     if (!(await confirmDiscardTabs(closing))) return;
     set((state) => {
       const tab = state.tabs.find((item) => item.id === id);
       if (!tab) return state;
       const tabs = state.tabs.filter(
-        (item) => item.workspaceId !== tab.workspaceId || item.id === id || item.pinned,
+        (item) => item.workspaceId !== tab.workspaceId || item.id === id,
       );
       const kept = new Set(tabs.map((item) => item.id));
       const removed: string[] = [];
@@ -304,11 +307,11 @@ export const createTabsSlice: StateCreator<AppState, [], [], TabsSlice> = (set, 
   async closeAllTabs() {
     const state = get();
     const workspaceId = state.activeWorkspaceId;
-    const closing = state.tabs.filter((tab) => tab.workspaceId === workspaceId && !tab.pinned);
+    const closing = state.tabs.filter((tab) => tab.workspaceId === workspaceId);
     if (!(await confirmDiscardTabs(closing))) return;
     set((previous) => {
       const tabs = previous.tabs.filter(
-        (tab) => tab.workspaceId !== workspaceId || tab.pinned,
+        (tab) => tab.workspaceId !== workspaceId,
       );
       const activeTabByWorkspace = { ...previous.activeTabByWorkspace };
       const remaining = tabs.filter((tab) => tab.workspaceId === workspaceId);
@@ -345,11 +348,10 @@ export const createTabsSlice: StateCreator<AppState, [], [], TabsSlice> = (set, 
     schedulePersist();
   },
 
-  pinTab(id) {
+  keepTab(id) {
+    if (!get().tabs.some((tab) => tab.id === id && tab.preview)) return;
     set((state) => ({
-      tabs: state.tabs.map((tab) =>
-        tab.id === id ? { ...tab, pinned: !tab.pinned, preview: false } : tab,
-      ),
+      tabs: state.tabs.map((tab) => (tab.id === id ? { ...tab, preview: false } : tab)),
     }));
     schedulePersist();
   },

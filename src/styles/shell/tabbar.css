@@ -141,11 +141,6 @@
   font-style: italic;
 }
 
-.tabbar__tab.is-pinned {
-  min-width: 0;
-  max-width: 176px;
-}
-
 .tabbar__icon {
   flex: 0 0 auto;
   color: var(--text-3);
@@ -164,12 +159,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.tabbar__pin {
-  color: var(--accent);
-  flex: 0 0 auto;
-  opacity: 0.8;
 }
 
 .tabbar__close {

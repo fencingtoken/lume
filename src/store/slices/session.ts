@@ -213,7 +213,7 @@ export const createSessionSlice: StateCreator<AppState, [], [], SessionSlice> = 
       for (const stored of Array.isArray(session.tabs) ? session.tabs : []) {
         if (!stored?.target || !validWorkspaceIds.has(stored.workspaceId)) continue;
         if (!isRestorableTarget(stored.target)) continue;
-        const tab = buildTab(stored.workspaceId, stored.target, Boolean(stored.pinned), false);
+        const tab = buildTab(stored.workspaceId, stored.target, false);
         // Two entries for one target would share a runtime id (and a React key).
         if (restoredIds.has(tab.id)) continue;
         restoredIds.add(tab.id);
@@ -305,7 +305,6 @@ export const createSessionSlice: StateCreator<AppState, [], [], SessionSlice> = 
       tabs: persistedTabs.map((tab) => ({
         workspaceId: tab.workspaceId,
         target: tab.target,
-        pinned: tab.pinned,
       })),
       activeTabByWorkspace: persistedActiveTabs,
       expanded: state.expanded,

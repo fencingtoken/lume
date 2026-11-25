@@ -70,7 +70,7 @@ before.
 path or a descendant:
 
 - `tab.id` (`file:<abs path>`), `target.path`, `target.relPath` and the title are
-  rewritten; the tab keeps its position, preview, pinned and dirty state;
+  rewritten; the tab keeps its position, preview and dirty state;
 - `activeTabId` and `activeTabByWorkspace` follow the new ids;
 - drafts (`drafts[tabId]`) and reading positions (`reading:tabId`) move with the
   tab;

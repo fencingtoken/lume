@@ -886,7 +886,7 @@ export function ExplorerTree({
       const tab = state.tabs.find(
         (item) => item.target.kind === "file" && item.target.path === node.path,
       );
-      if (tab?.preview) state.pinTab(tab.id);
+      if (tab?.preview) state.keepTab(tab.id);
     },
     [openFile, openIn, toggle],
   );

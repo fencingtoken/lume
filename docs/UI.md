@@ -27,8 +27,9 @@ behaviour; a split never duplicates them.
 ## Tab bar
 
 - One tab set per workspace (multi-root groups share it across roots).
-- Clicking a tab activates it in the **primary** pane. Double-click pins.
-- Right-click opens the tab menu: Close / Close Others / Close All, Pin, then
+- Clicking a tab activates it in the **primary** pane. Single-clicking a file in the tree opens it as an italic preview tab that the
+  next preview replaces; double-click (or editing it) keeps it open.
+- Right-click opens the tab menu: Close / Close Others / Close All, Keep Open (preview tabs only), then
   **Open to the Side** and **Close Split** (when a split is open), then the
   copy/reveal actions.
 - A small split glyph before the dirty dot marks the tab currently shown in the

@@ -568,7 +568,6 @@ export interface Tab {
   title: string;
   subtitle: string;
   preview: boolean;
-  pinned: boolean;
   revealToken: number;
   /** Bumped when the file changed on disk; remounts the viewer to re-read it. */
   reloadToken?: number;
@@ -598,7 +597,7 @@ export type SidebarView = "files" | "git" | "search";
 
 export interface PersistedSession {
   activeWorkspaceId: string | null;
-  tabs: { workspaceId: string; target: TabTarget; pinned: boolean }[];
+  tabs: { workspaceId: string; target: TabTarget }[];
   activeTabByWorkspace: Record<string, string>;
   expanded: Record<string, string[]>;
   reading: Record<string, number>;

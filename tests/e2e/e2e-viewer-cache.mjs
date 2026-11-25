@@ -68,7 +68,7 @@ const primaryBody = () => page.locator(".app-viewer__pane--primary > .app-viewer
 const secondaryBody = () => page.locator(".app-viewer__pane--secondary > .app-viewer__pane-body");
 const menuItem = (label) => page.getByRole("menuitem", { name: label, exact: true });
 
-/** Open a tree row as a persistent (pinned) tab so the preview slot cannot replace it. */
+/** Open a tree row as a kept (non-preview) tab so the preview slot cannot replace it. */
 async function openPinned(rel) {
   const target = row(rel);
   await target.scrollIntoViewIfNeeded();

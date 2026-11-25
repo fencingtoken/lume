@@ -753,13 +753,13 @@ function tabIdForTarget(target: TabTarget): string {
   return "diff:" + (target.commitId ?? "wt") + ":" + target.path;
 }
 
-function mockTabs(): { workspaceId: string; target: TabTarget; pinned: boolean }[] {
-  const tab = (target: TabTarget) => ({ workspaceId: ATLAS, target, pinned: true });
+function mockTabs(): { workspaceId: string; target: TabTarget }[] {
+  const tab = (target: TabTarget) => ({ workspaceId: ATLAS, target });
   switch (scene) {
     case "multiroot": {
       // Two roots, one tab set: the scene exists to exercise the unified tabs
       // and the per-root tree sections.
-      const groupTab = (target: TabTarget) => ({ workspaceId: MOCK_GROUP_ID, target, pinned: true });
+      const groupTab = (target: TabTarget) => ({ workspaceId: MOCK_GROUP_ID, target });
       return [
         groupTab({ kind: "file", path: ATLAS + "/README.md", relPath: "README.md" }),
         groupTab({ kind: "file", path: "/Users/demo/research/docs/plan.md", relPath: "docs/plan.md" }),

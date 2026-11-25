@@ -6,7 +6,6 @@ import {
   GitCommitHorizontal,
   GitCompareArrows,
   PanelRightClose,
-  Pin,
   X,
 } from "lucide-react";
 import { useAppStore } from "@/store/appStore";
@@ -63,7 +62,7 @@ export function TabBar() {
   const activeWorkspaceId = useAppStore((state) => state.activeWorkspaceId);
   const activateTab = useAppStore((state) => state.activateTab);
   const closeTab = useAppStore((state) => state.closeTab);
-  const pinTab = useAppStore((state) => state.pinTab);
+  const keepTab = useAppStore((state) => state.keepTab);
   const reorderTab = useAppStore((state) => state.reorderTab);
   const closeAllTabs = useAppStore((state) => state.closeAllTabs);
   const closeOtherTabs = useAppStore((state) => state.closeOtherTabs);
@@ -177,13 +176,12 @@ export function TabBar() {
         label: t("tabs.closeAll"),
         onSelect: () => closeAllTabs(),
       },
-      { id: "sep-1", separator: true },
-      {
-        id: "pin",
-        label: tab.pinned ? t("tabs.unpin") : t("tabs.pin"),
-        icon: Pin,
-        onSelect: () => pinTab(tab.id),
-      },
+      ...(tab.preview
+        ? ([
+            { id: "sep-1", separator: true },
+            { id: "keep", label: t("tabs.keepOpen"), onSelect: () => keepTab(tab.id) },
+          ] satisfies MenuEntry[])
+        : []),
       { id: "sep-split", separator: true },
       {
         id: "open-in-split",
@@ -260,7 +258,6 @@ export function TabBar() {
                 "tabbar__tab" +
                 (active ? " is-active" : "") +
                 (tab.preview ? " is-preview" : "") +
-                (tab.pinned ? " is-pinned" : "") +
                 (inSplit ? " is-split" : "") +
                 (closingTab ? " is-closing" : "")
               }
@@ -275,7 +272,7 @@ export function TabBar() {
                 if (event.button !== 0) return;
                 selectTab(tab.id);
               }}
-              onDoubleClick={() => pinTab(tab.id)}
+              onDoubleClick={() => keepTab(tab.id)}
               onContextMenu={(event) => {
                 event.preventDefault();
                 setMenu({ x: event.clientX, y: event.clientY, tab });
@@ -301,7 +298,6 @@ export function TabBar() {
                 setDraggingId(null);
               }}
             >
-              {tab.pinned ? <Pin size={11} className="tabbar__pin" /> : null}
               {tab.target.kind === "file" ? (
                 <FileTypeIcon name={baseName(tab.target.path)} size={15} className="tabbar__icon" />
               ) : tab.target.kind === "git-diff" ? (
