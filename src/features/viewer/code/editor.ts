@@ -16,10 +16,11 @@ import {
   HighlightStyle,
   LanguageDescription,
   syntaxHighlighting,
+  syntaxTree,
   type LanguageSupport,
 } from "@codemirror/language";
 import { SearchQuery, selectNextOccurrence } from "@codemirror/search";
-import { tags } from "@lezer/highlight";
+import { getStyleTags, tags } from "@lezer/highlight";
 import { languages } from "@codemirror/language-data";
 import type { CodeFontId } from "@/types";
 import { isMac } from "@/lib/platform";
@@ -393,6 +394,38 @@ export function clearLineAnchor(view: EditorView): void {
 }
 
 
+// Highlight families that never name a symbol. Keywords are checked
+// separately because `nil` / `None` carry the null keyword tag but still
+// have a declaration (Go's builtin package).
+const NON_SYMBOL_TAGS = [tags.comment, tags.string, tags.number, tags.regexp, tags.escape];
+
+/**
+ * The identifier under `pos` that navigation features may act on, or null for
+ * keywords, comments, strings and numbers. Go import paths stay navigable
+ * (they open the package). Without a parsed language every word qualifies.
+ */
+export function symbolRangeAt(
+  state: EditorState,
+  pos: number,
+): { from: number; to: number; importPath?: boolean } | null {
+  const word = state.wordAt(pos);
+  if (!word) return null;
+  const node = syntaxTree(state).resolveInner(word.from, 1);
+  if (node.name === "String" && node.parent?.name === "ImportSpec") {
+    return { from: word.from, to: word.to, importPath: true };
+  }
+  const text = state.sliceDoc(word.from, word.to);
+  // Grammars name keyword tokens after their text; some (Go's `default`)
+  // carry no highlight tag at all.
+  if (node.name === text && /^[a-z]+$/.test(text)) return null;
+  const style = getStyleTags(node);
+  for (const tag of style?.tags ?? []) {
+    if (tag.set.includes(tags.keyword) && !tag.set.includes(tags.null)) return null;
+    if (NON_SYMBOL_TAGS.some((base) => tag.set.includes(base))) return null;
+  }
+  return word;
+}
+
 /** Mark the identifier under the pointer while Cmd (macOS) / Ctrl is held. */
 const definitionHintRanges = new WeakMap<EditorView, [number, number]>();
 const lastPointer = new WeakMap<EditorView, { x: number; y: number }>();
@@ -425,7 +458,7 @@ function updateDefinitionHint(
     return;
   }
   const pos = view.posAtCoords(point);
-  const word = pos == null ? null : view.state.wordAt(pos);
+  const word = pos == null ? null : symbolRangeAt(view.state, pos);
   if (!word) {
     clearDefinitionHint(view);
     return;

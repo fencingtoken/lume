@@ -56,6 +56,49 @@
   cursor: pointer;
 }
 
+/* Definition picker (portaled to <body>, so no .code-root variables here):
+   the signature or source line on top, the location underneath. */
+.code-definition-menu {
+  max-width: min(640px, calc(100vw - 16px));
+}
+
+.code-definition-menu .lm-menu__item {
+  align-items: flex-start;
+  height: auto;
+  min-height: 30px;
+  padding: 6px 9px;
+}
+
+.code-definition-menu .lm-menu__icon {
+  flex: none;
+  margin-top: 1px;
+}
+
+.code-definition-menu .lm-menu__text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.code-definition-menu .lm-menu__label {
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.45;
+  text-overflow: ellipsis;
+}
+
+.code-definition-menu .lm-menu__detail {
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: 10.5px;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .code-state {
   display: flex;
   flex: 1;
@@ -75,6 +118,126 @@
   display: flex;
   align-items: center;
   gap: 6px;
+}
+
+/* Cmd / Ctrl + hover symbol card. CodeMirror renders it inside the editor
+   (so .code-root variables apply) and adds .cm-tooltip to the card itself.
+   Small and quiet: a short doc excerpt, the rest scrolls. */
+.code-editor .cm-tooltip.code-hover {
+  display: flex;
+  flex-direction: column;
+  max-width: min(520px, calc(100vw - 32px));
+  max-height: min(320px, 55vh);
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--surface);
+  box-shadow: var(--shadow-3);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  animation: lm-fade-in 120ms var(--ease-out);
+}
+
+.code-hover__signature {
+  flex: none;
+  max-height: 7.5em;
+  margin: 0;
+  overflow: auto;
+  padding: 8px 11px;
+  color: var(--text);
+  font-family: var(--code-font-family, var(--font-mono));
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.code-hover__doc {
+  min-height: 0;
+  max-height: 168px;
+  padding: 7px 11px 9px;
+  overflow: auto;
+  border-top: 1px solid var(--border);
+  color: var(--text-2);
+  line-height: 1.55;
+  overscroll-behavior: contain;
+}
+
+.code-hover__paragraph,
+.code-hover__heading,
+.code-hover__code,
+.code-hover__list {
+  margin: 0 0 6px;
+}
+
+.code-hover__doc > :last-child {
+  margin-bottom: 0;
+}
+
+.code-hover__heading {
+  margin-top: 8px;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 620;
+}
+
+.code-hover__code {
+  padding: 6px 8px;
+  overflow-x: auto;
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-family: var(--code-font-family, var(--font-mono));
+  font-size: 11.5px;
+  line-height: 1.5;
+  white-space: pre;
+  tab-size: 4;
+}
+
+.code-hover__list {
+  padding-left: 18px;
+}
+
+.code-hover__footer {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 27px;
+  padding: 4px 11px;
+  border-top: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-3);
+  font-size: 11px;
+  text-align: left;
+}
+
+button.code-hover__footer {
+  cursor: pointer;
+}
+
+button.code-hover__footer:hover {
+  color: var(--accent);
+}
+
+.code-hover__detail {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.code-hover__badge {
+  flex: none;
+  padding: 0 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  color: var(--text-3);
+  font-size: 10px;
+  line-height: 16px;
 }
 
 /* Partial / large file notice */

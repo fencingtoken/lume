@@ -8,6 +8,7 @@
   --outline-sym-enum: #a85a80;
   --outline-sym-variable: #4f8560;
   --outline-sym-constant: #7d6a52;
+  --outline-sym-field: #5f7488;
   --outline-sym-module: #8a6a45;
 }
 
@@ -21,6 +22,7 @@
   --outline-sym-enum: #d998b8;
   --outline-sym-variable: #8fc79e;
   --outline-sym-constant: #c4ac8b;
+  --outline-sym-field: #a7b8ca;
   --outline-sym-module: #c9a878;
 }
 
@@ -147,6 +149,7 @@
 .outline__symbol-icon--enum { color: var(--outline-sym-enum); }
 .outline__symbol-icon--variable { color: var(--outline-sym-variable); }
 .outline__symbol-icon--constant { color: var(--outline-sym-constant); }
+.outline__symbol-icon--field { color: var(--outline-sym-field); }
 .outline__symbol-icon--module { color: var(--outline-sym-module); }
 
 .outline__text {
@@ -154,6 +157,26 @@
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+/* Symbol name plus its detail (receiver or type) on one line; the detail
+   gives way first so a narrow panel still shows the name. */
+.outline__label {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.outline__detail {
+  flex: 0 1000 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
 }
 
 .outline__item:focus-visible {

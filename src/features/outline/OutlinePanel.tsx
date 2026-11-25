@@ -10,6 +10,7 @@ import {
   Package,
   Plug,
   SquareFunction,
+  Tag,
   Type,
   Variable,
   type LucideIcon,
@@ -44,6 +45,7 @@ const SYMBOL_KIND_KEY: Record<CodeSymbolKind, TKey> = {
   enum: "code.symbolKind.enum",
   variable: "code.symbolKind.variable",
   constant: "code.symbolKind.constant",
+  field: "code.symbolKind.field",
   module: "code.symbolKind.module",
 };
 
@@ -57,6 +59,7 @@ const SYMBOL_KIND_ICON: Record<CodeSymbolKind, LucideIcon> = {
   enum: ListOrdered,
   variable: Variable,
   constant: Lock,
+  field: Tag,
   module: Package,
 };
 
@@ -105,13 +108,14 @@ export function OutlinePanel() {
             <div className="outline__list">
               {codeSymbols.map((symbol) => {
                 const SymbolIcon = SYMBOL_KIND_ICON[symbol.kind];
+                const label = symbol.detail ? symbol.name + " " + symbol.detail : symbol.name;
                 return (
                   <button
                     key={symbol.id}
                     type="button"
                     className="outline__item outline__item--symbol"
                     style={{ paddingLeft: 12 + symbol.depth * 13 }}
-                    title={symbol.name + " · " + t(SYMBOL_KIND_KEY[symbol.kind])}
+                    title={label + " · " + t(SYMBOL_KIND_KEY[symbol.kind])}
                     onClick={() => {
                       if (activeTab) requestCodeSymbolJump(activeTab.id, symbol.line);
                     }}
@@ -122,7 +126,12 @@ export function OutlinePanel() {
                       className={"outline__symbol-icon outline__symbol-icon--" + symbol.kind}
                       aria-hidden="true"
                     />
-                    <span className="outline__text">{symbol.name}</span>
+                    <span className="outline__label">
+                      <span className="outline__text">{symbol.name}</span>
+                      {symbol.detail ? (
+                        <span className="outline__detail">{symbol.detail}</span>
+                      ) : null}
+                    </span>
                   </button>
                 );
               })}

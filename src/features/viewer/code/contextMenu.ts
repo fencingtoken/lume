@@ -8,6 +8,7 @@ import {
   Link2,
   Scissors,
   Search,
+  TextSearch,
   TextSelect,
 } from "lucide-react";
 import type { MenuEntry } from "@/ui/Menu";
@@ -32,6 +33,11 @@ export interface ViewerMenuActions {
   find?: () => void;
   /** Code viewer go-to-line (not offered for Markdown). */
   goToLine?: () => void;
+  /**
+   * Workspace search for the identifier under the pointer. Offered only when
+   * there is one and the workspace has folders to search.
+   */
+  findReferences?: () => void;
 }
 
 /**
@@ -75,8 +81,17 @@ export function viewerMenuItems(t: TFn, actions: ViewerMenuActions): MenuEntry[]
     shortcut: shortcut("mod+a"),
     onSelect: actions.selectAll,
   });
-  if (actions.find || actions.goToLine) {
+  if (actions.find || actions.goToLine || actions.findReferences) {
     items.push({ id: "sep-search", separator: true });
+    if (actions.findReferences) {
+      items.push({
+        id: "find-references",
+        label: t("viewer.findReferences"),
+        icon: TextSearch,
+        shortcut: shortcut("shift+f12"),
+        onSelect: () => actions.findReferences?.(),
+      });
+    }
     if (actions.find) {
       items.push({
         id: "find",

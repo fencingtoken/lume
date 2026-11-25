@@ -7,9 +7,10 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
 } from "react";
-import { Compartment, EditorState } from "@codemirror/state";
+import { Compartment, EditorSelection, EditorState } from "@codemirror/state";
 import {
   EditorView,
+  closeHoverTooltips,
   drawSelection,
   highlightActiveLine,
   highlightActiveLineGutter,
@@ -39,11 +40,12 @@ import {
 } from "lucide-react";
 import type { FileContent, ViewerProps } from "@/types";
 import { useT } from "@/i18n";
-import { isMac, isTauri } from "@/lib/platform";
+import { isMac } from "@/lib/platform";
 import { api, copyText, openPath, revealPath } from "@/lib/ipc";
 import { rootsOf } from "@/store/appStore";
+import type { NavLocation } from "@/store/navigationHistory";
 import type { SearchHit } from "@/types";
-import { takePrefetchedFile } from "@/lib/filePrefetch";
+import { prefetchFile, takePrefetchedFile } from "@/lib/filePrefetch";
 import { formatBytes } from "@/lib/format";
 import { useAppStore } from "@/store/appStore";
 import { Button } from "@/ui/Button";
@@ -54,15 +56,21 @@ import { TextField } from "@/ui/TextField";
 import { FindPanel } from "./FindPanel";
 import { errorMessage, useDraftPersistence, useFileSave } from "./useFileSave";
 import { readClipboard, viewerMenuItems } from "./contextMenu";
+import { definitionKindIcon } from "./definitionKinds";
+import { providerFor, type DefinitionLocation } from "./definitionProvider";
+import { symbolCardExtension } from "./goHover";
+import {
+  lineTextAt,
+  offsetToCodePointColumn,
+  resolveColumnOffset,
+} from "./jumpTarget";
+import { goBack, goForward, recordJumpOrigin, registerCodeNavigator } from "./navigation";
 import { jsonFlavorForPath, type JsonFlavor } from "./json/jsonFlavor";
 import { useOutlineStore } from "@/features/viewer/markdown/outlineStore";
 import {
   declarationPattern,
   extractCodeSymbols,
   findLocalDeclaration,
-  parseGoImportEntries,
-  parseGoImports,
-  parsePythonImports,
 } from "./symbols";
 import { JsonToolbarGroup } from "./json/JsonToolbar";
 import { JsonTree } from "./json/JsonTreeView";
@@ -87,6 +95,7 @@ import {
   lineFromHash,
   loadLanguageForPath,
   setLineAnchor,
+  symbolRangeAt,
 } from "./editor";
 import "./code.css";
 
@@ -209,8 +218,54 @@ function restoreReading(view: EditorView, key: string): void {
 interface DefinitionCandidate {
   path: string;
   line: number;
+  /** 1-based code point column of the declared name, when known. */
+  column?: number;
+  /** Declared identifier; keeps the cursor on it when the column is off. */
+  name?: string;
+  /** Primary menu text: the signature, or the declaring source line. */
   label: string;
+  /** Secondary menu text: package or relative path, and line. */
+  detail?: string;
+  kind?: string;
   external: boolean;
+}
+
+/** Line and code point column of a document position. */
+function placeOf(view: EditorView, pos: number): { line: number; column: number } {
+  const line = view.state.doc.lineAt(pos);
+  return { line: line.number, column: offsetToCodePointColumn(line.text, pos - line.from) };
+}
+
+/**
+ * Column of the declared name in a file read for the jump. Text search hits
+ * report where the declaration match starts ("func", "export"…), and a tab
+ * target carries no name, so the column is settled before the tab opens.
+ */
+function refineColumn(file: FileContent | null, candidate: DefinitionCandidate): number | undefined {
+  if (!candidate.name || file?.kind !== "text" || typeof file.content !== "string") return candidate.column;
+  const text = lineTextAt(file.content, candidate.line);
+  const offset = resolveColumnOffset(text, candidate.column, candidate.name);
+  return offset === null ? candidate.column : offsetToCodePointColumn(text, offset);
+}
+
+/** Menu label from a declaring source line: trimmed and kept to one line. */
+function previewLabel(preview: string, fallback: string): string {
+  const text = preview.trim().replace(/\s+/g, " ");
+  return text.length > 0 ? text : fallback;
+}
+
+/** Candidate from a language provider location (Go, Python resolvers). */
+function locationCandidate(location: DefinitionLocation): DefinitionCandidate {
+  return {
+    path: location.path,
+    line: location.line,
+    column: location.column,
+    name: location.name,
+    label: location.signature?.trim() || location.name,
+    detail: location.detail,
+    kind: location.kind,
+    external: location.external,
+  };
 }
 
 export function CodeViewer({ tab, workspace }: ViewerProps) {
@@ -230,6 +285,7 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
 
   const path = tab.target.kind === "file" ? tab.target.path : "";
   const targetLine = tab.target.kind === "file" ? tab.target.line : undefined;
+  const targetColumn = tab.target.kind === "file" ? tab.target.column : undefined;
   // Captured for the one-time editor mount decision. Reading the live state
   // here would recreate the editor when a line target is consumed.
   const initialTargetLineRef = useRef(targetLine);
@@ -248,8 +304,24 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
     x: number;
     y: number;
     hits: DefinitionCandidate[];
+    /** Where the jump starts; recorded for Go Back once a row is picked. */
+    origin: NavLocation | null;
   } | null>(null);
+  const definitionMenuOpenRef = useRef(false);
+  definitionMenuOpenRef.current = definitionMenu !== null;
+
+  const workspaceRef = useRef(workspace);
+  workspaceRef.current = workspace;
+  // One provider per viewer keeps its caches across clicks and hovers; null
+  // means the built-in generic lookup handles this file.
+  const provider = useMemo(() => providerFor(path, () => workspaceRef.current), [path]);
+  const providerRef = useRef(provider);
+  providerRef.current = provider;
   const definitionClickRef = useRef<(event: MouseEvent, view: EditorView) => boolean>(() => false);
+  // Bumped by every definition click and on unmount: a slower earlier lookup
+  // must not navigate (or open the picker) after a newer one.
+  const definitionSeqRef = useRef(0);
+  useEffect(() => () => void (definitionSeqRef.current += 1), []);
 
   const jsonFlavor = jsonFlavorForPath(path);
   const jsonFlavorRef = useRef<JsonFlavor | null>(jsonFlavor);
@@ -477,32 +549,85 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
     };
   }, []);
 
-  const jumpToLine = useCallback((requested: number) => {
+  /**
+   * Reveal a line with the line-anchor flash. With a column (code points or
+   * UTF-16 units) or a name, the cursor lands on that identifier and selects
+   * it when the column points at its start (definition targets).
+   */
+  const revealAt = useCallback((requested: number, column?: number, name?: string) => {
     const view = viewRef.current;
     if (!view) return;
     const lineNumber = clampLine(view.state, requested);
     const info = view.state.doc.line(lineNumber);
+    const offset =
+      column !== undefined || name ? resolveColumnOffset(info.text, column, name) : null;
+    let range = EditorSelection.cursor(info.from);
+    if (offset !== null) {
+      const pos = info.from + offset;
+      const word = view.state.wordAt(pos);
+      range =
+        word && word.from === pos
+          ? EditorSelection.range(word.from, word.to)
+          : EditorSelection.cursor(pos);
+    }
     view.dispatch({
-      selection: { anchor: info.from },
+      selection: EditorSelection.create([range]),
       effects: [
-        EditorView.scrollIntoView(info.from, { y: "center", yMargin: 40 }),
+        EditorView.scrollIntoView(range, { y: "center", yMargin: 40 }),
         setLineAnchor.of(buildLineAnchorDecorations(info.from)),
       ],
     });
     anchorNonceRef.current += 1;
     setAnchor({ line: lineNumber, nonce: anchorNonceRef.current });
   }, []);
+  const revealAtRef = useRef(revealAt);
+  revealAtRef.current = revealAt;
+
+  const jumpToLine = useCallback((requested: number) => revealAt(requested), [revealAt]);
+
+  /** History entry for a position in this document (the cursor by default). */
+  const originAt = useCallback(
+    (pos?: number): NavLocation | null => {
+      const view = viewRef.current;
+      if (!view || !path) return null;
+      const place = placeOf(view, pos ?? view.state.selection.main.head);
+      return { workspaceId: tab.workspaceId, path, ...place, external: tab.external || undefined };
+    },
+    [path, tab.workspaceId, tab.external],
+  );
+  const originAtRef = useRef(originAt);
+  originAtRef.current = originAt;
+
+  const recordOrigin = useCallback((pos?: number) => {
+    const origin = originAtRef.current(pos);
+    if (origin) recordJumpOrigin(origin);
+  }, []);
+
+  // Go Back / Go Forward read the cursor of the focused viewer and reveal
+  // places inside it without reopening the tab.
+  useEffect(
+    () =>
+      registerCodeNavigator(tab.id, {
+        location: () => {
+          const view = viewRef.current;
+          return view ? placeOf(view, view.state.selection.main.head) : null;
+        },
+        reveal: (line, column) => revealAtRef.current(line, column),
+      }),
+    [tab.id],
+  );
 
   useEffect(() => {
     const handler = (event: Event) => {
       const detail = (event as CustomEvent<{ tabId: string; line: number }>).detail;
       if (!detail || detail.tabId !== tab.id) return;
+      recordOrigin();
       jumpToLine(detail.line);
       viewRef.current?.focus();
     };
     window.addEventListener("lume:code-symbol-jump", handler);
     return () => window.removeEventListener("lume:code-symbol-jump", handler);
-  }, [jumpToLine, tab.id]);
+  }, [jumpToLine, recordOrigin, tab.id]);
 
   const openFind = useCallback(() => {
     const view = viewRef.current;
@@ -547,6 +672,39 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
     };
     compartmentsRef.current = compartments;
 
+    // Cmd / Ctrl + hover card, for languages whose provider describes symbols.
+    const symbolCard = providerRef.current?.hover
+      ? symbolCardExtension({
+          range: (current, pos) => {
+            const range = symbolRangeAt(current.state, pos);
+            return range ? { from: range.from, to: range.to } : null;
+          },
+          load: async (current, offset) => {
+            const info = await providerRef.current?.hover?.({
+              path,
+              text: current.state.doc.toString(),
+              offset,
+            });
+            if (!info) return null;
+            const location = info.location;
+            return {
+              signature: info.signature,
+              doc: info.doc,
+              detail: location?.detail,
+              approximate: info.approximate,
+              onOpen: location
+                ? () => navigateRef.current(locationCandidate(location), originAtRef.current(offset))
+                : undefined,
+            };
+          },
+          blocked: () => definitionMenuOpenRef.current || contextMenuOpenRef.current,
+          labels: () => ({
+            openDefinition: tRef.current("code.hover.openDefinition"),
+            approximate: tRef.current("code.hover.approximate"),
+          }),
+        })
+      : [];
+
     const initial = settingsRef.current;
     const storedDraft = useAppStore.getState().drafts[tab.id];
     const initialDoc = typeof storedDraft === "string" ? storedDraft : content.content;
@@ -563,6 +721,7 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
         codeHighlightExtension,
         codeDecorationFields,
         definitionHintExtension,
+        symbolCard,
         highlightActiveLine(),
         highlightActiveLineGutter(),
         drawSelection(),
@@ -617,11 +776,30 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
           },
           {
             key: "Escape",
-            run: () => {
+            run: (target) => {
+              target.dispatch({ effects: closeHoverTooltips });
               closePanels();
               return true;
             },
           },
+          // Go Back / Go Forward (VS Code defaults) are bound here as well as
+          // globally so the editing keymap (Alt-Left moves by syntax node)
+          // cannot swallow them.
+          {
+            key: isMac ? "Ctrl--" : "Alt-ArrowLeft",
+            run: () => {
+              goBack();
+              return true;
+            },
+          },
+          {
+            key: isMac ? "Ctrl-Shift--" : "Alt-ArrowRight",
+            run: () => {
+              goForward();
+              return true;
+            },
+          },
+          { key: "Shift-F12", run: () => findReferencesRef.current() },
           ...(editable ? [...historyKeymap, ...defaultKeymap, indentWithTab] : []),
         ]),
       ],
@@ -791,13 +969,13 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
     };
   }, [docVersion, tab.id, setReading]);
 
-  // Jump to the requested line whenever a tab is revealed with a line.
+  // Jump to the requested line (and column) whenever a tab is revealed with one.
   useEffect(() => {
     if (docVersion === 0) return;
     const line = targetLine ?? lineFromHash(window.location.hash);
-    if (line != null) jumpToLine(line);
+    if (line != null) revealAt(line, targetLine != null ? targetColumn : undefined);
     if (targetLine != null) useAppStore.getState().consumeLineTarget(tab.id);
-  }, [docVersion, tab.revealToken, targetLine, jumpToLine, tab.id]);
+  }, [docVersion, tab.revealToken, targetLine, targetColumn, revealAt, tab.id]);
 
   // Support links like file://...#L42 while the viewer is already open.
   useEffect(() => {
@@ -859,27 +1037,25 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
 
   const openDefinitionCandidate = useCallback(
     (candidate: DefinitionCandidate) => {
-      if (!candidate.external) {
-        useAppStore.getState().openFile(candidate.path, {
-          line: candidate.line,
-          workspaceId: workspace.id,
-        });
-        return;
-      }
-      // Dependency / standard-library source lives outside the workspace roots.
-      // Grant read access to that one file, then open it as a read-only tab in
-      // the current workspace instead of switching to standalone-file mode.
       void (async () => {
         try {
-          await api.grantRead(candidate.path);
+          // Dependency / standard-library source lives outside the workspace
+          // roots. Grant read access to that one file, then open it as a
+          // read-only tab in the current workspace instead of switching to
+          // standalone-file mode.
+          if (candidate.external) await api.grantRead(candidate.path);
+          // Reading first settles the column and lets the next viewer render
+          // without a blank frame (the viewer consumes the prefetched file).
+          const file = await prefetchFile(candidate.path).catch(() => null);
           const state = useAppStore.getState();
-          if (state.activeWorkspaceId) {
-            state.openFile(candidate.path, {
-              line: candidate.line,
-              workspaceId: state.activeWorkspaceId,
-              external: true,
-            });
-          }
+          const workspaceId = candidate.external ? state.activeWorkspaceId : workspace.id;
+          if (!workspaceId) return;
+          state.openFile(candidate.path, {
+            line: candidate.line,
+            column: refineColumn(file, candidate),
+            workspaceId,
+            external: candidate.external || undefined,
+          });
         } catch {
           setToast(tRef.current("code.definitionNotFound"));
         }
@@ -888,165 +1064,102 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
     [workspace.id],
   );
 
+  /** Jump to one candidate and remember where the jump started for Go Back. */
+  const navigateToCandidate = useCallback(
+    (candidate: DefinitionCandidate, origin: NavLocation | null) => {
+      if (origin) recordJumpOrigin(origin);
+      if (candidate.path === path) {
+        revealAt(candidate.line, candidate.column, candidate.name);
+        viewRef.current?.focus();
+        return;
+      }
+      openDefinitionCandidate(candidate);
+    },
+    [openDefinitionCandidate, path, revealAt],
+  );
+
+  const navigateRef = useRef(navigateToCandidate);
+  navigateRef.current = navigateToCandidate;
+
+  /** One candidate jumps, several open the picker, none shows the toast. */
+  const presentCandidates = useCallback(
+    (
+      candidates: DefinitionCandidate[],
+      point: { x: number; y: number },
+      origin: NavLocation | null,
+    ) => {
+      if (candidates.length === 0) {
+        setToast(tRef.current("code.definitionNotFound"));
+        return;
+      }
+      if (candidates.length === 1) {
+        navigateToCandidate(candidates[0], origin);
+        return;
+      }
+      setDefinitionMenu({ ...point, hits: candidates.slice(0, 20), origin });
+    },
+    [navigateToCandidate],
+  );
+
   const handleDefinitionClick = useCallback(
     (event: MouseEvent, view: EditorView): boolean => {
       const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
       if (pos == null) return false;
-      const word = view.state.wordAt(pos);
+      // Keywords, comments, strings and numbers have nothing to visit.
+      const word = symbolRangeAt(view.state, pos);
       if (!word) return false;
+      view.dispatch({ effects: closeHoverTooltips });
       const name = view.state.sliceDoc(word.from, word.to);
       const localLine = view.state.doc.lineAt(pos).number;
       const text = view.state.doc.toString();
+      const point = { x: event.clientX, y: event.clientY };
+      const origin = originAt(word.from);
+      const seq = ++definitionSeqRef.current;
+      const current = () => seq === definitionSeqRef.current;
 
-      // A Go qualified symbol (pkg.Symbol) must be resolved through its import
-      // before falling back to a same-name search, otherwise local functions
-      // can shadow the imported package.
-      if (path.endsWith(".go") && isTauri) {
-        const line = view.state.doc.lineAt(word.from);
-        const prefix = view.state.sliceDoc(line.from, word.from);
-        const qualifier = /([A-Za-z_]\w*)\s*\.\s*$/.exec(prefix)?.[1];
-        // s.handle() / client.Do(): a local receiver or variable owns the
-        // qualifier. Do not mistake it for an unaliased import package.
-        const qualifierIsLocal = Boolean(
-          qualifier && findLocalDeclaration(path, text, qualifier, localLine) !== null,
-        );
-        const entries = qualifier && !qualifierIsLocal ? parseGoImportEntries(text) : [];
-        const importPath = qualifier && !qualifierIsLocal ? parseGoImports(text).get(qualifier) : undefined;
-        if (qualifier && !importPath) {
-          // Common Go packages do not match their import path basename
-          // (github.com/redis/go-redis/v9 exposes package redis). Ask the
-          // resolver for the real package clause and retry.
-          const unaliased = entries.filter((entry) => !entry.alias);
-          if (unaliased.length > 0) {
-            event.preventDefault();
-            const point = { x: event.clientX, y: event.clientY };
-            void (async () => {
-              try {
-                const resolved = await Promise.all(
-                  unaliased.map((entry) =>
-                    api.goResolveImport(workspace.path, path, entry.path),
-                  ),
-                );
-                const match = resolved.find((item) => item.packageName === qualifier);
-                if (!match?.dir) {
-                  setToast(tRef.current("code.definitionNotFound"));
-                  return;
-                }
-                const goHits = await api.goFindSymbols(match.dir, name, false);
-                if (goHits.length === 0) {
-                  setToast(tRef.current("code.definitionNotFound"));
-                  return;
-                }
-                const candidates: DefinitionCandidate[] = goHits.map((hit) => ({
-                  path: hit.path,
-                  line: hit.line,
-                  label: hit.path.split("/").pop() + " : " + hit.line,
-                  external: match.external,
-                }));
-                if (candidates.length === 1) openDefinitionCandidate(candidates[0]);
-                else setDefinitionMenu({ ...point, hits: candidates.slice(0, 20) });
-              } catch {
-                setToast(tRef.current("code.definitionNotFound"));
-              }
-            })();
-            return true;
-          }
-        }
-        if (importPath) {
-          event.preventDefault();
-          const point = { x: event.clientX, y: event.clientY };
-          void (async () => {
-            try {
-              const resolved = await api.goResolveImport(workspace.path, path, importPath);
-              if (!resolved.dir) {
-                setToast(tRef.current("code.definitionNotFound"));
-                return;
-              }
-              const goHits = await api.goFindSymbols(resolved.dir, name, false);
-              if (goHits.length === 0) {
-                setToast(tRef.current("code.definitionNotFound"));
-                return;
-              }
-              const candidates: DefinitionCandidate[] = goHits.map((hit) => ({
-                path: hit.path,
-                line: hit.line,
-                label: hit.path.split("/").pop() + " : " + hit.line,
-                external: resolved.external,
-              }));
-              if (candidates.length === 1) {
-                openDefinitionCandidate(candidates[0]);
-              } else {
-                setDefinitionMenu({ ...point, hits: candidates.slice(0, 20) });
-              }
-            } catch {
+      // A language provider (Go, Python) owns the whole lookup: scopes,
+      // imports, receivers and members. Without one (other languages, the
+      // browser preview) the generic path below runs.
+      const languageProvider = providerRef.current;
+      if (languageProvider) {
+        event.preventDefault();
+        const offset = Math.min(Math.max(pos, word.from), word.to - 1);
+        void languageProvider
+          .definition({ path, text, offset })
+          .then((result) => {
+            if (!current()) return;
+            if (result.kind === "none") {
               setToast(tRef.current("code.definitionNotFound"));
+              return;
             }
-          })();
-          return true;
-        }
+            presentCandidates(result.locations.map(locationCandidate), point, origin);
+          })
+          .catch(() => {
+            if (current()) setToast(tRef.current("code.definitionNotFound"));
+          });
+        return true;
       }
 
-      // Python: resolve the imported module first, then search its def/class
-      // declarations. Local modules stay in the workspace; site-packages
-      // sources open in a read-only external tab.
-      if (path.endsWith(".py") && isTauri) {
-        const pythonImports = parsePythonImports(text);
-        const prefix = view.state.sliceDoc(view.state.doc.lineAt(word.from).from, word.from);
-        const qualifier = /([A-Za-z_]\w*)\s*\.\s*$/.exec(prefix)?.[1];
-        const target = pythonImports.symbols.get(name) ??
-          (qualifier ? pythonImports.qualifiers.get(qualifier) : undefined);
-        if (target) {
-          event.preventDefault();
-          const point = { x: event.clientX, y: event.clientY };
-          void (async () => {
-            try {
-              const resolved = await api.pyResolveImport(
-                workspace.path,
-                path,
-                target.module,
-                target.level,
-              );
-              const root = resolved.path ?? resolved.dir;
-              if (!root) {
-                setToast(tRef.current("code.definitionNotFound"));
-                return;
-              }
-              const pyHits = await api.pyFindSymbols(
-                root,
-                target.importedName ?? name,
-              );
-              if (pyHits.length === 0) {
-                setToast(tRef.current("code.definitionNotFound"));
-                return;
-              }
-              const candidates: DefinitionCandidate[] = pyHits.map((hit) => ({
-                path: hit.path,
-                line: hit.line,
-                label: hit.path.split("/").pop() + " : " + hit.line,
-                external: resolved.external,
-              }));
-              if (candidates.length === 1) openDefinitionCandidate(candidates[0]);
-              else setDefinitionMenu({ ...point, hits: candidates.slice(0, 20) });
-            } catch {
-              setToast(tRef.current("code.definitionNotFound"));
-            }
-          })();
-          return true;
-        }
-      }
       // A local declaration shadows a top-level declaration with the same name.
       const localDeclaration = findLocalDeclaration(path, text, name, localLine);
       if (localDeclaration !== null && localDeclaration !== localLine) {
         event.preventDefault();
-        jumpToLine(localDeclaration);
+        navigateToCandidate(
+          { path, line: localDeclaration, name, label: name, external: false },
+          origin,
+        );
         return true;
       }
+      // Go and Python outlines list fields and methods as children; only
+      // top-level declarations stand in for a same-name definition.
+      const topLevelOnly = /\.(?:go|pyi?)$/.test(path);
       const local = extractCodeSymbols(path, text).filter(
-        (symbol) => symbol.name === name && symbol.line !== localLine,
+        (symbol) =>
+          symbol.name === name && symbol.line !== localLine && (!topLevelOnly || symbol.depth === 0),
       );
       if (local.length > 0) {
         event.preventDefault();
-        jumpToLine(local[0].line);
+        navigateToCandidate({ path, line: local[0].line, name, label: name, external: false }, origin);
         return true;
       }
       const roots = rootsOf(workspace);
@@ -1068,6 +1181,7 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
           }),
         ),
       ).then((settled) => {
+        if (!current()) return;
         const candidates: DefinitionCandidate[] = [];
         const seen = new Set<string>();
         for (const result of settled) {
@@ -1079,24 +1193,19 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
             candidates.push({
               path: hit.path,
               line: hit.line,
-              label: hit.relPath + " : " + hit.line,
+              column: hit.column,
+              name,
+              label: previewLabel(hit.preview, name),
+              detail: hit.relPath + ":" + hit.line,
               external: false,
             });
           }
         }
-        if (candidates.length === 0) {
-          setToast(tRef.current("code.definitionNotFound"));
-          return;
-        }
-        if (candidates.length === 1) {
-          openDefinitionCandidate(candidates[0]);
-          return;
-        }
-        setDefinitionMenu({ x: event.clientX, y: event.clientY, hits: candidates.slice(0, 20) });
+        presentCandidates(candidates, point, origin);
       });
       return true;
     },
-    [jumpToLine, openDefinitionCandidate, path, workspace],
+    [navigateToCandidate, originAt, path, presentCandidates, workspace],
   );
   definitionClickRef.current = handleDefinitionClick;
   const copyLinkForLine = useCallback(
@@ -1124,16 +1233,60 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
     updateSettings({ wordWrap: !settingsRef.current.wordWrap });
   }, [updateSettings]);
 
+  /** Identifier for Find All References at `pos` (the cursor by default). */
+  const referenceNameAt = useCallback((pos?: number): string | null => {
+    const view = viewRef.current;
+    if (!view) return null;
+    const range = symbolRangeAt(view.state, pos ?? view.state.selection.main.head);
+    if (!range || range.importPath) return null;
+    return view.state.sliceDoc(range.from, range.to);
+  }, []);
+
+  // VS Code's Find All References, approximated by a case-sensitive whole-word
+  // search over files with the same extension.
+  const findReferences = useCallback(
+    (name: string) => {
+      const extension = /\.([^./]+)$/.exec(path)?.[1] ?? "";
+      useAppStore.getState().requestSearch({
+        query: name,
+        caseSensitive: true,
+        wholeWord: true,
+        regex: false,
+        include: extension ? "*." + extension : "",
+      });
+    },
+    [path],
+  );
+  const canSearchWorkspace = rootsOf(workspace).length > 0;
+
+  const findReferencesAtCursor = useCallback((): boolean => {
+    if (!canSearchWorkspace) return false;
+    const name = referenceNameAt();
+    if (!name) return false;
+    findReferences(name);
+    return true;
+  }, [canSearchWorkspace, findReferences, referenceNameAt]);
+  const findReferencesRef = useRef(findReferencesAtCursor);
+  findReferencesRef.current = findReferencesAtCursor;
+
   // Lume context menu: replaces the WebView's native menu inside the editor.
-  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; reference: string | null } | null>(null);
+  const contextMenuOpenRef = useRef(false);
+  contextMenuOpenRef.current = menu !== null;
 
   const handleContextMenu = useCallback(
     (event: ReactMouseEvent) => {
       event.preventDefault();
       event.stopPropagation();
-      setMenu({ x: event.clientX, y: event.clientY });
+      viewRef.current?.dispatch({ effects: closeHoverTooltips });
+      const pos = viewRef.current?.posAtCoords({ x: event.clientX, y: event.clientY }) ?? null;
+      setMenu({
+        x: event.clientX,
+        y: event.clientY,
+        reference: pos == null ? null : referenceNameAt(pos),
+      });
     },
-    [],
+    [referenceNameAt],
   );
 
   const handleMenuKey = useCallback(
@@ -1141,10 +1294,21 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
       if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
       event.preventDefault();
       const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-      setMenu({ x: rect.left + 28, y: rect.top + 28 });
+      setMenu({ x: rect.left + 28, y: rect.top + 28, reference: referenceNameAt() });
     },
-    [],
+    [referenceNameAt],
   );
+
+  // Mouse back / forward buttons (3 / 4) inside the viewer, as in VS Code.
+  const handleNavigationButtons = useCallback((event: ReactMouseEvent) => {
+    if (event.button === 3) {
+      event.preventDefault();
+      goBack();
+    } else if (event.button === 4) {
+      event.preventDefault();
+      goForward();
+    }
+  }, []);
 
   const getSelectionText = useCallback(() => {
     const view = viewRef.current;
@@ -1200,11 +1364,12 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
 
   const handleGoToLine = useCallback(
     (line: number) => {
+      recordOrigin();
       jumpToLine(line);
       setGoLineOpen(false);
       viewRef.current?.focus();
     },
-    [jumpToLine],
+    [jumpToLine, recordOrigin],
   );
 
   const closeGoToLine = useCallback(() => {
@@ -1232,7 +1397,12 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
   } as React.CSSProperties;
 
   return (
-    <div className="code-root" style={fontStyle} data-notice={hasNotice ? "true" : "false"}>
+    <div
+      className="code-root"
+      style={fontStyle}
+      data-notice={hasNotice ? "true" : "false"}
+      onMouseUp={handleNavigationButtons}
+    >
       {status === "ready" && content?.truncated ? (
         <div className="code-notice">
           <FileWarning size={15} className="code-notice__icon" />
@@ -1566,14 +1736,17 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
             <Menu
               x={definitionMenu.x}
               y={definitionMenu.y}
-              minWidth={260}
+              minWidth={300}
+              className="code-definition-menu"
               onClose={() => setDefinitionMenu(null)}
-              items={definitionMenu.hits.map((hit) => ({
-                id: hit.path + ":" + hit.line,
+              items={definitionMenu.hits.map((hit, index) => ({
+                id: hit.path + ":" + hit.line + ":" + index,
                 label: hit.label,
-                icon: FileText,
+                detail: hit.detail,
+                title: hit.detail ? hit.label + "\n" + hit.detail : hit.label,
+                icon: definitionKindIcon(hit.kind),
                 onSelect: () => {
-                  openDefinitionCandidate(hit);
+                  navigateToCandidate(hit, definitionMenu.origin);
                   setDefinitionMenu(null);
                 },
               }))}
@@ -1597,6 +1770,10 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
                 openExternal: openDefaultApp,
                 find: openFind,
                 goToLine: openGoToLine,
+                findReferences:
+                  menu.reference && canSearchWorkspace
+                    ? () => findReferences(menu.reference as string)
+                    : undefined,
               })}
             />
           ) : null}
