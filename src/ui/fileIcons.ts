@@ -47,6 +47,8 @@ export interface FileIconSpec {
 const TS_EXT = new Set(["ts", "tsx", "mts", "cts"]);
 const JS_EXT = new Set(["js", "jsx", "mjs", "cjs"]);
 const RUST_EXT = new Set(["rs"]);
+// Go modules and workspaces are Go project files, not generic configuration.
+const GO_NAMES = new Set(["go.mod", "go.work"]);
 const PY_EXT = new Set(["py", "pyi", "pyw"]);
 const GO_EXT = new Set(["go"]);
 const CODE_EXT = new Set([
@@ -55,11 +57,14 @@ const CODE_EXT = new Set([
   "zig", "sol", "proto", "graphql", "gql", "prisma", "tf", "hcl", "sql", "pl", "pm", "f90", "m",
   "vb", "fs", "fsx", "elm", "v", "asm", "groovy", "tex", "sty", "cls", "mm",
   "glsl", "hlsl", "wgsl", "vert", "frag", "cmake", "bzl", "nix", "dhall", "jsonnet", "libsonnet", "rego", "qml", "xaml",
+  // Assembly, templates, snapshots and diagram sources are read as code.
+  "s", "tmpl", "tpl", "gotmpl", "j2", "jinja", "jinja2", "njk", "hbs", "mustache", "ejs", "snap", "mmd", "nsh", "rc",
 ]);
-const MD_EXT = new Set(["md", "markdown", "mdx", "mdown", "mkd", "mdoc", "rst", "adoc", "qmd", "rmd"]);
+const MD_EXT = new Set(["md", "markdown", "mdx", "mdown", "mkd", "mdoc", "rst", "adoc", "qmd", "rmd", "mdc"]);
 const TEXT_EXT = new Set([
   "txt", "text", "log", "srt", "vtt", "nfo", "epub", "mobi", "azw3",
   "ics", "vcf", "eml", "bib", "strings",
+  "out", "err", "stdout", "stderr", "golden",
 ]);
 const JSON_EXT = new Set([
   "json", "jsonc", "json5", "jsonl", "ndjson", "webmanifest", "map", "tsbuildinfo", "har",
@@ -73,6 +78,7 @@ const CONFIG_EXT = new Set([
   "pem", "crt", "cer", "csr", "der", "p12", "pfx", "mobileprovision", "entitlements", "xcscheme",
   "storyboard", "xib", "resx", "kml", "gpx", "desktop", "cabal", "mk", "ninja", "bazel",
   "code-workspace", "sublime-project", "pbxproj", "xcconfig", "gradle", "csproj", "sln", "iml", "vbproj", "props", "targets", "nuspec",
+  "rels", "manifest", "in", "gyp", "gypi", "dockerfile", "makefile",
 ]);
 const LOCK_EXT = new Set(["lock", "lockb"]);
 const STYLE_EXT = new Set(["css", "scss", "sass", "less", "styl", "pcss"]);
@@ -84,7 +90,7 @@ const IMAGE_EXT = new Set([
 ]);
 const SVG_EXT = new Set(["svg", "svgz"]);
 const PATCH_EXT = new Set(["patch", "diff", "rej"]);
-const SHELL_EXT = new Set(["sh", "bash", "zsh", "fish", "ps1", "bat", "cmd"]);
+const SHELL_EXT = new Set(["sh", "bash", "zsh", "fish", "ps1", "bat", "cmd", "bats"]);
 const ARCHIVE_EXT = new Set([
   "zip", "zipx", "tar", "gz", "tgz", "bz2", "xz", "7z", "rar", "zst",
   "jar", "war", "nupkg", "cab", "arj", "lz4", "lz", "lzma", "asar", "crx", "cbz", "cbr",
@@ -92,10 +98,10 @@ const ARCHIVE_EXT = new Set([
 ]);
 const DISK_EXT = new Set(["dmg", "iso", "img", "vhd", "vhdx", "vmdk", "qcow2"]);
 const PKG_EXT = new Set(["pkg", "mpkg", "exe", "msi", "msix", "msixbundle", "app", "appx", "apk", "aab", "ipa", "deb", "rpm", "xip"]);
-const DB_EXT = new Set(["db", "sqlite", "sqlite2", "sqlite3", "mdb", "accdb", "duckdb", "sqlite-wal", "sqlite-shm"]);
-const FONT_EXT = new Set(["woff", "woff2", "ttf", "otf", "ttc", "otc", "eot"]);
+const DB_EXT = new Set(["db", "sqlite", "sqlite2", "sqlite3", "mdb", "accdb", "duckdb", "sqlite-wal", "sqlite-shm", "db-wal", "db-shm"]);
+const FONT_EXT = new Set(["woff", "woff2", "ttf", "otf", "ttc", "otc", "eot", "pfb", "pfa", "pfm", "afm"]);
 const BINARY_EXT = new Set([
-  "dll", "so", "dylib", "a", "lib", "o", "class", "pyc", "wasm",
+  "dll", "so", "dylib", "a", "lib", "o", "class", "pyc", "wasm", "node", "syso", "elf", "bin", "pack", "bcmap",
   "onnx", "pt", "pth", "ckpt", "safetensors", "pkl", "pickle", "h5", "hdf5", "tflite", "mlmodel", "gguf", "msgpack",
 ]);
 const VIDEO_EXT = new Set([
@@ -127,17 +133,31 @@ function extensionOf(name: string): string {
 
 const LOCK_NAMES = new Set([
   "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "cargo.lock", "gemfile.lock",
-  "composer.lock", "poetry.lock", "uv.lock", "flake.lock", "bun.lockb", "go.sum",
+  "composer.lock", "poetry.lock", "uv.lock", "flake.lock", "bun.lockb", "go.sum", "go.work.sum",
+  "pipfile.lock", "package.resolved", "mix.lock", "pubspec.lock", "podfile.lock",
 ]);
 
 const GIT_NAMES = new Set([
   ".gitignore", ".gitattributes", ".gitmodules", ".gitkeep", ".gitconfig", "codeowners",
+  ".mailmap", ".git-blame-ignore-revs",
 ]);
 
 const CONFIG_NAMES = new Set([
   "dockerfile", "containerfile", "makefile", "justfile", "procfile", "cmakelists.txt",
   ".editorconfig", ".npmrc", ".nvmrc", ".prettierrc", ".eslintrc", ".babelrc", ".dockerignore",
+  "gemfile", "rakefile", "podfile", "brewfile", "vagrantfile", "jenkinsfile", "pipfile", "caddyfile",
+  "taskfile", "tiltfile", "earthfile", "meson.build", "build", "workspace",
+  ".python-version", ".node-version", ".ruby-version", ".java-version", ".tool-versions", ".envrc",
 ]);
+
+// Plain-text project documents that are usually written without an extension.
+const TEXT_NAMES = new Set([
+  "notice", "patents", "authors", "contributors", "copying", "changelog", "changes", "history",
+  "version", "todo", "maintainers", "owners", "manifest.in",
+]);
+
+// Suffixes that wrap another file type: config.json.example, app.yaml.template.
+const WRAPPER_EXT = new Set(["example", "sample", "template", "dist", "orig", "bak", "old", "tmp"]);
 
 const NAME_SPECIALS: Record<string, readonly [GlyphId, FileTone]> = {
   ".env": ["config", "config"],
@@ -201,12 +221,23 @@ function spec(glyph: GlyphId, tone: FileTone): FileIconSpec {
 function fileSpec(name: string): FileIconSpec {
   const lower = name.toLowerCase();
 
+  if (GO_NAMES.has(lower)) return spec("go", "go");
   if (LOCK_NAMES.has(lower)) return spec("lock", "lock");
   if (GIT_NAMES.has(lower)) return spec("git", "git");
   if (CONFIG_NAMES.has(lower)) return spec("config", "config");
+  if (TEXT_NAMES.has(lower)) return spec("text", "text");
   const named = NAME_SPECIALS[lower];
   if (named) return spec(named[0], named[1]);
-  if (lower.startsWith("dockerfile") || lower.startsWith("makefile")) return spec("config", "config");
+  // .env.production, .env.staging, …
+  if (lower.startsWith(".env.")) return spec("config", "config");
+  // Dockerfile.dev, backend.Dockerfile, CNAP-Dockerfile, Makefile.am
+  if (lower.startsWith("dockerfile") || lower.endsWith("dockerfile") || lower.startsWith("makefile")) {
+    return spec("config", "config");
+  }
+  // Tool dotfiles: .eslintignore, .prettierignore, .swcrc, .browserslistrc, .vimrc
+  if (lower.startsWith(".") && lower.indexOf(".", 1) < 0 && (lower.endsWith("ignore") || lower.endsWith("rc"))) {
+    return spec("config", "config");
+  }
   if (lower.startsWith("readme") && !MD_EXT.has(extensionOf(lower))) {
     // A bare README is prose; markdown READMEs already resolve to the md family.
     return spec("text", "md");
@@ -248,6 +279,10 @@ function fileSpec(name: string): FileIconSpec {
   if (CONFIG_EXT.has(ext)) return spec("config", "config");
   if (TEXT_EXT.has(ext)) return spec("text", "text");
   if (CODE_EXT.has(ext)) return spec("code", "code");
+  if (WRAPPER_EXT.has(ext)) {
+    const inner = lower.slice(0, lower.length - ext.length - 1);
+    if (inner && extensionOf(inner)) return fileSpec(inner);
+  }
   return spec("file", "muted");
 }
 
