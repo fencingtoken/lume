@@ -18,6 +18,7 @@
     "test:ui": "node tests/e2e/e2e.mjs && node tests/e2e/e2e-extras.mjs",
     "test:e2e:all": "node tests/e2e/run-all.mjs",
     "build:app": "tauri build --bundles app",
+    "build:qa": "tauri build --bundles app --config src-tauri/tauri.qa.conf.json",
     "build:app:fast": "bash scripts/build-app-fast.sh",
     "release:dmg": "bash scripts/release-dmg.sh"
   },

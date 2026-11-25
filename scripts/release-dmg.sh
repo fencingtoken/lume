@@ -18,8 +18,10 @@ NOTARIZE=0
 VERSION="$(node -p "require('./src-tauri/tauri.conf.json').version")"
 ARCH="$(uname -m)"
 APP="$ROOT/src-tauri/target/release/bundle/macos/Lume.app"
-DIST="$ROOT/dist"
-DMG="$DIST/Lume-${VERSION}-${ARCH}.dmg"
+# release/, not dist/: dist/ is Vite's outDir and the next `pnpm build` wipes it.
+OUT="$ROOT/release"
+DMG="$OUT/Lume-${VERSION}-${ARCH}.dmg"
+VOLUME_ICON="$ROOT/src-tauri/icons/icon.icns"
 
 echo "==> gates"
 pnpm typecheck
@@ -41,14 +43,42 @@ else
 fi
 
 echo "==> stage DMG"
-mkdir -p "$DIST"
-STAGE="$(mktemp -d)"
-trap 'rm -rf "$STAGE"' EXIT
+mkdir -p "$OUT"
+WORK="$(mktemp -d)"
+STAGE="$WORK/stage"
+MOUNT="$WORK/mnt"
+cleanup() {
+  [[ -d "$MOUNT" ]] && hdiutil detach "$MOUNT" -quiet 2>/dev/null || true
+  rm -rf "$WORK"
+}
+trap cleanup EXIT
+mkdir -p "$STAGE"
 cp -R "$APP" "$STAGE/Lume.app"
 ln -s /Applications "$STAGE/Applications"
-# ULMO (LZMA) is noticeably smaller than UDZO/zlib and still mounts on
-# every supported macOS version. Slower to create, smaller to download.
-hdiutil create -volname "Lume" -srcfolder "$STAGE" -ov -format ULMO "$DMG" >/dev/null
+cp "$VOLUME_ICON" "$STAGE/.VolumeIcon.icns"
+
+# Build read-write first so the volume root can carry the custom-icon flag,
+# then compress. ULMO (LZMA) is noticeably smaller than UDZO/zlib and still
+# mounts on every supported macOS version. Slower to create, smaller to download.
+RW="$WORK/Lume-rw.dmg"
+hdiutil create -volname "Lume" -srcfolder "$STAGE" -ov -format UDRW "$RW" >/dev/null
+
+# SetFile ships with the Xcode Command Line Tools; /usr/bin/SetFile is only a
+# shim without them, so resolve it through xcrun.
+SETFILE=""
+if xcode-select -p >/dev/null 2>&1; then
+  SETFILE="$(xcrun --find SetFile 2>/dev/null || true)"
+fi
+if [[ -n "$SETFILE" && -x "$SETFILE" ]]; then
+  mkdir -p "$MOUNT"
+  hdiutil attach "$RW" -nobrowse -noautoopen -mountpoint "$MOUNT" >/dev/null
+  "$SETFILE" -a C "$MOUNT"
+  hdiutil detach "$MOUNT" -quiet
+  rmdir "$MOUNT"
+else
+  echo "    SetFile not found (install Xcode Command Line Tools): volume keeps the generic disk icon"
+fi
+hdiutil convert "$RW" -format ULMO -ov -o "$DMG" >/dev/null
 
 if [[ "$NOTARIZE" == "1" ]]; then
   echo "==> notarize"

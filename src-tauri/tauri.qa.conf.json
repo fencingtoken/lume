@@ -1,0 +1,14 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Lume QA",
+  "identifier": "com.lume.reader.qa",
+  "bundle": {
+    "icon": [
+      "icons/qa/32x32.png",
+      "icons/qa/128x128.png",
+      "icons/qa/128x128@2x.png",
+      "icons/qa/icon.icns",
+      "icons/qa/icon.ico"
+    ]
+  }
+}

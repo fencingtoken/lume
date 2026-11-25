@@ -1,194 +1,368 @@
 #!/usr/bin/env python3
-"""Generate Lume's macOS app icon.
+"""Generate every Lume brand asset from one geometry.
 
 The mark is the product's name made literal: a warm crescent (lume = light)
-inside a deep-ink squircle.
+on a night-ink squircle. This script is the single source of truth for
 
-Design notes
-------------
-* Canvas follows Apple's macOS icon grid: the squircle occupies ~82 % of the
-  artboard, so Lume sits beside native icons in the Dock without looking
-  oversized. A soft contact shadow is baked in.
-* The squircle is a superellipse (n = 5), not a rounded rectangle; that is the
-  curvature Apple's icon grid uses.
-* Palette comes from src/styles/tokens.css (Ink): ink #0e1015 / #15181f,
-  accent #e3a267, cream #f4e9d8.
-* The crescent is deliberately bold — its body is ~22 % of its bounding box,
-  i.e. ~2 px at a 16 px Dock size — so the mark reads as a moon at 16 px
-  instead of degrading into a hairline arc. It is optically centred on its
-  bounding box, not on the outer circle.
+* the macOS app icon: src-tauri/icons/{app-icon,icon}.png, 32x32.png,
+  128x128.png, 128x128@2x.png, icon.icns, icon.ico;
+* the QA build icon (teal tile + amber "QA" badge): src-tauri/icons/qa/*;
+* the favicon: public/favicon.svg + public/favicon-32.png;
+* the in-app <Logo> path data (printed with --print-svg; paste into
+  src/ui/Logo.tsx when the geometry changes).
 
-Usage:  python3 scripts/make-app-icon.py
+Design rules (v2)
+-----------------
+* Crescent = outer circle r 1.0 minus inner circle r 0.72 offset (0.36, -0.13).
+  Its back is 0.66 r thick (v1: 0.82 r inner, 0.46 r back), so the horns still
+  taper but the body survives at 16 px.
+* Mark height = 0.62 of the squircle (v1: 0.55, which read as ~52 % in the
+  Dock). Optically centred on its bounding box, nudged 2 % right.
+* Tile: Apple grid (squircle n = 5, 80.8 % of the artboard, soft contact
+  shadow) at 64 px and up. The ink is lifted and blue-shifted (#2c3345 ->
+  #131620) so Lume is a night sky, not a second black tile next to Terminal.
+* Small masters are drawn, not downscaled: 16 and 32 px use a 14/28 px
+  squircle, a pixel-snapped crescent box (10/20 px) whose horn tips are
+  hardened by a coverage curve, flat colours, no glow, no rim, no shadow.
+* QA: identical mark on a teal tile; an amber "QA" pill from 64 px up. At 16
+  and 32 px the tile hue alone separates it.
+
+Usage:  python3 scripts/assets/make-app-icon.py [--print-svg]
+Needs numpy + Pillow; iconutil (macOS) for .icns.
 """
 
 from __future__ import annotations
 
 import math
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageFilter
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-SS = 2048          # supersampled working canvas
-OUT = 1024         # shipped size
-CONTENT = 0.808    # squircle share of the artboard (Apple grid)
-SUPER_N = 5.0      # superellipse exponent
+ROOT = Path(__file__).resolve().parents[2]
+ICONS = ROOT / "src-tauri" / "icons"
+PUBLIC = ROOT / "public"
 
-# Crescent, in units of the outer radius.
-MOON_R = 1.0
-MOON_INNER_R = 0.82
-MOON_OFFSET = (0.26, -0.09)      # inner circle displacement (right, up)
-MOON_BOX = 0.55                  # crescent bounding box as a share of content
+SUPER_N = 5.0
+INNER_R = 0.72
+OFFSET = (0.36, -0.13)            # inner circle displacement (right, up)
+MARK = 0.62                       # crescent box height / squircle side
+NUDGE = (0.022, 0.004)            # optical offset of the box, share of squircle
+BAND = 0.335                      # QA badge band top, share of squircle below centre
 
-# Ink palette (src/styles/tokens.css).
-INK_TOP = np.array([26, 30, 40], dtype=np.float32)       # lifted #181c26
-INK_BOTTOM = np.array([10, 12, 16], dtype=np.float32)    # #0a0c10
-CREAM_TOP = np.array([255, 248, 236], dtype=np.float32)  # #fff8ec
-CREAM_BOTTOM = np.array([240, 209, 166], dtype=np.float32)  # #f0d1a6
-CREAM_SHADE = np.array([213, 170, 119], dtype=np.float32)   # concave face
-WARM = np.array([227, 162, 103], dtype=np.float32)       # #e3a267 accent
-
-
-def smoothstep(edge0: float, edge1: float, x: np.ndarray) -> np.ndarray:
-    t = np.clip((x - edge0) / (edge1 - edge0), 0.0, 1.0)
-    return t * t * (3.0 - 2.0 * t)
+C = lambda h: np.array([int(h[i:i + 2], 16) for i in (1, 3, 5)], dtype=np.float32)
+RELEASE = {"top": C("#2c3345"), "bottom": C("#131620")}
+QA = {"top": C("#1f5c5a"), "bottom": C("#0c2a2b")}
+CREAM_TOP = C("#fff6e6")
+CREAM_BOTTOM = C("#efcc9a")
+CREAM_SHADE = C("#d6a873")       # concave face, large sizes only
+AMBER = C("#e3a267")              # ink accent token
+BADGE_TEXT = C("#2a1a0c")
 
 
-def grid(size: int) -> tuple[np.ndarray, np.ndarray]:
-    coords = np.arange(size, dtype=np.float32) + 0.5
-    return np.meshgrid(coords, coords)
-
-
-def superellipse_mask(size: int, content: float, n: float) -> np.ndarray:
-    """Anti-aliased superellipse ('squircle') coverage in [0, 1]."""
-    half = content * size / 2.0
-    xx, yy = grid(size)
-    xx = xx - size / 2.0
-    yy = yy - size / 2.0
-    field = (np.abs(xx) / half) ** n + (np.abs(yy) / half) ** n
-    distance = (1.0 - field) * half  # approximate pixel distance to the edge
-    return smoothstep(-0.9, 0.9, distance)
-
-
-def disk_field(size: int, cx: float, cy: float, radius: float) -> np.ndarray:
-    """Signed distance to a disk: positive inside."""
-    xx, yy = grid(size)
-    return radius - np.hypot(xx - cx, yy - cy)
-
-
-def disk_mask(size: int, cx: float, cy: float, radius: float) -> np.ndarray:
-    return smoothstep(-0.9, 0.9, disk_field(size, cx, cy, radius))
-
-
-def crescent_local_box() -> tuple[float, float, float, float]:
-    """Bounding box of the two-circle crescent in local units.
-
-    Sampling the boolean expression is simpler and safer than solving the
-    analytic tangency cases, and it runs once at import.
-    """
-    res = 600
-    coords = np.linspace(-1.05, 1.05, res, dtype=np.float32)
-    xx, yy = np.meshgrid(coords, coords)
-    outer = np.hypot(xx, yy) <= MOON_R
-    inner = np.hypot(xx - MOON_OFFSET[0], yy - MOON_OFFSET[1]) <= MOON_INNER_R
-    inside = outer & ~inner
-    xs = coords[np.where(inside.any(axis=0))[0]]
-    ys = coords[np.where(inside.any(axis=1))[0]]
+# ── geometry ────────────────────────────────────────────────────────────────
+def crescent_box() -> tuple[float, float, float, float]:
+    """Bounding box of the crescent in local units (sampled; runs once)."""
+    c = np.linspace(-1.05, 1.05, 1400, dtype=np.float64)
+    xx, yy = np.meshgrid(c, c)
+    inside = (np.hypot(xx, yy) <= 1.0) & (np.hypot(xx - OFFSET[0], yy - OFFSET[1]) > INNER_R)
+    xs = c[np.where(inside.any(axis=0))[0]]
+    ys = c[np.where(inside.any(axis=1))[0]]
     return float(xs.min()), float(xs.max()), float(ys.min()), float(ys.max())
 
 
+BOX = crescent_box()
+
+
+def place(side: float, mark: float = MARK, nudge=NUDGE, snap: float | None = None):
+    """Outer centre, scale for a squircle of 'side' units centred at 0.
+
+    snap: pixel size in these units; the box top/bottom land on pixel edges.
+    """
+    x0, x1, y0, y1 = BOX
+    scale = mark * side / (y1 - y0)
+    cx = nudge[0] * side - (x0 + x1) / 2 * scale
+    cy = nudge[1] * side - (y0 + y1) / 2 * scale
+    if snap:
+        top = cy + y0 * scale
+        cy += round(top / snap) * snap - top
+        left = cx + x0 * scale
+        cx += round(left / snap) * snap - left
+    return cx, cy, scale
+
+
+def circle_intersections():
+    d = math.hypot(*OFFSET)
+    a = (1 - INNER_R ** 2 + d * d) / (2 * d)
+    h = math.sqrt(1 - a * a)
+    ux, uy = OFFSET[0] / d, OFFSET[1] / d
+    px, py = a * ux, a * uy
+    return (px + h * uy, py - h * ux), (px - h * uy, py + h * ux)
+
+
+def squircle_quadrant_beziers():
+    """Two cubics approximating one quadrant of |x|^n + |y|^n = 1."""
+    m = 2 ** (-1 / SUPER_N)                      # 45 degree point (m, m)
+    t = np.linspace(0, 1, 60)
+
+    def err(k1, k2):
+        # (1,0) -> (m,m): tangent vertical at start, (-1,1)/sqrt2 at end.
+        p0, p3 = np.array([1.0, 0.0]), np.array([m, m])
+        p1 = p0 + [0, k1]
+        p2 = p3 + np.array([1, -1]) / math.sqrt(2) * k2
+        b = ((1 - t) ** 3)[:, None] * p0 + (3 * (1 - t) ** 2 * t)[:, None] * p1 \
+            + (3 * (1 - t) * t * t)[:, None] * p2 + (t ** 3)[:, None] * p3
+        f = np.abs(b[:, 0]) ** SUPER_N + np.abs(b[:, 1]) ** SUPER_N
+        return float(np.abs(f - 1).max()), (p0, p1, p2, p3)
+
+    # Keep the handles inside the unit box so the outline never leaves the viewBox.
+    k2_max = (1 - m) * math.sqrt(2)
+    best = min((err(k1, k2) for k1 in np.linspace(0.2, 0.7, 51) for k2 in np.linspace(0.02, k2_max, 39)),
+               key=lambda r: r[0])
+    return best[1]
+
+
+# ── raster ──────────────────────────────────────────────────────────────────
+def spec_for(px: int) -> dict:
+    """Per-size master. Small sizes are tuned on the pixel grid, not scaled."""
+    if px <= 16:
+        return {"side": 14, "mark": 10 / 14, "snap": True, "flat": True}
+    if px <= 32:
+        return {"side": 28, "mark": 20 / 28, "snap": True, "flat": True}
+    return {"side": 0.808 * px, "mark": MARK, "snap": False, "flat": False}
+
+
+def lerp(a, b, t):
+    return a * (1.0 - t[..., None]) + b * t[..., None]
+
+
+def smoothstep(e0, e1, x):
+    t = np.clip((x - e0) / (e1 - e0), 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
+
+
+def render(px: int, palette: dict, qa: bool = False) -> Image.Image:
+    sp = spec_for(px)
+    ss = max(2, min(64, 2048 // px))
+    size = px * ss
+    side = sp["side"]
+    half = side / 2.0
+    # Sample centres in final-pixel units, origin at the artboard centre.
+    u = (np.arange(size, dtype=np.float32) + 0.5) / ss - px / 2.0
+    xx, yy = np.meshgrid(u, u)
+    aa = 0.5 / ss                                    # half a supersample
+
+    field = (np.abs(xx) / half) ** SUPER_N + (np.abs(yy) / half) ** SUPER_N
+    tile = np.clip(((1.0 - field) * half / SUPER_N) / (2 * aa) + 0.5, 0, 1)
+
+    mark, nudge = sp["mark"], NUDGE
+    if qa and px >= 64:
+        # Make room for the badge band: smaller mark, lifted 4 % of the tile.
+        mark, nudge = 0.58, (NUDGE[0], NUDGE[1] - 0.04)
+    cx, cy, scale = place(side, mark, nudge, 1.0 if sp["snap"] else None)
+    ix, iy = cx + OFFSET[0] * scale, cy + OFFSET[1] * scale
+    d_out = scale - np.hypot(xx - cx, yy - cy)
+    d_in = np.hypot(xx - ix, yy - iy) - INNER_R * scale
+    moon = np.clip(np.minimum(d_out, d_in) / (2 * aa) + 0.5, 0, 1)
+
+    ramp = np.clip((yy + half) / side, 0, 1)
+    body = lerp(palette["top"], palette["bottom"], ramp)
+    cream = lerp(CREAM_TOP, CREAM_BOTTOM, ramp)
+
+    if not sp["flat"]:
+        # Faint warm pool behind the mark, hairline rim light, shaded concave face.
+        glow = np.clip(1 - np.hypot(xx - cx * 0.4, yy - cy * 0.4) / (0.46 * side), 0, 1) ** 2
+        body = body + glow[..., None] * (AMBER - body) * 0.10
+        rim = smoothstep(0.986, 1.0, field) * (1 - smoothstep(1.0, 1.012, field))
+        body = body + (rim * (0.18 * (1 - ramp) + 0.03))[..., None] * (C("#fffaf0") - body)
+        face = 1 - smoothstep(0.0, 0.16 * scale, np.maximum(d_in, 0))
+        cream = lerp(cream, CREAM_SHADE, face * 0.42)
+
+    if qa and px >= 64:
+        band = np.clip((yy - BAND * side) / (2 * aa) + 0.5, 0, 1)
+        body = lerp(body, AMBER, band)
+
+    rgb = lerp(body, cream, moon)
+    alpha = tile
+    img = Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8), "RGB").convert("RGBA")
+    img.putalpha(Image.fromarray((alpha * 255).astype(np.uint8), "L"))
+
+    if qa and px >= 128:
+        draw_badge_text(img, size, side * ss, ss)
+
+    if not sp["flat"]:
+        shadow = Image.fromarray((tile * 255).astype(np.uint8), "L").filter(ImageFilter.GaussianBlur(size * 0.022))
+        moved = Image.new("L", (size, size), 0)
+        moved.paste(shadow, (0, int(size * 0.010)))
+        layer = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        layer.putalpha(moved.point(lambda v: v * 74 // 255))
+        img = Image.alpha_composite(layer, img)
+
+    out = img.resize((px, px), Image.BOX)
+    if sp["flat"]:
+        out = harden(out, px, palette)
+    return out
+
+
+def harden(img: Image.Image, px: int, palette: dict) -> Image.Image:
+    """Push half-covered crescent pixels toward ink or cream.
+
+    Box-filtered horns fade over 2-3 px into a smudge; a coverage curve ends
+    them on a crisp pixel instead. The tile edge is left alone.
+    """
+    a = np.asarray(img, dtype=np.float32)
+    rgb, alpha = a[..., :3], a[..., 3]
+    ramp = np.clip((np.arange(px, dtype=np.float32)[:, None] + 0.5 - px / 2 + spec_for(px)["side"] / 2)
+                   / spec_for(px)["side"], 0, 1) * np.ones((1, px), np.float32)
+    ink = lerp(palette["top"], palette["bottom"], ramp)
+    cream = lerp(CREAM_TOP, CREAM_BOTTOM, ramp)
+    span = np.maximum(np.abs(cream - ink).sum(-1), 1)
+    t = np.clip((np.abs(rgb - ink).sum(-1)) / span, 0, 1)
+    # 16 px needs the hard curve to keep horns; 32 px only trims the fade.
+    t = smoothstep(0.18, 0.82, t) if px <= 16 else smoothstep(0.06, 0.94, t)
+    rgb = lerp(ink, cream, t)
+    return Image.fromarray(np.dstack([rgb, alpha]).clip(0, 255).astype(np.uint8), "RGBA")
+
+
+def badge_font(px_height: float) -> ImageFont.FreeTypeFont:
+    for path in ("/System/Library/Fonts/SFNSRounded.ttf", "/System/Library/Fonts/SFNS.ttf"):
+        try:
+            font = ImageFont.truetype(path, int(px_height))
+            try:
+                font.set_variation_by_name("Bold")
+            except Exception:
+                pass
+            return font
+        except OSError:
+            continue
+    return ImageFont.load_default(int(px_height))
+
+
+def draw_badge_text(img: Image.Image, size: int, side: float, ss: int) -> None:
+    band_top = size / 2 + BAND * side
+    band_bottom = size / 2 + 0.5 * side
+    font = badge_font((band_bottom - band_top) * 0.78)
+    draw = ImageDraw.Draw(img)
+    cx, cy = size / 2, (band_top + band_bottom) / 2 - side * 0.006
+    draw.text((cx, cy), "QA", font=font, fill=tuple(int(v) for v in BADGE_TEXT) + (255,), anchor="mm")
+
+
+# ── vector (Logo, favicon) ──────────────────────────────────────────────────
+def f(v: float) -> str:
+    return f"{v:.2f}".rstrip("0").rstrip(".")
+
+
+def squircle_path(view: float) -> str:
+    p0, p1, p2, p3 = squircle_quadrant_beziers()
+    h = view / 2
+    segs = []
+    for sx, sy in ((1, 1), (-1, 1), (-1, -1), (1, -1)):
+        quad = [(p0, p1, p2, p3), (p3[::-1], p2[::-1], p1[::-1], p0[::-1])]
+        if sx * sy < 0:  # walk mirrored quadrants in reverse to stay continuous
+            quad = [tuple(reversed(c)) for c in reversed(quad)]
+        for a, b, c, d in quad:
+            pts = [(h + sx * q[0] * h, h + sy * q[1] * h) for q in (b, c, d)]
+            segs.append("C" + " ".join(f"{f(x)} {f(y)}" for x, y in pts))
+    start = (h + h, h)
+    return f"M{f(start[0])} {f(start[1])}" + "".join(segs) + "Z"
+
+
+def crescent_path(view: float, side: float, mark: float) -> str:
+    cx, cy, scale = place(side, mark)
+    (ax, ay), (bx, by) = circle_intersections()
+    tx = lambda x, y: (view / 2 + cx + x * scale, view / 2 + cy + y * scale)
+    (x1, y1), (x2, y2) = tx(ax, ay), tx(bx, by)
+    ro, ri = scale, INNER_R * scale
+    # Outer arc runs the long way round the left; inner arc returns through the
+    # inner circle's far side. Spans decide the large-arc flags.
+    ia = math.atan2(ay - OFFSET[1], ax - OFFSET[0])
+    ib = math.atan2(by - OFFSET[1], bx - OFFSET[0])
+    inner_span = (ia - ib) % (2 * math.pi)
+    large_inner = 1 if inner_span > math.pi else 0
+    return (f"M{f(x1)} {f(y1)}A{f(ro)} {f(ro)} 0 1 0 {f(x2)} {f(y2)}"
+            f"A{f(ri)} {f(ri)} 0 {large_inner} 1 {f(x1)} {f(y1)}Z")
+
+
+def svg_parts(view: float, side: float, mark: float) -> dict:
+    return {"tile": squircle_path(view), "moon": crescent_path(view, side, mark)}
+
+
+def write_favicon() -> None:
+    parts = svg_parts(32, 32, 10 / 14)
+    hexs = lambda c: "#" + "".join(f"{int(v):02x}" for v in c)
+    svg = f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <defs>
+    <linearGradient id="t" x1="0" y1="0" x2="0" y2="32" gradientUnits="userSpaceOnUse">
+      <stop stop-color="{hexs(RELEASE["top"])}"/><stop offset="1" stop-color="{hexs(RELEASE["bottom"])}"/>
+    </linearGradient>
+    <linearGradient id="m" x1="0" y1="5" x2="0" y2="27" gradientUnits="userSpaceOnUse">
+      <stop stop-color="{hexs(CREAM_TOP)}"/><stop offset="1" stop-color="{hexs(CREAM_BOTTOM)}"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#t)" d="{parts["tile"]}"/>
+  <path fill="url(#m)" d="{parts["moon"]}"/>
+</svg>
+'''
+    PUBLIC.mkdir(exist_ok=True)
+    (PUBLIC / "favicon.svg").write_text(svg)
+    full_bleed(render(32, RELEASE)).save(PUBLIC / "favicon-32.png")
+
+
+def full_bleed(img: Image.Image) -> Image.Image:
+    """Browser tabs have no Dock grid: crop the 28 px squircle to the canvas."""
+    return img.crop((2, 2, 30, 30)).resize((32, 32), Image.LANCZOS)
+
+
+# ── outputs ─────────────────────────────────────────────────────────────────
+ICONSET = [(16, 1), (16, 2), (32, 1), (32, 2), (128, 1), (128, 2), (256, 1), (256, 2), (512, 1), (512, 2)]
+
+
+def write_set(dest: Path, palette: dict, qa: bool) -> None:
+    dest.mkdir(parents=True, exist_ok=True)
+    cache: dict[int, Image.Image] = {}
+
+    def get(px: int) -> Image.Image:
+        if px not in cache:
+            cache[px] = render(px, palette, qa) if px <= 64 else master.resize((px, px), Image.LANCZOS)
+        return cache[px]
+
+    master = render(1024, palette, qa)
+    cache[1024] = master
+    master.save(dest / "app-icon.png")
+    get(512).save(dest / "icon.png")
+    get(32).save(dest / "32x32.png")
+    get(128).save(dest / "128x128.png")
+    get(256).save(dest / "128x128@2x.png")
+    # Pillow takes the largest frame as the base and uses appended frames of
+    # matching size verbatim, so 16/32 keep their hand-tuned masters.
+    get(256).save(dest / "icon.ico", sizes=[(16, 16), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)],
+                  append_images=[get(16), get(32), get(48), get(64), get(128)])
+    if shutil.which("iconutil"):
+        with tempfile.TemporaryDirectory() as tmp:
+            iconset = Path(tmp) / "icon.iconset"
+            iconset.mkdir()
+            for pt, scale in ICONSET:
+                name = f"icon_{pt}x{pt}{'@2x' if scale == 2 else ''}.png"
+                get(pt * scale).save(iconset / name)
+            subprocess.run(["iconutil", "-c", "icns", str(iconset), "-o", str(dest / "icon.icns")], check=True)
+    else:
+        print("iconutil not found: icon.icns not rebuilt (macOS only)")
+    print("wrote", dest.relative_to(ROOT))
+
+
 def main() -> None:
-    size = SS
-    content = CONTENT * size
-    center = size / 2.0
-    xx, yy = grid(size)
-    ramp = np.linspace(0.0, 1.0, size, dtype=np.float32)[:, None]
-
-    # ── Squircle body ────────────────────────────────────────────────────────
-    shape = superellipse_mask(size, CONTENT, SUPER_N)
-
-    body = np.empty((size, size, 3), dtype=np.float32)
-    for channel in range(3):
-        body[:, :, channel] = INK_TOP[channel] * (1.0 - ramp) + INK_BOTTOM[channel] * ramp
-
-    # Warm light pooling behind the crescent, so the ink never feels flat.
-    glow = np.clip(
-        1.0 - np.hypot(xx - (center - 0.03 * content), yy - (center + 0.01 * content)) / (0.48 * content),
-        0.0,
-        1.0,
-    ) ** 2.0
-    body += glow[:, :, None] * (WARM - body) * 0.16
-
-    # Top sheen.
-    sheen = np.clip((0.42 - ramp) / 0.42, 0.0, 1.0) ** 1.6
-    body += sheen[:, :, None] * np.array([255, 246, 232], dtype=np.float32) * 0.030
-
-    # Inner rim light just inside the squircle edge (hairline, brighter at top).
-    half = content / 2.0
-    radial_x = np.abs(xx - center) / half
-    radial_y = np.abs(yy - center) / half
-    field = radial_x ** SUPER_N + radial_y ** SUPER_N
-    rim = smoothstep(0.988, 1.0, field) * (1.0 - smoothstep(1.0, 1.012, field))
-    rim_weight = 0.20 * (1.0 - ramp) + 0.03
-    body += (rim * rim_weight)[:, :, None] * (np.array([255, 250, 240], dtype=np.float32) - body)
-
-    # ── Crescent placement ───────────────────────────────────────────────────
-    x_min, x_max, y_min, y_max = crescent_local_box()
-    box_w = x_max - x_min
-    box_h = y_max - y_min
-    scale = (MOON_BOX * content) / max(box_w, box_h)
-    box_center = ((x_min + x_max) / 2.0, (y_min + y_max) / 2.0)
-    # Optical nudge: a hair right of dead centre, as Apple's marks do.
-    anchor = (center + 0.022 * content, center + 0.004 * content)
-    outer_c = (anchor[0] - box_center[0] * scale, anchor[1] - box_center[1] * scale)
-    inner_c = (outer_c[0] + MOON_OFFSET[0] * scale, outer_c[1] + MOON_OFFSET[1] * scale)
-    r_out = MOON_R * scale
-    r_in = MOON_INNER_R * scale
-
-    outer = disk_mask(size, outer_c[0], outer_c[1], r_out)
-    inner = disk_mask(size, inner_c[0], inner_c[1], r_in)
-    crescent = np.clip(outer - inner, 0.0, 1.0)
-
-    # ── Crescent shading ─────────────────────────────────────────────────────
-    crescent_rgb = np.empty((size, size, 3), dtype=np.float32)
-    for channel in range(3):
-        crescent_rgb[:, :, channel] = CREAM_TOP[channel] * (1.0 - ramp) + CREAM_BOTTOM[channel] * ramp
-
-    # Concave face falls off toward the inner edge: reads as a lit solid.
-    inner_distance = np.hypot(xx - inner_c[0], yy - inner_c[1]) - r_in
-    inner_face = 1.0 - smoothstep(0.0, 0.085 * content, np.maximum(inner_distance, 0.0))
-    crescent_rgb = crescent_rgb * (1.0 - inner_face[:, :, None] * 0.48) + CREAM_SHADE * (inner_face[:, :, None] * 0.48)
-
-    # Outer edge catches a soft highlight so the thin tips keep some light.
-    outer_distance = r_out - np.hypot(xx - outer_c[0], yy - outer_c[1])
-    edge_light = 1.0 - smoothstep(0.0, 0.030 * content, np.maximum(outer_distance, 0.0))
-    crescent_rgb = crescent_rgb * (1.0 - edge_light[:, :, None] * 0.28) + np.array([255, 252, 246], dtype=np.float32) * (edge_light[:, :, None] * 0.28)
-
-    # ── Composite ────────────────────────────────────────────────────────────
-    rgb = body.copy()
-    alpha = shape.copy()
-    crescent_alpha = crescent * shape
-    rgb = rgb * (1.0 - crescent_alpha[:, :, None]) + crescent_rgb * crescent_alpha[:, :, None]
-    alpha = np.maximum(alpha, crescent_alpha)
-
-    base = Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8), "RGB").convert("RGBA")
-    base.putalpha(Image.fromarray(np.clip(alpha * 255.0, 0, 255).astype(np.uint8), "L"))
-
-    # Soft contact shadow under the squircle (Apple icons carry one).
-    shadow_img = Image.fromarray(np.clip(shape * 255.0, 0, 255).astype(np.uint8), "L")
-    shadow_img = shadow_img.filter(ImageFilter.GaussianBlur(size * 0.022))
-    shifted = Image.new("L", (size, size), 0)
-    shifted.paste(shadow_img, (0, int(size * 0.010)))
-    shadow_alpha = np.asarray(shifted, dtype=np.float32) * (74.0 / 255.0)
-
-    shadow_layer = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    shadow_layer.putalpha(Image.fromarray(np.clip(shadow_alpha, 0, 255).astype(np.uint8), "L"))
-    canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    canvas = Image.alpha_composite(canvas, shadow_layer)
-    canvas = Image.alpha_composite(canvas, base)
-
-    canvas = canvas.resize((OUT, OUT), Image.LANCZOS)
-    canvas.save("src-tauri/icons/app-icon.png")
-    print("wrote src-tauri/icons/app-icon.png", canvas.size)
+    if "--print-svg" in sys.argv:
+        for k, v in svg_parts(24, 24, MARK).items():
+            print(f"{k}: {v}")
+        return
+    write_set(ICONS, RELEASE, qa=False)
+    write_set(ICONS / "qa", QA, qa=True)
+    write_favicon()
+    print("wrote public/favicon.svg, public/favicon-32.png")
 
 
 if __name__ == "__main__":

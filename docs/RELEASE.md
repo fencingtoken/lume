@@ -41,6 +41,18 @@ Test the optimized bundle, not the dev binary:
   `~/Library/Application Support/com.lume.reader/`.
 - Remove the app and that support directory to simulate a first install.
 
+### QA build alongside the real app
+
+```bash
+pnpm tauri build --bundles app --config src-tauri/tauri.qa.conf.json
+```
+
+`src-tauri/tauri.qa.conf.json` overrides the identifier
+(`com.lume.reader.qa`), the product name (`Lume QA.app`) and the icon set
+(`src-tauri/icons/qa/`: teal tile, amber "QA" band from 64 px up). It keeps its
+own state in `~/Library/Application Support/com.lume.reader.qa/` and can sit
+in the Dock next to the release build without being mistaken for it.
+
 ## 3. DMG for other people to try
 
 ```bash
@@ -48,8 +60,13 @@ bash scripts/release-dmg.sh
 ```
 
 The script builds the release `.app`, signs it ad-hoc when no Developer ID is
-configured, creates `dist/Lume-<version>-<arch>.dmg` with an `Applications`
-shortcut, verifies the image and prints its SHA-256.
+configured, creates `release/Lume-<version>-<arch>.dmg` with an `Applications`
+shortcut and the Lume volume icon, verifies the image and prints its SHA-256.
+The DMG goes to `release/` (git-ignored) because `dist/` is Vite's output
+directory and the next `pnpm build` empties it. The volume icon needs
+`SetFile` from the Xcode Command Line Tools; without them the script says so
+and the volume keeps the generic disk icon. The DMG has no Finder background
+or window layout yet.
 
 An ad-hoc DMG is fine for internal trials but **not** a public release:
 

@@ -10,7 +10,7 @@ disk, film/play, note, photo frame, bound notebook, folder).
 - Renderer: `src/assets/icons/GlyphSvg.tsx` → `src/ui/FileTypeIcon.tsx`
 - Mapping: `src/lib/fileIcons.ts` (`fileIconFor(name, isDir, expanded)`)
 - Colour: `src/styles/file-icons.css` (light base + `[data-mode="dark"]` overrides)
-- App icon: `scripts/assets/make-app-icon.py` → `src-tauri/icons/app-icon.png` → `pnpm tauri icon`
+- Brand (app icon, QA icon, favicon, `<Logo>`): `scripts/assets/make-app-icon.py`, see §10
 
 Nothing else draws file icons. If a new surface needs one, render `<FileTypeIcon>`;
 do not inline a lucide file icon, or the same file will show two different shapes.
@@ -212,6 +212,35 @@ MP4 **play**, MP3 **note**, TS/RS/MD **letters** are identifiable without readin
 
 ## 10. App icon
 
-Unchanged from the original work: `scripts/assets/make-app-icon.py` renders the Dock icon at
-2048px and downsamples to 1024 using Apple's squircle grid, the ink palette and the
-cream crescent. Regenerate with `pnpm tauri icon src-tauri/icons/app-icon.png`.
+One artwork everywhere: a cream crescent on a night-ink squircle. The Dock icon, the
+QA icon, the favicon and the in-app `<Logo>` all come from
+`scripts/assets/make-app-icon.py`:
+
+```bash
+python3 scripts/assets/make-app-icon.py              # needs numpy + Pillow; iconutil for .icns
+python3 scripts/assets/make-app-icon.py --print-svg  # path data for src/ui/Logo.tsx
+```
+
+Do **not** run `pnpm tauri icon` afterwards: it would replace the hand-tuned 16/32 px
+masters with plain downscales.
+
+| Rule | Value |
+| --- | --- |
+| Crescent | outer r 1.0 minus inner r 0.72 at offset (0.36, -0.13); back 0.66 r thick (v1: 0.82 r inner, 0.46 r) |
+| Mark size | crescent box = 62 % of the squircle (v1: 55 %), nudged 2 % right |
+| Tile | superellipse n = 5, 80.8 % of the artboard, contact shadow, from 64 px up |
+| Ink | `#2c3345` → `#131620`, lifted and blue-shifted so it is not a second Terminal tile |
+| Cream | `#fff6e6` → `#efcc9a`; concave-face shade `#d6a873` from 64 px up |
+| 16 px master | 14 px squircle, 10 px crescent box snapped to whole pixels, coverage curve hardens the horns; flat colour, no glow/rim/shadow |
+| 32 px master | 28 px squircle, 20 px box, lighter coverage curve; flat colour |
+| QA | same mark on teal `#1f5c5a` → `#0c2a2b`; amber band with "QA" from 64/128 px up, mark lifted 4 % and 58 % tall |
+| Favicon | `public/favicon.svg` (full-bleed squircle, 16 px proportions) + `favicon-32.png` |
+| `<Logo>` | same squircle + crescent as SVG, fixed colours (no theme accent), `useId` gradient ids |
+
+Outputs: `src-tauri/icons/{app-icon.png,icon.png,32x32.png,128x128.png,128x128@2x.png,icon.icns,icon.ico}`
+and the same set under `src-tauri/icons/qa/` (used by `src-tauri/tauri.qa.conf.json`).
+The DMG volume icon reuses `icon.icns` (`scripts/release-dmg.sh`).
+
+Files in `src-tauri/icons/` that nothing references (left over from `pnpm tauri icon`;
+they still show the v1 artwork): `64x64.png`, `StoreLogo.png` and the Windows
+`Square*Logo.png` set (30, 44, 71, 89, 107, 142, 150, 284, 310).
