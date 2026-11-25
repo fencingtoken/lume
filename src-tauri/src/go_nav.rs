@@ -77,8 +77,13 @@ pub async fn go_resolve_import(
 
 /// Find declaration hits for an exact symbol name in one package directory.
 #[tauri::command]
-pub async fn go_find_symbols(dir: String, name: String) -> Result<Vec<GoSymbolHit>, String> {
-    crate::blocking::run(move || find_symbols_sync(&dir, &name)).await
+pub async fn go_find_symbols(
+    dir: String,
+    name: String,
+    include_methods: Option<bool>,
+) -> Result<Vec<GoSymbolHit>, String> {
+    let include_methods = include_methods.unwrap_or(true);
+    crate::blocking::run(move || find_symbols_sync_opts(&dir, &name, include_methods)).await
 }
 
 fn read_package_name(dir: &Path) -> Option<String> {
@@ -516,24 +521,56 @@ fn detected_go_env(key: &str) -> Option<PathBuf> {
     let mut guard = cache
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some(cached) = guard.get(key) {
-        return cached.clone();
+    if let Some(Some(cached)) = guard.get(key) {
+        return Some(cached.clone());
     }
     let value = probe_go_env(key);
-    guard.insert(key.to_string(), value.clone());
+    if value.is_some() {
+        guard.insert(key.to_string(), value.clone());
+    }
     value
 }
 
 fn probe_go_env(key: &str) -> Option<PathBuf> {
-    let output = Command::new("go").args(["env", key]).output().ok()?;
-    if !output.status.success() {
-        return None;
+    if let Ok(value) = std::env::var(key) {
+        if !value.trim().is_empty() {
+            return Some(PathBuf::from(value.trim()));
+        }
     }
-    let value = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    if value.is_empty() {
-        return None;
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    let candidates = [
+        PathBuf::from("go"),
+        PathBuf::from("/opt/homebrew/bin/go"),
+        PathBuf::from("/usr/local/go/bin/go"),
+        home.join(".goenv/shims/go"),
+        home.join("go/bin/go"),
+    ];
+    for go in candidates {
+        let Ok(output) = Command::new(&go).args(["env", key]).output() else {
+            continue;
+        };
+        if !output.status.success() {
+            continue;
+        }
+        let value = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if !value.is_empty() {
+            return Some(PathBuf::from(value));
+        }
     }
-    Some(PathBuf::from(value))
+    if key == "GOMODCACHE" {
+        let gopath = std::env::var_os("GOPATH")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join("go"));
+        let path = gopath.join("pkg/mod");
+        return path.is_dir().then_some(path);
+    }
+    if key == "GOROOT" {
+        let path = PathBuf::from("/usr/local/go");
+        return path.is_dir().then_some(path);
+    }
+    None
 }
 
 // ---------------------------------------------------------------------------
@@ -542,6 +579,14 @@ fn probe_go_env(key: &str) -> Option<PathBuf> {
 
 /// Synchronous symbol search used by the command and by unit tests.
 pub fn find_symbols_sync(dir: &str, name: &str) -> Result<Vec<GoSymbolHit>, String> {
+    find_symbols_sync_opts(dir, name, true)
+}
+
+pub fn find_symbols_sync_opts(
+    dir: &str,
+    name: &str,
+    include_methods: bool,
+) -> Result<Vec<GoSymbolHit>, String> {
     let name = name.trim();
     if name.is_empty() {
         return Err("符号名称不能为空".to_string());
@@ -593,7 +638,7 @@ pub fn find_symbols_sync(dir: &str, name: &str) -> Result<Vec<GoSymbolHit>, Stri
             if hits.len() >= MAX_SYMBOL_HITS {
                 break 'files;
             }
-            let Some((kind, name_start)) = patterns.find(line) else {
+            let Some((kind, name_start)) = patterns.find(line, include_methods) else {
                 continue;
             };
             hits.push(GoSymbolHit {
@@ -621,6 +666,7 @@ pub fn find_symbols_sync(dir: &str, name: &str) -> Result<Vec<GoSymbolHit>, Stri
 /// navigation.
 struct DeclarationPatterns {
     funcs: Regex,
+    funcs_no_methods: Regex,
     types: Regex,
     vars: Regex,
     consts: Regex,
@@ -633,6 +679,7 @@ impl DeclarationPatterns {
             |pattern: String| Regex::new(&pattern).map_err(|_| "无法构建符号匹配规则".to_string());
         Ok(Self {
             funcs: build(format!(r"^func\s+(?:\([^)]*\)\s+)?({escaped})\b"))?,
+            funcs_no_methods: build(format!(r"^func\s+({escaped})\b"))?,
             types: build(format!(r"^type\s+({escaped})\b"))?,
             vars: build(format!(r"^var\s+({escaped})\b"))?,
             consts: build(format!(r"^const\s+({escaped})\b"))?,
@@ -640,9 +687,14 @@ impl DeclarationPatterns {
     }
 
     /// Return the declaration kind and the byte offset of the declared name.
-    fn find(&self, line: &str) -> Option<(&'static str, usize)> {
+    fn find(&self, line: &str, include_methods: bool) -> Option<(&'static str, usize)> {
+        let funcs = if include_methods {
+            &self.funcs
+        } else {
+            &self.funcs_no_methods
+        };
         for (kind, pattern) in [
-            ("func", &self.funcs),
+            ("func", funcs),
             ("type", &self.types),
             ("var", &self.vars),
             ("const", &self.consts),
@@ -822,5 +874,7 @@ mod tests {
         assert_eq!(hits[0].kind, "func");
         let methods = find_symbols_sync(&root.to_string_lossy(), "Reload").unwrap();
         assert_eq!(methods[0].kind, "func");
+        let no_methods = find_symbols_sync_opts(&root.to_string_lossy(), "Reload", false).unwrap();
+        assert!(no_methods.is_empty());
     }
 }

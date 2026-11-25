@@ -905,8 +905,13 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
         const line = view.state.doc.lineAt(word.from);
         const prefix = view.state.sliceDoc(line.from, word.from);
         const qualifier = /([A-Za-z_]\w*)\s*\.\s*$/.exec(prefix)?.[1];
-        const entries = qualifier ? parseGoImportEntries(text) : [];
-        const importPath = qualifier ? parseGoImports(text).get(qualifier) : undefined;
+        // s.handle() / client.Do(): a local receiver or variable owns the
+        // qualifier. Do not mistake it for an unaliased import package.
+        const qualifierIsLocal = Boolean(
+          qualifier && findLocalDeclaration(path, text, qualifier, localLine) !== null,
+        );
+        const entries = qualifier && !qualifierIsLocal ? parseGoImportEntries(text) : [];
+        const importPath = qualifier && !qualifierIsLocal ? parseGoImports(text).get(qualifier) : undefined;
         if (qualifier && !importPath) {
           // Common Go packages do not match their import path basename
           // (github.com/redis/go-redis/v9 exposes package redis). Ask the
@@ -927,7 +932,7 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
                   setToast(tRef.current("code.definitionNotFound"));
                   return;
                 }
-                const goHits = await api.goFindSymbols(match.dir, name);
+                const goHits = await api.goFindSymbols(match.dir, name, false);
                 if (goHits.length === 0) {
                   setToast(tRef.current("code.definitionNotFound"));
                   return;
@@ -957,7 +962,7 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
                 setToast(tRef.current("code.definitionNotFound"));
                 return;
               }
-              const goHits = await api.goFindSymbols(resolved.dir, name);
+              const goHits = await api.goFindSymbols(resolved.dir, name, false);
               if (goHits.length === 0) {
                 setToast(tRef.current("code.definitionNotFound"));
                 return;
@@ -1029,18 +1034,19 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
           return true;
         }
       }
+      // A local declaration shadows a top-level declaration with the same name.
+      const localDeclaration = findLocalDeclaration(path, text, name, localLine);
+      if (localDeclaration !== null && localDeclaration !== localLine) {
+        event.preventDefault();
+        jumpToLine(localDeclaration);
+        return true;
+      }
       const local = extractCodeSymbols(path, text).filter(
         (symbol) => symbol.name === name && symbol.line !== localLine,
       );
       if (local.length > 0) {
         event.preventDefault();
         jumpToLine(local[0].line);
-        return true;
-      }
-      const localDeclaration = findLocalDeclaration(path, text, name, localLine);
-      if (localDeclaration !== null && localDeclaration !== localLine) {
-        event.preventDefault();
-        jumpToLine(localDeclaration);
         return true;
       }
       const roots = rootsOf(workspace);
@@ -1055,7 +1061,7 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
             regex: true,
             caseSensitive: true,
             wholeWord: false,
-            include: null,
+            include: path.endsWith(".go") ? "*.go" : null,
             exclude: null,
             ignore: workspace.ignore ?? [],
             maxResults: 20,

@@ -202,11 +202,17 @@ function extractGoSymbols(text: string): CodeSymbol[] {
           (line.match(/{/g) ?? []).length - (line.match(/}/g) ?? []).length,
         );
       } else {
-        const names = trimmed.split("=")[0].split(",");
-        for (const raw of names) {
-          const name = /^([A-Za-z_]\w*)$/.exec(raw.trim())?.[1];
+        // var/const members can be typed (mu sync.Mutex), multi-name
+        // (a, b int) or iota values (A Kind = iota). Take the leading
+        // identifier from each comma-separated declaration.
+        for (const raw of trimmed.split("=")[0].split(",")) {
+          const name = /^([A-Za-z_]\w*)/.exec(raw.trim())?.[1];
           if (name) push(name, block === "const" ? "constant" : "variable", line, index);
         }
+        blockDepth = Math.max(
+          0,
+          (line.match(/{/g) ?? []).length - (line.match(/}/g) ?? []).length,
+        );
       }
       continue;
     }
@@ -322,12 +328,26 @@ export function findLocalDeclaration(
     );
   }
   if (patterns.length === 0) return null;
+  const goDeclares = (line: string): boolean => {
+    if (ext !== "go") return false;
+    const code = line.split("//")[0];
+    const assign = code.indexOf(":=");
+    const candidate = (assign >= 0 ? code.slice(0, assign) : code.replace(/^\s*(?:var|const)\s+/, ""))
+      .replace(/^\s*(?:if|for|switch|case)\s+/, "")
+      .replace(/[()]/g, "");
+    return candidate
+      .split(",")
+      .map((part) => part.trim().split(/\s+/)[0])
+      .includes(name);
+  };
   const lines = text.split(/\r?\n/);
   const limit = Math.min(atLine - 1, lines.length);
   for (let index = limit - 1; index >= 0; index -= 1) {
     const line = lines[index];
     if (!line.trim() || isCommentLine(line)) continue;
-    if (patterns.some((pattern) => pattern.test(line))) return index + 1;
+    if (goDeclares(line) || patterns.some((pattern) => pattern.test(line))) return index + 1;
+    // Do not resolve a local across a function boundary.
+    if (ext === "go" && /^\s*func\s/.test(line)) break;
   }
   return null;
 }

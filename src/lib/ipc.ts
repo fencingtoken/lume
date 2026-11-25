@@ -162,8 +162,8 @@ export const api = {
   searchText: (options: SearchOptions) => invoke<SearchResult>("search_text", { opts: options }),
   goResolveImport: (workspacePath: string, filePath: string, importPath: string) =>
     invoke<GoImportResolution>("go_resolve_import", { workspacePath, filePath, importPath }),
-  goFindSymbols: (dir: string, name: string) =>
-    invoke<GoSymbolHit[]>("go_find_symbols", { dir, name }),
+  goFindSymbols: (dir: string, name: string, includeMethods = true) =>
+    invoke<GoSymbolHit[]>("go_find_symbols", { dir, name, includeMethods }),
   pyResolveImport: (workspacePath: string, filePath: string, module: string, level: number) =>
     invoke<PyImportResolution>("py_resolve_import", {
       workspacePath,
