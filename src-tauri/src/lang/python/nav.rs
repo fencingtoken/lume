@@ -1,12 +1,12 @@
 //! Lightweight Python import resolution and declaration search.
 //!
-//! Declarations come from py_decl's scanner. Lookups follow what a reader
+//! Declarations come from decl's scanner. Lookups follow what a reader
 //! follows by hand: package re-exports (from .sub import X, star imports
 //! limited by __all__, X = sub.X) and class bases, each up to
 //! FOLLOW_DEPTH steps. Nothing is indexed ahead of time; scans are cached
 //! per file while its modification time and size are unchanged.
 
-use crate::py_decl::{self, PyDecl, PyDeclKind, PyFileScan, PyImport};
+use super::decl::{self, PyDecl, PyDeclKind, PyFileScan, PyImport};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
@@ -699,7 +699,7 @@ fn cached_scan(path: &Path) -> Option<Arc<PyFileScan>> {
         }
     }
     // Scan without holding the lock so parallel lookups do not queue up.
-    let scan = Arc::new(py_decl::scan_py_source(&read_source(path)?));
+    let scan = Arc::new(decl::scan_py_source(&read_source(path)?));
     let mut cache = lock();
     if cache.len() >= MAX_CACHED_SCANS {
         cache.clear();
@@ -1192,7 +1192,7 @@ mod tests {
                 } else if is_python_source(&path) {
                     if let Some(text) = read_source(&path) {
                         bytes += text.len();
-                        decls += py_decl::scan_py_source(&text).decls.len();
+                        decls += decl::scan_py_source(&text).decls.len();
                         files += 1;
                     }
                 }

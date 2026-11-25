@@ -122,7 +122,7 @@ fn declared_central_directory(file: &mut fs::File) -> Option<u64> {
 
 fn open_archive(path: &str) -> Result<Archive, String> {
     let canonical = fs::canonicalize(path.trim()).map_err(read_error)?;
-    crate::scope::require(&canonical)?;
+    crate::files::scope::require(&canonical)?;
     if !canonical.is_file() {
         return Err("This path is not a file".into());
     }
@@ -278,7 +278,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         if register {
-            crate::scope::register(&dir);
+            crate::files::scope::register(&dir);
         }
         dir
     }

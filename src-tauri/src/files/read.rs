@@ -83,7 +83,7 @@ pub(crate) fn fs_list_dir_sync(
     show_ignored: bool,
 ) -> Result<Vec<FileNode>, String> {
     let root = crate::workspace::canonical_dir(&workspace_path)?;
-    crate::scope::require(&root)?;
+    crate::files::scope::require(&root)?;
     let target = if rel_path.trim().is_empty() || rel_path == "." {
         root.clone()
     } else {
@@ -161,7 +161,7 @@ pub(crate) fn fs_read_binary_sync(
 ) -> Result<BinaryFile, String> {
     use base64::Engine as _;
     let canonical = fs::canonicalize(path.trim()).map_err(|e| format!("无法访问该文件（{e}）"))?;
-    crate::scope::require(&canonical)?;
+    crate::files::scope::require(&canonical)?;
     if !canonical.is_file() {
         return Err("该路径不是文件".into());
     }
@@ -205,7 +205,7 @@ pub(crate) fn fs_read_file_sync(
     max_bytes: Option<u64>,
 ) -> Result<FileContent, String> {
     let canonical = fs::canonicalize(path.trim()).map_err(|e| format!("无法访问该文件（{e}）"))?;
-    crate::scope::require(&canonical)?;
+    crate::files::scope::require(&canonical)?;
     if !canonical.is_file() {
         return Err("该路径不是文件".into());
     }
@@ -286,7 +286,7 @@ pub(crate) fn fs_file_index_sync(
     limit: Option<usize>,
 ) -> Result<Vec<String>, String> {
     let root: PathBuf = crate::workspace::canonical_dir(&workspace_path)?;
-    crate::scope::require(&root)?;
+    crate::files::scope::require(&root)?;
     let globs = build_globs(&ignore);
     let max = limit.unwrap_or(80_000);
 
@@ -623,7 +623,7 @@ mod tests {
         ] {
             fs::write(root.join(file), "x").unwrap();
         }
-        crate::scope::register(&root);
+        crate::files::scope::register(&root);
 
         let top = names(&root, "");
         assert!(top.contains(&"main.go".to_string()) && top.contains(&"src".to_string()));

@@ -161,7 +161,7 @@ pub(crate) fn fs_write_sync(
 ) -> Result<WriteResult, String> {
     let canonical = fs::canonicalize(path.trim()).map_err(|e| format!("无法访问该文件（{e}）"))?;
     // Saves need a workspace: a read grant (dependency source) stays read-only.
-    crate::scope::require_workspace(&canonical)?;
+    crate::files::scope::require_workspace(&canonical)?;
     let metadata = fs::metadata(&canonical).map_err(|e| format!("无法读取文件信息（{e}）"))?;
     if !metadata.is_file() {
         return Err("该路径不是文件".into());
@@ -302,9 +302,9 @@ mod tests {
         let registered = outside.join("scan.go");
         fs::write(&granted, "package fmt").unwrap();
         fs::write(&registered, "package fmt").unwrap();
-        crate::scope::grant_read(&granted);
+        crate::files::scope::grant_read(&granted);
         // fs_grant_read used to register the file like a workspace root.
-        crate::scope::register(&registered);
+        crate::files::scope::register(&registered);
 
         for path in [&granted, &registered] {
             assert!(fs_read_file_sync(path.to_string_lossy().to_string(), None).is_ok());

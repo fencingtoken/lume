@@ -62,8 +62,8 @@ pub async fn search_text(opts: SearchOptions) -> Result<SearchResult, String> {
 }
 
 fn run_search(opts: SearchOptions) -> Result<SearchResult, String> {
-    let root = super::workspace::canonical_dir(&opts.workspace_path)?;
-    crate::scope::require(&root)?;
+    let root = crate::workspace::canonical_dir(&opts.workspace_path)?;
+    crate::files::scope::require(&root)?;
     let query = opts.query.as_str();
     if query.trim().is_empty() {
         return Ok(SearchResult {
@@ -466,7 +466,7 @@ mod tests {
                 std::env::temp_dir().join(format!("lume-search-{}-{}", std::process::id(), id));
             let _ = fs::remove_dir_all(&root);
             fs::create_dir_all(&root).expect("create temp tree");
-            crate::scope::register(&root);
+            crate::files::scope::register(&root);
             Self { root }
         }
 
@@ -690,7 +690,7 @@ mod tests {
             tree.write(file, "needle\n");
         }
         let root = tree.root.join("app");
-        crate::scope::register(&root);
+        crate::files::scope::register(&root);
         let mut options = tree.options("needle");
         options.workspace_path = root.to_string_lossy().to_string();
         let mut paths = hit_paths(options);

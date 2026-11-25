@@ -73,8 +73,8 @@ fn locate_entry(raw: &str) -> Result<Entry, String> {
 /// canonical path. Read grants never allow file operations.
 fn require_entry_scope(entry: &Entry) -> Result<(), String> {
     match entry.path.parent() {
-        Some(parent) if entry.is_link => crate::scope::require_workspace(parent),
-        _ => crate::scope::require_workspace(&entry.path),
+        Some(parent) if entry.is_link => crate::files::scope::require_workspace(parent),
+        _ => crate::files::scope::require_workspace(&entry.path),
     }
 }
 
@@ -111,7 +111,7 @@ fn same_inode(_left: &fs::Metadata, _right: &fs::Metadata) -> bool {
 /// root is found through the parent: resolving the entry itself would follow a
 /// symlink to wherever it points.
 fn workspace_rel_path(path: &Path) -> String {
-    if let Some(root) = path.parent().and_then(crate::scope::root_for) {
+    if let Some(root) = path.parent().and_then(crate::files::scope::root_for) {
         if let Ok(rel) = path.strip_prefix(&root) {
             return rel.to_string_lossy().replace('\\', "/");
         }
@@ -176,7 +176,7 @@ pub(crate) fn fs_create_sync(path: String, kind: String) -> Result<FileNode, Str
     if !parent.is_dir() {
         return Err("父路径不是文件夹".into());
     }
-    crate::scope::require_workspace(&parent)?;
+    crate::files::scope::require_workspace(&parent)?;
     if path_has_git_component(&parent) {
         return Err("不能修改 .git 中的内容".into());
     }
@@ -216,7 +216,7 @@ pub(crate) fn fs_rename_sync(path: String, new_path: String) -> Result<FileNode,
     let entry = locate_entry(source_raw)?;
     require_entry_scope(&entry)?;
     let source = entry.path;
-    if !entry.is_link && crate::scope::is_root(&source) {
+    if !entry.is_link && crate::files::scope::is_root(&source) {
         return Err("不能重命名或移动工作区根目录".into());
     }
     if path_has_git_component(&source) {
@@ -245,7 +245,7 @@ pub(crate) fn fs_rename_sync(path: String, new_path: String) -> Result<FileNode,
     if !destination_parent.is_dir() {
         return Err("目标路径不是文件夹".into());
     }
-    crate::scope::require_workspace(&destination_parent)?;
+    crate::files::scope::require_workspace(&destination_parent)?;
     if path_has_git_component(&destination_parent) {
         return Err("不能修改 .git 中的内容".into());
     }
@@ -355,8 +355,8 @@ pub(crate) fn fs_copy_sync(
     }
     let source =
         fs::canonicalize(source_raw).map_err(|e| format!("无法访问该文件或文件夹（{e}）"))?;
-    crate::scope::require_workspace(&source)?;
-    if crate::scope::is_root(&source) {
+    crate::files::scope::require_workspace(&source)?;
+    if crate::files::scope::is_root(&source) {
         return Err("不能复制工作区根目录".into());
     }
     if path_has_git_component(&source) {
@@ -376,7 +376,7 @@ pub(crate) fn fs_copy_sync(
     if !destination_dir.is_dir() {
         return Err("目标路径不是文件夹".into());
     }
-    crate::scope::require_workspace(&destination_dir)?;
+    crate::files::scope::require_workspace(&destination_dir)?;
     if path_has_git_component(&destination_dir) {
         return Err("不能修改 .git 中的内容".into());
     }
@@ -428,7 +428,7 @@ pub(crate) fn fs_delete_to_trash_sync(path: String) -> Result<(), String> {
     }
     let entry = locate_entry(raw)?;
     require_entry_scope(&entry)?;
-    if !entry.is_link && crate::scope::is_root(&entry.path) {
+    if !entry.is_link && crate::files::scope::is_root(&entry.path) {
         return Err("不能删除工作区根目录".into());
     }
     if path_has_git_component(&entry.path) {
@@ -560,7 +560,7 @@ mod tests {
         let outside = outside_dir("ops-grant-outside");
         let granted = outside.join("print.go");
         fs::write(&granted, "package fmt").unwrap();
-        crate::scope::grant_read(&granted);
+        crate::files::scope::grant_read(&granted);
 
         assert!(fs_copy(path_str(&granted), path_str(&root), None).is_err());
         assert!(fs_rename(path_str(&granted), path_str(&root.join("print.go"))).is_err());

@@ -500,7 +500,7 @@ fn canonical_workspace(raw: &str) -> Result<PathBuf, String> {
     if !canonical.is_dir() {
         return Err("Only folders can be watched".into());
     }
-    if !crate::scope::is_allowed(&canonical) {
+    if !crate::files::scope::is_allowed(&canonical) {
         return Err("This folder is outside the opened workspaces".into());
     }
     Ok(canonical)

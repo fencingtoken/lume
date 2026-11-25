@@ -1,17 +1,8 @@
-mod app_menu;
-mod app_state;
-mod archive;
+mod app;
 mod blocking;
-mod file_watcher;
 mod files;
 mod git;
-mod go_decl;
-mod go_nav;
-mod protocol;
-mod py_decl;
-mod py_nav;
-mod scope;
-mod search;
+mod lang;
 mod terminal;
 mod workspace;
 
@@ -28,10 +19,10 @@ struct AppInfo {
 
 #[tauri::command]
 fn set_app_language(app: tauri::AppHandle, language: String) -> Result<(), String> {
-    let menu = app_menu::build(&app, &language).map_err(|error| error.to_string())?;
+    let menu = app::menu::build(&app, &language).map_err(|error| error.to_string())?;
     app.set_menu(menu).map_err(|error| error.to_string())?;
     #[cfg(target_os = "macos")]
-    app_menu::remove_system_edit_items();
+    app::menu::remove_system_edit_items();
     Ok(())
 }
 
@@ -88,7 +79,7 @@ fn fs_grant_read(path: String) -> Result<(), String> {
     if !canonical.is_file() {
         return Err("Not a file".into());
     }
-    crate::scope::grant_read(&canonical);
+    crate::files::scope::grant_read(&canonical);
     Ok(())
 }
 
@@ -109,7 +100,7 @@ pub fn run() {
         .on_menu_event(|app, event| {
             let id = event.id().as_ref();
             if id == "quit" {
-                app_menu::request_quit(app);
+                app::menu::request_quit(app);
                 return;
             }
             if matches!(
@@ -134,34 +125,34 @@ pub fn run() {
             // Live PTY sessions; the reader threads remove themselves when a shell exits.
             app.manage(terminal::TerminalState::default());
             // Read-only filesystem watchers, one per opened workspace.
-            app.manage(file_watcher::WatchState::default());
+            app.manage(files::watcher::WatchState::default());
             // Localized menu; rebuilt by set_app_language when the UI language changes.
-            let menu = app_menu::build(app.handle(), "zh")?;
+            let menu = app::menu::build(app.handle(), "zh")?;
             app.set_menu(menu)?;
             #[cfg(target_os = "macos")]
-            app_menu::remove_system_edit_items();
+            app::menu::remove_system_edit_items();
             // Dock/AppleScript quits run the same close flow as the Quit item.
             #[cfg(target_os = "macos")]
-            app_menu::install_terminate_hook(app.handle());
+            app::menu::install_terminate_hook(app.handle());
             Ok(())
         })
         .register_asynchronous_uri_scheme_protocol("lume", |_ctx, request, responder| {
-            protocol::handle_async(request, responder)
+            files::protocol::handle_async(request, responder)
         })
         .invoke_handler(tauri::generate_handler![
             app_info,
             macos_titlebar_double_click,
             set_app_language,
-            app_state::state_load,
-            app_state::state_save,
+            app::state::state_load,
+            app::state::state_save,
             workspace::workspace_open,
             workspace::workspace_close,
             workspace::workspace_read_spec,
             workspace::workspace_create_spec,
             workspace::workspace_update_spec,
-            file_watcher::fs_watch_start,
-            file_watcher::fs_watch_configure,
-            file_watcher::fs_watch_stop,
+            files::watcher::fs_watch_start,
+            files::watcher::fs_watch_configure,
+            files::watcher::fs_watch_stop,
             terminal::terminal_create,
             terminal::terminal_write,
             terminal::terminal_resize,
@@ -170,22 +161,22 @@ pub fn run() {
             fs_grant_read,
             files::fs_read_file,
             files::fs_read_binary,
-            archive::zip_list,
-            archive::zip_read_entry,
+            files::archive::zip_list,
+            files::archive::zip_read_entry,
             files::fs_file_index,
             files::fs_write,
             files::fs_copy,
             files::fs_create,
             files::fs_rename,
             files::fs_delete_to_trash,
-            go_nav::go_resolve_import,
-            go_nav::go_find_symbols,
-            go_nav::go_resolve_qualifier,
-            go_nav::go_package_entry,
-            py_nav::py_resolve_import,
-            py_nav::py_find_symbols,
-            py_nav::py_resolve_name,
-            search::search_text,
+            lang::go::go_resolve_import,
+            lang::go::go_find_symbols,
+            lang::go::go_resolve_qualifier,
+            lang::go::go_package_entry,
+            lang::python::nav::py_resolve_import,
+            lang::python::nav::py_find_symbols,
+            lang::python::nav::py_resolve_name,
+            files::search::search_text,
             git::git_info,
             git::git_status,
             git::git_log,
@@ -207,8 +198,8 @@ pub fn run() {
         // Stop every watcher thread before the process tears down, and give
         // the last saved state the full flush that per-save fsyncs skip.
         if let tauri::RunEvent::Exit = event {
-            handle.state::<file_watcher::WatchState>().stop_all();
-            app_state::flush_on_exit(handle);
+            handle.state::<files::watcher::WatchState>().stop_all();
+            app::state::flush_on_exit(handle);
         }
     });
 }

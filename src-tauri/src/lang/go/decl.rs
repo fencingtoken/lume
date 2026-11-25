@@ -9,7 +9,7 @@
 //! standard library.
 //!
 //! Only std is used so the module compiles and tests on its own:
-//! rustc --edition 2021 --test src-tauri/src/go_decl.rs
+//! rustc --edition 2021 --test src-tauri/src/lang/go/decl.rs
 
 use std::collections::HashSet;
 

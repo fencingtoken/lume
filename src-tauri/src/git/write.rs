@@ -58,7 +58,7 @@ fn resolve_write_target(
     if !canonical.starts_with(workspace_root) {
         return Err("This path is outside the workspace".into());
     }
-    crate::scope::require(&canonical)?;
+    crate::files::scope::require(&canonical)?;
     let repo_rel = repo_path(prefix, &rel);
     if repo_rel.is_empty() {
         return Err("No file path was given".into());

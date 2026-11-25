@@ -85,7 +85,7 @@ pub(super) mod test_support {
             );
             let path = std::env::temp_dir().join(unique);
             fs::create_dir_all(&path).expect("create temp dir");
-            crate::scope::register(&path);
+            crate::files::scope::register(&path);
             TempDir { path }
         }
 

@@ -45,7 +45,7 @@ fn confirm_dir(path: &str) -> Result<PathBuf, String> {
     if !canonical.is_dir() {
         return Err("The workspace path is not a folder".into());
     }
-    crate::scope::require(&canonical)?;
+    crate::files::scope::require(&canonical)?;
     Ok(canonical)
 }
 

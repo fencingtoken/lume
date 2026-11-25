@@ -238,7 +238,7 @@ fn serve(request: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
     if !path.is_file() {
         return error_response(StatusCode::NOT_FOUND, "file not found");
     }
-    if crate::scope::require(&path).is_err() {
+    if crate::files::scope::require(&path).is_err() {
         return error_response(
             StatusCode::FORBIDDEN,
             "file is outside the opened workspaces",
@@ -384,7 +384,7 @@ mod tests {
         std::fs::write(&markdown, "# hello").unwrap();
         std::fs::write(&html, "<!doctype html><title>x</title>").unwrap();
         std::fs::write(&secret, "top secret").unwrap();
-        crate::scope::register(&workspace);
+        crate::files::scope::register(&workspace);
 
         let inside = handle(request(&markdown));
         assert_eq!(inside.status(), 200);
@@ -482,7 +482,7 @@ mod tests {
         let video = workspace.join("clip.mp4");
         let bytes: Vec<u8> = (0..=255u8).cycle().take(1000).collect();
         std::fs::write(&video, &bytes).unwrap();
-        crate::scope::register(&workspace);
+        crate::files::scope::register(&workspace);
 
         let whole = handle(get(&video, None, None));
         assert_eq!(whole.status(), 200);
@@ -517,7 +517,7 @@ mod tests {
     fn office_documents_are_served_whole_inside_the_scope_only() {
         let workspace = temp_dir("office");
         let outside = temp_dir("office-outside");
-        crate::scope::register(&workspace);
+        crate::files::scope::register(&workspace);
         for ext in ["docx", "pptx", "xlsx", "xls", "xlsm", "xlsb", "ods"] {
             let inside = workspace.join(format!("report.{ext}"));
             std::fs::write(&inside, b"PK\x03\x04office").unwrap();
@@ -541,7 +541,7 @@ mod tests {
         let workspace = temp_dir("cors");
         let pdf = workspace.join("paper.pdf");
         std::fs::write(&pdf, b"%PDF-1.7").unwrap();
-        crate::scope::register(&workspace);
+        crate::files::scope::register(&workspace);
 
         let app = handle(get(&pdf, Some("bytes=0-3"), Some("tauri://localhost")));
         assert_eq!(app.status(), 206);
@@ -604,7 +604,7 @@ mod tests {
         std::fs::create_dir_all(workspace.join("docs")).unwrap();
         std::fs::write(outside.join("secret.md"), "top secret").unwrap();
         std::fs::write(workspace.join("docs/a b.md"), "# ok").unwrap();
-        crate::scope::register(&workspace);
+        crate::files::scope::register(&workspace);
 
         let escape = format!(
             "lume://localhost{}/docs/..%2F..%2F{}/secret.md",
@@ -629,7 +629,7 @@ mod tests {
         let workspace = temp_dir("ext");
         let private_key = workspace.join("id_rsa");
         std::fs::write(&private_key, "-----BEGIN").unwrap();
-        crate::scope::register(&workspace);
+        crate::files::scope::register(&workspace);
 
         let response = handle(request(&private_key));
         assert_eq!(response.status(), 403);
