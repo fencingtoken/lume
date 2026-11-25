@@ -1,0 +1,87 @@
+import { useEffect } from "react";
+import { useAppStore } from "@/store/appStore";
+import { isTauri } from "@/lib/platform";
+
+/** Routes native macOS menu commands (and the browser mock's) to the store. */
+export function useNativeMenu(): void {
+  useEffect(() => {
+    const handleMenu = (payload: string) => {
+      const state = useAppStore.getState();
+      switch (payload) {
+        case "open-file":
+          void state.openFileInteractive();
+          break;
+        case "open-workspace-file":
+          void state.openWorkspaceFileInteractive();
+          break;
+        case "open-folder":
+          void state.addWorkspaceInteractive();
+          break;
+        case "open-folder-as-workspace":
+          void state.openFolderAsWorkspaceInteractive();
+          break;
+        case "refresh":
+          state.refreshWorkspace();
+          break;
+        case "save":
+          // The focused split pane owns the save command.
+          state.requestSaveFocused();
+          break;
+        case "save-all":
+          state.requestSaveAll();
+          break;
+        case "undo":
+        case "redo": {
+          const active = document.activeElement;
+          if (active instanceof HTMLElement && active.closest(".cm-editor")) {
+            window.dispatchEvent(
+              new CustomEvent("lume:editor-command", { detail: payload }),
+            );
+          } else {
+            // Native inputs/textareas still use WebKit's undo manager.
+            document.execCommand(payload);
+          }
+          break;
+        }
+        case "toggle-sidebar":
+          state.toggleSidebar();
+          break;
+        case "toggle-outline":
+          state.toggleOutline();
+          break;
+        case "shortcuts":
+          state.setShortcutsOpen(true);
+          break;
+        default:
+          break;
+      }
+    };
+    // The browser mock has no native menu; Playwright drives the same handler
+    // through a CustomEvent so menu wiring is covered outside the desktop build.
+    const onMockMenu = (event: Event) => {
+      const detail = (event as CustomEvent<unknown>).detail;
+      if (typeof detail === "string") handleMenu(detail);
+    };
+    window.addEventListener("lume:menu", onMockMenu as EventListener);
+    if (!isTauri) {
+      return () => window.removeEventListener("lume:menu", onMockMenu as EventListener);
+    }
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void (async () => {
+      try {
+        const { listen } = await import("@tauri-apps/api/event");
+        const stop = await listen<string>("lume://menu", (event) => handleMenu(event.payload));
+        if (disposed) stop();
+        else unlisten = stop;
+      } catch {
+        // Native menu events are an enhancement; JS shortcuts still work.
+      }
+    })();
+    return () => {
+      disposed = true;
+      unlisten?.();
+      window.removeEventListener("lume:menu", onMockMenu as EventListener);
+    };
+  }, []);
+}
