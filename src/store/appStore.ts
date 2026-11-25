@@ -38,6 +38,7 @@ import {
 } from "@/lib/ipc";
 import { translate } from "@/i18n";
 import { isTauri, nativeDialogTitle } from "@/lib/platform";
+import { WATCH_PATH_CAP } from "@/lib/watcherLimits";
 import { DEFAULT_SESSION, DEFAULT_SETTINGS } from "@/lib/defaults";
 import { baseName, dirName, normalizeSlashes, relativePath } from "@/lib/path";
 import {
@@ -49,6 +50,7 @@ import {
   tabDraftKey,
 } from "@/lib/drafts";
 import { requestExplorerFocus } from "@/features/explorer/focus";
+import { isRestorableTarget, keepsScheduledWrite, stableGitInfo, stableGitStatus } from "@/store/storeHelpers";
 
 export interface WorkspaceCreateFolder {
   path: string;
@@ -61,8 +63,25 @@ export interface WorkspaceCreateDraft {
   savePath: string;
 }
 
+/** Programmatic search for the sidebar panel (Find All References). */
+export interface SearchRequest {
+  query: string;
+  caseSensitive: boolean;
+  wholeWord: boolean;
+  regex: boolean;
+  /** Include glob such as "*.go"; empty for no filter. */
+  include: string;
+  /** Tells repeated requests for the same text apart. */
+  token: number;
+}
+
 interface OpenFileOptions {
   line?: number;
+  /**
+   * 1-based character column on `line`. The viewer selects the identifier
+   * there (definition jumps); ignored without a line.
+   */
+  column?: number;
   preview?: boolean;
   workspaceId?: string;
   /** Read-only source outside the workspace roots (dependency/stdlib). */
@@ -127,6 +146,8 @@ interface AppState {
   gitMetadataVersion: number;
   refreshToken: number;
   searchFocusToken: number;
+  /** Pending request the search panel applies and runs, then clears. */
+  searchRequest: SearchRequest | null;
   /** Monotonic per-workspace filesystem revision; tree/index reload when it changes. */
   fsRevision: Record<string, number>;
   /** Last time an external change was observed for a workspace (ms epoch). */
@@ -244,6 +265,10 @@ interface AppState {
   updateSettings: (patch: Partial<AppSettings>) => void;
   resetSettings: () => void;
   setSidebarView: (view: SidebarView) => void;
+  /** Show the search view pre-filled with `request` and run it. */
+  requestSearch: (request: Omit<SearchRequest, "token">) => void;
+  /** Clear a request the panel has applied (ignored for a newer token). */
+  consumeSearchRequest: (token: number) => void;
   toggleSidebar: () => void;
   setOutlineOpen: (open: boolean) => void;
   toggleOutline: () => void;
@@ -366,7 +391,16 @@ function sanitizeSettings(settings: AppSettings): AppSettings {
 }
 
 let persistTimer: number | null = null;
+/** Deadline (ms epoch) and requested delay of the scheduled write. */
+let persistDueAt = 0;
+let persistDelay = 0;
 let persistPending = false;
+/**
+ * Set once init() has applied the saved session. Until then the store holds
+ * defaults, and writing them (a shortcut or quit while a slow volume delays the
+ * boot, a boot that failed) would replace the saved workspaces and tabs.
+ */
+let sessionLoaded = false;
 let saveChain: Promise<void> = Promise.resolve();
 const gitRequests: Record<string, number> = {};
 
@@ -408,10 +442,20 @@ const DRAFT_FLUSH_DELAY = 60;
 /** Most recent draft edit per runtime tab id, used for `updatedAt` in the payload. */
 const draftEditedAt: Record<string, number> = {};
 let draftNoticeKey: string | null = null;
+// Monotonic id for search requests; never reset, so a stale token can not
+// clear a newer request.
+let searchRequestSeq = 0;
 
 function schedulePersist(delay = PERSIST_DELAY): void {
   persistPending = true;
-  if (persistTimer !== null) window.clearTimeout(persistTimer);
+  const due = Date.now() + delay;
+  if (persistTimer !== null) {
+    // A 60 ms draft flush must not wait for a later 700 ms UI-state request.
+    if (keepsScheduledWrite({ delay: persistDelay, dueAt: persistDueAt }, delay, due)) return;
+    window.clearTimeout(persistTimer);
+  }
+  persistDueAt = due;
+  persistDelay = delay;
   persistTimer = window.setTimeout(() => {
     persistTimer = null;
     void useAppStore.getState().persistNow();
@@ -660,12 +704,25 @@ function rootFromInfo(
   };
 }
 
-function findReadme(paths: string[]): string | null {
-  const candidates = ["README.md", "readme.md", "Readme.md", "README.markdown", "docs/README.md", "docs/readme.md"];
-  for (const candidate of candidates) {
-    if (paths.includes(candidate)) return candidate;
-  }
-  return null;
+const README_NAMES = ["README.md", "readme.md", "Readme.md", "README.markdown"];
+const DOCS_README_NAMES = ["README.md", "readme.md"];
+
+/**
+ * README to show for a newly opened folder: one at the root, else in docs/.
+ * Listing one or two folders stays cheap on a huge tree, where the capped file
+ * index this used to walk could also end before reaching the root README.
+ */
+async function findReadme(root: string, ignore: string[]): Promise<string | null> {
+  const fileNames = (nodes: FileNode[]) =>
+    new Set(nodes.filter((node) => node.kind !== "dir").map((node) => node.name));
+  const top = await api.listDir(root, "", ignore, false);
+  const topNames = fileNames(top);
+  const atRoot = README_NAMES.find((name) => topNames.has(name));
+  if (atRoot) return atRoot;
+  if (!top.some((node) => node.kind === "dir" && node.name === "docs")) return null;
+  const docs = fileNames(await api.listDir(root, "docs", ignore, false));
+  const inDocs = DOCS_README_NAMES.find((name) => docs.has(name));
+  return inDocs ? "docs/" + inDocs : null;
 }
 
 /** Paths from persisted state and native dialogs can differ only by a trailing slash. */
@@ -984,6 +1041,14 @@ function pruneExpandedPaths(
   return next ?? expanded;
 }
 
+/**
+ * Reload trees, search and diffs after a git write. refreshWorkspace() would
+ * also start a second status pass right after the one the write just awaited.
+ */
+function bumpRefreshToken(set: StoreSet): void {
+  set((state) => ({ refreshToken: state.refreshToken + 1 }));
+}
+
 function bumpWorkspaceRevision(
   state: Pick<AppState, "fsRevision" | "refreshToken">,
   workspaceId: string,
@@ -1133,6 +1198,8 @@ async function renameEntry(
 
     let activeTabId = state.activeTabId;
     if (activeTabId && mapping.has(activeTabId)) activeTabId = mapping.get(activeTabId) ?? activeTabId;
+    // The split pane follows its renamed tab; a stale id would close the split.
+    const secondaryTabId = (state.secondaryTabId && mapping.get(state.secondaryTabId)) || state.secondaryTabId;
     let activeTabByWorkspace = state.activeTabByWorkspace;
     for (const [workspaceId, tabId] of Object.entries(state.activeTabByWorkspace)) {
       const remapped = mapping.get(tabId);
@@ -1172,6 +1239,7 @@ async function renameEntry(
     return {
       tabs,
       activeTabId,
+      secondaryTabId,
       activeTabByWorkspace,
       drafts,
       reading,
@@ -1225,12 +1293,17 @@ async function deleteEntry(
         activeTabId = null;
       }
     }
+    const nextActive = activeTabId ? tabs.find((tab) => tab.id === activeTabId) : undefined;
     for (const [workspaceId, tabId] of Object.entries(state.activeTabByWorkspace)) {
       if (!doomedIds.has(tabId)) continue;
       if (activeTabByWorkspace === state.activeTabByWorkspace) {
         activeTabByWorkspace = { ...state.activeTabByWorkspace };
       }
-      const remaining = tabs.find((tab) => tab.workspaceId === workspaceId);
+      // The workspace on screen remembers the neighbour that just became active.
+      const remaining =
+        nextActive?.workspaceId === workspaceId
+          ? nextActive
+          : tabs.find((tab) => tab.workspaceId === workspaceId);
       if (remaining) activeTabByWorkspace[workspaceId] = remaining.id;
       else delete activeTabByWorkspace[workspaceId];
     }
@@ -1607,6 +1680,101 @@ function specFolders(folders: { path: string; name?: string }[]): { path: string
   return result;
 }
 
+// A full watcher batch (WATCH_PATH_CAP paths) may have dropped the paths of
+// open files. Their tabs are then compared with the disk instead.
+/** Quiet period after the last capped batch, and the longest wait during churn. */
+const CAPPED_RECHECK_DELAY = 400;
+const CAPPED_RECHECK_MAX_WAIT = 3000;
+/** Concurrent disk reads of one re-check pass. */
+const CAPPED_RECHECK_READS = 4;
+const cappedRechecks = new Map<string, { timer: number; since: number }>();
+let cappedRecheckChain: Promise<void> = Promise.resolve();
+
+/**
+ * Re-check the open file tabs under the watched root `rootKey` after a capped
+ * batch. A checkout arrives as several capped batches, so this waits until they
+ * settle (reloaded viewers have recorded their new mtime by then) but never
+ * longer than CAPPED_RECHECK_MAX_WAIT while the churn continues.
+ */
+function scheduleCappedRecheck(get: StoreGet, set: StoreSet, rootKey: string): void {
+  const now = Date.now();
+  const pending = cappedRechecks.get(rootKey);
+  if (pending) window.clearTimeout(pending.timer);
+  const since = pending?.since ?? now;
+  const delay = Math.max(0, Math.min(CAPPED_RECHECK_DELAY, since + CAPPED_RECHECK_MAX_WAIT - now));
+  const timer = window.setTimeout(() => {
+    cappedRechecks.delete(rootKey);
+    cappedRecheckChain = cappedRecheckChain
+      .then(() => recheckOpenTabs(get, set, rootKey))
+      .catch(() => undefined);
+  }, delay);
+  cappedRechecks.set(rootKey, { timer, since });
+}
+
+/**
+ * Compare the open file tabs below `rootKey` with the disk. Only tabs whose
+ * viewer recorded the mtime it loaded can be judged: a changed mtime reloads a
+ * clean tab (auto refresh) or flags a dirty one, like a listed path does.
+ * fs_read_file reads at most 64 KiB for a 1-byte budget, the cheapest stat the
+ * IPC offers; unreadable files are left alone.
+ */
+async function recheckOpenTabs(get: StoreGet, set: StoreSet, rootKey: string): Promise<void> {
+  const state = get();
+  const autoRefresh = state.settings.autoRefresh;
+  const byId = new Map(state.workspaces.map((workspace) => [workspace.id, workspace]));
+  const candidates: { tab: Tab; path: string }[] = [];
+  for (const tab of state.tabs) {
+    if (tab.target.kind !== "file" || tab.external || tab.savedMtime === undefined) continue;
+    if (!tab.dirty && !autoRefresh) continue;
+    const path = tab.target.path;
+    const workspace = byId.get(tab.workspaceId);
+    if (!workspace || !isSameOrInside(pathKey(path), rootKey)) continue;
+    if (pathKey(rootPathForFile(workspace, path)) === rootKey) candidates.push({ tab, path });
+  }
+  if (candidates.length === 0) return;
+  // A few reads at a time: many open tabs must not flood the blocking pool.
+  const mtimes: (number | null)[] = candidates.map(() => null);
+  let nextIndex = 0;
+  const worker = async () => {
+    while (nextIndex < candidates.length) {
+      const index = nextIndex++;
+      mtimes[index] = await api.readFile(candidates[index].path, 1).then((file) => file.mtime, () => null);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(CAPPED_RECHECK_READS, candidates.length) }, worker));
+  const changed = new Map<string, { tab: Tab; mtime: number }>();
+  candidates.forEach(({ tab }, index) => {
+    const mtime = mtimes[index];
+    if (typeof mtime === "number" && mtime !== tab.savedMtime) changed.set(tab.id, { tab, mtime });
+  });
+  if (changed.size === 0) return;
+  set((current) => {
+    let touched = false;
+    let reloaded = false;
+    const tabs = current.tabs.map((tab) => {
+      const hit = changed.get(tab.id);
+      // A tab saved, reloaded or re-read while the disk was checked waits for
+      // the next batch instead of acting on a stale comparison.
+      if (!hit || tab.savedMtime !== hit.tab.savedMtime || tab.reloadToken !== hit.tab.reloadToken) {
+        return tab;
+      }
+      if (tab.dirty) {
+        if (tab.externalChange) return tab;
+        touched = true;
+        return { ...tab, externalChange: true };
+      }
+      if (!current.settings.autoRefresh) return tab;
+      touched = true;
+      reloaded = true;
+      // Recording the disk mtime keeps a tab whose viewer is not mounted from
+      // reloading again on every later capped batch.
+      return { ...tab, reloadToken: (tab.reloadToken ?? 0) + 1, externalChange: false, savedMtime: hit.mtime };
+    });
+    if (!touched) return current;
+    return { tabs, fsNotice: reloaded ? Date.now() : current.fsNotice };
+  });
+}
+
 export const useAppStore = create<AppState>()((set, get) => ({
   hydrated: false,
   bootError: null,
@@ -1644,6 +1812,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
   gitMetadataVersion: 0,
   refreshToken: 0,
   searchFocusToken: 0,
+  searchRequest: null,
   fsRevision: {},
   fsChangedAt: {},
   fsChangedPaths: {},
@@ -1654,10 +1823,32 @@ export const useAppStore = create<AppState>()((set, get) => ({
   draftNotice: null,
 
   async init() {
+    // Saving starts once the persisted state has been applied (sessionLoaded
+    // below). state_load answers defaults for a missing file and for one that
+    // does not parse (moved aside as state.json.bak), so those boots save as
+    // usual; per-workspace workspace_open failures are caught while validating.
+    // Only an I/O failure leaves the saved file unread: saving stays off then,
+    // and the boot error says so.
+    let persisted: Awaited<ReturnType<typeof api.stateLoad>>;
     try {
-      const persisted = await api.stateLoad();
+      persisted = await api.stateLoad();
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      set({
+        hydrated: true,
+        bootError: detail + " " + translate(get().settings.language, "boot.notSaved"),
+        welcomeOpen: true,
+      });
+      return;
+    }
+    try {
       const settings = sanitizeSettings({ ...DEFAULT_SETTINGS, ...(persisted.settings ?? {}) });
-      const rawWorkspaces = Array.isArray(persisted.workspaces) ? persisted.workspaces : [];
+      // The state file stores opaque JSON: drop entries that are not workspace
+      // records instead of failing the whole boot on one bad value.
+      const rawWorkspaces = (Array.isArray(persisted.workspaces) ? persisted.workspaces : []).filter(
+        (workspace): workspace is Workspace =>
+          typeof workspace?.id === "string" && typeof workspace.path === "string",
+      );
 
       const validated = await Promise.all(
         rawWorkspaces.map(async (workspace): Promise<Workspace> => {
@@ -1803,17 +1994,15 @@ export const useAppStore = create<AppState>()((set, get) => ({
         : (workspaces.find((workspace) => workspace.available !== false)?.id ?? workspaces[0]?.id ?? null);
 
       const tabs: Tab[] = [];
-      for (const stored of session.tabs ?? []) {
+      const restoredIds = new Set<string>();
+      for (const stored of Array.isArray(session.tabs) ? session.tabs : []) {
         if (!stored?.target || !validWorkspaceIds.has(stored.workspaceId)) continue;
-        if (targetHasPath(stored.target) && !stored.target.path) continue;
-        // A compare tab without both sides or an owner cannot be rebuilt.
-        if (
-          stored.target.kind === "file-diff" &&
-          (!stored.target.left?.path || !stored.target.right?.path || !stored.target.workspaceId)
-        ) {
-          continue;
-        }
-        tabs.push(buildTab(stored.workspaceId, stored.target, Boolean(stored.pinned), false));
+        if (!isRestorableTarget(stored.target)) continue;
+        const tab = buildTab(stored.workspaceId, stored.target, Boolean(stored.pinned), false);
+        // Two entries for one target would share a runtime id (and a React key).
+        if (restoredIds.has(tab.id)) continue;
+        restoredIds.add(tab.id);
+        tabs.push(tab);
       }
 
       // Crash-safe drafts (task-43): reattach persisted unsaved text to the tabs
@@ -1853,6 +2042,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
         hydrated: true,
         welcomeOpen: workspaces.length === 0 || !hasSessionWorkspace,
       });
+      sessionLoaded = true;
 
       window.addEventListener("beforeunload", () => {
         void get().persistNow();
@@ -1913,9 +2103,15 @@ export const useAppStore = create<AppState>()((set, get) => ({
       void (async () => {
         try {
           const ignore = [...get().settings.ignorePatterns, ...workspace.ignore];
-          const files = await api.fileIndex(workspace.path, ignore, 20000);
-          const readme = findReadme(files);
-          if (readme) {
+          const readme = await findReadme(workspace.path, ignore);
+          // The lookup is async: once the reader has moved on (another
+          // workspace, or a file opened meanwhile) the README must not take over.
+          const current = get();
+          if (
+            readme &&
+            current.activeWorkspaceId === workspace.id &&
+            !current.tabs.some((tab) => tab.workspaceId === workspace.id)
+          ) {
             get().openFile(workspace.path + "/" + readme, { workspaceId: workspace.id, preview: true });
           }
         } catch {
@@ -1933,9 +2129,13 @@ export const useAppStore = create<AppState>()((set, get) => ({
   },
 
   async addWorkspaceInteractive() {
-    const { pickFolder } = await import("@/lib/ipc");
-    const path = await pickFolder(nativeDialogTitle("打开文件夹", "Open Folder"));
-    if (path) await get().addWorkspace(path);
+    try {
+      const path = await pickFolder(nativeDialogTitle("打开文件夹", "Open Folder"));
+      if (path) await get().addWorkspace(path);
+    } catch (error) {
+      // Callers fire and forget: a failing dialog is reported like a failed open.
+      set({ workspaceError: errorMessage(error) });
+    }
   },
 
   async openFileInteractive() {
@@ -2177,10 +2377,13 @@ export const useAppStore = create<AppState>()((set, get) => ({
   },
 
   async openFolderAsWorkspaceInteractive() {
-    const language = get().settings.language;
-    const picked = await pickFolder(
-      nativeDialogTitle("打开文件夹并作为工作区", "Open Folder as Workspace"),
-    );
+    let picked: string | null;
+    try {
+      picked = await pickFolder(nativeDialogTitle("打开文件夹并作为工作区", "Open Folder as Workspace"));
+    } catch (error) {
+      set({ workspaceError: errorMessage(error) });
+      return;
+    }
     if (!picked) return;
     const path = pathKey(picked);
     if (!path) return;
@@ -2620,7 +2823,10 @@ export const useAppStore = create<AppState>()((set, get) => ({
     const existing = state.tabs.find((tab) => tab.target.kind === "file" && tab.target.path === path);
     if (existing) {
       const sameTarget = existing.target.kind === "file" ? existing.target : null;
-      const shouldReveal = options.line !== undefined && options.line !== sameTarget?.line;
+      const column = options.line !== undefined ? options.column : sameTarget?.column;
+      const shouldReveal =
+        options.line !== undefined &&
+        (options.line !== sameTarget?.line || options.column !== sameTarget?.column);
       set((s) => ({
         activeTabId: existing.id,
         tabs: s.tabs.map((tab) =>
@@ -2630,7 +2836,13 @@ export const useAppStore = create<AppState>()((set, get) => ({
                 // A tab opened through another workspace moves to the requested
                 // one (e.g. a folder was absorbed into a multi-root group).
                 workspaceId: workspace.id,
-                target: { kind: "file", path, relPath, line: options.line ?? (tab.target.kind === "file" ? tab.target.line : undefined) },
+                target: {
+                  kind: "file",
+                  path,
+                  relPath,
+                  line: options.line ?? (tab.target.kind === "file" ? tab.target.line : undefined),
+                  column,
+                },
                 revealToken: shouldReveal ? tab.revealToken + 1 : tab.revealToken,
                 preview: tab.pinned ? false : (options.preview ?? tab.preview),
                 external: options.external ?? tab.external,
@@ -2644,7 +2856,13 @@ export const useAppStore = create<AppState>()((set, get) => ({
       return;
     }
 
-    const target: TabTarget = { kind: "file", path, relPath, line: options.line };
+    const target: TabTarget = {
+      kind: "file",
+      path,
+      relPath,
+      line: options.line,
+      column: options.line !== undefined ? options.column : undefined,
+    };
     const preview = Boolean(options.preview);
     const built = buildTab(workspace.id, target, false, preview);
     const tab = options.external ? { ...built, external: true } : built;
@@ -2836,6 +3054,8 @@ export const useAppStore = create<AppState>()((set, get) => ({
       return {
         tabs,
         activeTabId: id,
+        // The previously remembered tab may be among the closed ones.
+        activeTabByWorkspace: { ...state.activeTabByWorkspace, [tab.workspaceId]: id },
         drafts: withoutDrafts(state.drafts, removed),
       };
     });
@@ -2960,7 +3180,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
       const tabs = state.tabs.map((tab) => {
         if (tab.id !== tabId || tab.target.kind !== "file" || tab.target.line == null) return tab;
         changed = true;
-        const { line: _line, ...target } = tab.target;
+        const { line: _line, column: _column, ...target } = tab.target;
         return { ...tab, target };
       });
       return changed ? { ...state, tabs } : state;
@@ -3134,6 +3354,16 @@ export const useAppStore = create<AppState>()((set, get) => ({
     schedulePersist();
   },
 
+  requestSearch(request) {
+    get().setSidebarView("search");
+    searchRequestSeq += 1;
+    set({ searchRequest: { ...request, token: searchRequestSeq } });
+  },
+
+  consumeSearchRequest(token) {
+    if (get().searchRequest?.token === token) set({ searchRequest: null });
+  },
+
   toggleSidebar() {
     set((state) => ({ sidebarOpen: !state.sidebarOpen }));
     schedulePersist();
@@ -3208,39 +3438,64 @@ export const useAppStore = create<AppState>()((set, get) => ({
     if (gitRequests[targetId] !== requestId) return;
     const mergedStatus = results.flatMap((entry) => entry.status);
     const primary = results[0] ?? null;
+    // A refresh follows every filesystem batch and usually reports what is
+    // already shown: unchanged values keep their identity so the explorer, the
+    // Changes pane and the app shell do not re-render. gitVersion still bumps.
     set((state) => {
-      const rootGitInfo = { ...state.rootGitInfo };
-      const rootGitStatus = { ...state.rootGitStatus };
+      let rootGitInfo = state.rootGitInfo;
+      let rootGitStatus = state.rootGitStatus;
       for (const entry of results) {
-        rootGitInfo[entry.root.id] = entry.info;
-        rootGitStatus[entry.root.id] = entry.status;
+        const id = entry.root.id;
+        const info = stableGitInfo(state.rootGitInfo[id], entry.info);
+        if (info !== state.rootGitInfo[id]) {
+          if (rootGitInfo === state.rootGitInfo) rootGitInfo = { ...state.rootGitInfo };
+          rootGitInfo[id] = info;
+        }
+        const status = stableGitStatus(state.rootGitStatus[id], entry.status);
+        if (status !== state.rootGitStatus[id]) {
+          if (rootGitStatus === state.rootGitStatus) rootGitStatus = { ...state.rootGitStatus };
+          rootGitStatus[id] = status;
+        }
       }
+      const workspaceInfo = stableGitInfo(state.gitInfo[targetId], primary?.info ?? null);
+      const workspaceStatus = stableGitStatus(state.gitStatus[targetId], mergedStatus);
+      let workspacesChanged = false;
+      const workspaces = state.workspaces.map((item) => {
+        if (item.id !== targetId) return item;
+        const updatedRoots = rootsOf(item).map((root) => {
+          const result = results.find((entry) => entry.root.id === root.id);
+          if (!result) return root;
+          const isGit = result.root.isGit;
+          const gitBranch = result.info?.branch ?? root.gitBranch ?? null;
+          const gitRoot = result.info?.root ?? root.gitRoot ?? null;
+          if (root.isGit === isGit && root.gitBranch === gitBranch && root.gitRoot === gitRoot) return root;
+          return { ...root, isGit, gitBranch, gitRoot };
+        });
+        const isGit = updatedRoots.some((root) => root.isGit);
+        const gitBranch = updatedRoots[0]?.gitBranch ?? null;
+        const gitRoot = updatedRoots[0]?.gitRoot ?? null;
+        const stored = item.roots;
+        const sameRoots =
+          stored !== undefined &&
+          stored.length === updatedRoots.length &&
+          updatedRoots.every((root, index) => root === stored[index]);
+        if (sameRoots && item.isGit === isGit && item.gitBranch === gitBranch && item.gitRoot === gitRoot) {
+          return item;
+        }
+        workspacesChanged = true;
+        return { ...item, roots: updatedRoots, isGit, gitBranch, gitRoot };
+      });
       return {
         rootGitInfo,
         rootGitStatus,
-        gitInfo: { ...state.gitInfo, [targetId]: primary?.info ?? null },
-        gitStatus: { ...state.gitStatus, [targetId]: mergedStatus },
+        gitInfo:
+          workspaceInfo === state.gitInfo[targetId] ? state.gitInfo : { ...state.gitInfo, [targetId]: workspaceInfo },
+        gitStatus:
+          workspaceStatus === state.gitStatus[targetId]
+            ? state.gitStatus
+            : { ...state.gitStatus, [targetId]: workspaceStatus },
         gitVersion: state.gitVersion + 1,
-        workspaces: state.workspaces.map((item) => {
-          if (item.id !== targetId) return item;
-          const updatedRoots = rootsOf(item).map((root) => {
-            const result = results.find((entry) => entry.root.id === root.id);
-            if (!result) return root;
-            return {
-              ...root,
-              isGit: result.root.isGit,
-              gitBranch: result.info?.branch ?? root.gitBranch ?? null,
-              gitRoot: result.info?.root ?? root.gitRoot ?? null,
-            };
-          });
-          return {
-            ...item,
-            roots: updatedRoots,
-            isGit: updatedRoots.some((root) => root.isGit),
-            gitBranch: updatedRoots[0]?.gitBranch ?? null,
-            gitRoot: updatedRoots[0]?.gitRoot ?? null,
-          };
-        }),
+        workspaces: workspacesChanged ? workspaces : state.workspaces,
       };
     });
   },
@@ -3250,7 +3505,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
     if (!target || paths.length === 0) return;
     await api.gitStage(target.rootPath, paths);
     await get().refreshGit(target.workspace.id);
-    get().refreshWorkspace();
+    bumpRefreshToken(set);
   },
 
   async unstageGit(paths, options) {
@@ -3258,7 +3513,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
     if (!target || paths.length === 0) return;
     await api.gitUnstage(target.rootPath, paths);
     await get().refreshGit(target.workspace.id);
-    get().refreshWorkspace();
+    bumpRefreshToken(set);
   },
 
   async discardGit(paths, includeUntracked, options) {
@@ -3266,7 +3521,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
     if (!target || paths.length === 0) return;
     await api.gitDiscard(target.rootPath, paths, includeUntracked);
     await get().refreshGit(target.workspace.id);
-    get().refreshWorkspace();
+    bumpRefreshToken(set);
   },
 
   async commitGit(message, options) {
@@ -3274,7 +3529,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
     if (!target) throw new Error("No workspace is open");
     const result = await api.gitCommit(target.rootPath, message);
     await get().refreshGit(target.workspace.id);
-    get().refreshWorkspace();
+    bumpRefreshToken(set);
     return result;
   },
 
@@ -3340,11 +3595,16 @@ export const useAppStore = create<AppState>()((set, get) => ({
   },
 
   setExpanded(workspaceId, paths) {
+    const current = get().expanded[workspaceId];
+    if (current && current.length === paths.length && current.every((path, index) => path === paths[index])) return;
     set((state) => ({ expanded: { ...state.expanded, [workspaceId]: paths } }));
     schedulePersist();
   },
 
   setReading(key, value) {
+    // Viewers report their position again on unmount; an unchanged value is
+    // neither a state change nor a reason to rewrite the state file.
+    if (get().reading[key] === value) return;
     set((state) => ({ reading: { ...state.reading, [key]: value } }));
     schedulePersist();
   },
@@ -3390,10 +3650,11 @@ export const useAppStore = create<AppState>()((set, get) => ({
     // Keep that revision separate from ordinary file churn so open diffs do not
     // reload for every build-output write.
     const gitMetadataChanged = changed.has(".git");
-    const changedList = Array.from(changed).slice(0, 200);
+    const changedList = Array.from(changed).slice(0, WATCH_PATH_CAP);
     const now = Date.now();
 
     set((previous) => {
+      let reloaded = false;
       const tabs = previous.tabs.map((tab) => {
         if (!affectedIds.has(tab.workspaceId)) return tab;
         if (tab.target.kind === "file-diff") {
@@ -3410,6 +3671,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
           if (!touches(tab.target.left) && !touches(tab.target.right)) return tab;
           if (!autoRefresh) return tab;
           // No dirty concept for a comparison: always safe to re-read both sides.
+          reloaded = true;
           return { ...tab, reloadToken: (tab.reloadToken ?? 0) + 1 };
         }
         if (tab.target.kind !== "file") return tab;
@@ -3423,6 +3685,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
         // Mark it stale instead so the editor can offer Reload / Overwrite.
         if (tab.dirty) return tab.externalChange ? tab : { ...tab, externalChange: true };
         if (!autoRefresh) return tab;
+        reloaded = true;
         return { ...tab, reloadToken: (tab.reloadToken ?? 0) + 1, externalChange: false };
       });
       const fsRevision = { ...previous.fsRevision };
@@ -3434,16 +3697,20 @@ export const useAppStore = create<AppState>()((set, get) => ({
         fsChangedPaths[workspace.id] = changedList;
       }
       return {
-        tabs,
+        // Most batches touch no open tab: keeping the array spares every tab
+        // consumer (the app shell included) a render per batch.
+        tabs: tabs.some((tab, index) => tab !== previous.tabs[index]) ? tabs : previous.tabs,
         fsRevision,
         fsChangedAt,
         fsChangedPaths,
         gitMetadataVersion:
           previous.gitMetadataVersion + (gitMetadataChanged ? 1 : 0),
         // A dirty tab is a conflict, not a silent reload: skip the "updated" toast.
-        fsNotice: autoRefresh && tabs.some((tab, index) => tab !== previous.tabs[index]) ? now : previous.fsNotice,
+        fsNotice: reloaded ? now : previous.fsNotice,
       };
     });
+    // A full batch may have dropped other open files: compare them with the disk.
+    if (changed.size >= WATCH_PATH_CAP) scheduleCappedRecheck(get, set, rootKey);
 
     // The tree revision is enough for files; git needs a fresh status pass.
     for (const workspace of affected) {
@@ -3462,6 +3729,9 @@ export const useAppStore = create<AppState>()((set, get) => ({
       window.clearTimeout(persistTimer);
       persistTimer = null;
     }
+    // Forced writes too: quitting during a slow boot (or after a failed
+    // state_load, see init) must keep the saved session.
+    if (!sessionLoaded) return;
     persistPending = false;
     const state = get();
     // Unsaved drafts ride in the session blob: the native state.json keeps the
@@ -3534,8 +3804,3 @@ useAppStore.subscribe((state, previous) => {
     useAppStore.setState({ focusedPane: "primary" });
   }
 });
-
-function targetHasPath(target: TabTarget): target is Extract<TabTarget, { kind: "file" | "git-diff" }> {
-
-  return target.kind === "file" || target.kind === "git-diff";
-}

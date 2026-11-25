@@ -31,6 +31,7 @@ export function shortcut(spec: string): string {
     else if (part === "tab") out += "Tab";
     else if (part === "space") out += "Space";
     else if (part === "click") out += "Click";
+    else if (part === "hover") out += "Hover";
     else if (part === "up") out += "↑";
     else if (part === "down") out += "↓";
     else if (part === "left") out += "←";

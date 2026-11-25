@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { memo, useRef } from "react";
 import { Files, GitBranch, Search, Settings2, PanelRight, Sun, Moon } from "lucide-react";
 import { useAppStore } from "@/store/appStore";
 import { useT } from "@/i18n";
@@ -6,7 +6,7 @@ import { IconButton } from "@/ui/IconButton";
 import { resolveTheme, THEME_IDS } from "@/lib/theme";
 import { TerminalGlyph } from "@/features/terminal/TerminalGlyph";
 
-export function ActivityRail() {
+export const ActivityRail = memo(function ActivityRail() {
   const t = useT();
   const sidebarView = useAppStore((state) => state.sidebarView);
   const setSidebarView = useAppStore((state) => state.setSidebarView);
@@ -123,4 +123,4 @@ export function ActivityRail() {
       </div>
     </nav>
   );
-}
+});

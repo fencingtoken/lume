@@ -54,9 +54,16 @@ pub fn build(app: &AppHandle, lang: &str) -> tauri::Result<Menu<Wry>> {
             Some(if zh { "全部显示" } else { "Show All" }),
         )?)
         .separator()
-        .item(&PredefinedMenuItem::quit(
+        // Custom instead of PredefinedMenuItem::quit: AppKit's terminate: ends
+        // the process without a window close request, which skipped the
+        // unsaved-changes prompt and the final persist. Other terminate:
+        // senders (Dock, AppleScript) go through install_terminate_hook; only
+        // logout/restart/shutdown still terminate directly.
+        .item(&custom(
             app,
-            Some(if zh { "退出 Lume" } else { "Quit Lume" }),
+            "quit",
+            text(lang, "退出 Lume", "Quit Lume"),
+            "CmdOrCtrl+Q",
         )?)
         .build()?;
 
@@ -209,6 +216,112 @@ pub fn build(app: &AppHandle, lang: &str) -> tauri::Result<Menu<Wry>> {
         .build()
 }
 
+/// Close every window like its close button does, so the renderer's close flow
+/// (unsaved-changes prompt, final persist) runs; destroying the last window
+/// then exits the app.
+pub fn request_quit(app: &AppHandle) {
+    use tauri::Manager;
+    let windows = app.webview_windows();
+    if windows.is_empty() {
+        app.exit(0);
+    }
+    for window in windows.values() {
+        let _ = window.close();
+    }
+}
+
+/// Whether AppKit's terminate request is cancelled and replaced by
+/// request_quit. Logout/restart/shutdown terminate directly: cancelling them
+/// would abort the session end even with nothing to save. Without windows the
+/// close flow has nothing to run, which also ends the loop once the renderer
+/// has confirmed and destroyed the last window.
+#[cfg(any(target_os = "macos", test))]
+fn reroute_terminate(session_ending: bool, has_windows: bool) -> bool {
+    !session_ending && has_windows
+}
+
+#[cfg(target_os = "macos")]
+static TERMINATE_APP: std::sync::OnceLock<AppHandle> = std::sync::OnceLock::new();
+
+/// Add applicationShouldTerminate: to tao's app delegate (tao 0.37 does not
+/// implement it, so every terminate: — Dock "Quit", AppleScript quit, logout —
+/// ended the process straight away with only RunEvent::Exit). Call from setup,
+/// after the event loop has installed its delegate.
+#[cfg(target_os = "macos")]
+pub fn install_terminate_hook(app: &AppHandle) {
+    use objc2::runtime::{AnyObject, Imp, Sel};
+    use objc2::{msg_send, sel, MainThreadMarker};
+    use objc2_app_kit::NSApplication;
+
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    if TERMINATE_APP.set(app.clone()).is_err() {
+        return;
+    }
+    let application = NSApplication::sharedApplication(mtm);
+    let delegate: *mut AnyObject = unsafe { msg_send![&*application, delegate] };
+    if delegate.is_null() {
+        return;
+    }
+    type ShouldTerminate = extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject) -> usize;
+    let imp = should_terminate as ShouldTerminate;
+    unsafe {
+        let class = objc2::ffi::object_getClass(delegate) as *mut objc2::runtime::AnyClass;
+        // NSApplicationTerminateReply is an NSUInteger ("Q"); NO when the
+        // class already implements the selector, which keeps tao's version.
+        let _ = objc2::ffi::class_addMethod(
+            class,
+            sel!(applicationShouldTerminate:),
+            std::mem::transmute::<ShouldTerminate, Imp>(imp),
+            c"Q@:@".as_ptr(),
+        );
+    }
+}
+
+#[cfg(target_os = "macos")]
+extern "C-unwind" fn should_terminate(
+    _this: *mut objc2::runtime::AnyObject,
+    _cmd: objc2::runtime::Sel,
+    _sender: *mut objc2::runtime::AnyObject,
+) -> usize {
+    use tauri::Manager;
+    const TERMINATE_CANCEL: usize = 0;
+    const TERMINATE_NOW: usize = 1;
+    let Some(app) = TERMINATE_APP.get() else {
+        return TERMINATE_NOW;
+    };
+    if !reroute_terminate(session_ending(), !app.webview_windows().is_empty()) {
+        return TERMINATE_NOW;
+    }
+    // Off the AppKit callback: the close requests reach the event loop
+    // through its proxy instead of re-entering it from inside terminate:.
+    let app = app.clone();
+    std::thread::spawn(move || request_quit(&app));
+    TERMINATE_CANCEL
+}
+
+/// A logout/restart/shutdown quit Apple event carries a keyAEQuitReason
+/// ('why?') attribute; Dock and AppleScript quits do not.
+#[cfg(target_os = "macos")]
+fn session_ending() -> bool {
+    use objc2::runtime::AnyObject;
+    use objc2::{class, msg_send};
+    const KEY_AE_QUIT_REASON: u32 = u32::from_be_bytes(*b"why?");
+    unsafe {
+        let manager: *mut AnyObject = msg_send![class!(NSAppleEventManager), sharedAppleEventManager];
+        if manager.is_null() {
+            return false;
+        }
+        let event: *mut AnyObject = msg_send![manager, currentAppleEvent];
+        if event.is_null() {
+            return false;
+        }
+        let reason: *mut AnyObject = msg_send![event, attributeDescriptorForKeyword: KEY_AE_QUIT_REASON];
+        !reason.is_null()
+    }
+}
+
 /// Remove macOS's automatically injected AutoFill/Dictation/Emoji items
 /// from the standard Edit menu. AppKit adds them after the menu is created;
 /// Tauri exposes no menu delegate hook, so prune the native NSMenu directly.
@@ -265,5 +378,20 @@ fn prune_edit_submenu(menu: &objc2_app_kit::NSMenu) {
         if injected {
             menu.removeItemAtIndex(index);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::reroute_terminate;
+
+    #[test]
+    fn terminate_runs_the_close_flow_only_for_user_quits_with_windows() {
+        assert!(reroute_terminate(false, true));
+        // Logout/restart/shutdown must not be cancelled.
+        assert!(!reroute_terminate(true, true));
+        // After the renderer destroyed the last window: terminate, no loop.
+        assert!(!reroute_terminate(false, false));
+        assert!(!reroute_terminate(true, false));
     }
 }

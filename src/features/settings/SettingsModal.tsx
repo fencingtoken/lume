@@ -1,5 +1,6 @@
 import {
   Fragment,
+  memo,
   useEffect,
   useMemo,
   useRef,
@@ -133,7 +134,9 @@ function keywordsFor(keys: TKey[], t: (key: TKey, params?: Record<string, string
   return keys.map((key) => t(key));
 }
 
-export function SettingsModal() {
+// Memoized: the shell renders it permanently and would otherwise rebuild every
+// section's controls on each of its renders, even while the dialog is closed.
+export const SettingsModal = memo(function SettingsModal() {
   const t = useT();
   const confirm = useConfirm();
   const open = useAppStore((state) => state.settingsOpen);
@@ -149,7 +152,10 @@ export function SettingsModal() {
   const [query, setQuery] = useState("");
   const [active, setActive] = useState<SectionId>("appearance");
   const searchRef = useRef<HTMLInputElement>(null);
-  const scrollRef = useRef<HTMLDivElement>(null);
+  // State, not a ref: the Modal mounts its body one render after `open` flips,
+  // so effects keyed on `open` alone ran before the scroll container existed and
+  // the scroll spy never attached.
+  const [scrollNode, setScrollNode] = useState<HTMLDivElement | null>(null);
   const navRefs = useRef<Map<SectionId, HTMLButtonElement>>(new Map());
   const reducedMotion = useReducedMotion();
 
@@ -658,7 +664,7 @@ export function SettingsModal() {
 
   const goToSection = (id: SectionId) => {
     setActive(id);
-    const container = scrollRef.current;
+    const container = scrollNode;
     const node = container?.querySelector<HTMLElement>('[data-settings-section="' + id + '"]');
     if (container && node) {
       const top = node.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop - 10;
@@ -699,12 +705,12 @@ export function SettingsModal() {
 
   useEffect(() => {
     if (!open) return;
-    scrollRef.current?.scrollTo({ top: 0 });
-  }, [open, query]);
+    scrollNode?.scrollTo({ top: 0 });
+  }, [open, query, scrollNode]);
 
   useEffect(() => {
     if (!open) return;
-    const container = scrollRef.current;
+    const container = scrollNode;
     if (!container) return;
     let frame = 0;
     const update = () => {
@@ -739,7 +745,7 @@ export function SettingsModal() {
       container.removeEventListener("scroll", onScroll);
       if (frame !== 0) window.cancelAnimationFrame(frame);
     };
-  }, [open, visibleIds]);
+  }, [open, visibleIds, scrollNode]);
 
   const handleClose = () => {
     if (document.activeElement === searchRef.current && query.trim().length > 0) {
@@ -807,7 +813,7 @@ export function SettingsModal() {
             />
           </div>
 
-          <div className="settings-scroll" ref={scrollRef}>
+          <div className="settings-scroll" ref={setScrollNode}>
             {hasQuery && matchingSections.length === 0 ? (
               <div className="settings-empty" role="status">
                 <span className="settings-empty__icon">
@@ -846,4 +852,4 @@ export function SettingsModal() {
       </div>
     </Modal>
   );
-}
+});

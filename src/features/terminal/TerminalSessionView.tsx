@@ -53,6 +53,8 @@ export function TerminalSessionView({
   const fitRef = useRef<FitAddon | null>(null);
   const sessionRef = useRef<string | null>(null);
   const pendingRef = useRef<{ id: string; data: string }[]>([]);
+  // Exit codes that arrived while no session was current, by PTY id.
+  const earlyExitsRef = useRef(new Map<string, number | null>());
   const lastSizeRef = useRef({ cols: 0, rows: 0 });
   const cwdRef = useRef<string | null>(cwd);
   const activeRef = useRef(active);
@@ -88,6 +90,7 @@ export function TerminalSessionView({
       void api.terminalClose(previous).catch(() => undefined);
     }
     pendingRef.current = [];
+    earlyExitsRef.current.clear();
 
     setStatus("loading");
     setExitCode(null);
@@ -133,6 +136,18 @@ export function TerminalSessionView({
       }
 
       setInfo(created);
+      // A shell that dies at once can report its exit before terminal_create
+      // resolves; without this the tab would claim a running shell forever.
+      const earlyExits = earlyExitsRef.current;
+      if (earlyExits.has(created.id)) {
+        const code = earlyExits.get(created.id) ?? null;
+        earlyExits.clear();
+        sessionRef.current = null;
+        setExitCode(code);
+        setStatus("exited");
+        return;
+      }
+      earlyExits.clear();
       setStatus("running");
       if (activeRef.current && visibleRef.current) {
         window.requestAnimationFrame(() => {
@@ -204,6 +219,7 @@ export function TerminalSessionView({
       const activeSession = sessionRef.current;
       sessionRef.current = null;
       pendingRef.current = [];
+      earlyExitsRef.current.clear();
       if (activeSession) void api.terminalClose(activeSession).catch(() => undefined);
       term?.dispose();
       term = null;
@@ -293,7 +309,19 @@ export function TerminalSessionView({
         });
         const stopExit = await listen<TerminalExitPayload>(EXIT_EVENT, (event) => {
           const payload = event.payload;
-          if (!payload || payload.id !== sessionRef.current) return;
+          if (!payload || typeof payload.id !== "string") return;
+          if (payload.id !== sessionRef.current) {
+            if (sessionRef.current === null) {
+              const earlyExits = earlyExitsRef.current;
+              earlyExits.set(payload.id, typeof payload.code === "number" ? payload.code : null);
+              // Other tabs' shells report here too; keep only a few recent ids.
+              if (earlyExits.size > 16) {
+                const oldest = earlyExits.keys().next().value;
+                if (oldest !== undefined) earlyExits.delete(oldest);
+              }
+            }
+            return;
+          }
           sessionRef.current = null;
           setExitCode(typeof payload.code === "number" ? payload.code : null);
           setStatus("exited");

@@ -28,11 +28,30 @@ import { isTauri } from "@/lib/platform";
 import { translate, useT } from "@/i18n";
 import { api } from "@/lib/ipc";
 import { flushPendingDrafts } from "@/lib/drafts";
+import { invalidatePrefetchedPaths } from "@/lib/filePrefetch";
 import { formatBytes } from "@/lib/format";
 import { Button } from "@/ui/Button";
 import { EmptyState } from "@/ui/EmptyState";
 import { MOTION, usePresence, useReducedMotion } from "@/hooks/useMotion";
-import type { SidebarView } from "@/types";
+import { trackPointerDrag } from "@/app/pointerDrag";
+import type { SidebarView, Tab } from "@/types";
+
+/** Bound for the open-tab list sent to one watcher (MAX_OPEN in file_watcher.rs). */
+const WATCH_OPEN_CAP = 500;
+
+/** Sorted absolute file paths shown by the open tabs. */
+function openTabPaths(tabs: readonly Tab[]): string[] {
+  const paths = new Set<string>();
+  for (const { target } of tabs) {
+    if (target.kind === "file" || target.kind === "git-diff") {
+      paths.add(target.path);
+    } else if (target.kind === "file-diff") {
+      paths.add(target.left.path);
+      paths.add(target.right.path);
+    }
+  }
+  return Array.from(paths).sort();
+}
 
 /**
  * A standalone file workspace has no folder tree, search index or git status.
@@ -61,11 +80,29 @@ function FileWorkspacePane({ view }: { view: Exclude<SidebarView, "files"> }) {
   );
 }
 
+/** Formats shared by the rendered split attributes and the live drag writes. */
+const splitPercent = (ratio: number) => (ratio * 100).toFixed(2) + "%";
+const splitRatioAttr = (ratio: number) => ratio.toFixed(3);
+
+/** Live divider position during a drag, mirroring what render would write. */
+function applySplitRatio(viewer: HTMLElement, splitter: HTMLElement | null, ratio: number): void {
+  viewer.style.setProperty("--split-percent", splitPercent(ratio));
+  viewer.dataset.splitRatio = splitRatioAttr(ratio);
+  if (!splitter) return;
+  splitter.dataset.splitRatio = splitRatioAttr(ratio);
+  splitter.setAttribute("aria-valuenow", String(Math.round(ratio * 100)));
+}
+
+/** Upper bound for the final state save on quit: generous, since a few MB of
+ * drafts can take a while, but a hung save must not block quitting forever. */
+const FINAL_SAVE_TIMEOUT_MS = 10_000;
+
 export default function App() {
   const t = useT();
   const init = useAppStore((state) => state.init);
   const booted = useRef(false);
-  const watchedPaths = useRef<Set<string>>(new Set());
+  // Watched root -> the filter last sent to its watcher (see the watcher effect).
+  const watchedPaths = useRef<Map<string, string>>(new Map());
   const [sidebarWidth, setSidebarWidth] = useState(288);
   const [resizing, setResizing] = useState(false);
   // After the width transition finishes, remove the closed rail from layout
@@ -73,10 +110,14 @@ export default function App() {
   const [sidebarHidden, setSidebarHidden] = useState(false);
   const [terminalHeight, setTerminalHeight] = useState(260);
   const [resizingTerminal, setResizingTerminal] = useState(false);
-  // Split divider: `dragSplitRatio` is the live value while dragging; the store
-  // (and localStorage) only receives the committed value on pointer-up.
+  // Resize handles write the live size straight to these elements (see
+  // pointerDrag.ts), so a drag never re-renders the shell on pointermove.
+  // React state, the store and localStorage only get the value on release.
+  const sidebarRef = useRef<HTMLElement | null>(null);
+  const terminalRef = useRef<HTMLElement | null>(null);
   const splitRef = useRef<HTMLElement | null>(null);
-  const [dragSplitRatio, setDragSplitRatio] = useState<number | null>(null);
+  const splitterRef = useRef<HTMLDivElement | null>(null);
+  const [draggingSplit, setDraggingSplit] = useState(false);
   // At narrow widths the outline is hidden while split so both viewers keep a
   // usable measure (the reader can close the split or resize the window).
   const [narrowViewport, setNarrowViewport] = useState(
@@ -93,7 +134,17 @@ export default function App() {
   // sessions survive closing the drawer; only per-tab close kills a shell.
   const [terminalEverOpened, setTerminalEverOpened] = useState(terminalOpen);
   const outlineOpen = useAppStore((state) => state.outlineOpen);
-  const settings = useAppStore((state) => state.settings);
+  // Only the settings the shell renders itself: subscribing to the whole object
+  // re-rendered the entire tree for unrelated changes (font size, word wrap,
+  // every tick of the material opacity slider).
+  const sidebarWidthSetting = useAppStore((state) => state.settings.sidebarWidth);
+  const terminalHeightSetting = useAppStore((state) => state.settings.terminalHeight);
+  const reduceMotionSetting = useAppStore((state) => state.settings.reduceMotion);
+  const language = useAppStore((state) => state.settings.language);
+  const showOutlineSetting = useAppStore((state) => state.settings.showOutline);
+  const outlineWidth = useAppStore((state) => state.settings.outlineWidth);
+  const ignorePatterns = useAppStore((state) => state.settings.ignorePatterns);
+  const showIgnored = useAppStore((state) => state.settings.showIgnored);
   const welcomeOpen = useAppStore((state) => state.welcomeOpen);
   const sidebarView = useAppStore((state) => state.sidebarView);
   const workspaceError = useAppStore((state) => state.workspaceError);
@@ -158,11 +209,50 @@ export default function App() {
       useAppStore.setState({
         hydrated: true,
         welcomeOpen: true,
-        bootError: t("boot.stalled"),
+        bootError: translate(useAppStore.getState().settings.language, "boot.stalled"),
       });
     }, 6000);
     return () => window.clearTimeout(timer);
-  }, [hydrated, t]);
+    // `t` is a new function on every render; depending on it re-ran this
+    // effect (and its storage write) on every App render.
+  }, [hydrated]);
+
+  // Open tab paths for the watchers' exemption lists. Read from the store
+  // directly, so opening or switching tabs neither re-renders the shell nor
+  // reconfigures a watcher until the set of paths actually changes. A newly
+  // opened path is sent at once (a change right after opening must not be
+  // filtered out); only removals are debounced, as closing is never urgent.
+  const [openPaths, setOpenPaths] = useState<readonly string[]>([]);
+  useEffect(() => {
+    if (!isTauri) return;
+    let timer: number | null = null;
+    let sent = new Set<string>();
+    const send = () => {
+      if (timer !== null) window.clearTimeout(timer);
+      timer = null;
+      const paths = openTabPaths(useAppStore.getState().tabs);
+      if (paths.length === sent.size && paths.every((path) => sent.has(path))) return;
+      sent = new Set(paths);
+      setOpenPaths(paths);
+    };
+    const schedule = () => {
+      const paths = openTabPaths(useAppStore.getState().tabs);
+      if (paths.some((path) => !sent.has(path))) {
+        send();
+        return;
+      }
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(send, 300);
+    };
+    schedule();
+    const unsubscribe = useAppStore.subscribe((state, previous) => {
+      if (state.tabs !== previous.tabs) schedule();
+    });
+    return () => {
+      unsubscribe();
+      if (timer !== null) window.clearTimeout(timer);
+    };
+  }, []);
 
   // Keep one read-only watcher per available workspace. Deriving the desired set
   // from the workspace list makes init, add, remove and "folder unavailable"
@@ -171,35 +261,55 @@ export default function App() {
     if (!isTauri || !hydrated) return;
     // One watcher per *root*: a multi-root group watches every folder it owns,
     // and two workspaces sharing a folder share the same single watcher.
-    const wanted = new Set<string>();
+    // Each watcher drops what its tree hides: the same patterns the tree lists
+    // with (settings + the workspace's own), unless ignored files are shown.
+    // A folder shared by two workspaces keeps only the patterns both hide, so
+    // a change visible in either tree still arrives.
+    const wanted = new Map<string, string[]>();
+    const want = (path: string, ignore: string[]) => {
+      const previous = wanted.get(path);
+      wanted.set(path, previous ? previous.filter((pattern) => ignore.includes(pattern)) : ignore);
+    };
     for (const item of workspaces) {
+      const ignore = [...ignorePatterns, ...(item.ignore ?? [])];
       const roots = rootsOf(item);
       if (roots.length > 0) {
         for (const root of roots) {
-          if (root.available !== false) wanted.add(root.path);
+          if (root.available !== false) want(root.path, ignore);
         }
       } else if (item.available !== false) {
-        wanted.add(item.path);
+        want(item.path, ignore);
       }
     }
-    for (const path of Array.from(watchedPaths.current)) {
+    for (const path of Array.from(watchedPaths.current.keys())) {
       if (wanted.has(path)) continue;
       watchedPaths.current.delete(path);
       void api.fsWatchStop(path).catch(() => undefined);
     }
-    for (const path of wanted) {
-      if (watchedPaths.current.has(path)) continue;
-      watchedPaths.current.add(path);
-      void api.fsWatchStart(path).catch(() => {
-        watchedPaths.current.delete(path);
-      });
+    for (const [path, ignore] of wanted) {
+      // Open tabs below this root report even when a rule hides them.
+      const prefix = path.endsWith("/") ? path : path + "/";
+      const open = openPaths.filter((item) => item.startsWith(prefix)).slice(0, WATCH_OPEN_CAP);
+      const filterKey = (showIgnored ? "1" : "0") + ignore.join("\u0000") + "\u0001" + open.join("\u0000");
+      const sent = watchedPaths.current.get(path);
+      if (sent === filterKey) continue;
+      watchedPaths.current.set(path, filterKey);
+      if (sent === undefined) {
+        void api.fsWatchStart(path, ignore, showIgnored, open).catch(() => {
+          watchedPaths.current.delete(path);
+        });
+      } else {
+        // The tree re-lists on its own when these settings change; the watcher
+        // only needs the new filter, without a restart.
+        void api.fsWatchConfigure(path, ignore, showIgnored, open).catch(() => undefined);
+      }
     }
-  }, [workspaces, hydrated]);
+  }, [workspaces, hydrated, ignorePatterns, showIgnored, openPaths]);
 
   useEffect(() => {
     const watched = watchedPaths.current;
     return () => {
-      for (const path of watched) void api.fsWatchStop(path).catch(() => undefined);
+      for (const path of watched.keys()) void api.fsWatchStop(path).catch(() => undefined);
       watched.clear();
     };
   }, []);
@@ -211,6 +321,9 @@ export default function App() {
     let unlisten: (() => void) | undefined;
     const apply = (payload: FsChangeEvent | null | undefined) => {
       if (!payload || typeof payload.workspace !== "string" || !Array.isArray(payload.paths)) return;
+      // Tabs remount to reload below; they must read the disk again instead of
+      // consuming a navigation prefetch taken before this change.
+      invalidatePrefetchedPaths(payload.paths.filter((path): path is string => typeof path === "string"));
       useAppStore.getState().applyFsChange(payload);
     };
     const onMockEvent = (event: Event) => {
@@ -262,16 +375,16 @@ export default function App() {
   }, [draftNotice, dismissDraftNotice]);
 
   useEffect(() => {
-    setSidebarWidth(settings.sidebarWidth);
-  }, [settings.sidebarWidth]);
+    setSidebarWidth(sidebarWidthSetting);
+  }, [sidebarWidthSetting]);
 
   useEffect(() => {
-    document.documentElement.dataset.reduceMotion = settings.reduceMotion ? "true" : "false";
-  }, [settings.reduceMotion]);
+    document.documentElement.dataset.reduceMotion = reduceMotionSetting ? "true" : "false";
+  }, [reduceMotionSetting]);
 
   useEffect(() => {
-    setTerminalHeight(settings.terminalHeight);
-  }, [settings.terminalHeight]);
+    setTerminalHeight(terminalHeightSetting);
+  }, [terminalHeightSetting]);
 
   useEffect(() => {
     const query = window.matchMedia("(max-width: 1099px)");
@@ -290,43 +403,58 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [sidebarOpen]);
 
+  // The material opacity is a pure CSS variable: follow the store directly so a
+  // drag on the Settings slider never re-renders the shell.
   useEffect(() => {
-    document.documentElement.style.setProperty("--material-alpha", String(settings.materialOpacity));
-  }, [settings.materialOpacity]);
+    const apply = (value: number) =>
+      document.documentElement.style.setProperty("--material-alpha", String(value));
+    apply(useAppStore.getState().settings.materialOpacity);
+    return useAppStore.subscribe((state, previous) => {
+      if (state.settings.materialOpacity !== previous.settings.materialOpacity) {
+        apply(state.settings.materialOpacity);
+      }
+    });
+  }, []);
 
   useEffect(() => {
     if (terminalOpen) setTerminalEverOpened(true);
   }, [terminalOpen]);
 
   useEffect(() => {
-    document.documentElement.lang = settings.language === "zh" ? "zh-CN" : "en";
+    document.documentElement.lang = language === "zh" ? "zh-CN" : "en";
     // The native macOS menu is rebuilt in the selected UI language.
     if (isTauri && hydrated) {
-      void api.setAppLanguage(settings.language).catch(() => undefined);
+      void api.setAppLanguage(language).catch(() => undefined);
     }
-  }, [settings.language, hydrated]);
+  }, [language, hydrated]);
+
+  // The drag start values; read by the drag effects without re-subscribing.
+  const sidebarWidthRef = useRef(sidebarWidth);
+  sidebarWidthRef.current = sidebarWidth;
+  const terminalHeightRef = useRef(terminalHeight);
+  terminalHeightRef.current = terminalHeight;
 
   useEffect(() => {
     if (!resizingTerminal) return;
-    const onMove = (event: PointerEvent) => {
-      const next = Math.min(620, Math.max(140, window.innerHeight - event.clientY - 26));
-      setTerminalHeight(next);
-    };
-    const onUp = () => {
-      setResizingTerminal(false);
-      updateSettings({ terminalHeight });
-    };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    document.body.style.cursor = "row-resize";
-    document.body.style.userSelect = "none";
-    return () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      document.body.style.cursor = "";
-      document.body.style.userSelect = "";
-    };
-  }, [resizingTerminal, terminalHeight, updateSettings]);
+    const start = terminalHeightRef.current;
+    let live = start;
+    return trackPointerDrag({
+      cursor: "row-resize",
+      onMove: (event) => {
+        live = Math.round(Math.min(620, Math.max(140, window.innerHeight - event.clientY - 26)));
+        const section = terminalRef.current;
+        if (!section) return;
+        section.style.height = live + "px";
+        section.style.setProperty("--terminal-height", live + "px");
+      },
+      onEnd: () => {
+        setResizingTerminal(false);
+        if (live === start) return;
+        setTerminalHeight(live);
+        updateSettings({ terminalHeight: live });
+      },
+    });
+  }, [resizingTerminal, updateSettings]);
 
   useEffect(() => {
     const handleMenu = (payload: string) => {
@@ -419,12 +547,17 @@ export default function App() {
     if (!isTauri) return;
     let disposed = false;
     let unlisten: (() => void) | undefined;
+    // A second quit request (Dock "Quit" twice, ⌘Q during the prompt) joins
+    // the running close flow instead of opening another prompt.
+    let closing = false;
     void (async () => {
       try {
         const { getCurrentWindow } = await import("@tauri-apps/api/window");
         const current = getCurrentWindow();
         const stop = await current.onCloseRequested(async (event) => {
           event.preventDefault();
+          if (closing) return;
+          closing = true;
           const state = useAppStore.getState();
           // Unsaved edits are never dropped silently on quit.
           if (state.tabs.some((tab) => tab.dirty)) {
@@ -435,15 +568,20 @@ export default function App() {
               okLabel: translate(state.settings.language, "common.confirm"),
               cancelLabel: translate(state.settings.language, "common.cancel"),
             });
-            if (!confirmed) return;
+            if (!confirmed) {
+              closing = false;
+              return;
+            }
           }
           try {
             // Flush any debounced editor text before the forced persist so a
             // quit right after typing still restores the last keystrokes.
             flushPendingDrafts();
+            // Wait for the final save (it queues behind any save in flight);
+            // the bound only keeps a hung save from blocking the quit.
             await Promise.race([
               useAppStore.getState().persistNow(true),
-              new Promise((resolve) => window.setTimeout(resolve, 1200)),
+              new Promise((resolve) => window.setTimeout(resolve, FINAL_SAVE_TIMEOUT_MS)),
             ]);
           } finally {
             await current.destroy();
@@ -462,62 +600,54 @@ export default function App() {
   }, []);
 
   // Divider drag: pointer position relative to the viewers container, with the
-  // secondary pane's share clamped to 25–75%. Committed on pointer-up so the
-  // preference is written once per drag.
-  const draggingSplit = dragSplitRatio !== null;
-  const splitRatioLive = dragSplitRatio ?? splitRatio;
-  const splitRatioLiveRef = useRef(splitRatioLive);
-  splitRatioLiveRef.current = splitRatioLive;
+  // secondary pane's share clamped to 25–75%. The live ratio is written to the
+  // DOM; the store (and localStorage) receive it once, on release.
+  const splitRatioRef = useRef(splitRatio);
+  splitRatioRef.current = splitRatio;
 
   useEffect(() => {
     if (!draggingSplit) return;
-    const onMove = (event: PointerEvent) => {
-      const element = splitRef.current;
-      if (!element) return;
-      const rect = element.getBoundingClientRect();
-      if (rect.width <= 0) return;
-      setDragSplitRatio(clampSplitRatio((rect.right - event.clientX) / rect.width));
-    };
-    const onUp = () => {
-      const next = splitRatioLiveRef.current;
-      setDragSplitRatio(null);
-      setSplitRatio(next);
-    };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onUp);
-    document.body.style.cursor = "col-resize";
-    document.body.style.userSelect = "none";
-    return () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onUp);
-      document.body.style.cursor = "";
-      document.body.style.userSelect = "";
-    };
+    let live = splitRatioRef.current;
+    return trackPointerDrag({
+      cursor: "col-resize",
+      onMove: (event) => {
+        const element = splitRef.current;
+        if (!element) return;
+        const rect = element.getBoundingClientRect();
+        if (rect.width <= 0) return;
+        live = clampSplitRatio((rect.right - event.clientX) / rect.width);
+        applySplitRatio(element, splitterRef.current, live);
+      },
+      onEnd: () => {
+        setDraggingSplit(false);
+        setSplitRatio(live);
+      },
+    });
   }, [draggingSplit, setSplitRatio]);
 
   useEffect(() => {
     if (!resizing) return;
-    const onMove = (event: PointerEvent) => {
-      const next = Math.min(460, Math.max(220, event.clientX - 50));
-      setSidebarWidth(next);
-    };
-    const onUp = () => {
-      setResizing(false);
-      updateSettings({ sidebarWidth });
-    };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    document.body.style.cursor = "col-resize";
-    document.body.style.userSelect = "none";
-    return () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      document.body.style.cursor = "";
-      document.body.style.userSelect = "";
-    };
-  }, [resizing, sidebarWidth, updateSettings]);
+    const start = sidebarWidthRef.current;
+    let live = start;
+    return trackPointerDrag({
+      cursor: "col-resize",
+      onMove: (event) => {
+        // Closing the sidebar mid-drag (⌘B) must not paint it open again.
+        if (!useAppStore.getState().sidebarOpen) return;
+        live = Math.round(Math.min(460, Math.max(220, event.clientX - 50)));
+        const aside = sidebarRef.current;
+        if (!aside) return;
+        aside.style.width = live + "px";
+        aside.style.setProperty("--sidebar-width", live + "px");
+      },
+      onEnd: () => {
+        setResizing(false);
+        if (live === start) return;
+        setSidebarWidth(live);
+        updateSettings({ sidebarWidth: live });
+      },
+    });
+  }, [resizing, updateSettings]);
 
   const workspace = workspaces.find((item) => item.id === activeWorkspaceId) ?? null;
   const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? null;
@@ -534,7 +664,7 @@ export default function App() {
   const showOutline =
     outlineOpen &&
     !welcomeOpen &&
-    settings.showOutline &&
+    showOutlineSetting &&
     // Narrow windows give the two viewers the outline's space instead.
     !(splitOpen && narrowViewport) &&
     activeFilePath !== null &&
@@ -643,6 +773,7 @@ export default function App() {
         <ActivityRail />
         <aside
           className="app-sidebar"
+          ref={sidebarRef}
           style={{
             width: sidebarOpen ? sidebarWidth : 0,
             display: sidebarHidden ? "none" : undefined,
@@ -674,11 +805,9 @@ export default function App() {
             className="app-viewer"
             ref={splitRef}
             data-split={splitOpen ? "true" : "false"}
-            data-split-ratio={splitRatioLive.toFixed(3)}
+            data-split-ratio={splitRatioAttr(splitRatio)}
             data-focused-pane={splitOpen ? focusedPane : "primary"}
-            style={
-              { "--split-percent": (splitRatioLive * 100).toFixed(2) + "%" } as CSSProperties
-            }
+            style={{ "--split-percent": splitPercent(splitRatio) } as CSSProperties}
             // Cached viewers live in portals, so a click inside the visible
             // layer never reaches the pane's own React capture handler. Resolve
             // the focused pane from the DOM ancestor instead.
@@ -721,26 +850,27 @@ export default function App() {
             {splitOpen && secondaryTab && workspace ? (
               <>
                 <div
+                  ref={splitterRef}
                   className={"app-splitter" + (draggingSplit ? " is-dragging" : "")}
                   role="separator"
                   aria-orientation="vertical"
                   aria-label={t("split.resizeHint")}
                   aria-valuemin={25}
                   aria-valuemax={75}
-                  aria-valuenow={Math.round(splitRatioLive * 100)}
+                  aria-valuenow={Math.round(splitRatio * 100)}
                   title={t("split.resizeHint")}
                   tabIndex={0}
-                  data-split-ratio={splitRatioLive.toFixed(3)}
+                  data-split-ratio={splitRatioAttr(splitRatio)}
                   onPointerDown={(event) => {
                     event.preventDefault();
-                    setDragSplitRatio(splitRatioLive);
+                    setDraggingSplit(true);
                   }}
                   onDoubleClick={() => setSplitRatio(0.5)}
                   onKeyDown={(event) => {
                     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
                     event.preventDefault();
                     // Moving the divider left widens the secondary pane.
-                    setSplitRatio(splitRatioLive + (event.key === "ArrowLeft" ? 0.02 : -0.02));
+                    setSplitRatio(splitRatio + (event.key === "ArrowLeft" ? 0.02 : -0.02));
                   }}
                 />
                 <SplitPane
@@ -787,9 +917,7 @@ export default function App() {
         {outline.mounted && workspace ? (
           <aside
             className={"app-outline" + (outline.closing ? " is-closing" : "")}
-            style={
-              { width: settings.outlineWidth, "--outline-width": settings.outlineWidth + "px" } as CSSProperties
-            }
+            style={{ width: outlineWidth, "--outline-width": outlineWidth + "px" } as CSSProperties}
           >
             <OutlinePanel />
           </aside>
@@ -812,6 +940,7 @@ export default function App() {
           ) : null}
           <section
             className={"app-terminal" + (terminal.closing ? " is-closing" : "")}
+            ref={terminalRef}
             style={
               {
                 height: terminalHeight,

@@ -46,7 +46,9 @@ export function Modal({ open, onClose, title, subtitle, children, footer, size =
         )
       : [];
     const first = bodyFocusables[0] ?? panel;
-    window.setTimeout(() => first?.focus(), 10);
+    // Cleared on close, so a late timer cannot pull focus back into a dialog
+    // that is already animating out.
+    const focusTimer = window.setTimeout(() => first?.focus(), 10);
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -71,6 +73,7 @@ export function Modal({ open, onClose, title, subtitle, children, footer, size =
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => {
+      window.clearTimeout(focusTimer);
       window.removeEventListener("keydown", onKeyDown, true);
       previous?.focus?.();
     };

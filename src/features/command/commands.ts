@@ -1,5 +1,7 @@
 import type { LucideIcon } from "lucide-react";
 import {
+  ArrowLeft,
+  ArrowRight,
   Columns2,
   FileSearch,
   Search,
@@ -27,6 +29,8 @@ import {
 import type { TKey } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { THEME_IDS, resolveTheme } from "@/lib/theme";
+import { isMac } from "@/lib/platform";
+import { goBack, goForward } from "@/features/viewer/code/navigation";
 import type { ThemeId } from "@/types";
 
 export type CommandGroup = "navigation" | "view" | "workspace" | "appearance" | "help";
@@ -63,6 +67,25 @@ export const COMMANDS: CommandDef[] = [
     shortcut: "mod+shift+f",
     keywords: "grep find text",
     run: () => store().setSidebarView("search"),
+  },
+  {
+    id: "go-back",
+    group: "navigation",
+    titleKey: "cmd.goBack",
+    icon: ArrowLeft,
+    // VS Code defaults: Ctrl+- on macOS, Alt+Left elsewhere.
+    shortcut: isMac ? "ctrl+-" : "alt+left",
+    keywords: "navigate back previous location history definition jump",
+    run: goBack,
+  },
+  {
+    id: "go-forward",
+    group: "navigation",
+    titleKey: "cmd.goForward",
+    icon: ArrowRight,
+    shortcut: isMac ? "ctrl+shift+-" : "alt+right",
+    keywords: "navigate forward next location history definition jump",
+    run: goForward,
   },
   {
     id: "show-files",

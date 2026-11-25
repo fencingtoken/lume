@@ -2,51 +2,112 @@
 //!
 //! Lume is a local reader, but "local" must not mean "any file on the machine".
 //! Only folders the user explicitly opened as workspaces may be read through the
-//! read-only IPC surface and the `lume://` asset protocol.
+//! read-only IPC surface and the `lume://` asset protocol. A single file reached
+//! by navigation (a dependency or standard-library source) can additionally be
+//! granted for reading, never for writing.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 
-fn roots() -> &'static Mutex<Vec<PathBuf>> {
-    static ROOTS: OnceLock<Mutex<Vec<PathBuf>>> = OnceLock::new();
-    ROOTS.get_or_init(|| Mutex::new(Vec::new()))
+#[derive(Default)]
+struct Registry {
+    /// Canonical workspace folders; everything below them is in scope.
+    roots: Vec<PathBuf>,
+    /// Canonical single files outside the workspaces that may be read but never
+    /// written (dependency and standard-library sources opened by navigation).
+    read_grants: HashSet<PathBuf>,
 }
 
-fn lock_roots() -> std::sync::MutexGuard<'static, Vec<PathBuf>> {
-    roots()
+fn registry() -> &'static Mutex<Registry> {
+    static REGISTRY: OnceLock<Mutex<Registry>> = OnceLock::new();
+    REGISTRY.get_or_init(|| Mutex::new(Registry::default()))
+}
+
+fn lock() -> MutexGuard<'static, Registry> {
+    registry()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// Register a workspace root. The path is canonicalised so symlinked workspaces
 /// are compared by their real location.
+///
+/// A path that cannot be resolved is ignored: `Path::starts_with("")` holds for
+/// every path, so a raw empty or relative fallback would put the whole disk in
+/// scope. A file is never a workspace root; it only receives the read-only
+/// grant of [`grant_read`].
 pub fn register(path: &Path) {
-    let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    let mut list = lock_roots();
-    if !list.iter().any(|root| root == &canonical) {
-        list.push(canonical);
+    let Ok(canonical) = path.canonicalize() else {
+        return;
+    };
+    if !canonical.is_dir() {
+        grant_canonical_file(canonical);
+        return;
+    }
+    let mut registry = lock();
+    if !registry.roots.iter().any(|root| root == &canonical) {
+        registry.roots.push(canonical);
+    }
+}
+
+/// Allow reading one file outside the workspaces, e.g. a standard-library
+/// source opened by go-to-definition. Only that canonical file is granted (no
+/// parent folder), and it stays read-only: saves and file operations check
+/// [`require_workspace`], which ignores grants.
+pub fn grant_read(path: &Path) {
+    if let Ok(canonical) = path.canonicalize() {
+        grant_canonical_file(canonical);
+    }
+}
+
+fn grant_canonical_file(canonical: PathBuf) {
+    if canonical.is_file() {
+        lock().read_grants.insert(canonical);
     }
 }
 
 /// Remove a workspace root when the user removes the workspace from the app.
 pub fn unregister(path: &Path) {
     let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    let mut list = lock_roots();
-    list.retain(|root| root != &canonical);
+    lock().roots.retain(|root| root != &canonical);
 }
 
-/// True when the canonical path lives inside one of the registered workspaces.
+/// True when the canonical path may be read: it lives inside one of the
+/// registered workspaces or is a file granted by [`grant_read`].
 pub fn is_allowed(path: &Path) -> bool {
-    let canonical = match path.canonicalize() {
-        Ok(canonical) => canonical,
-        Err(_) => return false,
+    let Ok(canonical) = path.canonicalize() else {
+        return false;
     };
-    let list = lock_roots();
-    list.iter().any(|root| canonical.starts_with(root))
+    let registry = lock();
+    registry.read_grants.contains(&canonical)
+        || registry
+            .roots
+            .iter()
+            .any(|root| canonical.starts_with(root))
 }
 
 pub fn require(path: &Path) -> Result<(), String> {
     if is_allowed(path) {
+        Ok(())
+    } else {
+        Err("This file is outside the opened workspaces".into())
+    }
+}
+
+/// True when the canonical path lives inside a registered workspace folder.
+/// Unlike [`is_allowed`], read grants do not count.
+pub fn is_in_workspace(path: &Path) -> bool {
+    let Ok(canonical) = path.canonicalize() else {
+        return false;
+    };
+    lock().roots.iter().any(|root| canonical.starts_with(root))
+}
+
+/// Gate for saves and file operations: the target must be inside an opened
+/// workspace, a read-only grant is not enough.
+pub fn require_workspace(path: &Path) -> Result<(), String> {
+    if is_in_workspace(path) {
         Ok(())
     } else {
         Err("This file is outside the opened workspaces".into())
@@ -60,9 +121,9 @@ pub fn require(path: &Path) -> Result<(), String> {
 /// not need it, so it lives here next to the containment check.
 pub fn root_for(path: &Path) -> Option<PathBuf> {
     let canonical = path.canonicalize().ok()?;
-    let list = lock_roots();
+    let registry = lock();
     let mut best: Option<&PathBuf> = None;
-    for root in list.iter() {
+    for root in registry.roots.iter() {
         if !canonical.starts_with(root) {
             continue;
         }
@@ -79,7 +140,7 @@ pub fn root_for(path: &Path) -> Option<PathBuf> {
 /// True when `path` is exactly one of the opened workspace roots.
 pub fn is_root(path: &Path) -> bool {
     let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    lock_roots().iter().any(|root| root == &canonical)
+    lock().roots.iter().any(|root| root == &canonical)
 }
 #[cfg(test)]
 mod tests {
@@ -132,5 +193,44 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&sibling);
+    }
+
+    #[test]
+    fn read_grants_cover_one_file_and_never_count_as_workspace() {
+        let outside = unique_dir("grant");
+        let granted = outside.join("print.go");
+        let neighbour = outside.join("scan.go");
+        std::fs::write(&granted, "package fmt").unwrap();
+        std::fs::write(&neighbour, "package fmt").unwrap();
+
+        grant_read(&granted);
+        assert!(is_allowed(&granted));
+        assert!(!is_allowed(&neighbour));
+        assert!(!is_allowed(&outside));
+        // Read-only: no saves, renames or deletes, and never an owning root.
+        assert!(!is_in_workspace(&granted));
+        assert!(require_workspace(&granted).is_err());
+        assert!(!is_root(&granted));
+        assert!(root_for(&granted).is_none());
+
+        // The registration path used by the grant command must not widen it.
+        register(&neighbour);
+        assert!(is_allowed(&neighbour));
+        assert!(!is_in_workspace(&neighbour));
+        let _ = std::fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn unresolvable_paths_are_never_registered() {
+        // Path::starts_with("") is true for every path, so a raw empty or
+        // relative fallback root would open the whole disk.
+        let outside = unique_dir("empty-root");
+        let file = outside.join("secret.txt");
+        std::fs::write(&file, "x").unwrap();
+        register(Path::new(""));
+        register(Path::new("definitely-missing-relative-root"));
+        assert!(!is_allowed(&file));
+        assert!(!is_in_workspace(&file));
+        let _ = std::fs::remove_dir_all(&outside);
     }
 }

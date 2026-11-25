@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { ChevronDown, Eraser, FolderGit2, FolderOpen, Plus, RotateCw, X } from "lucide-react";
 import { useT, type TFn } from "@/i18n";
@@ -53,7 +53,7 @@ function sessionLabel(meta: TerminalSessionMeta | null, t: TFn): string {
  * mounted; the App only hides this panel, it never unmounts it. Only a tab's
  * close button (or app quit) destroys a PTY.
  */
-export function TerminalPanel({ visible = true }: { visible?: boolean }) {
+export const TerminalPanel = memo(function TerminalPanel({ visible = true }: { visible?: boolean }) {
   const t = useT();
   const setTerminalOpen = useAppStore((state) => state.setTerminalOpen);
   const activeWorkspace = useAppStore(
@@ -129,7 +129,7 @@ export function TerminalPanel({ visible = true }: { visible?: boolean }) {
   const chooseFolder = useCallback(async () => {
     const picked = await pickFolder(nativeDialogTitle("选择终端文件夹", "Choose terminal folder"));
     if (picked) addSession(picked);
-  }, [addSession, t]);
+  }, [addSession]);
 
   const cwdMenuItems: MenuEntry[] = [
     ...roots.map((root) => ({
@@ -349,4 +349,4 @@ export function TerminalPanel({ visible = true }: { visible?: boolean }) {
       ) : null}
     </div>
   );
-}
+});

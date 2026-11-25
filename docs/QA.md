@@ -4,7 +4,13 @@ This document covers verification that the browser mock suite cannot reach. The
 automated suite (Playwright) runs against the mock backend:
 
 ```bash
-pnpm dev                      # http://127.0.0.1:5183
+pnpm test:e2e:all             # every tests/e2e/e2e*.mjs: own vite on a free port, one shared
+                              # Chromium, 4 jobs, PASS/FAIL table, non-zero exit on any failure
+pnpm test:e2e:all git json    # only scripts whose name contains "git" or "json"
+node tests/e2e/run-all.mjs --jobs 1 --shots   # serial, keep .screenshots/ artefacts
+LUME_URL=http://127.0.0.1:5183 pnpm test:e2e:all  # reuse a running dev server
+
+pnpm dev                      # http://127.0.0.1:5183 (single scripts read LUME_URL)
 pnpm test:ui                  # e2e.mjs + e2e-extras.mjs
 node tests/e2e/e2e-edit.mjs     # editing/save/conflict/markdown edit/width modes
 node tests/e2e/e2e-git-write.mjs # Git tree/flat, stage/unstage/discard/commit, context menu
@@ -25,6 +31,21 @@ node tests/e2e/e2e-search-replace.mjs # search replace current/all, regex groups
 node tests/e2e/e2e-draft-recovery.mjs # unsaved drafts: persist/reload/restore, save clears,
                                    # conflict mtime, rename remap, stale-drop, oversize caps
 pnpm shots                    # all mock scenes -> .screenshots/
+```
+
+Every script exits non-zero when a step fails or the page logged an error, and
+still runs standalone (`node tests/e2e/x.mjs` launches its own Chromium).
+`tests/e2e/harness.mjs` holds the shared pieces: `getBrowser()` attaches to
+`LUME_E2E_WS` when run-all provides it, `shot()` is a no-op under
+`LUME_E2E_SHOTS=0` (run-all's default; pass `--shots` to keep them), and
+`until()` / `quiet()` / `animationsDone()` replace fixed sleeps. Wait on the
+condition the next assertion checks; a fixed `waitForTimeout` is only for an
+absence check, a debounce or an animation under test, with a comment saying
+which. run-all logs each script to `$TMPDIR/lume-e2e-logs/` and schedules
+longest-first from the previous run's timings; scripts that read the
+browser-wide clipboard never overlap.
+
+```bash
 pnpm typecheck
 cd src-tauri && cargo test    # fsx / scope / git / search (incl. 4 fs_write tests)
 pnpm build:app                # release .app (macOS)

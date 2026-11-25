@@ -36,6 +36,20 @@ function pathTargetOf(tab: Tab): { path: string; relPath: string } | null {
   return tab.target.kind === "file" || tab.target.kind === "git-diff" ? tab.target : null;
 }
 
+/**
+ * The rendered element of a tab. Tab ids embed file paths, which may contain
+ * quotes or backslashes, so an id is never spliced into a selector: a quote in a
+ * file name made querySelector throw and took the whole window down.
+ */
+function tabElement(track: HTMLElement | null, tabId: string): HTMLElement | null {
+  if (!track) return null;
+  return (
+    Array.from(track.querySelectorAll<HTMLElement>("[data-tab-id]")).find(
+      (item) => item.dataset.tabId === tabId,
+    ) ?? null
+  );
+}
+
 /** Measured once when closing starts; the next frame collapses it to 0. */
 interface ClosingTab {
   width: number;
@@ -90,10 +104,7 @@ export function TabBar() {
         return;
       }
       if (closingIds.current.has(tabId)) return;
-      const element = Array.from(
-        trackRef.current?.querySelectorAll<HTMLElement>("[data-tab-id]") ?? [],
-      ).find((item) => item.dataset.tabId === tabId);
-      const width = element?.getBoundingClientRect().width ?? 0;
+      const width = tabElement(trackRef.current, tabId)?.getBoundingClientRect().width ?? 0;
       closingIds.current.add(tabId);
       setClosing((previous) => ({ ...previous, [tabId]: { width, collapsed: false } }));
       // Next frame: the measured width is committed, so width can transition.
@@ -120,8 +131,7 @@ export function TabBar() {
 
   useEffect(() => {
     if (!activeTabId || tabBarMode !== "scroll") return;
-    const element = trackRef.current?.querySelector<HTMLElement>('[data-tab-id="' + activeTabId + '"]');
-    element?.scrollIntoView({ inline: "nearest", block: "nearest" });
+    tabElement(trackRef.current, activeTabId)?.scrollIntoView({ inline: "nearest", block: "nearest" });
   }, [activeTabId, tabBarMode]);
 
   const selectTab = useCallback(
@@ -216,7 +226,8 @@ export function TabBar() {
         label: t("tabs.reveal"),
         disabled: !pathTarget,
         onSelect: () => {
-          if (pathTarget) void revealPath(pathTarget.path);
+          // A tab can outlive its file; revealing a vanished path fails quietly.
+          if (pathTarget) void revealPath(pathTarget.path).catch(() => undefined);
         },
       },
     ];

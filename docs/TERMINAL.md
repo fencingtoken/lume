@@ -57,16 +57,23 @@ src/features/terminal/
 - `TerminalState` is a `Mutex<HashMap<String, Session>>` managed once in `lib.rs`
   (`app.manage(...)` inside `setup`). The map holds one entry per live terminal, so
   multiple sessions are native to the backend.
-- `Session` owns the portable-pty master, the writer and a `ChildKiller`. Dropping the
-  session (per-tab close or app shutdown) kills that shell; other sessions are untouched.
-- `terminal_create` opens a PTY with the requested `cols`/`rows` (clamped to 2..500),
-  picks the shell with `$SHELL` → `/bin/zsh` → `/bin/bash` → `/bin/sh` (Windows:
-  `%COMSPEC%` → `cmd.exe`), and spawns it in the requested cwd. A cwd that does not exist
-  falls back to the user's home, then the process directory. `TERM=xterm-256color` is set.
-- Each session gets a unique id (`terminal-<pid>-<counter>`) and its own reader thread.
-  The thread reads into a fixed 8 KiB stack buffer and forwards every chunk immediately; no
-  output is accumulated in Rust. On EOF it reaps the child, emits the exit event with the
-  exit code and removes only that session from the map.
+- `Session` owns the portable-pty master, the queue of its input thread and a `ChildKiller`.
+  Dropping the session (per-tab close or app shutdown) kills that shell; other sessions are
+  untouched. `terminal_close` drops it while holding the map lock, so the kill can never
+  reach a PID that was already reaped.
+- `terminal_create` opens a PTY with the requested `cols`/`rows` (clamped to 2..500) and
+  spawns the shell in the requested cwd. On macOS it is `$SHELL` (or the account's shell)
+  started as a login shell, like Terminal.app, so an app opened from Finder still gets the
+  PATH from the login profile; elsewhere `$SHELL` → `/bin/zsh` → `/bin/bash` → `/bin/sh`
+  (Windows: `%COMSPEC%` → `cmd.exe`). A cwd that does not exist falls back to the user's
+  home, then the process directory. `TERM=xterm-256color` is set.
+- Each session gets a unique id (`terminal-<pid>-<counter>`) and three threads. The reader
+  reads into a fixed 8 KiB buffer and hands every chunk to the output thread. The output
+  thread emits the first chunk after a quiet period at once and merges a busy stream into at
+  most one event per 5 ms (64 KiB cap). On EOF it removes the session from the map, reaps the
+  child and emits the exit event after the last output. The input thread writes
+  `terminal_write` data in order: the command only queues it, because a PTY whose foreground
+  program is not reading accepts about 1 KB and would otherwise block the main thread.
 - Errors are `Result<_, String>` with user-safe messages; no `unwrap`/`panic` on the
   command path.
 
@@ -115,7 +122,7 @@ Events (Tauri `listen`; names are literal, not shell URIs):
 
 | Event | Payload | When |
 | --- | --- | --- |
-| `lume://terminal-output` | `{ id: string, data: string }` | Every PTY read. `data` is **base64 (standard alphabet)** of the raw bytes, so non-UTF8 or split multi-byte sequences are preserved for xterm.js. |
+| `lume://terminal-output` | `{ id: string, data: string }` | PTY output, merged while a shell keeps printing. `data` is **base64 (standard alphabet)** of the raw bytes, so non-UTF8 or split multi-byte sequences are preserved for xterm.js. |
 | `lume://terminal-exit` | `{ id: string, code: number }` | That session's reader thread hit EOF. `code` is the shell exit code, or `-1` if the status is unknown. |
 
 The renderer routes every event by `id`, so multiple sessions share the same two event
@@ -140,7 +147,8 @@ A writable shell is a deliberate product decision, not an IPC leak:
 
 ## Performance notes
 
-- Fixed 8 KiB reader buffer per session, one event per read, no Rust-side buffering.
+- Fixed 8 KiB reader buffer per session; output is coalesced to at most one event per 5 ms
+  (64 KiB cap) while a shell keeps printing, and an idle session's next chunk goes out at once.
 - No React state per chunk; each inactive session only pays an id comparison per event.
 - Scrollback capped at 5000 lines per session.
 - Fit/resize debounced to 90 ms, de-duplicated by grid size, disabled while hidden.

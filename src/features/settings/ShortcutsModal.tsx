@@ -1,5 +1,7 @@
+import { memo } from "react";
 import { useAppStore } from "@/store/appStore";
 import { useT, type TKey } from "@/i18n";
+import { isMac } from "@/lib/platform";
 import { Modal } from "@/ui/Modal";
 import { Kbd } from "@/ui/Kbd";
 
@@ -13,6 +15,12 @@ const GROUPS: { titleKey: TKey; items: { labelKey: TKey; keys: string }[] }[] = 
       { labelKey: "shortcut.find", keys: "mod+f" },
       { labelKey: "shortcut.save", keys: "mod+s" },
       { labelKey: "shortcut.goToLine", keys: "mod+g" },
+      { labelKey: "code.hover.openDefinition", keys: "mod+click" },
+      { labelKey: "shortcut.definitionPreview", keys: "mod+hover" },
+      { labelKey: "viewer.findReferences", keys: "shift+f12" },
+      // VS Code defaults; they match the global and editor keymaps.
+      { labelKey: "cmd.goBack", keys: isMac ? "ctrl+-" : "alt+left" },
+      { labelKey: "cmd.goForward", keys: isMac ? "ctrl+shift+-" : "alt+right" },
     ],
   },
   {
@@ -48,7 +56,7 @@ const GROUPS: { titleKey: TKey; items: { labelKey: TKey; keys: string }[] }[] = 
   },
 ];
 
-export function ShortcutsModal() {
+export const ShortcutsModal = memo(function ShortcutsModal() {
   const t = useT();
   const open = useAppStore((state) => state.shortcutsOpen);
   const setOpen = useAppStore((state) => state.setShortcutsOpen);
@@ -70,4 +78,4 @@ export function ShortcutsModal() {
       </div>
     </Modal>
   );
-}
+});

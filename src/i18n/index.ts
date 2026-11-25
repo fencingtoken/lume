@@ -23,9 +23,22 @@ export function translate(lang: Language, key: TKey, params?: TParams): string {
 
 export type TFn = (key: TKey, params?: TParams) => string;
 
+// One translator per language, so `t` keeps its identity across renders and
+// hooks that list it as a dependency only re-run when the language changes.
+const translators = new Map<Language, TFn>();
+
+function translatorFor(language: Language): TFn {
+  let t = translators.get(language);
+  if (!t) {
+    t = (key: TKey, params?: TParams) => translate(language, key, params);
+    translators.set(language, t);
+  }
+  return t;
+}
+
 export function useT(): TFn {
   const language = useAppStore((s) => s.settings.language);
-  return (key: TKey, params?: TParams) => translate(language, key, params);
+  return translatorFor(language);
 }
 
 export function useLanguage(): Language {

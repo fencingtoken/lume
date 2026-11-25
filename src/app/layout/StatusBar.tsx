@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { memo, useMemo } from "react";
 import { GitBranch, Lock, Pencil, Settings2, Languages, ArrowUp, ArrowDown } from "lucide-react";
 import type { Tab, Workspace } from "@/types";
 import { rootsOf, useAppStore } from "@/store/appStore";
@@ -7,7 +7,13 @@ import { languageLabelForPath, viewerKindForPath } from "@/lib/language";
 import { compactHomePath } from "@/lib/path";
 import { APP_VERSION } from "@/lib/defaults";
 
-export function StatusBar({ workspace, activeTab }: { workspace: Workspace | null; activeTab: Tab | null }) {
+export const StatusBar = memo(function StatusBar({
+  workspace,
+  activeTab,
+}: {
+  workspace: Workspace | null;
+  activeTab: Tab | null;
+}) {
   const t = useT();
   const setSidebarView = useAppStore((state) => state.setSidebarView);
   const setSettingsOpen = useAppStore((state) => state.setSettingsOpen);
@@ -29,7 +35,11 @@ export function StatusBar({ workspace, activeTab }: { workspace: Workspace | nul
   const languageLabel = useMemo(() => (filePath ? languageLabelForPath(filePath) : ""), [filePath]);
   const textKind = filePath ? viewerKindForPath(filePath) : null;
   const editableTab = Boolean(
-    activeTab?.target.kind === "file" && editableText && (textKind === "code" || textKind === "markdown"),
+    activeTab?.target.kind === "file" &&
+      // Dependency/stdlib sources opened from a definition jump are read-only tabs.
+      !activeTab.external &&
+      editableText &&
+      (textKind === "code" || textKind === "markdown"),
   );
 
   return (
@@ -104,4 +114,4 @@ export function StatusBar({ workspace, activeTab }: { workspace: Workspace | nul
       </div>
     </footer>
   );
-}
+});

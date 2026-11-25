@@ -1,4 +1,4 @@
-import { useDeferredValue, useEffect, useRef } from "react";
+import { memo, useDeferredValue, useEffect, useRef } from "react";
 import clsx from "clsx";
 import { useAppStore } from "@/store/appStore";
 import { Explorer } from "@/features/explorer/Explorer";
@@ -8,7 +8,9 @@ import { SearchPanel } from "@/features/search/SearchPanel";
 /** Rail order; drives the direction of the pane crossfade. */
 const VIEW_ORDER = { files: 0, git: 1, search: 2 } as const;
 
-export function Sidebar() {
+// Memoized: the three panes subscribe to the store themselves, and the shell
+// re-renders on every tab, notice or layout change.
+export const Sidebar = memo(function Sidebar() {
   const view = useAppStore((state) => state.sidebarView);
   // Switching to Git can spend a frame laying out a large changes tree. Keep
   // the rail responsive and let React interrupt that render: the old pane
@@ -41,4 +43,4 @@ export function Sidebar() {
       </div>
     </div>
   );
-}
+});

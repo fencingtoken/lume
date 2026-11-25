@@ -56,3 +56,21 @@ export function isWithin(root: string, path: string): boolean {
 export function isAbsoluteLike(value: string): boolean {
   return /^(\/|[A-Za-z]:[\\/]|https?:|data:|blob:|lume:|asset:)/.test(value);
 }
+
+/**
+ * Predicate for "this absolute path is one of these root-relative paths, or lies
+ * under one of them". Matching is by suffix and case-insensitive, so it holds
+ * for any spelling of the root (a symlinked workspace path and the canonical
+ * root a watcher reports).
+ */
+export function changedPathMatcher(relPaths: readonly string[]): (path: string) => boolean {
+  const needles = relPaths
+    .map((rel) => normalizeSlashes(rel).replace(/^\/+|\/+$/g, "").toLowerCase())
+    .filter((rel) => rel.length > 0 && rel !== ".")
+    .map((rel) => "/" + rel);
+  if (needles.length === 0) return () => false;
+  return (path) => {
+    const haystack = normalizeSlashes(path).toLowerCase();
+    return needles.some((needle) => haystack.endsWith(needle) || haystack.includes(needle + "/"));
+  };
+}

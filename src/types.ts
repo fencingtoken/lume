@@ -233,6 +233,42 @@ export interface BinaryFile {
   dataBase64: string;
 }
 
+/** One ZIP entry from the central directory (zip_list). */
+export interface ZipEntryInfo {
+  /** Stored path as lossy UTF-8; may contain "../" and is never extracted. */
+  name: string;
+  /** Uncompressed size declared by the archive. */
+  size: number;
+  compressedSize: number;
+  isDir: boolean;
+  encrypted: boolean;
+  /** Local DOS timestamp as "YYYY-MM-DDTHH:MM:SS", null when invalid. */
+  modified: string | null;
+}
+
+/** Result of zip_list: the first maxEntries entries (default 5000). */
+export interface ZipListing {
+  entries: ZipEntryInfo[];
+  totalEntries: number;
+  /** True when totalEntries > entries.length. */
+  truncated: boolean;
+}
+
+/**
+ * Result of zip_read_entry. Output stops at maxBytes (hard ceiling 64 MiB).
+ * Errors start with ENCRYPTED:, UNSUPPORTED:, NOT_FOUND: or TOO_LARGE: when
+ * the reason is known.
+ */
+export interface ZipEntryData {
+  name: string;
+  /** Uncompressed size declared by the archive (not trusted for reading). */
+  size: number;
+  /** True when the entry is longer than maxBytes and was cut there. */
+  truncated: boolean;
+  mime: string;
+  dataBase64: string;
+}
+
 export type GitFileStatus =
   | "modified"
   | "added"
@@ -402,7 +438,41 @@ export interface PySymbolHit {
   line: number;
   column: number;
   preview: string;
+  /** function | class | method | variable | attribute | property */
   kind: string;
+  /** Enclosing class for methods, properties and attributes (incl. self.x assignments). */
+  owner?: string | null;
+  /** One-line declaration, e.g. "def load(self, path: str, *, strict: bool = False) -> Config". */
+  signature?: string | null;
+  /**
+   * Type text: the annotation of a variable/attribute/parameterless property,
+   * a function's return annotation, or the class of an obvious constructor call
+   * (x = Client(...) -> "Client").
+   */
+  typeExpr?: string | null;
+  /** Docstring, cleaned like inspect.cleandoc. */
+  doc?: string | null;
+  /** Decorator names as written without "@" and arguments, e.g. ["property"], ["dataclass"]. */
+  decorators?: string[];
+  /** Class bases as written, e.g. ["BaseModel"], ["abc.ABC"]. */
+  bases?: string[];
+}
+
+/** Extra filters for py_find_symbols. */
+export interface PyFindSymbolsOptions {
+  /**
+   * Only members (methods, properties, class attributes, self.x attributes) of
+   * this class, following its bases (same module or imported) up to depth 3.
+   */
+  owner?: string;
+}
+
+/** What a top-level name means inside one Python file on disk. */
+export interface PyNameResolution {
+  /** The name is bound to a module (import x / import x as y / from pkg import submodule). */
+  module: PyImportResolution | null;
+  /** The name is bound to declarations: defined in the file or imported (following re-exports). */
+  symbols: PySymbolHit[];
 }
 
 /** One declaration found in a resolved Go package directory. */
@@ -411,7 +481,46 @@ export interface GoSymbolHit {
   line: number;
   column: number;
   preview: string;
+  /** func | method | type | var | const | field | interfaceMethod */
   kind: string;
+  /** Receiver base type for methods; enclosing named type for fields and interface methods. */
+  owner?: string | null;
+  /** One-line declaration, e.g. "func (c *Client) Do(req *Request) (*Response, error)". */
+  signature?: string | null;
+  /**
+   * Declared type text: the var/const/field type, a func's result list, or a
+   * type declaration's underlying type ("struct", "int", "= other.T", ...).
+   */
+  typeExpr?: string | null;
+  /** Doc comment above the declaration, without comment markers. */
+  doc?: string | null;
+  /** Embedded struct field or embedded interface. */
+  embedded?: boolean;
+  /** False when the file name suffix or //go:build line excludes the current GOOS/GOARCH. */
+  platformMatch?: boolean;
+  /** Declared in a _test.go file. */
+  test?: boolean;
+}
+
+/** Extra filters for go_find_symbols. */
+export interface GoFindSymbolsOptions {
+  /**
+   * Only members (methods, fields, interface methods) of this type name,
+   * including members promoted through same-package embedded fields.
+   */
+  owner?: string;
+  /** Also scan _test.go files. */
+  includeTests?: boolean;
+}
+
+/** The file that best represents a Go package (doc.go, package doc comment, ...). */
+export interface GoPackageEntry {
+  path: string;
+  /** 1-based line of the package clause. */
+  line: number;
+  packageName: string | null;
+  /** Package doc comment without comment markers. */
+  doc: string | null;
 }
 
 /** One side of a two-file comparison. */
@@ -436,7 +545,9 @@ export interface CompareFileSelection extends CompareFileRef {
 }
 
 export type TabTarget =
-  | { kind: "file"; path: string; relPath: string; line?: number }
+  // line/column are one-shot reveal targets (1-based; column counts characters
+  // like the native scanners). The viewer consumes them after revealing.
+  | { kind: "file"; path: string; relPath: string; line?: number; column?: number }
   | { kind: "git-diff"; path: string; relPath: string; status: GitFileStatus; commitId?: string }
   // A multi-root workspace can show commits from several repositories, so a
   // commit tab remembers which root it came from. Older sessions omit it.

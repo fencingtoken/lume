@@ -1,11 +1,14 @@
 mod app_menu;
 mod app_state;
+mod archive;
 mod blocking;
 mod file_watcher;
 mod files;
 mod git;
+mod go_decl;
 mod go_nav;
 mod protocol;
+mod py_decl;
 mod py_nav;
 mod scope;
 mod search;
@@ -85,7 +88,7 @@ fn fs_grant_read(path: String) -> Result<(), String> {
     if !canonical.is_file() {
         return Err("Not a file".into());
     }
-    crate::scope::register(&canonical);
+    crate::scope::grant_read(&canonical);
     Ok(())
 }
 
@@ -105,6 +108,10 @@ pub fn run() {
         .plugin(tauri_plugin_os::init())
         .on_menu_event(|app, event| {
             let id = event.id().as_ref();
+            if id == "quit" {
+                app_menu::request_quit(app);
+                return;
+            }
             if matches!(
                 id,
                 "open-file"
@@ -133,9 +140,14 @@ pub fn run() {
             app.set_menu(menu)?;
             #[cfg(target_os = "macos")]
             app_menu::remove_system_edit_items();
+            // Dock/AppleScript quits run the same close flow as the Quit item.
+            #[cfg(target_os = "macos")]
+            app_menu::install_terminate_hook(app.handle());
             Ok(())
         })
-        .register_uri_scheme_protocol("lume", |_app, request| protocol::handle(request))
+        .register_asynchronous_uri_scheme_protocol("lume", |_ctx, request, responder| {
+            protocol::handle_async(request, responder)
+        })
         .invoke_handler(tauri::generate_handler![
             app_info,
             macos_titlebar_double_click,
@@ -148,6 +160,7 @@ pub fn run() {
             workspace::workspace_create_spec,
             workspace::workspace_update_spec,
             file_watcher::fs_watch_start,
+            file_watcher::fs_watch_configure,
             file_watcher::fs_watch_stop,
             terminal::terminal_create,
             terminal::terminal_write,
@@ -157,6 +170,8 @@ pub fn run() {
             fs_grant_read,
             files::fs_read_file,
             files::fs_read_binary,
+            archive::zip_list,
+            archive::zip_read_entry,
             files::fs_file_index,
             files::fs_write,
             files::fs_copy,
@@ -165,8 +180,11 @@ pub fn run() {
             files::fs_delete_to_trash,
             go_nav::go_resolve_import,
             go_nav::go_find_symbols,
+            go_nav::go_resolve_qualifier,
+            go_nav::go_package_entry,
             py_nav::py_resolve_import,
             py_nav::py_find_symbols,
+            py_nav::py_resolve_name,
             search::search_text,
             git::git_info,
             git::git_status,
@@ -186,9 +204,11 @@ pub fn run() {
         .expect("error while building lume");
 
     app.run(|handle, event| {
-        // Stop every watcher thread before the process tears down.
+        // Stop every watcher thread before the process tears down, and give
+        // the last saved state the full flush that per-save fsyncs skip.
         if let tauri::RunEvent::Exit = event {
             handle.state::<file_watcher::WatchState>().stop_all();
+            app_state::flush_on_exit(handle);
         }
     });
 }

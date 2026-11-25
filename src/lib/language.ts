@@ -41,7 +41,6 @@ export function viewerKindForPath(path: string): ViewerKind {
   if (ZIP.has(ext)) return "zip";
   if (VIDEO.has(ext)) return "video";
   if (AUDIO.has(ext)) return "audio";
-  if (!ext) return "code";
   return "code";
 }
 

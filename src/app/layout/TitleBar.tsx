@@ -1,4 +1,4 @@
-import { useRef, type MouseEvent as ReactMouseEvent } from "react";
+import { memo, useRef, type MouseEvent as ReactMouseEvent } from "react";
 import { Search, RefreshCw, Settings2, PanelLeft, Sun, Moon } from "lucide-react";
 import { useAppStore } from "@/store/appStore";
 import { useT } from "@/i18n";
@@ -9,7 +9,7 @@ import { BranchSwitcher } from "@/features/git/BranchSwitcher";
 import { isMac, isTauri } from "@/lib/platform";
 import { resolveTheme, THEME_IDS } from "@/lib/theme";
 
-export function TitleBar() {
+export const TitleBar = memo(function TitleBar() {
   const t = useT();
   const sidebarOpen = useAppStore((state) => state.sidebarOpen);
   const toggleSidebar = useAppStore((state) => state.toggleSidebar);
@@ -122,4 +122,4 @@ export function TitleBar() {
       </div>
     </header>
   );
-}
+});

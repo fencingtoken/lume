@@ -1,13 +1,33 @@
 import { useEffect } from "react";
 import { useAppStore } from "@/store/appStore";
-import { isModPressed } from "@/lib/platform";
+import { isMac, isModPressed } from "@/lib/platform";
 import { resolveTheme, THEME_IDS } from "@/lib/theme";
+import { goBack, goForward } from "@/features/viewer/code/navigation";
 
 const isTypingTarget = (target: EventTarget | null): boolean => {
   if (!(target instanceof HTMLElement)) return false;
   const tag = target.tagName;
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
 };
+
+/**
+ * Go Back / Go Forward with the VS Code defaults: Ctrl+- / Ctrl+Shift+- on
+ * macOS, Alt+Left / Alt+Right elsewhere. Text fields keep these keys; code
+ * editors bind the same keys in their own keymap.
+ */
+function navigationDirection(event: KeyboardEvent): "back" | "forward" | null {
+  if (isTypingTarget(event.target)) return null;
+  if (isMac) {
+    if (!event.ctrlKey || event.metaKey || event.altKey) return null;
+    const minus = event.code === "Minus" || event.key === "-" || event.key === "_";
+    if (!minus) return null;
+    return event.shiftKey ? "forward" : "back";
+  }
+  if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return null;
+  if (event.key === "ArrowLeft") return "back";
+  if (event.key === "ArrowRight") return "forward";
+  return null;
+}
 
 export function useGlobalShortcuts(): void {
   useEffect(() => {
@@ -47,6 +67,14 @@ export function useGlobalShortcuts(): void {
         const index = tabs.findIndex((tab) => tab.id === state.activeTabId);
         const next = (index + (event.shiftKey ? -1 : 1) + tabs.length) % tabs.length;
         state.activateTab(tabs[next].id);
+        return;
+      }
+
+      const direction = navigationDirection(event);
+      if (direction) {
+        event.preventDefault();
+        if (direction === "back") goBack();
+        else goForward();
         return;
       }
 

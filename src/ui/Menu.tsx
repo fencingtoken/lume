@@ -8,6 +8,10 @@ export interface MenuItem {
   label: string;
   icon?: LucideIcon;
   shortcut?: string;
+  /** Secondary line under the label (e.g. a file location). */
+  detail?: string;
+  /** Native tooltip, for labels that may be cut off. */
+  title?: string;
   danger?: boolean;
   disabled?: boolean;
   onSelect?: () => void;
@@ -26,9 +30,11 @@ interface MenuProps {
   items: MenuEntry[];
   onClose: () => void;
   minWidth?: number;
+  /** Extra class on the menu surface, for feature-specific layouts. */
+  className?: string;
 }
 
-export function Menu({ x, y, items, onClose, minWidth = 208 }: MenuProps) {
+export function Menu({ x, y, items, onClose, minWidth = 208, className }: MenuProps) {
   const ref = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState({ left: x, top: y });
   const [activeIndex, setActiveIndex] = useState(-1);
@@ -84,7 +90,7 @@ export function Menu({ x, y, items, onClose, minWidth = 208 }: MenuProps) {
   return createPortal(
     <div
       ref={ref}
-      className="lm-menu"
+      className={clsx("lm-menu", className)}
       style={{ left: position.left, top: position.top, minWidth }}
       role="menu"
       onMouseMove={() => {
@@ -108,13 +114,21 @@ export function Menu({ x, y, items, onClose, minWidth = 208 }: MenuProps) {
               activeIndex === index && "is-active",
             )}
             disabled={item.disabled}
+            title={item.title}
             onClick={() => {
               item.onSelect?.();
               onClose();
             }}
           >
             <span className="lm-menu__icon">{Icon ? <Icon size={14} /> : null}</span>
-            <span className="lm-menu__label">{item.label}</span>
+            {item.detail ? (
+              <span className="lm-menu__text">
+                <span className="lm-menu__label">{item.label}</span>
+                <span className="lm-menu__detail">{item.detail}</span>
+              </span>
+            ) : (
+              <span className="lm-menu__label">{item.label}</span>
+            )}
             {item.shortcut ? <span className="lm-menu__shortcut">{item.shortcut}</span> : null}
           </button>
         );

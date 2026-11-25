@@ -12,9 +12,13 @@ import type {
   GitDiff,
   GitInfo,
   GitStatusEntry,
+  GoFindSymbolsOptions,
   GoImportResolution,
+  GoPackageEntry,
   GoSymbolHit,
+  PyFindSymbolsOptions,
   PyImportResolution,
+  PyNameResolution,
   PySymbolHit,
   PersistedState,
   SearchOptions,
@@ -22,17 +26,35 @@ import type {
   TerminalInfo,
   Workspace,
   WriteResult,
+  ZipEntryData,
+  ZipListing,
 } from "@/types";
 import { isTauri, platform } from "./platform";
-import { mockInvoke } from "@/mock";
-import { mockPickFolder } from "@/mock";
+import { invalidatePrefetchedFile } from "./filePrefetch";
+
+// The browser mock only backs `pnpm dev` and the e2e suites. Loading it on
+// demand keeps its fixtures out of the production startup bundle.
+const loadMock = () => import("@/mock");
 
 async function invoke<T>(command: string, args?: object): Promise<T> {
   if (!isTauri) {
+    const { mockInvoke } = await loadMock();
     return mockInvoke<T>(command, args as Record<string, unknown> | undefined);
   }
   const { invoke: tauriInvoke } = await import("@tauri-apps/api/core");
   return tauriInvoke<T>(command, args as Record<string, unknown> | undefined);
+}
+
+/**
+ * Drop prefetched bytes of paths a successful write, rename or delete just
+ * changed. The watcher event arrives ~250 ms later, after a reloading viewer
+ * (e.g. Replace All) may already have consumed the stale payload.
+ */
+function afterDiskChange(...paths: string[]) {
+  return <T>(result: T): T => {
+    for (const path of paths) invalidatePrefetchedFile(path);
+    return result;
+  };
 }
 
 export interface WorkspaceSpecFolder {
@@ -104,7 +126,14 @@ export const api = {
   workspaceOpen: (path: string) => invoke<Workspace>("workspace_open", { path }),
   workspaceClose: (path: string) => invoke<void>("workspace_close", { path }),
   // Watching is native-only: the browser mock has no filesystem to observe.
-  fsWatchStart: (path: string) => (isTauri ? invoke<void>("fs_watch_start", { path }) : Promise.resolve()),
+  // `ignore`/`showIgnored` are the tree's effective settings, so the watcher
+  // drops exactly the changes the tree cannot show; omitted, the defaults apply.
+  // `open` lists the absolute paths of open tabs below the root (at most 500),
+  // which report even when a rule hides them; omitted on configure, it is kept.
+  fsWatchStart: (path: string, ignore?: string[], showIgnored?: boolean, open?: string[]) =>
+    isTauri ? invoke<void>("fs_watch_start", { path, ignore, showIgnored, open }) : Promise.resolve(),
+  fsWatchConfigure: (path: string, ignore: string[], showIgnored: boolean, open?: string[]) =>
+    isTauri ? invoke<void>("fs_watch_configure", { path, ignore, showIgnored, open }) : Promise.resolve(),
   fsWatchStop: (path: string) => (isTauri ? invoke<void>("fs_watch_stop", { path }) : Promise.resolve()),
   setAppLanguage: (language: Language) => invoke<void>("set_app_language", { language }),
   terminalCreate: (cwd: string | null, cols: number, rows: number) =>
@@ -121,6 +150,12 @@ export const api = {
     invoke<FileContent>("fs_read_file", { path, maxBytes: maxBytes ?? null }),
   readBinary: (path: string, maxBytes?: number) =>
     invoke<BinaryFile>("fs_read_binary", { path, maxBytes: maxBytes ?? null }),
+  /** List a ZIP archive from its central directory (default cap 5000 entries). */
+  zipList: (path: string, maxEntries?: number) =>
+    invoke<ZipListing>("zip_list", { path, maxEntries: maxEntries ?? null }),
+  /** Decompress one entry, stopping at maxBytes; nothing is written to disk. */
+  zipReadEntry: (path: string, name: string, maxBytes: number) =>
+    invoke<ZipEntryData>("zip_read_entry", { path, name, maxBytes }),
   /**
    * Save UTF-8 text to an existing file inside a registered workspace root.
    * expectedMtime makes the write optimistic: the native side returns a
@@ -131,7 +166,7 @@ export const api = {
       path,
       content,
       expectedMtime: expectedMtime ?? null,
-    }),
+    }).then(afterDiskChange(path)),
   /**
    * Create an empty file or a folder inside a registered workspace. The parent
    * must exist, the target must not, and `.git` / path escapes are rejected by
@@ -144,7 +179,7 @@ export const api = {
    * workspace roots, `.git` and escaping destinations are refused.
    */
   renamePath: (path: string, newPath: string) =>
-    invoke<FileNode>("fs_rename", { path, newPath }),
+    invoke<FileNode>("fs_rename", { path, newPath }).then(afterDiskChange(path, newPath)),
   /**
    * Copy a file or folder into `destination`, a folder inside an opened
    * workspace (not a full path). The copy keeps the source name unless `name`
@@ -156,14 +191,35 @@ export const api = {
   copyPath: (source: string, destination: string, name?: string | null) =>
     invoke<FileNode>("fs_copy", { source, destination, name: name ?? null }),
   /** Move a file or folder to the system Trash (never a permanent delete). */
-  deleteToTrash: (path: string) => invoke<void>("fs_delete_to_trash", { path }),
+  deleteToTrash: (path: string) =>
+    invoke<void>("fs_delete_to_trash", { path }).then(afterDiskChange(path)),
   fileIndex: (workspacePath: string, ignore: string[], limit?: number) =>
     invoke<string[]>("fs_file_index", { workspacePath, ignore, limit: limit ?? null }),
   searchText: (options: SearchOptions) => invoke<SearchResult>("search_text", { opts: options }),
   goResolveImport: (workspacePath: string, filePath: string, importPath: string) =>
     invoke<GoImportResolution>("go_resolve_import", { workspacePath, filePath, importPath }),
-  goFindSymbols: (dir: string, name: string, includeMethods = true) =>
-    invoke<GoSymbolHit[]>("go_find_symbols", { dir, name, includeMethods }),
+  goFindSymbols: (
+    dir: string,
+    name: string,
+    includeMethods = true,
+    options: GoFindSymbolsOptions = {},
+  ) =>
+    invoke<GoSymbolHit[]>("go_find_symbols", {
+      dir,
+      name,
+      includeMethods,
+      owner: options.owner ?? null,
+      includeTests: options.includeTests ?? null,
+    }),
+  /** Best file to open for a Go package directory, or null when it has no Go source. */
+  goPackageEntry: (dir: string) => invoke<GoPackageEntry | null>("go_package_entry", { dir }),
+  /**
+   * Resolve a package qualifier (import alias or package clause name) as seen
+   * from one Go file on disk, e.g. "http" in a dependency file. Null when no
+   * import of that file provides the qualifier.
+   */
+  goResolveQualifier: (workspacePath: string, filePath: string, qualifier: string) =>
+    invoke<GoImportResolution | null>("go_resolve_qualifier", { workspacePath, filePath, qualifier }),
   pyResolveImport: (workspacePath: string, filePath: string, module: string, level: number) =>
     invoke<PyImportResolution>("py_resolve_import", {
       workspacePath,
@@ -171,8 +227,14 @@ export const api = {
       module,
       level,
     }),
-  pyFindSymbols: (path: string, name: string) =>
-    invoke<PySymbolHit[]>("py_find_symbols", { path, name }),
+  pyFindSymbols: (path: string, name: string, options: PyFindSymbolsOptions = {}) =>
+    invoke<PySymbolHit[]>("py_find_symbols", { path, name, owner: options.owner ?? null }),
+  /**
+   * Resolve a top-level name as seen from one Python file on disk: its own
+   * definition, or what an import binds it to (following package re-exports).
+   */
+  pyResolveName: (workspacePath: string, filePath: string, name: string) =>
+    invoke<PyNameResolution>("py_resolve_name", { workspacePath, filePath, name }),
   gitInfo: (workspacePath: string) => invoke<GitInfo | null>("git_info", { workspacePath }),
   gitStatus: (workspacePath: string, ignore: string[]) =>
     invoke<GitStatusEntry[]>("git_status", { workspacePath, ignore }),
@@ -221,6 +283,7 @@ export async function pickFolder(title = "Open folder"): Promise<string | null> 
   if (!isTauri) {
     const override = mockDialogValue("folder");
     if (override !== undefined) return override;
+    const { mockPickFolder } = await loadMock();
     return mockPickFolder();
   }
   const { open } = await import("@tauri-apps/plugin-dialog");
