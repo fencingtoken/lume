@@ -34,7 +34,26 @@ export function sanitizeSvg(svg: string): string {
   return DOMPurify.sanitize(svg, SVG_CONFIG) as unknown as string;
 }
 
+// Notebook outputs are untrusted HTML rendered inside the same delegated click
+// handler as Markdown, so they must not carry the data attributes that drive
+// it: a forged data-md-path would open any file on a click.
+const NOTEBOOK_HTML_CONFIG = {
+  ...HTML_CONFIG,
+  FORBID_ATTR: [
+    "data-md-link",
+    "data-md-path",
+    "data-md-anchor",
+    "data-md-image",
+    "data-md-figure",
+    "data-copy-code",
+    "data-code-block",
+    "data-heading",
+    "data-heading-anchor",
+    "data-mermaid",
+  ],
+};
+
 /** HTML embedded in notebook `text/html` outputs — same policy, no scripts. */
 export function sanitizeNotebookHtml(html: string): string {
-  return sanitizeHtml(html);
+  return DOMPurify.sanitize(html, NOTEBOOK_HTML_CONFIG) as unknown as string;
 }

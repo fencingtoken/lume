@@ -221,7 +221,7 @@ export function ImageViewer({ tab }: ViewerProps) {
   }
 
   const openDefaultApp = useCallback(() => {
-    if (path) void openPath(path);
+    if (path) void openPath(path).catch(() => undefined);
   }, [path]);
 
   const percentage = Math.round(effectiveScale * 100);

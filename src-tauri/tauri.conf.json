@@ -30,7 +30,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' lume: http://lume.localhost data: blob: https:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; script-src 'self' 'unsafe-inline' 'unsafe-eval'; media-src 'self' blob: data: lume: http://lume.localhost; frame-src 'self' lume: http://lume.localhost data: blob:; connect-src 'self' ipc: http://ipc.localhost http://127.0.0.1:5183 ws://127.0.0.1:5183; base-uri 'self'; form-action 'none'"
+      "csp": "default-src 'self'; img-src 'self' lume: http://lume.localhost data: blob: https:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; script-src 'self' 'unsafe-inline' 'unsafe-eval'; media-src 'self' blob: data: lume: http://lume.localhost; frame-src 'self' lume: http://lume.localhost data: blob:; connect-src 'self' ipc: http://ipc.localhost lume: http://lume.localhost http://127.0.0.1:5183 ws://127.0.0.1:5183; base-uri 'self'; form-action 'none'"
     },
     "withGlobalTauri": false
   },

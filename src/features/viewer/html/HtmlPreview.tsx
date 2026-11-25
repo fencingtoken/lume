@@ -20,6 +20,9 @@ import { CodeViewer } from "../code/CodeViewer";
 import "./html.css";
 
 const PREVIEW_TIMEOUT = 6000;
+// The read only decides "blank or not"; the frame loads the page itself, so a
+// large page is not copied over IPC just to be thrown away.
+const BLANK_PROBE_BYTES = 64 * 1024;
 
 type PreviewMode = "preview" | "source";
 type FileStatus = "loading" | "ready" | "blank" | "error";
@@ -64,10 +67,12 @@ export function HtmlPreview(props: ViewerProps) {
       return;
     }
     api
-      .readFile(path)
+      .readFile(path, BLANK_PROBE_BYTES)
       .then((content) => {
         if (cancelled) return;
-        if (content.kind !== "text" || !content.content || !content.content.trim()) {
+        // A cut-off read means the file is longer than the probe, so not blank.
+        const blank = !content.truncated && !content.content?.trim();
+        if (content.kind !== "text" || blank) {
           setFileStatus("blank");
           return;
         }
@@ -107,8 +112,8 @@ export function HtmlPreview(props: ViewerProps) {
   const openInBrowser = useCallback(() => {
     // lume:// is an app-internal scheme; hand the real file to the OS instead.
     if (tab.target.kind === "file") {
-      if (isTauri) void openPath(tab.target.path);
-      else if (src) void openExternal(src);
+      if (isTauri) void openPath(tab.target.path).catch(() => undefined);
+      else if (src) void openExternal(src).catch(() => undefined);
     }
   }, [src, tab]);
 

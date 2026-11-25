@@ -3,7 +3,9 @@ import { translate } from "@/i18n";
 import type { Language } from "@/types";
 import { copyText, openExternal } from "@/lib/ipc";
 import { useAppStore } from "@/store/appStore";
+import { findInPath } from "./eventPath";
 import { scrollToHeading, setPendingAnchor } from "./outlineStore";
+import { isExternalUrl, splitHref } from "./paths";
 
 /**
  * DOM behaviour for rendered markdown (and notebook markdown cells).
@@ -22,6 +24,9 @@ export interface MarkdownDomOptions {
   headingLink?: (slug: string) => string;
 }
 
+const XLINK_NS = "http://www.w3.org/1999/xlink";
+const LINK_SELECTOR = "a[href], area[href], a[*|href]";
+
 function currentLanguage(): Language {
   return useAppStore.getState().settings.language;
 }
@@ -37,6 +42,13 @@ function flash(element: HTMLElement, label: string, restore: string): void {
     if (previousLabel !== null) element.setAttribute("aria-label", previousLabel);
     if (previousTip !== null) element.setAttribute("data-tip", restore);
   }, 1500);
+}
+
+function openExternalHref(href: string): void {
+  // Protocol-relative links ("//host/page") are not valid URLs for the OS.
+  const url = href.startsWith("//") ? "https:" + href : href;
+  if (!url) return;
+  void openExternal(url).catch(() => undefined);
 }
 
 function markImageBroken(image: HTMLImageElement): void {
@@ -65,8 +77,13 @@ export function useMarkdownDom(
         onOpenDocument(path, anchor);
         return;
       }
-      if (anchor) setPendingAnchor(anchor);
+      if (anchor) setPendingAnchor(anchor, path);
       useAppStore.getState().openFile(path);
+    };
+
+    const scrollToAnchor = (anchor: string) => {
+      if (onAnchor) onAnchor(anchor);
+      else scrollToHeading(anchor);
     };
 
     const onClick = (event: MouseEvent) => {
@@ -115,20 +132,35 @@ export function useMarkdownDom(
       }
 
       const link = target.closest<HTMLAnchorElement>("a[data-md-link]");
-      if (!link) return;
+      if (!link || !root.contains(link)) {
+        // Footnote references, Mermaid `click` links (SVG xlink:href) and links
+        // inside notebook HTML outputs carry no data-md-link. Their default
+        // action would navigate the app WebView, or jump to the first element
+        // with that id, which can sit in another (possibly hidden) cached viewer.
+        // Outputs live in shadow roots, which closest() cannot see into.
+        const other = findInPath<Element>(event.composedPath(), root, LINK_SELECTOR);
+        if (!other) return;
+        event.preventDefault();
+        const href = (other.getAttribute("href") ?? other.getAttributeNS(XLINK_NS, "href") ?? "").trim();
+        if (href.startsWith("#")) {
+          const fragment = splitHref(href).anchor;
+          if (fragment) scrollToAnchor(fragment);
+        } else if (isExternalUrl(href)) {
+          openExternalHref(href);
+        }
+        return;
+      }
       event.preventDefault();
       const kind = link.getAttribute("data-md-link");
       const anchor = link.getAttribute("data-md-anchor") ?? undefined;
       const path = link.getAttribute("data-md-path") ?? undefined;
 
       if (kind === "external") {
-        void openExternal(link.getAttribute("href") ?? "");
+        openExternalHref(link.getAttribute("href") ?? "");
         return;
       }
       if (kind === "anchor") {
-        if (!anchor) return;
-        if (onAnchor) onAnchor(anchor);
-        else scrollToHeading(anchor);
+        if (anchor) scrollToAnchor(anchor);
         return;
       }
       if (kind === "doc" && path) {

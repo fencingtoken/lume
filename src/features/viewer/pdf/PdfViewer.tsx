@@ -1,13 +1,15 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ExternalLink, FileWarning, Lock, RefreshCw } from "lucide-react";
 import type { ViewerProps } from "@/types";
 import { useT } from "@/i18n";
-import { openPath } from "@/lib/ipc";
+import { fileUrl, openPath } from "@/lib/ipc";
+import { isTauri } from "@/lib/platform";
 import { formatBytes } from "@/lib/format";
 import { Button } from "@/ui/Button";
 import { Spinner } from "@/ui/Spinner";
 import { useBinaryFile } from "../shared/useBinaryFile";
 import { PdfPage } from "./PdfPage";
+import type { PdfSource } from "./pdfSource";
 import { PdfToolbar } from "./PdfToolbar";
 import { usePdfDocument } from "./usePdfDocument";
 import "../shared/office.css";
@@ -88,9 +90,16 @@ function PasswordPrompt({ incorrect, fileName, onSubmit }: PasswordPromptProps) 
 export function PdfViewer({ tab }: ViewerProps) {
   const t = useT();
   const path = tab.target.kind === "file" ? tab.target.path : "";
-  const file = useBinaryFile(path);
+  // In the app pdf.js reads lume:// ranges on demand; the browser mock only
+  // has the IPC read, so it keeps loading the bytes up front.
+  const file = useBinaryFile(isTauri ? null : path);
   const bytes = file.status === "ready" ? file.bytes : null;
-  const { state: load, submitPassword } = usePdfDocument(bytes);
+  const [attempt, setAttempt] = useState(0);
+  const source = useMemo<PdfSource | null>(() => {
+    if (isTauri) return path ? { kind: "url", url: fileUrl(path), attempt } : null;
+    return bytes ? { kind: "bytes", bytes } : null;
+  }, [path, bytes, attempt]);
+  const { state: load, submitPassword } = usePdfDocument(source);
 
   const stageRef = useRef<HTMLDivElement>(null);
   const pageNodes = useRef(new Map<number, HTMLDivElement>());
@@ -100,10 +109,12 @@ export function PdfViewer({ tab }: ViewerProps) {
   const [currentPage, setCurrentPage] = useState(1);
 
   const ready = load.kind === "ready";
+  // Pages mount only once the stage has a width to fit them to.
+  const showPages = ready && stageSize.width > 0;
   const totalPages = ready ? load.numPages : 0;
   const baseWidth = ready ? load.baseWidth : 0;
   const baseHeight = ready ? load.baseHeight : 0;
-  const fileSize = file.status === "ready" ? file.size : null;
+  const fileSize = load.kind === "ready" ? load.byteLength : null;
 
   const fitScale =
     baseWidth > 0 && stageSize.width > 0
@@ -169,17 +180,18 @@ export function PdfViewer({ tab }: ViewerProps) {
   const fitWidth = useCallback(() => setZoomMode("fit"), []);
   const actualSize = useCallback(() => setZoomMode("actual"), []);
   const openDefaultApp = useCallback(() => {
-    if (path) void openPath(path);
+    if (path) void openPath(path).catch(() => undefined);
   }, [path]);
 
   const retry = useCallback(() => {
-    file.reload();
+    if (isTauri) setAttempt((value) => value + 1);
+    else file.reload();
   }, [file]);
 
   // Which page owns the middle of the viewport? Drives the page indicator.
   useEffect(() => {
     const stage = stageRef.current;
-    if (!stage || !ready) return;
+    if (!stage || !showPages) return;
     const ratios = new Map<number, number>();
     const observer = new IntersectionObserver(
       (entries) => {
@@ -203,7 +215,7 @@ export function PdfViewer({ tab }: ViewerProps) {
     );
     pageNodes.current.forEach((node) => observer.observe(node));
     return () => observer.disconnect();
-  }, [ready, totalPages]);
+  }, [showPages, totalPages]);
 
   // Keep the page you are reading anchored when zooming or resizing.
   const scaleRef = useRef(scale);
@@ -269,7 +281,6 @@ export function PdfViewer({ tab }: ViewerProps) {
         ? t("office.pdf.pages", { n: totalPages })
         : null;
 
-  const showPages = load.kind === "ready" && stageSize.width > 0;
   const fileError = file.status === "error" ? file.error : null;
   const loadError = load.kind === "error" ? load.message : null;
   const errorMessage = fileError ?? loadError;

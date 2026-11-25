@@ -1,10 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { loadPdfjs, type PDFDocumentLoadingTask, type PDFDocumentProxy } from "./pdfjs";
+import { openPdf, type PdfSource } from "./pdfSource";
 
 export type PdfDocumentState =
   | { kind: "loading" }
   | { kind: "password"; incorrect: boolean }
-  | { kind: "ready"; doc: PDFDocumentProxy; numPages: number; baseWidth: number; baseHeight: number }
+  | {
+      kind: "ready";
+      doc: PDFDocumentProxy;
+      numPages: number;
+      baseWidth: number;
+      baseHeight: number;
+      /** File size in bytes, also when the document streams in ranges. */
+      byteLength: number;
+    }
   | { kind: "error"; message: string };
 
 /** PasswordResponses.INCORRECT_PASSWORD from pdf.js (1 = password required). */
@@ -22,16 +31,15 @@ function errorName(error: unknown): string {
 
 /**
  * Owns the pdf.js document lifecycle: lazy library load, password negotiation,
- * error reporting and teardown. The caller passes the raw file bytes; a new
- * Uint8Array identity starts a fresh document.
+ * error reporting and teardown. A new source identity starts a fresh document.
  */
-export function usePdfDocument(bytes: Uint8Array | null) {
+export function usePdfDocument(source: PdfSource | null) {
   const [state, setState] = useState<PdfDocumentState>({ kind: "loading" });
   const passwordResolver = useRef<((password: string) => void) | null>(null);
 
   useEffect(() => {
     passwordResolver.current = null;
-    if (!bytes) {
+    if (!source) {
       setState({ kind: "loading" });
       return;
     }
@@ -39,19 +47,25 @@ export function usePdfDocument(bytes: Uint8Array | null) {
     let disposed = false;
     let task: PDFDocumentLoadingTask | null = null;
     let doc: PDFDocumentProxy | null = null;
+    const reading = new AbortController();
     setState({ kind: "loading" });
 
     void (async () => {
       try {
         const pdfjs = await loadPdfjs();
         if (disposed) return;
-
-        // pdf.js transfers the buffer to the worker, so it gets a private copy.
-        const loadingTask = pdfjs.getDocument({
-          data: new Uint8Array(bytes),
-          verbosity: 0,
+        const opened = await openPdf(pdfjs, source, {
+          signal: reading.signal,
+          onRangeFailure: (error) => {
+            if (!disposed) setState({ kind: "error", message: describeError(error) });
+          },
         });
+        const loadingTask = opened.task;
         task = loadingTask;
+        if (disposed) {
+          void loadingTask.destroy().catch(() => undefined);
+          return;
+        }
 
         loadingTask.onPassword = (updatePassword: (password: string | Error) => void, reason: number) => {
           if (disposed) {
@@ -79,6 +93,7 @@ export function usePdfDocument(bytes: Uint8Array | null) {
           numPages: document.numPages,
           baseWidth: viewport.width,
           baseHeight: viewport.height,
+          byteLength: opened.byteLength,
         });
       } catch (error) {
         if (disposed) return;
@@ -91,10 +106,11 @@ export function usePdfDocument(bytes: Uint8Array | null) {
     return () => {
       disposed = true;
       passwordResolver.current = null;
+      reading.abort();
       if (doc) void doc.destroy().catch(() => undefined);
       else if (task) void task.destroy().catch(() => undefined);
     };
-  }, [bytes]);
+  }, [source]);
 
   const submitPassword = useCallback((password: string) => {
     const resolve = passwordResolver.current;

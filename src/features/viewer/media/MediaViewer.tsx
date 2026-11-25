@@ -3,14 +3,17 @@ import clsx from "clsx";
 import { ExternalLink, FileWarning, Film, Lock, Music, RefreshCw } from "lucide-react";
 import type { ViewerProps } from "@/types";
 import { useT } from "@/i18n";
-import { openPath } from "@/lib/ipc";
+import { fileUrl, openPath } from "@/lib/ipc";
 import { viewerKindForPath } from "@/lib/language";
+import { isTauri } from "@/lib/platform";
 import { Button } from "@/ui/Button";
 import { IconButton } from "@/ui/IconButton";
 import { Spinner } from "@/ui/Spinner";
+import { fetchSlice, servedByFileProtocol } from "../shared/rangeFetch";
 import { formatDuration } from "../shared/utils";
-import { useBinaryFile } from "../shared/useBinaryFile";
+import { useBinaryBlob } from "../shared/useBinaryFile";
 import { AudioPlayer } from "./AudioPlayer";
+import { shouldFallBackToBlob, type StreamProbe } from "./streamFallback";
 import "../shared/office.css";
 import "./media.css";
 
@@ -110,11 +113,21 @@ export function MediaViewer({ tab }: ViewerProps) {
   const path = tab.target.kind === "file" ? tab.target.path : "";
   const isVideo = viewerKindForPath(path) === "video";
 
-  const file = useBinaryFile(path);
-  const readyBytes = file.status === "ready" ? file.bytes : null;
+  // In the app, media streams from lume://: WebKit sends its own Range
+  // requests, so file size is no limit. When the stream itself fails (see
+  // shouldFallBackToBlob) the file is read once more into a Blob, the only path
+  // the browser mock has.
+  const [streamFailed, setStreamFailed] = useState(false);
+  const [probe, setProbe] = useState<StreamProbe>("pending");
+  const streaming = isTauri && servedByFileProtocol(path) && !streamFailed;
+  const streamUrl = streaming ? fileUrl(path) : null;
+  const [streamSize, setStreamSize] = useState(0);
+
+  const file = useBinaryBlob(streaming ? null : path);
+  const readyBlob = file.status === "ready" ? file.blob : null;
   const readyMime = file.status === "ready" ? file.mime : "";
   const readyName = file.status === "ready" ? file.name : "";
-  const readySize = file.status === "ready" ? file.size : 0;
+  const readySize = streaming ? streamSize : file.status === "ready" ? file.size : 0;
   const binaryError = file.status === "error" ? file.error : null;
 
   const [objectUrl, setObjectUrl] = useState<string | null>(null);
@@ -129,14 +142,14 @@ export function MediaViewer({ tab }: ViewerProps) {
   // One Blob URL per read. It is revoked when the file changes and on unmount, so a
   // large video is never kept alive twice.
   useEffect(() => {
-    if (!readyBytes) {
+    if (!readyBlob) {
       setObjectUrl(null);
       return;
     }
+    const type = resolveMime(readyName, readyMime, isVideo);
+    // slice() only re-types the Blob; the media data is shared, not copied.
     const url = URL.createObjectURL(
-      new Blob([readyBytes.buffer as ArrayBuffer], {
-        type: resolveMime(readyName, readyMime, isVideo),
-      }),
+      readyBlob.type === type ? readyBlob : readyBlob.slice(0, readyBlob.size, type),
     );
     setMeta(null);
     setMetadataReady(false);
@@ -145,7 +158,36 @@ export function MediaViewer({ tab }: ViewerProps) {
     return () => {
       URL.revokeObjectURL(url);
     };
-  }, [readyBytes, readyMime, readyName, isVideo]);
+  }, [readyBlob, readyMime, readyName, isVideo]);
+
+  // One byte is enough to learn the size from Content-Range.
+  // Its outcome also tells a failing source apart from a format WebKit cannot play.
+  useEffect(() => {
+    if (!streamUrl) return;
+    const controller = new AbortController();
+    setProbe("pending");
+    fetchSlice(streamUrl, 0, 0, { signal: controller.signal }).then(
+      (slice) => {
+        setStreamSize(slice.total);
+        setProbe("ok");
+      },
+      () => {
+        if (!controller.signal.aborted) setProbe("failed");
+      },
+    );
+    return () => controller.abort();
+  }, [streamUrl]);
+
+  // A failed probe is a failed source, also when the element reported first.
+  useEffect(() => {
+    if (!streaming || probe !== "failed") return;
+    setMeta(null);
+    setMetadataReady(false);
+    setFailure(null);
+    setStreamFailed(true);
+  }, [streaming, probe]);
+
+  const mediaUrl = streamUrl ?? objectUrl;
 
   const reload = file.reload;
   const retry = useCallback(() => {
@@ -171,10 +213,19 @@ export function MediaViewer({ tab }: ViewerProps) {
     setFailure(null);
   }, []);
 
-  const reportFailure = useCallback((code: number) => {
-    setFailure({ code });
-    setMetadataReady(false);
-  }, []);
+  const reportFailure = useCallback(
+    (code: number) => {
+      setMetadataReady(false);
+      if (streaming && shouldFallBackToBlob(code, probe)) {
+        // A failed stream falls back to the Blob path once.
+        setMeta(null);
+        setStreamFailed(true);
+        return;
+      }
+      setFailure({ code });
+    },
+    [streaming, probe],
+  );
 
   const onMediaError = useCallback(
     (event: SyntheticEvent<HTMLMediaElement>) => {
@@ -185,7 +236,7 @@ export function MediaViewer({ tab }: ViewerProps) {
 
   let phase: MediaPhase = "loading";
   if (file.status === "error" || failure) phase = "failed";
-  else if (objectUrl) phase = metadataReady ? "ready" : "metadata";
+  else if (mediaUrl) phase = metadataReady ? "ready" : "metadata";
 
   const dimensions = dimensionsLabel(meta);
   const duration = durationLabel(meta?.duration);
@@ -259,7 +310,7 @@ export function MediaViewer({ tab }: ViewerProps) {
               </Button>
             </div>
           </div>
-        ) : !objectUrl ? (
+        ) : !mediaUrl ? (
           <div className="office-state media-state" role="status" aria-live="polite">
             <div className="office-state__icon">
               <Spinner size={19} />
@@ -270,9 +321,9 @@ export function MediaViewer({ tab }: ViewerProps) {
         ) : isVideo ? (
           <div className="media-video">
             <video
-              key={objectUrl}
+              key={mediaUrl}
               className={clsx("media-video__el", metadataReady && "is-ready")}
-              src={objectUrl}
+              src={mediaUrl}
               controls
               playsInline
               preload="metadata"
@@ -289,8 +340,8 @@ export function MediaViewer({ tab }: ViewerProps) {
           </div>
         ) : (
           <AudioPlayer
-            key={objectUrl}
-            objectUrl={objectUrl}
+            key={mediaUrl}
+            src={mediaUrl}
             name={name}
             path={path}
             formatLabel={formatLabel}

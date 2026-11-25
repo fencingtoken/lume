@@ -1,4 +1,5 @@
 import {
+  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -22,7 +23,7 @@ import {
 import katex from "katex";
 import type { FileContent, ViewerProps } from "@/types";
 import { api } from "@/lib/ipc";
-import { formatTime } from "@/lib/format";
+import { formatBytes, formatTime } from "@/lib/format";
 import { baseName } from "@/lib/path";
 import { useAppStore } from "@/store/appStore";
 import { useLanguage, useT } from "@/i18n";
@@ -32,8 +33,11 @@ import { Spinner } from "@/ui/Spinner";
 import { highlightCode, languageLabelFor } from "@/features/viewer/markdown/highlight";
 import { renderMarkdown, type RenderResult } from "@/features/viewer/markdown/markdown";
 import { attachMermaid } from "@/features/viewer/markdown/mermaid";
-import { sanitizeHtml, sanitizeSvg } from "@/features/viewer/markdown/sanitize";
+import { sanitizeHtml } from "@/features/viewer/markdown/sanitize";
+import { matchAnchor } from "@/features/viewer/markdown/slug";
 import { useMarkdownDom } from "@/features/viewer/markdown/useMarkdownDom";
+import { HtmlOutput } from "./HtmlOutput";
+import { latexBody, svgDataUrl } from "./outputs";
 import "@/features/viewer/markdown/markdown.css";
 import "./notebook.css";
 
@@ -73,7 +77,13 @@ interface NotebookDocument {
 type LoadState =
   | { status: "loading" }
   | { status: "error"; message: string }
+  | { status: "too-large"; size: number }
   | { status: "ready"; file: FileContent };
+
+// Notebooks carry their plots as base64, so they outgrow the 2 MB text-read
+// default. A read cut at the limit is not parseable JSON and is reported as too
+// large instead of as a parse error.
+const NOTEBOOK_READ_LIMIT = 32 * 1024 * 1024;
 
 type ParsedNotebook =
   | { status: "empty" }
@@ -96,9 +106,27 @@ function cssEscape(value: string): string {
   return value.replace(/["\\]/g, "\\$&");
 }
 
+/** An element with this id inside an HTML output; querySelector stops at shadow roots. */
+function findInOutputs(root: HTMLElement, anchor: string): HTMLElement | undefined {
+  const selector = '[id="' + cssEscape(anchor) + '"]';
+  for (const host of Array.from(root.querySelectorAll<HTMLElement>(".nb-out__html"))) {
+    const match = host.shadowRoot?.querySelector<HTMLElement>(selector);
+    if (match) return match;
+  }
+  return undefined;
+}
+
+/** A heading whose slug, without the cell prefix, matches a GitHub-style fragment. */
+function findHeadingBySlug(root: HTMLElement, anchor: string): HTMLElement | undefined {
+  const headings = Array.from(root.querySelectorAll<HTMLElement>("[data-heading]"));
+  const slugs = headings.map((heading) => (heading.dataset.heading ?? "").replace(/^nb\d+-/, ""));
+  const match = matchAnchor(anchor, slugs);
+  return match === null ? undefined : headings[slugs.indexOf(match)];
+}
+
 function renderLatex(value: string): string {
   try {
-    return katex.renderToString(value.replace(/^\$\$|\$\$$/g, ""), {
+    return katex.renderToString(latexBody(value), {
       displayMode: true,
       throwOnError: false,
       strict: "ignore",
@@ -145,7 +173,9 @@ function CollapsibleText({
   );
 }
 
-function NotebookOutputView({ output }: { output: NotebookOutput }) {
+// Memoized: outputs are parsed once per load, and a viewer re-render (any
+// settings change) must not sanitize every HTML output again.
+const NotebookOutputView = memo(function NotebookOutputView({ output }: { output: NotebookOutput }) {
   const t = useT();
   const type = output.output_type;
 
@@ -186,21 +216,18 @@ function NotebookOutputView({ output }: { output: NotebookOutput }) {
           <div className="nb-out__type">
             <span>{t("notebook.output")}</span>
           </div>
-          <div
-            className="nb-out__html"
-            dangerouslySetInnerHTML={{ __html: sanitizeHtml(html) }}
-          />
+          <HtmlOutput html={html} />
         </div>
       );
     }
     const svg = joinText(data["image/svg+xml"]);
-    if (svg) {
+    const svgUrl = svg ? svgDataUrl(svg) : "";
+    if (svgUrl) {
       return (
         <div className="nb-out">
-          <div
-            className="nb-out__svg"
-            dangerouslySetInnerHTML={{ __html: sanitizeSvg(svg) }}
-          />
+          <div className="nb-out__svg">
+            <img src={svgUrl} alt={t("notebook.imageOutput")} loading="lazy" />
+          </div>
         </div>
       );
     }
@@ -263,7 +290,7 @@ function NotebookOutputView({ output }: { output: NotebookOutput }) {
   }
 
   return null;
-}
+});
 
 function MarkdownCellView({
   html,
@@ -276,6 +303,14 @@ function MarkdownCellView({
 }) {
   const t = useT();
   const [raw, setRaw] = useState(false);
+  const [contentNode, setContentNode] = useState<HTMLDivElement | null>(null);
+  // Each cell runs Mermaid on its own content: switching a cell back from its
+  // source view mounts fresh placeholders that a notebook-wide pass, attached
+  // once, would leave spinning.
+  useEffect(() => {
+    if (raw || !contentNode || !html.includes("data-mermaid")) return;
+    return attachMermaid(contentNode);
+  }, [raw, contentNode, html]);
   return (
     <article className="nb-cell nb-cell--markdown">
       <div className="nb-gutter">
@@ -297,7 +332,11 @@ function MarkdownCellView({
             <code>{source}</code>
           </pre>
         ) : (
-          <div className="md-content nb-markdown" dangerouslySetInnerHTML={{ __html: html }} />
+          <div
+            ref={setContentNode}
+            className="md-content nb-markdown"
+            dangerouslySetInnerHTML={{ __html: html }}
+          />
         )}
       </div>
     </article>
@@ -380,9 +419,13 @@ export function NotebookViewer({ tab, workspace }: ViewerProps) {
     let cancelled = false;
     setLoad({ status: "loading" });
     api
-      .readFile(filePath, 8 * 1024 * 1024)
+      .readFile(filePath, NOTEBOOK_READ_LIMIT)
       .then((file) => {
         if (cancelled) return;
+        if (file.truncated) {
+          setLoad({ status: "too-large", size: file.size });
+          return;
+        }
         if (file.kind !== "text" || file.content === null) {
           setLoad({ status: "error", message: file.kind + " · " + file.name });
           return;
@@ -454,9 +497,11 @@ export function NotebookViewer({ tab, workspace }: ViewerProps) {
     // suffix match for links written inside a cell as "#result".
     const target =
       root.querySelector<HTMLElement>('[id="' + cssEscape(anchor) + '"]') ??
+      findInOutputs(root, anchor) ??
       Array.from(root.querySelectorAll<HTMLElement>("[id]")).find((element) =>
         element.id.endsWith("-" + anchor),
-      );
+      ) ??
+      findHeadingBySlug(root, anchor);
     if (!target) return;
     const top =
       target.getBoundingClientRect().top -
@@ -475,11 +520,6 @@ export function NotebookViewer({ tab, workspace }: ViewerProps) {
     onAnchor: scrollToAnchor,
     headingLink,
   });
-
-  useEffect(() => {
-    if (parsed.status !== "ready" || !contentNode) return;
-    return attachMermaid(contentNode);
-  }, [parsed, markdownCells, contentNode]);
 
   const docStyle = useMemo<CSSProperties>(() => {
     const style: Record<string, string | number> = {
@@ -544,6 +584,19 @@ export function NotebookViewer({ tab, workspace }: ViewerProps) {
             {t("common.retry")}
           </Button>
         }
+      />,
+    );
+  }
+
+  if (load.status === "too-large") {
+    return shell(
+      <EmptyState
+        icon={FileWarning}
+        title={t("notebook.error")}
+        description={t("notebook.tooLarge", {
+          size: formatBytes(load.size),
+          limit: formatBytes(NOTEBOOK_READ_LIMIT),
+        })}
       />,
     );
   }

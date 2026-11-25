@@ -58,8 +58,10 @@ import {
   consumePendingAnchor,
   registerHeadingScroll,
   resetOutline,
+  subscribePendingAnchor,
   useOutlineStore,
 } from "./outlineStore";
+import { matchAnchor } from "./slug";
 import { useMarkdownDom } from "./useMarkdownDom";
 import "./markdown.css";
 
@@ -274,6 +276,17 @@ function cssEscape(value: string): string {
   return value.replace(/["\\]/g, "\\$&");
 }
 
+/**
+ * The element a fragment points at: a heading (tolerating GitHub-style slugs)
+ * or, failing that, any element id such as a footnote.
+ */
+function findAnchorTarget(container: HTMLElement, anchor: string): HTMLElement | null {
+  const headings = Array.from(container.querySelectorAll<HTMLElement>("[data-heading]"));
+  const id = matchAnchor(anchor, headings.map((heading) => heading.dataset.heading ?? ""));
+  if (id !== null) return headings.find((heading) => heading.dataset.heading === id) ?? null;
+  return container.querySelector<HTMLElement>('[id="' + cssEscape(anchor) + '"]');
+}
+
 export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
   const t = useT();
   const lang = useLanguage();
@@ -325,6 +338,7 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
   }, []);
   const progressRef = useRef<HTMLSpanElement | null>(null);
   const saveTimer = useRef<number | null>(null);
+  const pendingScrollTopRef = useRef<number | null>(null);
   const linkTimer = useRef<number | null>(null);
   const restoredRef = useRef<string | null>(null);
 
@@ -395,10 +409,13 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
     });
   }, [displayText, isEmpty, lang, filePath, workspace.path]);
 
+  // Highlighting the whole file costs ~100 ms per 500 KB, so it waits until the
+  // read-only source view is first shown; edit mode never shows it.
+  const [sourceViewed, setSourceViewed] = useState(false);
   const sourceHtml = useMemo(() => {
-    if (!displayText || isEmpty) return "";
+    if (!sourceViewed || !displayText || isEmpty) return "";
     return highlightMarkdownSource(displayText);
-  }, [displayText, isEmpty]);
+  }, [sourceViewed, displayText, isEmpty]);
 
   const handleReloaded = useCallback(
     (file: FileContent) => {
@@ -535,10 +552,10 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
           if (relPath) void copyText(relPath);
         },
         reveal: () => {
-          if (filePath) void revealPath(filePath);
+          if (filePath) void revealPath(filePath).catch(() => undefined);
         },
         openExternal: () => {
-          if (filePath) void openPath(filePath);
+          if (filePath) void openPath(filePath).catch(() => undefined);
         },
         find: mode === "edit" && editable ? menuFind : undefined,
       })}
@@ -584,8 +601,11 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
     // Leaving the editor commits the text for the preview/source view (and for
     // the outline) without re-rendering Markdown on every keystroke.
     if (previous === "edit" && latestTextRef.current !== null) setEditorText(latestTextRef.current);
+    if (next === "source") setSourceViewed(true);
     setMode(next);
   }, [renderedLineAtViewport]);
+  const switchModeRef = useRef(switchMode);
+  switchModeRef.current = switchMode;
 
   // Coming back to a tab with unsaved Markdown edits re-opens the editor.
   const restoredDirtyRef = useRef(false);
@@ -638,7 +658,7 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
     return () => {
       // An unfocused duplicate unmounting (closing the split) must not wipe the
       // focused document's outline.
-      if (activeRef.current) useOutlineStore.getState().reset();
+      if (activeRef.current) resetOutline();
     };
   }, []);
 
@@ -650,18 +670,19 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
   const scrollToHeadingLocal = useCallback(
     (id: string) => {
       // Jumping from the outline while reading source should return to the
-      // rendered document first.
+      // rendered document first. switchMode also commits unsaved edits, which
+      // a bare setMode would leave out of the preview.
       if (modeRef.current !== "rendered") {
-        setMode("rendered");
+        switchModeRef.current("rendered");
         window.setTimeout(() => scrollToHeadingLocalRef.current(id), 120);
         return;
       }
       const container = scrollRef.current;
       if (!container) return;
-      const target = container.querySelector<HTMLElement>('[data-heading="' + cssEscape(id) + '"]');
-      const store = useOutlineStore.getState();
-      store.setActiveId(id);
+      const target = findAnchorTarget(container, id);
       if (!target) return;
+      const heading = target.dataset.heading;
+      if (heading) useOutlineStore.getState().setActiveId(heading);
       const top =
         target.getBoundingClientRect().top -
         container.getBoundingClientRect().top +
@@ -700,8 +721,10 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
     if (progressRef.current) progressRef.current.style.transform = "scaleX(" + ratio + ")";
     if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
     const scrollTop = element.scrollTop;
+    pendingScrollTopRef.current = scrollTop;
     saveTimer.current = window.setTimeout(() => {
       saveTimer.current = null;
+      pendingScrollTopRef.current = null;
       useAppStore.getState().setReading("reading:" + tab.id, scrollTop);
     }, 280);
   }, [tab.id]);
@@ -709,8 +732,12 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
   useEffect(() => {
     return () => {
       if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
-      const element = scrollRef.current;
-      if (element) useAppStore.getState().setReading("reading:" + tab.id, element.scrollTop);
+      saveTimer.current = null;
+      // React detaches scrollRef before this cleanup runs, so the position the
+      // debounce had not written yet comes from the last scroll event.
+      const scrollTop = scrollRef.current?.scrollTop ?? pendingScrollTopRef.current;
+      pendingScrollTopRef.current = null;
+      if (scrollTop !== null) useAppStore.getState().setReading("reading:" + tab.id, scrollTop);
     };
   }, [tab.id]);
 
@@ -720,7 +747,7 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
     const element = scrollRef.current;
     if (!element) return;
     restoredRef.current = tab.id;
-    const pending = consumePendingAnchor();
+    const pending = consumePendingAnchor(filePath);
     const saved = useAppStore.getState().reading["reading:" + tab.id] ?? 0;
     const frame = requestAnimationFrame(() => {
       if (pending) {
@@ -731,7 +758,28 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
       onScroll();
     });
     return () => cancelAnimationFrame(frame);
-  }, [load.status, mode, tab.id, scrollToHeadingLocal, onScroll]);
+  }, [load.status, mode, tab.id, filePath, scrollToHeadingLocal, onScroll]);
+
+  // A link can also target this document while it is already mounted (a
+  // cached tab, or a link to itself), which the one-time restore above misses.
+  const [anchorSignal, setAnchorSignal] = useState(0);
+  useEffect(
+    () =>
+      subscribePendingAnchor((path) => {
+        if (path === filePath) setAnchorSignal((value) => value + 1);
+      }),
+    [filePath],
+  );
+  useEffect(() => {
+    if (anchorSignal === 0 || !active || load.status !== "ready") return;
+    if (restoredRef.current !== tab.id) return;
+    // Taken inside the frame so a cancelled frame leaves the anchor pending.
+    const frame = requestAnimationFrame(() => {
+      const anchor = consumePendingAnchor(filePath);
+      if (anchor) scrollToHeadingLocal(anchor);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [anchorSignal, active, load.status, tab.id, filePath, scrollToHeadingLocal]);
 
   // Search results carry a source line. Rendered Markdown blocks are tagged
   // with their starting line, so scroll to the block that contains the hit
@@ -945,7 +993,7 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
           tip={t("markdown.openExternal")}
           portalTip
           size="sm"
-          onClick={() => void openPath(filePath)}
+          onClick={() => void openPath(filePath).catch(() => undefined)}
         />
         <span className="md-toolbar__divider" aria-hidden="true" />
         <IconButton
@@ -1119,9 +1167,11 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
 
   // Source (read-only) and edit share a full-width pane: the old source view
   // was squeezed into the prose measure, which cut long lines on both sides.
+  // The live text wins over the stored draft, which trails it by a 200 ms
+  // debounce: a quick preview round trip must not drop the last keystrokes.
   const editorInitial =
     mode === "edit"
-      ? useAppStore.getState().drafts[tab.id] ?? latestTextRef.current ?? displayText ?? ""
+      ? latestTextRef.current ?? useAppStore.getState().drafts[tab.id] ?? displayText ?? ""
       : "";
   return shell(
     <div

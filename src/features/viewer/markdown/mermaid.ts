@@ -2,6 +2,7 @@ import { translate } from "@/i18n";
 import type { Language } from "@/types";
 import { useAppStore } from "@/store/appStore";
 import { svgIcon } from "./icons";
+import { createSvgCache } from "./mermaidCache";
 import { sanitizeSvg } from "./sanitize";
 
 /**
@@ -29,6 +30,27 @@ let counter = 0;
 const containers = new Set<HTMLElement>();
 let observer: MutationObserver | null = null;
 let rerenderTimer: number | null = null;
+// Keyed by theme + source, so a theme switch renders afresh while edit/preview
+// round trips reuse every unchanged diagram.
+const svgCache = createSvgCache(48);
+// click/link/callback lines get tooltips wired by bindFunctions after each
+// render, which a cached copy would lack; those diagrams are not cached.
+const INTERACTIVE_LINE = /^\s*(?:click|link|callback)\b/m;
+
+/** Invalidates the render pass currently running for `container`, if any. */
+function bumpVersion(container: HTMLElement): string {
+  const version = String(Number(container.dataset.mermaidVersion ?? "0") + 1);
+  container.dataset.mermaidVersion = version;
+  return version;
+}
+
+function showSvg(body: HTMLElement, svg: string): HTMLElement {
+  const wrapper = document.createElement("div");
+  wrapper.className = "md-mermaid__svg";
+  wrapper.innerHTML = svg;
+  body.replaceChildren(wrapper);
+  return wrapper;
+}
 
 function currentLanguage(): Language {
   return useAppStore.getState().settings.language;
@@ -149,11 +171,15 @@ function errorElement(source: string, error: unknown): HTMLElement {
 async function renderContainer(container: HTMLElement): Promise<void> {
   const nodes = Array.from(container.querySelectorAll<HTMLElement>("[data-mermaid]"));
   if (nodes.length === 0) return;
+  // Taken before the (first, slow) library load so a detach during the load
+  // also cancels this pass.
+  const version = bumpVersion(container);
 
   let mermaid: MermaidModule;
   try {
     mermaid = await loadMermaid();
   } catch (error) {
+    if (container.dataset.mermaidVersion !== version) return;
     for (const node of nodes) {
       const body = node.querySelector<HTMLElement>(".md-mermaid__body");
       const source = node.querySelector<HTMLElement>(".md-mermaid__src")?.textContent ?? "";
@@ -163,11 +189,10 @@ async function renderContainer(container: HTMLElement): Promise<void> {
     }
     return;
   }
-
-  const version = String(Number(container.dataset.mermaidVersion ?? "0") + 1);
-  container.dataset.mermaidVersion = version;
+  if (container.dataset.mermaidVersion !== version) return;
 
   const variables = themeVariables();
+  const themeKey = JSON.stringify(variables);
   try {
     mermaid.initialize({
       startOnLoad: false,
@@ -191,26 +216,35 @@ async function renderContainer(container: HTMLElement): Promise<void> {
     if (!body) continue;
     if (node.dataset.state === "done" && node.dataset.renderedSource === source) continue;
 
+    const id = "lume-mermaid-" + (++counter);
+    const cacheKey = themeKey + "\u0000" + source;
+    const cached = svgCache.get(cacheKey, id);
+    if (cached !== null) {
+      showSvg(body, cached);
+      node.dataset.state = "done";
+      node.dataset.renderedSource = source;
+      continue;
+    }
+
     node.dataset.state = "loading";
     body.replaceChildren(pendingElement());
 
-    const id = "lume-mermaid-" + (++counter);
     try {
       const result = await mermaid.render(id, source);
       if (container.dataset.mermaidVersion !== version) return;
-      const wrapper = document.createElement("div");
-      wrapper.className = "md-mermaid__svg";
-      wrapper.innerHTML = sanitizeSvg(result.svg);
-      body.replaceChildren(wrapper);
+      const svg = sanitizeSvg(result.svg);
+      if (!INTERACTIVE_LINE.test(source)) svgCache.set(cacheKey, id, svg);
+      const wrapper = showSvg(body, svg);
       result.bindFunctions?.(wrapper);
       node.dataset.state = "done";
       node.dataset.renderedSource = source;
     } catch (error) {
+      // A failed render leaves Mermaid's scratch element in <body>; remove it
+      // even when this pass has been superseded.
+      document.getElementById("d" + id)?.remove();
       if (container.dataset.mermaidVersion !== version) return;
       node.dataset.state = "error";
       body.replaceChildren(errorElement(source, error));
-      const leftover = document.getElementById("d" + id);
-      if (leftover) leftover.remove();
     }
   }
 }
@@ -251,5 +285,8 @@ export function attachMermaid(container: HTMLElement): () => void {
   void renderContainer(container);
   return () => {
     containers.delete(container);
+    // Stop the pass: it would otherwise keep rendering every remaining diagram
+    // of a document that is gone (or about to be replaced).
+    bumpVersion(container);
   };
 }

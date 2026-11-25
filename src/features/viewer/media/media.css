@@ -774,6 +774,31 @@
   }
 }
 
+/* The pane, not the window, decides the audio layout: in split view or with
+   both sidebars open a wide window still leaves a narrow stage. AudioPlayer
+   measures itself and sets data-compact below 560px. */
+.media-audio[data-compact="true"] {
+  --media-disc-size: clamp(200px, 52vw, 300px);
+  height: auto;
+  min-height: 100%;
+}
+
+.media-audio[data-compact="true"] .media-audio__inner {
+  flex-direction: column;
+  gap: clamp(18px, 3vw, 28px);
+  padding-block: 8px;
+}
+
+.media-audio[data-compact="true"] .media-audio__art {
+  max-width: min(86%, 320px);
+}
+
+.media-audio[data-compact="true"] .media-audio__panel {
+  flex: none;
+  width: 100%;
+  max-width: 420px;
+}
+
 @media (max-width: 900px) {
   .media-root .office-stage.media-stage--audio {
     overflow: auto;

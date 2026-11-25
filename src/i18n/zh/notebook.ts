@@ -12,6 +12,7 @@ export const zh: Record<keyof typeof en, string> = {
   "notebook.imageOutput": "图片输出",
   "notebook.errorOutput": "错误输出",
   "notebook.parseError": "无法解析这个笔记本",
+  "notebook.tooLarge": "这个笔记本有 {size}，Lume 最多打开 {limit} 的笔记本。",
   "notebook.cells": "{n} 个单元格",
   "notebook.runAt": "运行于 {time}",
   "notebook.collapse": "折叠输出",

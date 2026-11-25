@@ -13,6 +13,7 @@ import "katex/dist/katex.min.css";
 import { translate, type TKey } from "@/i18n";
 import type { Language } from "@/types";
 import { countWords } from "@/lib/format";
+import { fileUrl } from "@/lib/ipc";
 import { githubAlerts } from "./alerts";
 import { highlightCode, languageLabelFor } from "./highlight";
 import { svgIcon } from "./icons";
@@ -323,7 +324,7 @@ function createMarkdownIt(language: Language): MarkdownItInstance {
     const src = attrValue(token, "src");
     const title = attrValue(token, "title");
     const alt = self.renderInlineAsText(token.children ?? [], options, env).trim();
-    const image = resolveImageSource(src, context.basePath, context.workspacePath);
+    const image = resolveImageSource(src, context.basePath, context.workspacePath, fileUrl);
     const caption = alt || title;
     const fallbackLabel = alt || image.relative || src;
 

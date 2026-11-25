@@ -11,9 +11,10 @@ import {
   X,
 } from "lucide-react";
 import type { ViewerProps } from "@/types";
-import { useLanguage, useT } from "@/i18n";
+import { useLanguage, useT, type TFn } from "@/i18n";
 import { openPath } from "@/lib/ipc";
 import { languageLabelForPath } from "@/lib/language";
+import { isTauri } from "@/lib/platform";
 import { Button } from "@/ui/Button";
 import { EmptyState } from "@/ui/EmptyState";
 import { FileTypeIcon } from "@/ui/FileTypeIcon";
@@ -21,6 +22,8 @@ import { IconButton } from "@/ui/IconButton";
 import { Spinner } from "@/ui/Spinner";
 import { TextField } from "@/ui/TextField";
 import { useBinaryFile } from "../shared/useBinaryFile";
+import { openJsZipArchive, openNativeArchive, type OpenedArchive } from "./archiveSource";
+import { zipErrorKey, zipErrorKind } from "./nativeArchive";
 import {
   formatBytes,
   humanizeError,
@@ -28,16 +31,12 @@ import {
   mimeForImage,
 } from "./format";
 import {
-  MAX_ARCHIVE_ENTRIES,
   MAX_VISIBLE_ROWS,
-  buildArchiveTree,
   filterTreeRows,
   firstFilePath,
   visibleTreeRows,
   type ArchiveNode,
   type ArchiveRow,
-  type ArchiveTree,
-  type ZipEntryHandle,
 } from "./tree";
 import "../shared/office.css";
 import "./zip.css";
@@ -56,16 +55,27 @@ type PreviewState =
   | { status: "unsupported"; entry: ArchiveNode; reason: "size" | "type" }
   | { status: "error"; entry: ArchiveNode; message: string };
 
+/** Native zip errors carry a reason prefix; known reasons get a translation. */
+function zipErrorText(message: string, scope: "entry" | "archive", t: TFn): string {
+  const key = zipErrorKey(message, scope);
+  return key ? t(key) : message;
+}
+
 export function ZipViewer({ tab }: ViewerProps) {
   const t = useT();
   const language = useLanguage();
   const path = tab.target.kind === "file" ? tab.target.path : "";
-  const file = useBinaryFile(path);
+  // In the app the archive is listed and read natively, entry by entry; the
+  // browser mock has no zip commands, so it parses the whole file with JSZip.
+  const native = isTauri;
+  const file = useBinaryFile(native ? null : path);
   const bytes = file.status === "ready" ? file.bytes : null;
+  const fileLoading = !native && file.status === "loading";
 
   const [status, setStatus] = useState<ArchiveStatus>("loading");
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [tree, setTree] = useState<ArchiveTree | null>(null);
+  const [archive, setArchive] = useState<OpenedArchive | null>(null);
+  const tree = archive?.tree ?? null;
   const [filter, setFilter] = useState("");
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [focusedPath, setFocusedPath] = useState<string | null>(null);
@@ -125,34 +135,31 @@ export function ZipViewer({ tab }: ViewerProps) {
     [shortDateFormatter],
   );
 
-  // Parse the archive once per binary payload. Nothing is written to disk.
+  // List the archive once per file (per payload in the mock). Nothing is written to disk.
   useEffect(() => {
     let cancelled = false;
     setStatus("loading");
     setLoadError(null);
-    setTree(null);
+    setArchive(null);
     setFilter("");
     setSelected(null);
     setFocusedPath(null);
     setPreview({ status: "idle" });
     setExpanded(new Set());
 
-    if (!bytes) return;
+    if (!native && !bytes) return;
 
     const savedExpansion = expansionByArchiveRef.current.get(path) ?? new Set<string>();
-    const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
     void (async () => {
       try {
-        const { default: JSZip } = await import("jszip");
+        const opened = native ? await openNativeArchive(path) : await openJsZipArchive(bytes!);
         if (cancelled) return;
-        const zip = await JSZip.loadAsync(buffer);
-        if (cancelled) return;
-        const built = buildArchiveTree(
-          zip.files as unknown as Record<string, ZipEntryHandle>,
-          MAX_ARCHIVE_ENTRIES,
-        );
-        if (cancelled) return;
-        setTree(built);
+        if (opened.locked) {
+          setStatus("encrypted");
+          return;
+        }
+        const built = opened.tree;
+        setArchive(opened);
         setExpanded(new Set(savedExpansion));
         const initial = firstFilePath(built.root);
         setSelected(initial);
@@ -162,14 +169,15 @@ export function ZipViewer({ tab }: ViewerProps) {
         if (cancelled) return;
         const message = humanizeError(error);
         setLoadError(message);
-        setStatus(/encrypted|password/i.test(message) ? "encrypted" : "error");
+        const locked = zipErrorKind(message) === "encrypted" || /encrypted|password/i.test(message);
+        setStatus(locked ? "encrypted" : "error");
       }
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [bytes, retryToken, path]);
+  }, [native, bytes, retryToken, path]);
 
   const filterTerm = filter.trim();
   const treeRows = useMemo(() => {
@@ -213,18 +221,20 @@ export function ZipViewer({ tab }: ViewerProps) {
 
   // Prepare an in-memory preview for the selected entry; blob URLs are revoked on change and unmount.
   useEffect(() => {
-    if (status !== "ready" || !tree || !selected) {
+    if (status !== "ready" || !archive || !selected) {
       setPreview({ status: "idle" });
       return;
     }
-    const entry = tree.nodesByPath.get(selected);
-    const handle = tree.handles.get(selected);
+    const entry = archive.tree.nodesByPath.get(selected);
+    const handle = archive.tree.handles.get(selected);
     if (!entry || entry.dir || !handle) {
       setPreview({ status: "idle" });
       return;
     }
 
     let cancelled = false;
+    // Moving to another entry stops inflating this one.
+    const reading = new AbortController();
     setPreview({ status: "loading" });
 
     void (async () => {
@@ -238,17 +248,16 @@ export function ZipViewer({ tab }: ViewerProps) {
             if (!cancelled) setPreview({ status: "unsupported", entry, reason: "size" });
             return;
           }
-          const imageBytes = await handle.async("uint8array");
+          // The directory size above is only a claim; the read itself is capped too.
+          const imageBytes = await archive.read(selected, IMAGE_PREVIEW_LIMIT, reading.signal);
           if (cancelled) return;
-          if (imageBytes.byteLength > IMAGE_PREVIEW_LIMIT) {
+          if (!imageBytes) {
             setPreview({ status: "unsupported", entry, reason: "size" });
             return;
           }
-          const copy = imageBytes.buffer.slice(
-            imageBytes.byteOffset,
-            imageBytes.byteOffset + imageBytes.byteLength,
-          ) as ArrayBuffer;
-          const url = URL.createObjectURL(new Blob([copy], { type: mimeForImage(entry.path) }));
+          const url = URL.createObjectURL(
+            new Blob([imageBytes as Uint8Array<ArrayBuffer>], { type: mimeForImage(entry.path) }),
+          );
           // Decode before publishing the blob URL: revoking a URL while <img> still has an
           // in-flight request logs a network error, and a preloaded image never flashes blank.
           await new Promise<void>((resolve) => {
@@ -268,9 +277,9 @@ export function ZipViewer({ tab }: ViewerProps) {
           if (!cancelled) setPreview({ status: "unsupported", entry, reason: "size" });
           return;
         }
-        const textBytes = await handle.async("uint8array");
+        const textBytes = await archive.read(selected, TEXT_PREVIEW_LIMIT, reading.signal);
         if (cancelled) return;
-        if (textBytes.byteLength > TEXT_PREVIEW_LIMIT) {
+        if (!textBytes) {
           setPreview({ status: "unsupported", entry, reason: "size" });
           return;
         }
@@ -288,8 +297,9 @@ export function ZipViewer({ tab }: ViewerProps) {
 
     return () => {
       cancelled = true;
+      reading.abort();
     };
-  }, [status, selected, tree]);
+  }, [status, selected, archive]);
 
   useEffect(() => {
     if (preview.status !== "image") return;
@@ -306,10 +316,10 @@ export function ZipViewer({ tab }: ViewerProps) {
   const ready = status === "ready";
   const isEmpty = ready && !!tree && tree.counts.files === 0 && tree.counts.folders === 0;
   const fileError = file.status === "error" ? humanizeError(file.error) : null;
-  const displayError = fileError ?? loadError;
+  const displayError = fileError ?? (loadError ? zipErrorText(loadError, "archive", t) : null);
 
   const openExternal = useCallback(() => {
-    if (path) void openPath(path);
+    if (path) void openPath(path).catch(() => undefined);
   }, [path]);
 
   const retry = useCallback(() => {
@@ -504,7 +514,7 @@ export function ZipViewer({ tab }: ViewerProps) {
           <EmptyState
             icon={FileWarning}
             title={t("office.zip.error")}
-            description={preview.message || undefined}
+            description={preview.message ? zipErrorText(preview.message, "entry", t) : undefined}
           />
         </div>
       );
@@ -552,7 +562,7 @@ export function ZipViewer({ tab }: ViewerProps) {
 
       {!ready ? (
         <div className="zip-state">
-          {file.status === "loading" || status === "loading" ? (
+          {fileLoading || status === "loading" ? (
             <>
               <Spinner size={16} />
               <div className="office-state__detail">{t("office.zip.loading")}</div>

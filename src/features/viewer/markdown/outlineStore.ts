@@ -43,7 +43,8 @@ export type HeadingScrollHandler = (id: string) => void;
 export const SCROLL_TO_HEADING_EVENT = "lume:scroll-to-heading";
 
 let scrollHandler: HeadingScrollHandler | null = null;
-let pendingAnchor: string | null = null;
+let pendingAnchor: { anchor: string; path: string | null } | null = null;
+const pendingAnchorListeners = new Set<(path: string | null) => void>();
 
 /** Registered by the mounted markdown viewer. */
 export function registerHeadingScroll(handler: HeadingScrollHandler): () => void {
@@ -63,19 +64,41 @@ export function scrollToHeading(id: string): void {
   window.dispatchEvent(new CustomEvent(SCROLL_TO_HEADING_EVENT, { detail: { id } }));
 }
 
-/** Cross-document anchor: opened in Lume, scrolled once the next viewer mounts. */
-export function setPendingAnchor(anchor: string | null): void {
-  pendingAnchor = anchor;
+/**
+ * Cross-document anchor: opened in Lume and scrolled by the viewer of `path`.
+ * Keyed by path so an anchor for a document that is already open (and so never
+ * remounts) cannot be picked up later by an unrelated document.
+ */
+export function setPendingAnchor(anchor: string | null, path: string | null = null): void {
+  pendingAnchor = anchor ? { anchor, path } : null;
+  for (const listener of Array.from(pendingAnchorListeners)) listener(path);
 }
 
-export function consumePendingAnchor(): string | null {
+/** Takes the pending anchor if it targets `path` (an unscoped anchor matches any). */
+export function consumePendingAnchor(path?: string): string | null {
   const value = pendingAnchor;
+  if (!value) return null;
+  if (path !== undefined && value.path !== null && value.path !== path) return null;
   pendingAnchor = null;
-  return value;
+  return value.anchor;
 }
 
+/** Notifies mounted viewers, which only restore on mount, of a new pending anchor. */
+export function subscribePendingAnchor(listener: (path: string | null) => void): () => void {
+  pendingAnchorListeners.add(listener);
+  return () => {
+    pendingAnchorListeners.delete(listener);
+  };
+}
+
+/**
+ * Clears the Markdown headings only: code symbols are published per tab by
+ * cached code viewers that do not republish when they are shown again.
+ */
 export function resetOutline(): void {
-  useOutlineStore.getState().reset();
+  const state = useOutlineStore.getState();
+  if (state.headings.length === 0 && state.activeId === null) return;
+  useOutlineStore.setState({ headings: [], activeId: null });
 }
 
 /** Ask the viewer for a specific tab to reveal a code symbol line. */

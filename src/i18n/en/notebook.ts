@@ -10,6 +10,7 @@ export const en = {
   "notebook.imageOutput": "Image output",
   "notebook.errorOutput": "Error output",
   "notebook.parseError": "This notebook could not be parsed",
+  "notebook.tooLarge": "This notebook is {size}; Lume opens notebooks up to {limit}.",
   "notebook.cells": "{n} cells",
   "notebook.runAt": "Ran {time}",
   "notebook.collapse": "Collapse output",

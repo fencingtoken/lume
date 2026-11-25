@@ -114,9 +114,10 @@
 /* Narrow split panes: the viewer toolbars have no room for every control.
    Container queries key off the pane, not the window, so a 980 px window with
    two panes gets the compact toolbar while the same file in a single pane
-   keeps the full one. */
+   keeps the full one. The pane ancestor keeps these overrides ahead of
+   markdown.css, which loads later with the split-out Markdown viewer. */
 @container viewer-pane (max-width: 380px) {
-  .md-toolbar {
+  .app-viewer__pane .md-toolbar {
     gap: 6px;
     padding: 0 6px 0 9px;
   }
@@ -128,7 +129,7 @@
 }
 
 @container viewer-pane (max-width: 340px) {
-  .md-toolbar__actions {
+  .app-viewer__pane .md-toolbar__actions {
     display: none;
   }
 

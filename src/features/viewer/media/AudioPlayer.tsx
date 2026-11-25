@@ -1,5 +1,7 @@
 import {
   useCallback,
+  useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
@@ -13,8 +15,8 @@ import { IconButton } from "@/ui/IconButton";
 import { Spinner } from "@/ui/Spinner";
 
 export interface AudioPlayerProps {
-  /** Blob URL owned by MediaViewer; revoked there when the file changes or the view unmounts. */
-  objectUrl: string;
+  /** lume:// stream, or a Blob URL that MediaViewer revokes when the file changes or the view unmounts. */
+  src: string;
   name: string;
   path: string;
   formatLabel: string;
@@ -46,7 +48,7 @@ function clock(seconds: number): string {
  * throttled to ~4 Hz and never drives the record.
  */
 export function AudioPlayer({
-  objectUrl,
+  src,
   name,
   path,
   formatLabel,
@@ -163,13 +165,36 @@ export function AudioPlayer({
     onFailure(event.currentTarget.error?.code ?? 0);
   };
 
+  // The stage can be narrow in a wide window (split view, both sidebars open),
+  // so the record/panel arrangement follows the pane width, not a media query.
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const [compact, setCompact] = useState(false);
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    // Measure before the first paint so a narrow pane never flashes the wide
+    // row layout for a frame.
+    const apply = (width = root.clientWidth) => setCompact(width < 560);
+    apply();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver((entries) => apply(entries[0]?.contentRect.width));
+    observer.observe(root);
+    return () => observer.disconnect();
+  }, []);
+
   const seekStyle = { "--media-fill": seekPercent + "%" } as CSSProperties;
   const volumeStyle = { "--media-fill": volumePercent + "%" } as CSSProperties;
   const muteLabel = muted || volume === 0 ? t("media.unmute") : t("media.mute");
   const VolumeIcon = level === 0 ? VolumeX : level < 0.5 ? Volume1 : Volume2;
 
   return (
-    <div className="media-audio" data-playing={playing ? "true" : "false"} data-ready={metadataReady ? "true" : "false"}>
+    <div
+      ref={rootRef}
+      className="media-audio"
+      data-playing={playing ? "true" : "false"}
+      data-ready={metadataReady ? "true" : "false"}
+      data-compact={compact ? "true" : "false"}
+    >
       <div className="media-audio__inner">
         <div className="media-audio__art">
           <div className="vinyl" role="img" aria-label={t("media.discAria")}>
@@ -314,7 +339,7 @@ export function AudioPlayer({
       <audio
         ref={audioRef}
         className="media-audio__el"
-        src={objectUrl}
+        src={src}
         preload="metadata"
         onLoadedMetadata={onLoadedMetadata}
         onError={onAudioError}

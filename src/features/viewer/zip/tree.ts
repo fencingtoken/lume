@@ -1,5 +1,6 @@
 /** Pure folder-tree model for the read-only ZIP archive viewer. */
 
+import type { EntryStream } from "./entryRead";
 import { basenameOf, kindForPath, type ZipEntryKind } from "./format";
 
 /** Upper bound on parsed entries. Larger archives still open, but the listing is capped. */
@@ -8,14 +9,18 @@ export const MAX_ARCHIVE_ENTRIES = 5000;
 export const MAX_VISIBLE_ROWS = 1200;
 
 /**
- * The smallest surface of a JSZip entry this viewer needs. JSZip keeps the
- * size fields on a private _data object; they are read defensively.
+ * One archive entry as the tree needs it: a JSZip object (which keeps the
+ * size fields on a private _data object, read defensively) or an entry of the
+ * native zip_list command. The name is always the raw stored name.
  */
 export interface ZipEntryHandle {
   name: string;
   dir: boolean;
-  date: Date;
-  async(type: "uint8array"): Promise<Uint8Array>;
+  date: Date | null;
+  /** JSZip only: inflates the whole entry. */
+  async?(type: "uint8array"): Promise<Uint8Array>;
+  /** Chunked inflation, used to stop reading oversized entries early. */
+  internalStream?(type: "uint8array"): EntryStream;
   _data?: {
     compressedSize?: number;
     uncompressedSize?: number;
@@ -63,13 +68,22 @@ export interface ArchiveRow {
   depth: number;
 }
 
+/**
+ * C0/C1 controls and the bidi embedding, override and isolate controls. They
+ * are invisible in a listing, and an override can make "invoice\u202Efdp.exe"
+ * read as "invoiceexe.pdf", so displayed names show U+FFFD in their place.
+ */
+const UNSAFE_DISPLAY_CHARS = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g;
+
 const IGNORED_ROOT = "__MACOSX";
 const IGNORED_NAMES = new Set([".DS_Store", "Thumbs.db", "desktop.ini"]);
 
 /**
  * Normalizes a raw ZIP entry name and drops unsafe/empty segments.
  * Windows separators, ./ prefixes, duplicate slashes and .. traversal are
- * flattened so the display tree can never escape its synthetic root.
+ * flattened so the display tree can never escape its synthetic root, and
+ * control characters are replaced so a name cannot disguise itself. The path
+ * is display-only: entry contents are read through the original JSZip handle.
  */
 export function cleanEntryPath(raw: string): string {
   const parts = raw.replace(/\\/g, "/").split("/");
@@ -80,7 +94,7 @@ export function cleanEntryPath(raw: string): string {
       clean.pop();
       continue;
     }
-    clean.push(part);
+    clean.push(part.replace(UNSAFE_DISPLAY_CHARS, "\uFFFD"));
   }
   return clean.join("/");
 }
@@ -168,7 +182,7 @@ function numberOrZero(value: unknown): number {
  * __MACOSX, .DS_Store and AppleDouble files never reaches the UI.
  */
 export function buildArchiveTree(
-  files: Record<string, ZipEntryHandle>,
+  files: Iterable<ZipEntryHandle>,
   limit: number = MAX_ARCHIVE_ENTRIES,
 ): ArchiveTree {
   const root = createFolder("");
@@ -197,7 +211,7 @@ export function buildArchiveTree(
     return node;
   };
 
-  for (const entry of Object.values(files)) {
+  for (const entry of files) {
     const path = cleanEntryPath(entry.name);
     if (!path || isIgnoredPath(path)) continue;
     const explicitDir = entry.dir || /[\\/]$/.test(entry.name.trim());

@@ -19,6 +19,7 @@ import { IconButton } from "@/ui/IconButton";
 import { Spinner } from "@/ui/Spinner";
 import { prepareDeck } from "./prepareDeck";
 import { useBinaryFile } from "../shared/useBinaryFile";
+import { wholeArrayBuffer } from "../shared/utils";
 import "../shared/office.css";
 import "./pptx.css";
 
@@ -121,7 +122,8 @@ export function PptxViewer({ tab }: ViewerProps) {
     resetToFirstSlide();
     setZoom(1);
 
-    const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+    // pptx-preview and JSZip only read the buffer; it stays shared with the file state.
+    const buffer = wholeArrayBuffer(bytes);
 
     void (async () => {
       try {
@@ -206,14 +208,18 @@ export function PptxViewer({ tab }: ViewerProps) {
   );
 
   const openExternal = useCallback(() => {
-    if (path) void openPath(path);
+    if (path) void openPath(path).catch(() => undefined);
   }, [path]);
 
+  const fileFailed = file.status === "error";
+  const reloadFile = file.reload;
   const retry = useCallback(() => {
     setRenderError(null);
     setZoom(1);
-    setRetryToken((value) => value + 1);
-  }, []);
+    // A failed read has no bytes to render again: read the file once more.
+    if (fileFailed) reloadFile();
+    else setRetryToken((value) => value + 1);
+  }, [fileFailed, reloadFile]);
 
   const onStageKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (!ready || event.metaKey || event.ctrlKey || event.altKey) return;

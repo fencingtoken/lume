@@ -2,12 +2,13 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { ExternalLink, FileWarning, RefreshCw } from "lucide-react";
 import type { ViewerProps } from "@/types";
 import { useT } from "@/i18n";
-import { openPath } from "@/lib/ipc";
+import { openExternal, openPath } from "@/lib/ipc";
 import { formatBytes } from "@/lib/format";
 import { Button } from "@/ui/Button";
 import { Spinner } from "@/ui/Spinner";
 import { useBinaryFile } from "../shared/useBinaryFile";
 import { DocxToolbar } from "./DocxToolbar";
+import { classifyDocxHref } from "./docxSafety";
 import { useDocxRender } from "./useDocxRender";
 import "../shared/office.css";
 import "./docx.css";
@@ -120,6 +121,36 @@ export function DocxViewer({ tab }: ViewerProps) {
     stageRef.current?.scrollTo({ top: 0 });
   }, [render.kind, render.kind === "ready" ? render.pages : 0]);
 
+  // Document links must never navigate the app window: web and mail links open
+  // in the default app, bookmarks scroll within the document, the rest is inert.
+  useEffect(() => {
+    const body = bodyRef.current;
+    if (!body) return;
+    const onLinkClick = (event: MouseEvent) => {
+      const link = event.target instanceof Element ? event.target.closest("a") : null;
+      if (!link || !body.contains(link)) return;
+      event.preventDefault();
+      if (event.type !== "click") return;
+      const target = classifyDocxHref(link.getAttribute("href"));
+      if (target.kind === "external") {
+        void openExternal(target.url).catch(() => undefined);
+      } else if (target.kind === "anchor") {
+        const anchor = body.querySelector('[id="' + CSS.escape(target.id) + '"]');
+        const stage = stageRef.current;
+        if (!anchor || !stage) return;
+        const offset = anchor.getBoundingClientRect().top - stage.getBoundingClientRect().top;
+        stage.scrollTo({ top: Math.max(0, stage.scrollTop + offset - 8) });
+      }
+    };
+    body.addEventListener("click", onLinkClick);
+    // Middle clicks would ask the web view for a new window.
+    body.addEventListener("auxclick", onLinkClick);
+    return () => {
+      body.removeEventListener("click", onLinkClick);
+      body.removeEventListener("auxclick", onLinkClick);
+    };
+  }, []);
+
   const sections = useCallback((): HTMLElement[] => {
     const host = bodyRef.current;
     if (!host) return [];
@@ -184,7 +215,7 @@ export function DocxViewer({ tab }: ViewerProps) {
 
   const fitWidth = useCallback(() => setZoomMode("fit"), []);
   const openDefaultApp = useCallback(() => {
-    if (path) void openPath(path);
+    if (path) void openPath(path).catch(() => undefined);
   }, [path]);
   const retry = useCallback(() => file.reload(), [file]);
 

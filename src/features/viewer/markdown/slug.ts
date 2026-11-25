@@ -26,6 +26,23 @@ export function slugifyHeading(text: string): string {
   return base || "section";
 }
 
+/**
+ * Comparison key for a link fragment. Links written for GitHub keep
+ * underscores, repeated hyphens and capitals ("#max_tokens", "#install--run")
+ * that our ids drop, so fragments and ids are compared in slugified form.
+ */
+export function anchorKey(anchor: string): string {
+  return slugifyHeading(anchor);
+}
+
+/** The id a link fragment points at: an exact id first, then a tolerant match. */
+export function matchAnchor(anchor: string, ids: readonly string[]): string | null {
+  if (!anchor) return null;
+  if (ids.includes(anchor)) return anchor;
+  const key = anchorKey(anchor);
+  return ids.find((id) => anchorKey(id) === key) ?? null;
+}
+
 export type Slugger = (text: string) => string;
 
 /** Creates a slugger that de-duplicates repeated headings within one render. */

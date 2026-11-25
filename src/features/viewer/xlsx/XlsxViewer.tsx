@@ -50,7 +50,7 @@ export function XlsxViewer({ tab }: ViewerProps) {
   }, []);
 
   const openDefaultApp = useCallback(() => {
-    if (path) void openPath(path);
+    if (path) void openPath(path).catch(() => undefined);
   }, [path]);
   const retry = useCallback(() => file.reload(), [file]);
 

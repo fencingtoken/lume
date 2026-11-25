@@ -1,5 +1,6 @@
 import { useEffect, useState, type RefObject } from "react";
 import type { Options } from "docx-preview";
+import { hardenDocxNodes } from "./docxSafety";
 
 export type DocxRenderState =
   | { kind: "idle" }
@@ -73,6 +74,8 @@ export function useDocxRender(
         setState({ kind: "layout" });
         const nodes = await docx.renderDocument(wordDocument, RENDER_OPTIONS);
         if (disposed) return;
+        // Before attaching: altChunk iframes navigate to their srcdoc on insertion.
+        hardenDocxNodes(nodes);
 
         body.replaceChildren();
         styleHost.replaceChildren();

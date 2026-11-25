@@ -1,4 +1,3 @@
-import { fileUrl } from "@/lib/ipc";
 import { dirName, extName, baseName } from "@/lib/path";
 
 /**
@@ -114,16 +113,27 @@ export interface ResolvedImage {
   external: boolean;
 }
 
-export function resolveImageSource(src: string, basePath: string, workspacePath: string): ResolvedImage {
+/**
+ * `toUrl` turns a local absolute path into a loadable URL (`fileUrl` in the
+ * app); it is a parameter so this module stays free of the IPC layer.
+ */
+export function resolveImageSource(
+  src: string,
+  basePath: string,
+  workspacePath: string,
+  toUrl: (absolutePath: string) => string,
+): ResolvedImage {
   const trimmed = src.trim();
   if (!trimmed) return { src: "", absolute: null, relative: "", external: false };
   if (isExternalUrl(trimmed) || trimmed.startsWith("data:") || trimmed.startsWith("lume:")) {
     return { src: trimmed, absolute: null, relative: trimmed, external: true };
   }
-  const { pathPart } = splitHref(trimmed);
+  // Like links, a local image drops its query: READMEs written for GitHub use
+  // "logo.png?raw=true", and the query is not part of the file name.
+  const pathPart = splitHref(trimmed).pathPart.split("?")[0];
   const absolute = resolveResourcePath(pathPart, basePath, workspacePath);
   return {
-    src: fileUrl(absolute),
+    src: toUrl(absolute),
     absolute,
     relative: baseName(absolute),
     external: false,
