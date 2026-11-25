@@ -1,0 +1,373 @@
+import type { StateCreator } from "zustand";
+import type { CompareFileRef, CompareFileSelection, GitStatusEntry, Tab, TabTarget } from "@/types";
+import { baseName, relativePath } from "@/lib/path";
+import type { AppState } from "@/store/appState";
+import { DRAFT_FLUSH_DELAY, schedulePersist, withoutDrafts } from "@/store/persistence";
+import { buildTab, confirmDiscardTabs, tabIdFor } from "@/store/tabHelpers";
+import type { OpenFileOptions } from "@/store/types";
+import { type PathOwner, resolvePathOwner, rootPathForFile } from "@/store/workspaceRoots";
+
+export interface TabsSlice {
+  tabs: Tab[];
+  activeTabId: string | null;
+  activeTabByWorkspace: Record<string, string>;
+  /**
+   * The file picked with "Select for Compare". VS Code semantics: at most one
+   * per workspace, cleared on workspace switch/close and before opening a
+   * comparison. Never persisted across launches.
+   */
+  compareSelection: CompareFileSelection | null;
+  openFile: (path: string, options?: OpenFileOptions) => void;
+  openDiff: (path: string, status: GitStatusEntry["status"], commitId?: string, workspaceId?: string) => void;
+  openCommit: (commitId: string, options?: { workspaceId?: string; rootPath?: string }) => void;
+  /** Mark one file as the left side of the next comparison. */
+  selectForCompare: (file: CompareFileSelection) => void;
+  /** Drop the pending selection (optionally only when it belongs to a workspace). */
+  clearCompareSelection: (workspaceId?: string) => void;
+  /** Open (or focus) a read-only two-file comparison tab. */
+  openFileCompare: (left: CompareFileRef, right: CompareFileRef, workspaceId?: string) => void;
+  closeTab: (id: string) => Promise<void>;
+  closeOtherTabs: (id: string) => Promise<void>;
+  closeAllTabs: () => Promise<void>;
+  activateTab: (id: string) => void;
+  pinTab: (id: string) => void;
+  reorderTab: (id: string, toIndex: number) => void;
+}
+
+export const createTabsSlice: StateCreator<AppState, [], [], TabsSlice> = (set, get) => ({
+  tabs: [],
+  activeTabId: null,
+  activeTabByWorkspace: {},
+  compareSelection: null,
+
+  openFile(path, options = {}) {
+    const state = get();
+    const owner = resolvePathOwner(
+      state.workspaces,
+      path,
+      options.workspaceId ?? state.activeWorkspaceId,
+    );
+    const workspace =
+      owner?.workspace ??
+      (options.workspaceId ? state.workspaces.find((item) => item.id === options.workspaceId) : null) ??
+      state.workspaces.find((item) => item.id === state.activeWorkspaceId);
+    if (!workspace) return;
+
+    // `relPath` is always relative to the owning root, so files from different
+    // roots of one group keep distinct, meaningful tab subtitles.
+    const relPath =
+      owner && owner.workspace.id === workspace.id
+        ? owner.relPath
+        : relativePath(rootPathForFile(workspace, path), path);
+    const existing = state.tabs.find((tab) => tab.target.kind === "file" && tab.target.path === path);
+    if (existing) {
+      const sameTarget = existing.target.kind === "file" ? existing.target : null;
+      const column = options.line !== undefined ? options.column : sameTarget?.column;
+      const shouldReveal =
+        options.line !== undefined &&
+        (options.line !== sameTarget?.line || options.column !== sameTarget?.column);
+      set((s) => ({
+        activeTabId: existing.id,
+        tabs: s.tabs.map((tab) =>
+          tab.id === existing.id
+            ? {
+                ...tab,
+                // A tab opened through another workspace moves to the requested
+                // one (e.g. a folder was absorbed into a multi-root group).
+                workspaceId: workspace.id,
+                target: {
+                  kind: "file",
+                  path,
+                  relPath,
+                  line: options.line ?? (tab.target.kind === "file" ? tab.target.line : undefined),
+                  column,
+                },
+                revealToken: shouldReveal ? tab.revealToken + 1 : tab.revealToken,
+                preview: tab.pinned ? false : (options.preview ?? tab.preview),
+                external: options.external ?? tab.external,
+              }
+            : tab,
+        ),
+        activeTabByWorkspace: { ...s.activeTabByWorkspace, [workspace.id]: existing.id },
+        welcomeOpen: false,
+      }));
+      schedulePersist();
+      return;
+    }
+
+    const target: TabTarget = {
+      kind: "file",
+      path,
+      relPath,
+      line: options.line,
+      column: options.line !== undefined ? options.column : undefined,
+    };
+    const preview = Boolean(options.preview);
+    const built = buildTab(workspace.id, target, false, preview);
+    const tab = options.external ? { ...built, external: true } : built;
+
+    set((s) => {
+      let tabs = [...s.tabs];
+      if (preview) {
+        const existingPreview = tabs.find((item) => item.workspaceId === workspace.id && item.preview && !item.pinned);
+        if (existingPreview) {
+          tabs = tabs.filter((item) => item.id !== existingPreview.id && item.id !== tab.id);
+          const index = s.tabs.findIndex((item) => item.id === existingPreview.id);
+          tabs.splice(Math.max(0, index), 0, tab);
+        } else {
+          tabs.push(tab);
+        }
+      } else {
+        tabs.push(tab);
+      }
+      return {
+        tabs,
+        activeTabId: tab.id,
+        activeTabByWorkspace: { ...s.activeTabByWorkspace, [workspace.id]: tab.id },
+        welcomeOpen: false,
+      };
+    });
+    schedulePersist();
+  },
+
+  openDiff(path, status, commitId, workspaceId?: string) {
+    const state = get();
+    const owner = resolvePathOwner(state.workspaces, path, workspaceId ?? state.activeWorkspaceId);
+    const workspace =
+      owner?.workspace ??
+      (workspaceId ? state.workspaces.find((item) => item.id === workspaceId) : null) ??
+      state.workspaces.find((item) => item.id === state.activeWorkspaceId);
+    if (!workspace) return;
+    const relPath =
+      owner && owner.workspace.id === workspace.id
+        ? owner.relPath
+        : relativePath(rootPathForFile(workspace, path), path);
+    const target: TabTarget = { kind: "git-diff", path, relPath, status, commitId };
+    const id = tabIdFor(target);
+    const existing = state.tabs.find((tab) => tab.id === id);
+    if (existing) {
+      set((s) => ({
+        activeTabId: id,
+        activeTabByWorkspace: { ...s.activeTabByWorkspace, [workspace.id]: id },
+      }));
+      return;
+    }
+    const tab = buildTab(workspace.id, target, false, false);
+    set((s) => ({
+      tabs: [...s.tabs, tab],
+      activeTabId: tab.id,
+      activeTabByWorkspace: { ...s.activeTabByWorkspace, [workspace.id]: tab.id },
+      welcomeOpen: false,
+    }));
+    schedulePersist();
+  },
+
+  openCommit(commitId, options: { workspaceId?: string; rootPath?: string } = {}) {
+    const state = get();
+    const workspace =
+      (options.workspaceId ? state.workspaces.find((item) => item.id === options.workspaceId) : null) ??
+      state.workspaces.find((item) => item.id === state.activeWorkspaceId);
+    if (!workspace) return;
+    const target: TabTarget = { kind: "commit", commitId, rootPath: options.rootPath };
+    const id = tabIdFor(target);
+    const existing = state.tabs.find((tab) => tab.id === id);
+    if (existing) {
+      set((s) => ({
+        activeTabId: id,
+        activeTabByWorkspace: { ...s.activeTabByWorkspace, [workspace.id]: id },
+      }));
+      return;
+    }
+    const tab = buildTab(workspace.id, target, false, false);
+    set((s) => ({
+      tabs: [...s.tabs, tab],
+      activeTabId: tab.id,
+      activeTabByWorkspace: { ...s.activeTabByWorkspace, [workspace.id]: tab.id },
+      welcomeOpen: false,
+    }));
+    schedulePersist();
+  },
+
+  selectForCompare(file) {
+    if (!file?.path) return;
+    const state = get();
+    if (state.compareSelection?.path === file.path) return;
+    set({ compareSelection: { ...file } });
+  },
+
+  clearCompareSelection(workspaceId) {
+    const current = get().compareSelection;
+    if (!current) return;
+    if (workspaceId && current.workspaceId !== workspaceId) return;
+    set({ compareSelection: null });
+  },
+
+  openFileCompare(left, right, workspaceId) {
+    if (!left?.path || !right?.path || left.path === right.path) return;
+    const state = get();
+    const preferred =
+      workspaceId ?? state.compareSelection?.workspaceId ?? state.activeWorkspaceId;
+    const leftOwner = resolvePathOwner(state.workspaces, left.path, preferred);
+    const rightOwner = resolvePathOwner(state.workspaces, right.path, preferred);
+    const workspace =
+      leftOwner?.workspace ??
+      rightOwner?.workspace ??
+      (preferred ? state.workspaces.find((item) => item.id === preferred) : null) ??
+      state.workspaces.find((item) => item.id === state.activeWorkspaceId);
+    if (!workspace) return;
+
+    // Normalise both sides against their own root so a multi-root comparison
+    // keeps meaningful relative paths even across roots.
+    const normalize = (ref: CompareFileRef, owner: PathOwner | null): CompareFileRef => ({
+      path: ref.path,
+      relPath:
+        owner && owner.workspace.id === workspace.id
+          ? owner.relPath
+          : ref.relPath || relativePath(rootPathForFile(workspace, ref.path), ref.path),
+      name: ref.name || baseName(ref.path),
+    });
+    const target: TabTarget = {
+      kind: "file-diff",
+      left: normalize(left, leftOwner),
+      right: normalize(right, rightOwner),
+      workspaceId: workspace.id,
+    };
+    const id = tabIdFor(target);
+    const existing = state.tabs.find((tab) => tab.id === id);
+    const nextTab = existing ?? buildTab(workspace.id, target, false, false);
+    set((s) => ({
+      tabs: existing ? s.tabs : [...s.tabs, nextTab],
+      activeTabId: id,
+      activeTabByWorkspace: { ...s.activeTabByWorkspace, [workspace.id]: id },
+      // VS Code clears the pending selection once the comparison is open.
+      compareSelection: null,
+      welcomeOpen: false,
+    }));
+    schedulePersist();
+  },
+
+  async closeTab(id) {
+    const closing = get().tabs.find((item) => item.id === id);
+    if (closing && !(await confirmDiscardTabs([closing]))) return;
+    set((state) => {
+      const tab = state.tabs.find((item) => item.id === id);
+      if (!tab) return state;
+      const workspaceTabs = state.tabs.filter((item) => item.workspaceId === tab.workspaceId);
+      const index = workspaceTabs.findIndex((item) => item.id === id);
+      const remaining = state.tabs.filter((item) => item.id !== id);
+      let activeTabId = state.activeTabId;
+      if (activeTabId === id) {
+        const nextInWorkspace = workspaceTabs[index + 1] ?? workspaceTabs[index - 1] ?? null;
+        activeTabId = nextInWorkspace && nextInWorkspace.id !== id ? nextInWorkspace.id : null;
+      }
+      const activeTabByWorkspace = { ...state.activeTabByWorkspace };
+      if (activeTabId) activeTabByWorkspace[tab.workspaceId] = activeTabId;
+      else delete activeTabByWorkspace[tab.workspaceId];
+      return {
+        ...state,
+        tabs: remaining,
+        activeTabId,
+        activeTabByWorkspace,
+        drafts: withoutDrafts(state.drafts, [id]),
+      };
+    });
+    schedulePersist(DRAFT_FLUSH_DELAY);
+  },
+
+  async closeOtherTabs(id) {
+    const target = get().tabs.find((item) => item.id === id);
+    if (!target) return;
+    const closing = get().tabs.filter(
+      (item) => item.workspaceId === target.workspaceId && item.id !== id && !item.pinned,
+    );
+    if (!(await confirmDiscardTabs(closing))) return;
+    set((state) => {
+      const tab = state.tabs.find((item) => item.id === id);
+      if (!tab) return state;
+      const tabs = state.tabs.filter(
+        (item) => item.workspaceId !== tab.workspaceId || item.id === id || item.pinned,
+      );
+      const kept = new Set(tabs.map((item) => item.id));
+      const removed: string[] = [];
+      for (const item of state.tabs) if (!kept.has(item.id)) removed.push(item.id);
+      return {
+        tabs,
+        activeTabId: id,
+        // The previously remembered tab may be among the closed ones.
+        activeTabByWorkspace: { ...state.activeTabByWorkspace, [tab.workspaceId]: id },
+        drafts: withoutDrafts(state.drafts, removed),
+      };
+    });
+    schedulePersist(DRAFT_FLUSH_DELAY);
+  },
+
+  async closeAllTabs() {
+    const state = get();
+    const workspaceId = state.activeWorkspaceId;
+    const closing = state.tabs.filter((tab) => tab.workspaceId === workspaceId && !tab.pinned);
+    if (!(await confirmDiscardTabs(closing))) return;
+    set((previous) => {
+      const tabs = previous.tabs.filter(
+        (tab) => tab.workspaceId !== workspaceId || tab.pinned,
+      );
+      const activeTabByWorkspace = { ...previous.activeTabByWorkspace };
+      const remaining = tabs.filter((tab) => tab.workspaceId === workspaceId);
+      let activeTabId: string | null = previous.activeTabId;
+      if (workspaceId) {
+        if (remaining.length > 0) {
+          activeTabId = remaining[0].id;
+          activeTabByWorkspace[workspaceId] = remaining[0].id;
+        } else {
+          activeTabId = null;
+          delete activeTabByWorkspace[workspaceId];
+        }
+      }
+      const kept = new Set(tabs.map((tab) => tab.id));
+      const removed: string[] = [];
+      for (const tab of previous.tabs) if (!kept.has(tab.id)) removed.push(tab.id);
+      return {
+        tabs,
+        activeTabId,
+        activeTabByWorkspace,
+        drafts: withoutDrafts(previous.drafts, removed),
+      };
+    });
+    schedulePersist(DRAFT_FLUSH_DELAY);
+  },
+
+  activateTab(id) {
+    const tab = get().tabs.find((item) => item.id === id);
+    if (!tab) return;
+    set((state) => ({
+      activeTabId: id,
+      activeTabByWorkspace: { ...state.activeTabByWorkspace, [tab.workspaceId]: id },
+    }));
+    schedulePersist();
+  },
+
+  pinTab(id) {
+    set((state) => ({
+      tabs: state.tabs.map((tab) =>
+        tab.id === id ? { ...tab, pinned: !tab.pinned, preview: false } : tab,
+      ),
+    }));
+    schedulePersist();
+  },
+
+  reorderTab(id, toIndex) {
+    set((state) => {
+      const tab = state.tabs.find((item) => item.id === id);
+      if (!tab) return state;
+      const workspaceTabs = state.tabs.filter((item) => item.workspaceId === tab.workspaceId);
+      const fromIndex = workspaceTabs.findIndex((item) => item.id === id);
+      if (fromIndex < 0) return state;
+      const reordered = [...workspaceTabs];
+      const [moved] = reordered.splice(fromIndex, 1);
+      reordered.splice(Math.max(0, Math.min(toIndex, reordered.length)), 0, moved);
+      const others = state.tabs.filter((item) => item.workspaceId !== tab.workspaceId);
+      const tabs = [...reordered, ...others];
+      return { tabs };
+    });
+    schedulePersist();
+  },
+});

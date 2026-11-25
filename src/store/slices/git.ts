@@ -1,0 +1,165 @@
+import type { StateCreator } from "zustand";
+import type { GitCommitResult, GitInfo, GitStatusEntry } from "@/types";
+import { api } from "@/lib/ipc";
+import { stableGitInfo, stableGitStatus } from "@/store/storeHelpers";
+import type { AppState } from "@/store/appState";
+import type { GitWriteOptions } from "@/store/types";
+import { bumpRefreshToken, gitWriteTarget, rootsOf } from "@/store/workspaceRoots";
+
+const gitRequests: Record<string, number> = {};
+
+export interface GitSlice {
+  /** Primary root's git info, keyed by workspace id (branch chip, status bar). */
+  gitInfo: Record<string, GitInfo | null>;
+  /** Merged per-root status, keyed by workspace id (change counts, dirty dot). */
+  gitStatus: Record<string, GitStatusEntry[]>;
+  /** Per-root git info, keyed by root id (a root id is its canonical path). */
+  rootGitInfo: Record<string, GitInfo | null>;
+  /** Per-root status entries, keyed by root id. Multi-root panes read this. */
+  rootGitStatus: Record<string, GitStatusEntry[]>;
+  gitVersion: number;
+  /** Bumped only by .git metadata changes (HEAD/index/refs), not every file event. */
+  gitMetadataVersion: number;
+  refreshGit: (workspaceId?: string) => Promise<void>;
+  /** Stage workspace-relative paths for the active (or given) git root. */
+  stageGit: (paths: string[], options?: GitWriteOptions) => Promise<void>;
+  /** Move paths out of the index; worktree content is untouched. */
+  unstageGit: (paths: string[], options?: GitWriteOptions) => Promise<void>;
+  /** Restore tracked changes / delete confirmed untracked files, then refresh. */
+  discardGit: (paths: string[], includeUntracked: boolean, options?: GitWriteOptions) => Promise<void>;
+  /** Commit the staged index and refresh status + history. */
+  commitGit: (message: string, options?: GitWriteOptions) => Promise<GitCommitResult>;
+}
+
+export const createGitSlice: StateCreator<AppState, [], [], GitSlice> = (set, get) => ({
+  gitInfo: {},
+  gitStatus: {},
+  rootGitInfo: {},
+  rootGitStatus: {},
+  gitVersion: 0,
+  gitMetadataVersion: 0,
+
+  async refreshGit(workspaceId) {
+    const targetId = workspaceId ?? get().activeWorkspaceId;
+    if (!targetId) return;
+    const workspace = get().workspaces.find((item) => item.id === targetId);
+    if (!workspace) return;
+    const ignore = [...get().settings.ignorePatterns, ...workspace.ignore];
+    // A multi-root workspace refreshes every root; a folder refreshes its one
+    // root. Results are kept per root so the Changes pane can render sections,
+    // and merged per workspace for counts / the branch chip.
+    const roots = rootsOf(workspace).filter((root) => root.available !== false);
+    const requestId = (gitRequests[targetId] ?? 0) + 1;
+    gitRequests[targetId] = requestId;
+    const results = await Promise.all(
+      roots.map(async (root) => {
+        if (!root.isGit) return { root, info: null as GitInfo | null, status: [] as GitStatusEntry[] };
+        try {
+          const [info, status] = await Promise.all([
+            api.gitInfo(root.path),
+            api.gitStatus(root.path, ignore),
+          ]);
+          return { root, info, status };
+        } catch {
+          return { root, info: null as GitInfo | null, status: [] as GitStatusEntry[] };
+        }
+      }),
+    );
+    if (gitRequests[targetId] !== requestId) return;
+    const mergedStatus = results.flatMap((entry) => entry.status);
+    const primary = results[0] ?? null;
+    // A refresh follows every filesystem batch and usually reports what is
+    // already shown: unchanged values keep their identity so the explorer, the
+    // Changes pane and the app shell do not re-render. gitVersion still bumps.
+    set((state) => {
+      let rootGitInfo = state.rootGitInfo;
+      let rootGitStatus = state.rootGitStatus;
+      for (const entry of results) {
+        const id = entry.root.id;
+        const info = stableGitInfo(state.rootGitInfo[id], entry.info);
+        if (info !== state.rootGitInfo[id]) {
+          if (rootGitInfo === state.rootGitInfo) rootGitInfo = { ...state.rootGitInfo };
+          rootGitInfo[id] = info;
+        }
+        const status = stableGitStatus(state.rootGitStatus[id], entry.status);
+        if (status !== state.rootGitStatus[id]) {
+          if (rootGitStatus === state.rootGitStatus) rootGitStatus = { ...state.rootGitStatus };
+          rootGitStatus[id] = status;
+        }
+      }
+      const workspaceInfo = stableGitInfo(state.gitInfo[targetId], primary?.info ?? null);
+      const workspaceStatus = stableGitStatus(state.gitStatus[targetId], mergedStatus);
+      let workspacesChanged = false;
+      const workspaces = state.workspaces.map((item) => {
+        if (item.id !== targetId) return item;
+        const updatedRoots = rootsOf(item).map((root) => {
+          const result = results.find((entry) => entry.root.id === root.id);
+          if (!result) return root;
+          const isGit = result.root.isGit;
+          const gitBranch = result.info?.branch ?? root.gitBranch ?? null;
+          const gitRoot = result.info?.root ?? root.gitRoot ?? null;
+          if (root.isGit === isGit && root.gitBranch === gitBranch && root.gitRoot === gitRoot) return root;
+          return { ...root, isGit, gitBranch, gitRoot };
+        });
+        const isGit = updatedRoots.some((root) => root.isGit);
+        const gitBranch = updatedRoots[0]?.gitBranch ?? null;
+        const gitRoot = updatedRoots[0]?.gitRoot ?? null;
+        const stored = item.roots;
+        const sameRoots =
+          stored !== undefined &&
+          stored.length === updatedRoots.length &&
+          updatedRoots.every((root, index) => root === stored[index]);
+        if (sameRoots && item.isGit === isGit && item.gitBranch === gitBranch && item.gitRoot === gitRoot) {
+          return item;
+        }
+        workspacesChanged = true;
+        return { ...item, roots: updatedRoots, isGit, gitBranch, gitRoot };
+      });
+      return {
+        rootGitInfo,
+        rootGitStatus,
+        gitInfo:
+          workspaceInfo === state.gitInfo[targetId] ? state.gitInfo : { ...state.gitInfo, [targetId]: workspaceInfo },
+        gitStatus:
+          workspaceStatus === state.gitStatus[targetId]
+            ? state.gitStatus
+            : { ...state.gitStatus, [targetId]: workspaceStatus },
+        gitVersion: state.gitVersion + 1,
+        workspaces: workspacesChanged ? workspaces : state.workspaces,
+      };
+    });
+  },
+
+  async stageGit(paths, options) {
+    const target = gitWriteTarget(get(), options);
+    if (!target || paths.length === 0) return;
+    await api.gitStage(target.rootPath, paths);
+    await get().refreshGit(target.workspace.id);
+    bumpRefreshToken(set);
+  },
+
+  async unstageGit(paths, options) {
+    const target = gitWriteTarget(get(), options);
+    if (!target || paths.length === 0) return;
+    await api.gitUnstage(target.rootPath, paths);
+    await get().refreshGit(target.workspace.id);
+    bumpRefreshToken(set);
+  },
+
+  async discardGit(paths, includeUntracked, options) {
+    const target = gitWriteTarget(get(), options);
+    if (!target || paths.length === 0) return;
+    await api.gitDiscard(target.rootPath, paths, includeUntracked);
+    await get().refreshGit(target.workspace.id);
+    bumpRefreshToken(set);
+  },
+
+  async commitGit(message, options) {
+    const target = gitWriteTarget(get(), options);
+    if (!target) throw new Error("No workspace is open");
+    const result = await api.gitCommit(target.rootPath, message);
+    await get().refreshGit(target.workspace.id);
+    bumpRefreshToken(set);
+    return result;
+  },
+});
