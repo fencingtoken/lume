@@ -92,6 +92,89 @@ async function waitDiscMotion(page, playState) {
   );
 }
 
+async function waitMediaPaused(page, selector, paused) {
+  await page.waitForFunction(
+    ([sel, wanted]) => {
+      const media = document.querySelector(sel);
+      return media instanceof HTMLMediaElement && media.paused === wanted;
+    },
+    [selector, paused],
+    { timeout: 10000 },
+  );
+}
+
+async function mediaState(page, selector) {
+  return page.evaluate((sel) => {
+    const media = document.querySelector(sel);
+    if (!(media instanceof HTMLMediaElement)) return null;
+    return {
+      paused: media.paused,
+      currentTime: media.currentTime,
+      duration: media.duration,
+      rate: media.playbackRate,
+      loop: media.loop,
+      muted: media.muted,
+      volume: media.volume,
+    };
+  }, selector);
+}
+
+async function setTime(page, selector, seconds) {
+  await page.evaluate(([sel, value]) => {
+    const media = document.querySelector(sel);
+    if (media instanceof HTMLMediaElement) media.currentTime = value;
+  }, [selector, seconds]);
+}
+
+/** Rotation of an element in degrees from its computed transform matrix. */
+async function rotationOf(page, selector) {
+  return page.evaluate((sel) => {
+    const el = document.querySelector(sel);
+    if (!el) return null;
+    const transform = getComputedStyle(el).transform;
+    if (!transform || transform === "none") return 0;
+    const matrix = new DOMMatrixReadOnly(transform);
+    return (Math.atan2(matrix.b, matrix.a) * 180) / Math.PI;
+  }, selector);
+}
+
+/**
+ * Opens the speed menu from the button inside scope and checks it is anchored to
+ * that button (above or below it, horizontally over it) and inside the window.
+ */
+async function openSpeedMenu(page, scope) {
+  await page.locator(scope + " .media-speed").click();
+  await page.locator(".media-speed-menu").waitFor({ state: "visible", timeout: 5000 });
+  return until(async () => {
+    const geometry = await page.evaluate((sel) => {
+      const button = document.querySelector(sel + " .media-speed")?.getBoundingClientRect();
+      const menu = document.querySelector(".media-speed-menu")?.getBoundingClientRect();
+      if (!button || !menu) return null;
+      return {
+        button: { top: button.top, bottom: button.bottom, left: button.left, right: button.right },
+        menu: { top: menu.top, bottom: menu.bottom, left: menu.left, right: menu.right, height: menu.height },
+        viewport: { w: innerWidth, h: innerHeight },
+        expanded: document.querySelector(sel + " .media-speed")?.getAttribute("aria-expanded"),
+      };
+    }, scope);
+    assert(geometry, "speed menu or button missing");
+    const { button, menu, viewport } = geometry;
+    assert(menu.top >= 0 && menu.left >= 0 && menu.bottom <= viewport.h && menu.right <= viewport.w, "speed menu leaves the window: " + JSON.stringify(geometry));
+    const above = menu.bottom <= button.top + 0.5 && button.top - menu.bottom <= 12;
+    const below = menu.top >= button.bottom - 0.5 && menu.top - button.bottom <= 12;
+    assert(above || below, "speed menu is not next to its button: " + JSON.stringify(geometry));
+    const centre = (button.left + button.right) / 2;
+    assert(centre >= menu.left && centre <= menu.right, "speed menu is not over its button: " + JSON.stringify(geometry));
+    assert(geometry.expanded === "true", "speed button aria-expanded=" + geometry.expanded);
+    return geometry;
+  });
+}
+
+async function pickSpeed(page, label) {
+  await page.locator(".media-speed-menu .lm-menu__item", { hasText: label }).first().click();
+  await page.locator(".media-speed-menu").waitFor({ state: "detached", timeout: 5000 });
+}
+
 await mkdir(shots, { recursive: true });
 const browser = await getBrowser();
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
@@ -145,7 +228,7 @@ await step("video scene: loading state, then real mp4 metadata", async () => {
   assert(info.videoWidth === 1280 && info.videoHeight === 720, "video size=" + info.videoWidth + "x" + info.videoHeight);
   assert(info.paused === true, "video autoplayed");
   assert(info.autoplay === false, "autoplay attribute present");
-  assert(info.controls === true, "native controls missing");
+  assert(info.controls === false, "native controls still on the video");
   assert(info.preload === "metadata", "preload=" + info.preload);
   assert(info.src.startsWith("blob:"), "src is not a blob URL: " + info.src);
   assert(info.width > 600 && info.height > 300, "video not laid out: " + JSON.stringify(info));
@@ -167,128 +250,219 @@ await step("video scene: loading state, then real mp4 metadata", async () => {
   await shot(page, { path: shots + "/video-ink.png" });
 });
 
-await step("audio scene: large vinyl stage, hidden audio, real mp3 metadata", async () => {
+await step("video: custom control bar plays, skips, loops, changes speed and auto-hides", async () => {
+  const video = "video.media-video__el";
+  const chrome = () => page.evaluate(() => document.querySelector(".media-player")?.getAttribute("data-chrome"));
+  assert((await chrome()) === "shown", "bar hidden while paused");
+  const labels = await page.evaluate(() =>
+    Array.from(document.querySelectorAll(".media-player__bar button")).map((node) => node.getAttribute("aria-label") ?? ""),
+  );
+  for (const wanted of ["播放", "后退 15 秒", "前进 15 秒", "播放速度 1×", "循环播放", "静音", "全屏"]) {
+    assert(labels.includes(wanted), "bar control missing: " + wanted + " in " + JSON.stringify(labels));
+  }
+  const time = await page.locator(".media-player__time").innerText();
+  assert(/0:00\s*\/\s*0:06/.test(time), "bar time=" + JSON.stringify(time));
+
+  await page.locator(".media-player__loop").click();
+  assert((await mediaState(page, video)).loop === true, "loop did not turn on");
+  assert((await page.locator(".media-player__loop").getAttribute("aria-pressed")) === "true", "loop aria-pressed");
+
+  await page.locator(".media-player__play").click();
+  await waitMediaPaused(page, video, false);
+  await until(async () => assert((await page.locator(".media-player__play").getAttribute("aria-label")) === "暂停", "play label after play"));
+
+  // Auto-hide: pointer resting on the picture while playing hides bar and cursor.
+  const box = await page.locator(".media-player").boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 3);
+  await page.waitForFunction(() => document.querySelector(".media-player")?.getAttribute("data-chrome") === "hidden", null, { timeout: 6000 });
+  const hidden = await page.evaluate(() => ({
+    opacity: getComputedStyle(document.querySelector(".media-player__chrome")).opacity,
+    cursor: getComputedStyle(document.querySelector(".media-video__el")).cursor,
+  }));
+  assert(hidden.cursor === "none", "cursor still visible with the bar hidden: " + JSON.stringify(hidden));
+  await page.mouse.move(box.x + box.width / 2 + 30, box.y + box.height / 3 + 10);
+  await page.waitForFunction(() => document.querySelector(".media-player")?.getAttribute("data-chrome") === "shown", null, { timeout: 3000 });
+
+  // An open speed menu pins the bar; the menu sits next to its button, in the window.
+  await openSpeedMenu(page, ".media-player");
+  await page.mouse.move(box.x + 8, box.y + 8);
+  await page.waitForTimeout(2300); // absence check: the bar must not hide while the menu is open
+  assert((await chrome()) === "shown", "bar hid while the speed menu was open");
+  await pickSpeed(page, "1.5×");
+  await until(async () => {
+    const state = await mediaState(page, video);
+    assert(Math.abs(state.rate - 1.5) < 0.01, "rate=" + state.rate);
+    assert((await page.locator(".media-player .media-speed").innerText()).trim() === "1.5×", "speed button text");
+  });
+
+  await page.locator(".media-player__play").click();
+  await waitMediaPaused(page, video, true);
+  await page.waitForFunction(() => document.querySelector(".media-player")?.getAttribute("data-chrome") === "shown", null, { timeout: 3000 });
+
+  await setTime(page, video, 1);
+  await page.locator(".media-player__forward").click();
+  await until(async () => assert((await mediaState(page, video)).currentTime > 5.9, "forward 15 did not reach the end"));
+  await page.locator(".media-player__back").click();
+  await until(async () => assert((await mediaState(page, video)).currentTime < 0.1, "back 15 did not reach the start"));
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height - 20);
+  await shot(page, { path: shots + "/video-ink-bar.png" });
+});
+
+await step("video: keyboard shortcuts on the focused player, never while typing", async () => {
+  const video = "video.media-video__el";
+  await page.locator(".media-player").focus();
+  await page.keyboard.press("k");
+  await waitMediaPaused(page, video, false);
+  await page.keyboard.press("Space");
+  await waitMediaPaused(page, video, true);
+  await setTime(page, video, 0.5);
+  await page.keyboard.press("ArrowRight");
+  await until(async () => assert(Math.abs((await mediaState(page, video)).currentTime - 5.5) < 0.3, "ArrowRight did not skip 5s"));
+  await page.keyboard.press("Shift+ArrowLeft");
+  await until(async () => assert((await mediaState(page, video)).currentTime < 0.1, "Shift+ArrowLeft did not skip 15s back"));
+  await page.keyboard.press("m");
+  await until(async () => assert((await mediaState(page, video)).muted === true, "M did not mute"));
+  await page.keyboard.press("m");
+  await until(async () => assert((await mediaState(page, video)).muted === false, "M did not unmute"));
+  const before = (await mediaState(page, video)).volume;
+  await page.keyboard.press("ArrowDown");
+  await until(async () => assert((await mediaState(page, video)).volume < before - 0.02, "ArrowDown did not lower volume"));
+
+  await page.evaluate(() => {
+    const input = document.createElement("input");
+    input.id = "e2e-typing";
+    document.body.append(input);
+    input.focus();
+  });
+  await page.keyboard.press("Space");
+  await page.keyboard.press("k");
+  await frames(page, 3);
+  assert((await mediaState(page, video)).paused === true, "typing elsewhere controlled the video");
+  await page.evaluate(() => document.getElementById("e2e-typing")?.remove());
+});
+
+await step("audio scene: vinyl stage, one owner per fact, hidden audio, real mp3 metadata", async () => {
   await openScene(page, "scene=audio&theme=ink&lang=zh");
   await waitState(page, "ready");
-
   const info = await page.evaluate(() => {
     const audio = document.querySelector("audio.media-audio__el");
     if (!(audio instanceof HTMLAudioElement)) return null;
-    const box = audio.getBoundingClientRect();
-    const art = document.querySelector(".media-audio__art")?.getBoundingClientRect();
-    const stage = document.querySelector(".media-stage");
+    const rect = (sel) => {
+      const box = document.querySelector(sel)?.getBoundingClientRect();
+      return box ? { x: box.x, y: box.y, w: box.width, h: box.height } : null;
+    };
     const disc = document.querySelector(".vinyl__disc");
-    const label = document.querySelector(".vinyl__label");
-    const play = document.querySelector(".media-audio__play");
-    const seek = document.querySelector(".media-audio__seek");
+    const title = document.querySelector(".media-audio__title");
+    const stage = document.querySelector(".media-stage");
+    const root = document.querySelector(".media-root");
     return {
       duration: audio.duration,
-      readyState: audio.readyState,
       paused: audio.paused,
       autoplay: audio.autoplay,
-      controls: audio.controls,
       hasControls: audio.hasAttribute("controls"),
       preload: audio.preload,
       src: audio.src,
-      audioWidth: box.width,
-      audioHeight: box.height,
-      artWidth: art?.width ?? 0,
-      artHeight: art?.height ?? 0,
-      playWidth: play?.getBoundingClientRect().width ?? 0,
-      playLabel: play?.getAttribute("aria-label") ?? "",
+      audio: rect("audio.media-audio__el"),
+      art: rect(".media-audio__art"),
+      inner: rect(".media-audio__inner"),
+      panel: rect(".media-audio__panel"),
+      stageBox: rect(".media-stage"),
+      layout: document.querySelector(".media-audio")?.getAttribute("data-layout"),
+      playWidth: rect(".media-audio__play")?.w ?? 0,
+      playLabel: document.querySelector(".media-audio__play")?.getAttribute("aria-label") ?? "",
       discAria: document.querySelector(".vinyl")?.getAttribute("aria-label") ?? "",
       discAnimation: disc ? getComputedStyle(disc).animationName : "",
       discDuration: disc ? getComputedStyle(disc).animationDuration : "",
       discPlayState: disc ? getComputedStyle(disc).animationPlayState : "",
-      labelText: label?.innerText ?? "",
-      eyebrow: document.querySelector(".media-audio__eyebrow")?.innerText ?? "",
-      chips: Array.from(document.querySelectorAll(".media-audio__chip")).map((node) => node.textContent?.trim() ?? ""),
-      playingAttr: document.querySelector(".media-audio")?.getAttribute("data-playing"),
-      seekLabel: seek?.getAttribute("aria-label") ?? "",
-      seekValueText: seek?.getAttribute("aria-valuetext") ?? "",
-      volumeLabel: document.querySelector(".media-audio__vol")?.getAttribute("aria-label") ?? "",
-      muteLabel: document.querySelector(".media-audio__mute")?.getAttribute("aria-label") ?? "",
-      times: document.querySelector(".media-audio__times")?.innerText ?? "",
-      hint: document.querySelector(".media-audio__hint")?.innerText ?? "",
-      external: document.querySelector(".media-audio__external")?.innerText ?? "",
+      discColor: disc ? getComputedStyle(disc).backgroundColor : "",
+      printInDisc: Boolean(document.querySelector(".vinyl__disc .vinyl__label-text")) && Boolean(document.querySelector(".vinyl__disc .vinyl__rim-mark")),
+      lightOutsideDisc: Boolean(document.querySelector(".vinyl > .vinyl__light")) && !document.querySelector(".vinyl__disc .vinyl__light"),
+      title: title?.textContent ?? "",
+      titleTip: title?.getAttribute("title") ?? "",
+      titleFont: title ? { size: getComputedStyle(title).fontSize, family: getComputedStyle(title).fontFamily, weight: getComputedStyle(title).fontWeight } : null,
+      times: Array.from(document.querySelectorAll(".media-audio__time")).map((node) => node.textContent ?? ""),
+      timeNumeric: getComputedStyle(document.querySelector(".media-audio__time")).fontVariantNumeric,
+      timeSize: getComputedStyle(document.querySelector(".media-audio__time")).fontSize,
+      seekValueText: document.querySelector(".media-audio .media-seek__input")?.getAttribute("aria-valuetext") ?? "",
+      muteLabel: document.querySelector(".media-audio .media-volume__mute")?.getAttribute("aria-label") ?? "",
+      popVisibility: getComputedStyle(document.querySelector(".media-audio .media-volume__pop")).visibility,
+      stageText: document.querySelector(".media-stage")?.innerText ?? "",
+      rootText: root?.innerText ?? "",
+      externalCount: root?.querySelectorAll('[aria-label="用默认应用打开"]').length ?? 0,
+      removed: [".media-audio__eyebrow", ".media-audio__chip", ".media-audio__foot", ".vinyl__label-name"].filter((sel) => document.querySelector(sel)),
       docScrollWidth: document.documentElement.scrollWidth,
       stage: stage ? { scrollW: stage.scrollWidth, clientW: stage.clientWidth, scrollH: stage.scrollHeight, clientH: stage.clientHeight } : null,
     };
   });
   assert(info, "audio element missing");
   assert(Math.abs(info.duration - 12) < 0.3, "duration=" + info.duration);
-  assert(info.readyState >= 1, "readyState=" + info.readyState);
-  assert(info.paused === true, "audio autoplayed");
-  assert(info.autoplay === false, "autoplay attribute present");
-  assert(info.controls === false, "native audio controls still exposed");
-  assert(info.hasControls === false, "controls attribute still on the element");
-  assert(info.preload === "metadata", "preload=" + info.preload);
+  assert(info.paused && !info.autoplay && !info.hasControls && info.preload === "metadata", "audio element=" + JSON.stringify(info));
   assert(info.src.startsWith("blob:"), "src is not a blob URL: " + info.src);
-  assert(info.audioWidth <= 2 && info.audioHeight <= 2, "audio element is visible: " + info.audioWidth + "x" + info.audioHeight);
+  assert(info.audio.w <= 2 && info.audio.h <= 2, "audio element is visible");
 
-  // The record fills the stage: size follows the pane width, so assert the
-  // proportion and the cap rather than one pixel window.
-  const stageWidth = info.stage?.clientW ?? 0;
-  assert(info.artWidth >= Math.max(280, stageWidth * 0.45) && info.artWidth <= 500, "record width=" + info.artWidth + " stage=" + stageWidth);
-  assert(Math.abs(info.artWidth - info.artHeight) < 1, "record is not circular");
-  assert(info.playWidth >= 48, "play button too small: " + info.playWidth);
-  assert(info.playLabel === "播放", "play aria-label=" + info.playLabel);
+  // The record stays the hero, and record + panel are one unit centred in the pane.
+  const stageW = info.stage.clientW;
+  assert(info.art.w >= Math.max(280, stageW * 0.45) && info.art.w <= 482, "record width=" + info.art.w + " stage=" + stageW);
+  assert(Math.abs(info.art.w - info.art.h) < 1, "record is not circular");
+  assert(info.panel.w >= 320, "panel too narrow: " + JSON.stringify(info.panel));
+  const cx = info.inner.x + info.inner.w / 2;
+  const cy = info.inner.y + info.inner.h / 2;
+  assert(Math.abs(cx - (info.stageBox.x + info.stageBox.w / 2)) < 2, "unit off-centre horizontally: " + JSON.stringify(info));
+  assert(Math.abs(cy - (info.stageBox.y + info.stageBox.h / 2)) < 2, "unit off-centre vertically: " + JSON.stringify(info));
+  const gapTop = info.inner.y - info.stageBox.y;
+  assert(gapTop < 120, "empty band above the unit: " + gapTop);
+
+  assert(info.playWidth >= 48 && info.playLabel === "播放", "play=" + info.playWidth + " " + info.playLabel);
   assert(info.discAria.includes("黑胶"), "disc aria-label=" + info.discAria);
-  assert(/media-vinyl-spin/.test(info.discAnimation), "disc animation=" + info.discAnimation);
-  assert(info.discDuration === "20s", "disc duration=" + info.discDuration);
+  assert(/media-vinyl-spin/.test(info.discAnimation) && info.discDuration === "20s", "disc animation=" + info.discAnimation + " " + info.discDuration);
   assert(info.discPlayState === "paused", "disc should rest while paused: " + info.discPlayState);
-  assert(info.playingAttr === "false", "data-playing=" + info.playingAttr);
-  assert(info.labelText.includes("ambient.mp3") && info.labelText.includes("MP3"), "center label=" + JSON.stringify(info.labelText));
-  assert(info.eyebrow.includes("本地音频") && info.eyebrow.includes("正在播放"), "eyebrow=" + JSON.stringify(info.eyebrow));
-  assert(info.chips.join("|").includes("MP3") && info.chips.join("|").includes("47.5 KB") && info.chips.join("|").includes("0:12"), "chips=" + JSON.stringify(info.chips));
-  assert(info.seekLabel === "进度", "seek aria-label=" + info.seekLabel);
-  assert(info.seekValueText.includes("0:00") && info.seekValueText.includes("0:12"), "seek aria-valuetext=" + info.seekValueText);
-  assert(info.volumeLabel === "音量", "volume aria-label=" + info.volumeLabel);
-  assert(info.muteLabel === "静音", "mute aria-label=" + info.muteLabel);
-  assert(info.times.includes("0:00") && info.times.includes("0:12"), "times=" + JSON.stringify(info.times));
-  assert(info.hint.includes("在内存中本地播放"), "read-only hint=" + JSON.stringify(info.hint));
-  assert(info.external.length > 0, "open-external action missing from the stage");
-  assert(info.docScrollWidth <= 1440, "document overflows horizontally: " + info.docScrollWidth);
-  assert(info.stage && info.stage.scrollW <= info.stage.clientW, "stage overflows horizontally: " + JSON.stringify(info.stage));
+  assert(info.discColor !== "rgb(0, 0, 0)" && info.discColor !== "rgba(0, 0, 0, 0)", "disc base colour=" + info.discColor);
+  assert(info.printInDisc && info.lightOutsideDisc, "print must turn with the disc and the light must not");
 
-  const blob = await blobInfo(page, info.src);
-  assert(blob.ok && blob.type === "audio/mpeg", "blob type=" + JSON.stringify(blob));
-  assert(blob.size > 40_000, "blob size=" + blob.size);
+  assert(info.title === "ambient" && info.titleTip.includes("ambient.mp3"), "title=" + info.title + " tip=" + info.titleTip);
+  assert(info.titleFont.size === "22px" && !/Newsreader|Georgia/.test(info.titleFont.family) && Number(info.titleFont.weight) >= 600, "title font=" + JSON.stringify(info.titleFont));
+  assert(info.times.join("|") === "0:00|0:12", "times=" + JSON.stringify(info.times));
+  assert(/tabular-nums/.test(info.timeNumeric) && parseFloat(info.timeSize) >= 12, "time type=" + info.timeNumeric + " " + info.timeSize);
+  assert(info.seekValueText === "0:00 / 0:12", "seek aria-valuetext=" + info.seekValueText);
+  assert(info.muteLabel === "静音" && info.popVisibility === "hidden", "volume=" + info.muteLabel + " " + info.popVisibility);
+
+  // Each fact once: the header owns name/format/size/duration and open-externally.
+  assert(info.removed.length === 0, "old duplicate surfaces still render: " + info.removed.join(", "));
+  for (const fact of ["ambient.mp3", "MP3", "47.5 KB"]) {
+    const count = info.rootText.split(fact).length - 1;
+    assert(count === 1, fact + " appears " + count + "x in the viewer");
+    assert(!info.stageText.includes(fact), fact + " repeated on the stage");
+  }
+  assert(info.externalCount === 1, "open-external count=" + info.externalCount);
+  assert(!/正在播放|在内存中本地播放/.test(info.rootText), "removed copy still visible");
+  assert(info.docScrollWidth <= 1440, "document overflows horizontally: " + info.docScrollWidth);
+  assert(info.stage.scrollW <= info.stage.clientW && info.stage.scrollH <= info.stage.clientH, "stage overflows: " + JSON.stringify(info.stage));
 
   const toolbar = await page.locator(".media-toolbar").innerText();
-  assert(toolbar.includes("ambient.mp3"), "filename missing from toolbar");
-  assert(toolbar.includes("MP3"), "format badge missing from toolbar");
-  assert(toolbar.includes("47.5 KB"), "size missing from toolbar: " + JSON.stringify(toolbar));
-  assert(toolbar.includes("0:12"), "duration missing from toolbar: " + JSON.stringify(toolbar));
-  assert(toolbar.includes("只读预览"), "read-only hint missing from toolbar");
-  assert((await page.locator(".media-toolbar .lm-icon-btn").count()) >= 1, "toolbar open-external button missing");
-
+  for (const fact of ["ambient.mp3", "MP3", "47.5 KB", "0:12", "只读预览"]) assert(toolbar.includes(fact), fact + " missing from toolbar");
   await shot(page, { path: shots + "/audio-ink.png" });
 });
 
-await step("audio: play spins the record, pause freezes it, resume continues without a jump", async () => {
+await step("audio: play spins the print under a fixed light, pause freezes it, the arm swings on", async () => {
+  const restArm = await rotationOf(page, ".vinyl__arm-swing");
   await page.locator(".media-audio__play").click();
   await waitPaused(page, false);
   await waitDiscMotion(page, "running");
-  const started = await page.evaluate(() => {
-    const disc = document.querySelector(".vinyl__disc");
-    return {
-      playState: disc ? getComputedStyle(disc).animationPlayState : "",
-      animation: disc ? getComputedStyle(disc).animationName : "",
-      playingAttr: document.querySelector(".media-audio")?.getAttribute("data-playing"),
-      playLabel: document.querySelector(".media-audio__play")?.getAttribute("aria-label") ?? "",
-    };
-  });
-  assert(started.playState === "running", "disc is not running: " + started.playState);
-  assert(/media-vinyl-spin/.test(started.animation), "disc animation=" + started.animation);
-  assert(started.playingAttr === "true", "data-playing=" + started.playingAttr);
-  assert(started.playLabel === "暂停", "play aria-label=" + started.playLabel);
+  const started = await page.evaluate(() => ({
+    playingAttr: document.querySelector(".media-audio")?.getAttribute("data-playing"),
+    playLabel: document.querySelector(".media-audio__play")?.getAttribute("aria-label") ?? "",
+  }));
+  assert(started.playingAttr === "true" && started.playLabel === "暂停", "started=" + JSON.stringify(started));
 
   const angleStart = await discAngle(page);
-  let angleMoved;
   await until(async () => {
-    angleMoved = await discAngle(page);
-    assert(Math.abs(angleDelta(angleStart, angleMoved)) > 2, "record did not rotate: " + angleStart + " -> " + angleMoved);
+    const moved = await discAngle(page);
+    assert(Math.abs(angleDelta(angleStart, moved)) > 2, "record did not rotate: " + angleStart + " -> " + moved);
+  });
+  assert((await rotationOf(page, ".vinyl__light")) === 0, "the reflection turns with the record");
+  await until(async () => {
+    const arm = await rotationOf(page, ".vinyl__arm-swing");
+    assert(arm - restArm > 10, "tonearm did not swing onto the record: " + restArm + " -> " + arm);
   });
 
   await page.locator(".media-audio__play").click();
@@ -303,98 +477,99 @@ await step("audio: play spins the record, pause freezes it, resume continues wit
   const pausedB = await discAngle(page);
   const frozen = await page.evaluate(() => {
     const disc = document.querySelector(".vinyl__disc");
-    const anim = disc ? disc.getAnimations()[0] : null;
-    return { currentTime: anim ? anim.currentTime : null, state: anim ? anim.playState : null };
+    const anim = disc ? disc.getAnimations().find((item) => item.animationName === "media-vinyl-spin") : null;
+    return { state: anim ? anim.playState : null };
   });
   assert(frozen.state === "paused", "animation did not pause: " + JSON.stringify(frozen));
-  const pausedState = await page.evaluate(() => getComputedStyle(document.querySelector(".vinyl__disc")).animationPlayState);
-  assert(pausedState === "paused", "disc still running while paused: " + pausedState);
   assert(Math.abs(angleDelta(pausedA, pausedB)) < 0.01, "record drifted while paused: " + pausedA + " -> " + pausedB);
+  await until(async () => {
+    const arm = await rotationOf(page, ".vinyl__arm-swing");
+    assert(Math.abs(arm - restArm) < 0.5, "tonearm did not lift back: " + arm);
+  });
 
   await page.locator(".media-audio__play").click();
   await waitPaused(page, false);
   await waitDiscMotion(page, "running");
   const resumed = await discAngle(page);
-  const jump = Math.abs(angleDelta(pausedB, resumed));
-  assert(jump < 8, "record jumped on resume: " + pausedB + " -> " + resumed);
-  let resumedMoved;
+  assert(Math.abs(angleDelta(pausedB, resumed)) < 8, "record jumped on resume: " + pausedB + " -> " + resumed);
   await until(async () => {
-    resumedMoved = await discAngle(page);
-    assert(Math.abs(angleDelta(resumed, resumedMoved)) > 1.5, "resumed record is not spinning: " + resumed + " -> " + resumedMoved);
+    const moved = await discAngle(page);
+    assert(Math.abs(angleDelta(resumed, moved)) > 1.5, "resumed record is not spinning: " + resumed + " -> " + moved);
   });
   await page.mouse.move(4, 4);
   await shot(page, { path: shots + "/audio-ink-playing.png" });
+  await page.locator(".media-audio__play").click();
+  await waitPaused(page, true);
 });
 
-await step("audio: seek to 50%, volume, mute and keyboard controls", async () => {
-  if (!(await page.evaluate(() => document.querySelector("audio.media-audio__el")?.paused))) {
-    await page.locator(".media-audio__play").click();
-    await waitPaused(page, true);
-  }
-
-  const seek = page.locator(".media-audio__seek");
-  const seekBox = await seek.boundingBox();
-  assert(seekBox, "seek bar missing");
-  await page.mouse.click(seekBox.x + seekBox.width * 0.5, seekBox.y + seekBox.height / 2);
-  let seeked;
+await step("audio: seek, volume popover, mute, skip, speed and loop", async () => {
+  const audio = "audio.media-audio__el";
+  const seek = await page.locator(".media-audio .media-seek__input").boundingBox();
+  await page.mouse.click(seek.x + seek.width * 0.5, seek.y + seek.height / 2);
   await until(async () => {
-    seeked = await page.evaluate(() => ({
+    const state = await page.evaluate(() => ({
       current: document.querySelector("audio.media-audio__el")?.currentTime ?? -1,
-      times: document.querySelector(".media-audio__times")?.innerText ?? "",
-      value: Number(document.querySelector(".media-audio__seek")?.value ?? -1),
-      valueText: document.querySelector(".media-audio__seek")?.getAttribute("aria-valuetext") ?? "",
-      fill: getComputedStyle(document.querySelector(".media-audio__seek")).getPropertyValue("--media-fill").trim(),
+      readout: document.querySelector(".media-audio__time")?.textContent ?? "",
+      fill: getComputedStyle(document.querySelector(".media-audio .media-seek")).getPropertyValue("--media-fill").trim(),
+      tip: document.querySelector(".media-audio .media-seek__tip")?.textContent ?? "",
     }));
-    assert(seeked.current > 5.2 && seeked.current < 6.8, "seek currentTime=" + seeked.current);
-    assert(seeked.value > 5.2 && seeked.value < 6.8, "seek value=" + seeked.value);
-    assert(seeked.times.includes("0:06"), "seek readout=" + JSON.stringify(seeked.times));
-    assert(/5\d%|6\d%/.test(seeked.fill), "seek fill=" + seeked.fill);
+    assert(state.current > 5.2 && state.current < 6.8, "seek currentTime=" + state.current);
+    assert(state.readout === "0:06", "seek readout=" + state.readout);
+    assert(/^(5|6)\d/.test(state.fill), "seek fill=" + state.fill);
+    assert(/0:0[56]/.test(state.tip), "hover time tooltip=" + state.tip);
   });
 
-  const vol = page.locator(".media-audio__vol");
-  const volBox = await vol.boundingBox();
-  assert(volBox, "volume slider missing");
-  await page.mouse.click(volBox.x + volBox.width * 0.25, volBox.y + volBox.height / 2);
-  let volume;
+  // Volume lives in a popover on the speaker button.
+  await page.locator(".media-audio .media-volume__mute").hover();
+  await page.waitForFunction(() => getComputedStyle(document.querySelector(".media-audio .media-volume__pop")).visibility === "visible", null, { timeout: 3000 });
+  const vol = await page.locator(".media-audio .media-volume__slider").boundingBox();
+  await page.mouse.click(vol.x + vol.width * 0.25, vol.y + vol.height / 2);
   await until(async () => {
-    volume = await page.evaluate(() => ({
-      volume: document.querySelector("audio.media-audio__el")?.volume ?? -1,
-      muted: document.querySelector("audio.media-audio__el")?.muted,
-      level: document.querySelector(".media-audio__level")?.innerText ?? "",
-      valueText: document.querySelector(".media-audio__vol")?.getAttribute("aria-valuetext") ?? "",
-    }));
-    assert(volume.volume > 0.15 && volume.volume < 0.35, "volume=" + volume.volume);
-    assert(volume.muted === false, "volume change left audio muted");
-    assert(/2\d%/.test(volume.level) && /2\d%/.test(volume.valueText), "volume readout=" + JSON.stringify(volume));
+    const state = await mediaState(page, audio);
+    const level = await page.locator(".media-audio .media-volume__level").innerText();
+    assert(state.volume > 0.15 && state.volume < 0.35 && !state.muted, "volume=" + JSON.stringify(state));
+    assert(/^2\d%$/.test(level), "volume readout=" + level);
   });
+  const fills = await page.evaluate(() => [".media-audio .media-seek__input", ".media-audio .media-volume__slider"].map((sel) => getComputedStyle(document.querySelector(sel)).backgroundImage.match(/rgb\([^)]*\)/)?.[0]));
+  assert(fills[0] && fills[0] === fills[1], "seek and volume use different accents: " + JSON.stringify(fills));
 
-  await page.locator(".media-audio__mute").click();
-  let muted;
+  await page.locator(".media-audio .media-volume__mute").click();
   await until(async () => {
-    muted = await page.evaluate(() => ({
-      muted: document.querySelector("audio.media-audio__el")?.muted,
-      label: document.querySelector(".media-audio__mute")?.getAttribute("aria-label") ?? "",
-      level: document.querySelector(".media-audio__level")?.innerText ?? "",
-    }));
-    assert(muted.muted === true, "mute did not mute");
-    assert(muted.label === "取消静音", "mute aria-label=" + muted.label);
-    assert(muted.level.includes("0%"), "muted readout=" + muted.level);
+    assert((await mediaState(page, audio)).muted === true, "mute did not mute");
+    assert((await page.locator(".media-audio .media-volume__mute").getAttribute("aria-label")) === "取消静音", "mute label");
+    assert((await page.locator(".media-audio .media-volume__level").innerText()) === "0%", "muted readout");
   });
-
-  await page.locator(".media-audio__mute").click();
-  let unmuted;
+  await page.locator(".media-audio .media-volume__mute").click();
   await until(async () => {
-    unmuted = await page.evaluate(() => ({
-      muted: document.querySelector("audio.media-audio__el")?.muted,
-      label: document.querySelector(".media-audio__mute")?.getAttribute("aria-label") ?? "",
-      volume: document.querySelector("audio.media-audio__el")?.volume ?? -1,
-    }));
-    assert(unmuted.muted === false && unmuted.label === "静音", "unmute state=" + JSON.stringify(unmuted));
-    assert(unmuted.volume > 0.15, "unmute lost volume: " + unmuted.volume);
+    const state = await mediaState(page, audio);
+    assert(!state.muted && state.volume > 0.15, "unmute state=" + JSON.stringify(state));
   });
+  await page.mouse.move(4, 4);
+  await page.waitForFunction(() => getComputedStyle(document.querySelector(".media-audio .media-volume__pop")).visibility === "hidden", null, { timeout: 3000 });
 
-  // Keyboard: focus-visible ring + Space on the play button. Re-enter the button
-  // with a keyboard Tab so :focus-visible matches, as a real Tab user would.
+  await setTime(page, audio, 3);
+  await page.locator(".media-audio__forward").click();
+  await until(async () => assert(Math.abs((await mediaState(page, audio)).currentTime - 12) < 0.3, "forward 15 did not clamp to the end"));
+  await setTime(page, audio, 9);
+  await page.locator(".media-audio__back").click();
+  await until(async () => assert((await mediaState(page, audio)).currentTime < 0.1, "back 15 did not clamp to the start"));
+  assert((await page.locator(".media-audio__back").getAttribute("aria-label")) === "后退 15 秒", "back label");
+
+  await openSpeedMenu(page, ".media-audio");
+  await pickSpeed(page, "1.25×");
+  await until(async () => assert(Math.abs((await mediaState(page, audio)).rate - 1.25) < 0.01, "audio rate"));
+  assert((await page.locator(".media-audio .media-speed").getAttribute("aria-label")) === "播放速度 1.25×", "speed aria-label");
+
+  await page.locator(".media-audio__loop").click();
+  assert((await mediaState(page, audio)).loop === true, "loop did not turn on");
+  assert((await page.locator(".media-audio__loop").getAttribute("aria-pressed")) === "true", "loop aria-pressed");
+  await page.locator(".media-audio__loop").click();
+  assert((await mediaState(page, audio)).loop === false, "loop did not turn off");
+});
+
+await step("audio: keyboard on the focused player (Space, arrows, Shift, M), never while typing", async () => {
+  const audio = "audio.media-audio__el";
+  // Keyboard: focus-visible ring + Space on the play button (a real Tab user).
   await page.locator(".media-audio__play").focus();
   await page.keyboard.press("Tab");
   await page.keyboard.press("Shift+Tab");
@@ -408,41 +583,47 @@ await step("audio: seek to 50%, volume, mute and keyboard controls", async () =>
   await page.keyboard.press("Space");
   await waitPaused(page, true);
 
-  // Keyboard: arrow keys on both ranges.
-  const beforeSeek = await page.evaluate(() => document.querySelector("audio.media-audio__el")?.currentTime ?? -1);
-  await page.locator(".media-audio__seek").focus();
+  // A click on the record focuses the player; shortcuts then work anywhere in it.
+  const disc = await page.locator(".vinyl").boundingBox();
+  await page.mouse.click(disc.x + disc.width * 0.2, disc.y + disc.height * 0.5);
+  assert(await page.evaluate(() => document.activeElement?.classList.contains("media-audio")), "record click did not focus the player");
+  await page.keyboard.press("Space");
+  await waitPaused(page, false);
+  await page.keyboard.press("Space");
+  await waitPaused(page, true);
+  await setTime(page, audio, 2);
   await page.keyboard.press("ArrowRight");
-  let afterSeek;
-  await until(async () => {
-    afterSeek = await page.evaluate(() => ({
-      current: document.querySelector("audio.media-audio__el")?.currentTime ?? -1,
-      valueText: document.querySelector(".media-audio__seek")?.getAttribute("aria-valuetext") ?? "",
-    }));
-    assert(afterSeek.current > beforeSeek + 3, "ArrowRight did not seek: " + beforeSeek + " -> " + afterSeek.current);
-    assert(afterSeek.valueText.length > 0, "seek aria-valuetext missing");
-  });
+  await until(async () => assert(Math.abs((await mediaState(page, audio)).currentTime - 7) < 0.3, "ArrowRight did not skip 5s"));
+  await page.keyboard.press("Shift+ArrowLeft");
+  await until(async () => assert((await mediaState(page, audio)).currentTime < 0.1, "Shift+ArrowLeft did not skip 15s back"));
+  await page.keyboard.press("Shift+ArrowRight");
+  await until(async () => assert((await mediaState(page, audio)).currentTime > 11.7, "Shift+ArrowRight did not skip 15s"));
+  await page.keyboard.press("m");
+  await until(async () => assert((await mediaState(page, audio)).muted === true, "M did not mute"));
+  await page.keyboard.press("m");
+  await until(async () => assert((await mediaState(page, audio)).muted === false, "M did not unmute"));
 
-  const beforeVol = await page.evaluate(() => document.querySelector("audio.media-audio__el")?.volume ?? -1);
-  await page.locator(".media-audio__vol").focus();
-  await page.keyboard.press("ArrowLeft");
-  let afterVol;
-  await until(async () => {
-    afterVol = await page.evaluate(() => ({
-      volume: document.querySelector("audio.media-audio__el")?.volume ?? -1,
-      valueText: document.querySelector(".media-audio__vol")?.getAttribute("aria-valuetext") ?? "",
-    }));
-    assert(afterVol.volume < beforeVol - 0.02, "ArrowLeft did not lower volume: " + beforeVol + " -> " + afterVol.volume);
-    assert(afterVol.valueText.length > 0, "volume aria-valuetext missing");
-  });
+  // The seek bar keeps its own arrows (5s, Shift 15s).
+  await setTime(page, audio, 1);
+  await page.locator(".media-audio .media-seek__input").focus();
+  await page.keyboard.press("ArrowRight");
+  await until(async () => assert(Math.abs((await mediaState(page, audio)).currentTime - 6) < 0.3, "seek ArrowRight"));
 
-  // Calm, paused still at the midpoint for the ink screenshot (no focus ring).
-  const finalSeek = await page.locator(".media-audio__seek").boundingBox();
-  assert(finalSeek, "seek bar missing for the final still");
-  await page.mouse.click(finalSeek.x + finalSeek.width * 0.5, finalSeek.y + finalSeek.height / 2);
-  await frames(page);
   await page.evaluate(() => {
-    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    const input = document.createElement("input");
+    input.id = "e2e-typing";
+    document.body.append(input);
+    input.focus();
   });
+  await page.keyboard.press("Space");
+  await page.keyboard.press("m");
+  await frames(page, 3);
+  const typed = await mediaState(page, audio);
+  assert(typed.paused && !typed.muted, "typing elsewhere controlled the audio: " + JSON.stringify(typed));
+  await page.evaluate(() => document.getElementById("e2e-typing")?.remove());
+
+  await setTime(page, audio, 6);
+  await frames(page);
   await page.mouse.move(4, 4);
   await frames(page);
   await shot(page, { path: shots + "/audio-ink.png" });
@@ -452,18 +633,17 @@ await step("audio paper theme: English copy and paper tokens at 2x", async () =>
   await openScene(page, "scene=audio&theme=paper&lang=en");
   await waitState(page, "ready");
   const copy = await page.evaluate(() => ({
-    eyebrow: document.querySelector(".media-audio__eyebrow")?.innerText ?? "",
-    title: document.querySelector(".media-audio__title")?.innerText ?? "",
+    title: document.querySelector(".media-audio__title")?.textContent ?? "",
     play: document.querySelector(".media-audio__play")?.getAttribute("aria-label") ?? "",
-    hint: document.querySelector(".media-audio__hint")?.innerText ?? "",
-    external: document.querySelector(".media-audio__external")?.innerText ?? "",
+    back: document.querySelector(".media-audio__back")?.getAttribute("aria-label") ?? "",
+    speed: document.querySelector(".media-audio .media-speed")?.getAttribute("aria-label") ?? "",
+    loop: document.querySelector(".media-audio__loop")?.getAttribute("aria-label") ?? "",
+    group: document.querySelector(".media-audio")?.getAttribute("aria-label") ?? "",
     background: getComputedStyle(document.querySelector(".media-root")).backgroundColor,
   }));
-  assert(/local audio/i.test(copy.eyebrow) && /now playing/i.test(copy.eyebrow), "eyebrow=" + JSON.stringify(copy.eyebrow));
-  assert(copy.title === "ambient.mp3", "title=" + copy.title);
-  assert(copy.play === "Play", "play aria-label=" + copy.play);
-  assert(/plays locally/i.test(copy.hint), "hint=" + JSON.stringify(copy.hint));
-  assert(/open in default app/i.test(copy.external), "external=" + JSON.stringify(copy.external));
+  assert(copy.title === "ambient", "title=" + copy.title);
+  assert(copy.play === "Play" && copy.back === "Back 15 seconds" && copy.speed === "Playback speed 1×" && copy.loop === "Loop", "copy=" + JSON.stringify(copy));
+  assert(copy.group === "Audio player", "player group label=" + copy.group);
   assert(copy.background === "rgb(244, 239, 230)", "paper background=" + copy.background);
   await shot(page, { path: shots + "/audio-paper.png" });
 });
@@ -493,7 +673,47 @@ await step("blob URL is revoked when the viewer unmounts", async () => {
   }
 });
 
-await step("audio stays usable at 980x620 without horizontal overflow", async () => {
+await step("audio: embedded ID3 title and artist replace the file name", async () => {
+  const tagged = await context.newPage();
+  watch(tagged, consoleErrors);
+  try {
+    const text = (id, value) => {
+      const body = Buffer.concat([Buffer.from([3]), Buffer.from(value, "utf8")]);
+      const size = body.length;
+      const syncsafe = [(size >> 21) & 0x7f, (size >> 14) & 0x7f, (size >> 7) & 0x7f, size & 0x7f];
+      return Buffer.concat([Buffer.from(id, "latin1"), Buffer.from(syncsafe), Buffer.from([0, 0]), body]);
+    };
+    await tagged.route("**/demo/ambient.mp3", async (route) => {
+      const response = await route.fetch();
+      const original = Buffer.from(await response.body());
+      // Replace the fixture's encoder-only tag with a v2.4 tag carrying text frames.
+      const oldSize = (original[6] << 21) | (original[7] << 14) | (original[8] << 7) | original[9];
+      const frames = Buffer.concat([text("TIT2", "Night Walk"), text("TPE1", "Lume Ensemble"), text("TALB", "Rooms"), Buffer.alloc(16)]);
+      const n = frames.length;
+      const header = Buffer.from([0x49, 0x44, 0x33, 4, 0, 0, (n >> 21) & 0x7f, (n >> 14) & 0x7f, (n >> 7) & 0x7f, n & 0x7f]);
+      await route.fulfill({ status: 200, contentType: "audio/mpeg", body: Buffer.concat([header, frames, original.subarray(10 + oldSize)]) });
+    });
+    await openScene(tagged, "scene=audio&theme=ink&lang=en");
+    await waitState(tagged, "ready");
+    let heading;
+    await until(async () => {
+      heading = await tagged.evaluate(() => ({
+        title: document.querySelector(".media-audio__title")?.textContent ?? "",
+        tip: document.querySelector(".media-audio__title")?.getAttribute("title") ?? "",
+        byline: document.querySelector(".media-audio__byline")?.textContent ?? "",
+      }));
+      assert(heading.title === "Night Walk", "tag title=" + JSON.stringify(heading));
+    });
+    assert(heading.byline === "Lume Ensemble · Rooms", "byline=" + heading.byline);
+    assert(heading.tip.includes("Night Walk") && heading.tip.includes("ambient.mp3"), "title tooltip=" + heading.tip);
+    assert(Math.abs((await mediaState(tagged, "audio.media-audio__el")).duration - 12) < 0.4, "retagged mp3 no longer decodes");
+    await shot(tagged, { path: shots + "/audio-tagged.png" });
+  } finally {
+    await tagged.close();
+  }
+});
+
+await step("audio stays usable at 980x620 without overflow, transport in view", async () => {
   const smallContext = await browser.newContext({ viewport: { width: 980, height: 620 }, deviceScaleFactor: 2 });
   const smallPage = await smallContext.newPage();
   watch(smallPage, consoleErrors);
@@ -508,39 +728,32 @@ await step("audio stays usable at 980x620 without horizontal overflow", async ()
     }, null, { timeout: 3000 });
     const layout = await smallPage.evaluate(() => {
       const rect = (selector) => document.querySelector(selector)?.getBoundingClientRect();
+      const stage = document.querySelector(".media-stage");
       const art = rect(".media-audio__art");
       const panel = rect(".media-audio__panel");
-      const seek = rect(".media-audio__seek");
+      const seek = rect(".media-audio .media-seek__input");
       const play = rect(".media-audio__play");
-      const stage = document.querySelector(".media-stage");
-      const footer = rect(".media-audio__external");
+      const volume = rect(".media-audio .media-volume__mute");
+      const stageBox = stage?.getBoundingClientRect();
       return {
-        viewport: { w: innerWidth, h: innerHeight },
         compact: document.querySelector(".media-audio")?.getAttribute("data-compact"),
-        root: rect(".media-audio"),
-        inner: rect(".media-audio__inner"),
         art: art ? { w: art.width, h: art.height } : null,
-        panel: panel ? { w: panel.width, h: panel.height } : null,
+        panel: panel ? { w: panel.width, left: panel.left, right: panel.right } : null,
         seek: seek ? { w: seek.width } : null,
-        play: play ? { w: play.width, h: play.height } : null,
-        footerVisible: Boolean(footer && footer.width > 0),
+        play: play ? { w: play.width, bottom: play.bottom } : null,
+        volumeRight: volume?.right ?? 0,
+        stageBox: stageBox ? { left: stageBox.left, right: stageBox.right, bottom: stageBox.bottom } : null,
         docScrollWidth: document.documentElement.scrollWidth,
         stage: stage ? { scrollW: stage.scrollWidth, clientW: stage.clientWidth } : null,
       };
     });
     const stageWidth = layout.stage?.clientW ?? 0;
-    assert(
-      layout.art && layout.art.w >= Math.max(170, stageWidth * 0.4) && layout.art.w <= 340,
-      "record width at 980=" + JSON.stringify(layout.art) + " stage=" + stageWidth,
-    );
+    assert(layout.art && layout.art.w >= Math.max(200, stageWidth * 0.45) && layout.art.w <= 302, "record width at 980=" + JSON.stringify(layout.art) + " stage=" + stageWidth);
     assert(Math.abs(layout.art.w - layout.art.h) < 1, "record is not circular at 980");
-    assert(
-      layout.panel && layout.panel.w >= 200,
-      "panel too narrow at 980: " + JSON.stringify({ compact: layout.compact, root: layout.root, inner: layout.inner, art: layout.art, panel: layout.panel }),
-    );
-    assert(layout.seek && layout.seek.w >= 140, "seek bar too narrow at 980: " + JSON.stringify(layout.seek));
-    assert(layout.play && layout.play.w >= 44, "play button too small at 980");
-    assert(layout.footerVisible, "open-external action hidden at 980");
+    assert(layout.panel && layout.panel.w >= 300, "panel too narrow at 980: " + JSON.stringify(layout.panel));
+    assert(layout.seek && layout.seek.w >= 180, "seek bar too narrow at 980: " + JSON.stringify(layout.seek));
+    assert(layout.play && layout.play.w >= 44 && layout.play.bottom <= layout.stageBox.bottom, "transport below the fold at 980: " + JSON.stringify(layout));
+    assert(layout.volumeRight <= layout.stageBox.right, "volume button clipped at 980");
     assert(layout.docScrollWidth <= 980, "document overflows horizontally: " + layout.docScrollWidth);
     assert(layout.stage && layout.stage.scrollW <= layout.stage.clientW, "stage overflows horizontally: " + JSON.stringify(layout.stage));
     await shot(smallPage, { path: shots + "/audio-980.png" });
@@ -600,6 +813,25 @@ await step("audio respects prefers-reduced-motion and the in-app reduce-motion s
     assert(appReduced.transform === appReducedLater, "record moved under data-reduce-motion");
   } finally {
     await appContext.close();
+  }
+});
+
+await step("video bar follows reduced motion: instant show and hide", async () => {
+  const reducedContext = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, reducedMotion: "reduce" });
+  const reducedPage = await reducedContext.newPage();
+  watch(reducedPage, consoleErrors);
+  try {
+    await openScene(reducedPage, "scene=video&theme=ink&lang=zh");
+    await waitState(reducedPage, "ready");
+    const durations = await reducedPage.evaluate(() =>
+      [".media-player__chrome", ".media-audio, .media-volume__pop"].map((sel) => {
+        const el = document.querySelector(sel);
+        return el ? getComputedStyle(el).transitionDuration : "0s";
+      }),
+    );
+    assert(durations.every((value) => value.split(",").every((part) => parseFloat(part) === 0)), "transitions under reduced motion: " + JSON.stringify(durations));
+  } finally {
+    await reducedContext.close();
   }
 });
 

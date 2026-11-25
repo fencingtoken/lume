@@ -3,9 +3,14 @@
  * office.css; only the video canvas is a fixed neutral dark surface, because a video
  * picture must be judged the same way in every theme (the document-paper exception).
  *
- * The audio branch is a "now playing" stage: one dark vinyl record on paper/bg tokens,
- * a static accent label and a thin tonearm. The record is the only moving part and its
- * rotation is a compositor-only CSS animation (see .vinyl__disc).
+ * Both players share one control vocabulary (.media-btn, .media-seek, .media-volume,
+ * .media-speed). Controls read their colours from --media-ctl-* on the player and
+ * fall back to theme tokens, so the audio stage follows the theme while the video
+ * bar stays light-on-dark over the picture.
+ *
+ * The audio branch is a turntable: a charcoal record whose print turns under a fixed
+ * reflection, a tonearm that swings on with play, and one playback panel. The record
+ * is the only moving part and its rotation is a compositor-only CSS animation.
  */
 
 .media-root {
@@ -139,7 +144,8 @@
   max-width: 340px;
 }
 
-/* Video -------------------------------------------------------------------- */
+
+/* Video player --------------------------------------------------------------- */
 
 .media-video {
   position: relative;
@@ -151,20 +157,58 @@
   min-width: 0;
   min-height: 0;
   padding: clamp(18px, 3.2vw, 44px);
+  container-type: size;
 }
 
-.media-video__el {
-  display: block;
-  width: auto;
-  height: auto;
-  max-width: 100%;
-  max-height: 100%;
+.media-player {
+  --media-ctl-fg: rgb(255 255 255 / 0.9);
+  --media-ctl-fg-strong: #fff;
+  --media-ctl-fg-2: rgb(255 255 255 / 0.62);
+  --media-ctl-hover: rgb(255 255 255 / 0.14);
+  --media-track: rgb(255 255 255 / 0.24);
+  --media-track-buffered: rgb(255 255 255 / 0.42);
+  --media-pop-bg: rgb(26 26 30 / 0.94);
+  --media-pop-border: rgb(255 255 255 / 0.1);
+  position: relative;
+  width: min(100cqw, calc(100cqh * var(--media-ar, 1.7778)));
+  max-height: 100cqh;
+  aspect-ratio: var(--media-ar, 1.7778);
+  overflow: hidden;
   border: 1px solid rgb(255 255 255 / 0.08);
   border-radius: var(--radius-md);
   background: #000;
   box-shadow:
     0 30px 70px -30px rgb(0 0 0 / 0.8),
     0 2px 10px rgb(0 0 0 / 0.35);
+  outline: none;
+  container: media-player / inline-size;
+}
+
+.media-player:focus-visible {
+  outline: 3px solid rgb(var(--accent-rgb) / 0.5);
+  outline-offset: 3px;
+}
+
+.media-player[data-chrome="hidden"],
+.media-player[data-chrome="hidden"] * {
+  cursor: none;
+}
+
+.media-player[data-fullscreen="true"] {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  aspect-ratio: auto;
+  border: 0;
+  border-radius: 0;
+}
+
+.media-video__el {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #000;
   opacity: 0;
   transition: opacity 220ms var(--ease-out);
 }
@@ -181,16 +225,375 @@
   justify-content: center;
   gap: 9px;
   color: rgb(255 255 255 / 0.62);
-  font-size: 11.5px;
+  font-size: 12px;
   letter-spacing: 0.01em;
   pointer-events: none;
 }
 
-/* Audio now-playing stage -------------------------------------------------- */
+.media-player__big {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: grid;
+  width: 64px;
+  height: 64px;
+  margin: -32px 0 0 -32px;
+  place-items: center;
+  border: 1px solid rgb(255 255 255 / 0.16);
+  border-radius: 50%;
+  background: rgb(0 0 0 / 0.42);
+  color: #fff;
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  cursor: pointer;
+  transition: background var(--motion-fast) var(--motion-ease-standard);
+}
+
+.media-player__big svg {
+  transform: translateX(2px);
+}
+
+.media-player__big:hover {
+  background: rgb(0 0 0 / 0.6);
+}
+
+.media-player__chrome {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  padding: 40px 10px 6px;
+  background: linear-gradient(to top, rgb(0 0 0 / 0.74), rgb(0 0 0 / 0.36) 58%, transparent);
+  color: var(--media-ctl-fg);
+  transition:
+    opacity 200ms var(--motion-ease-standard),
+    transform 200ms var(--motion-ease-standard);
+}
+
+.media-player[data-chrome="hidden"] .media-player__chrome {
+  opacity: 0;
+  transform: translateY(6px);
+  pointer-events: none;
+}
+
+.media-player__seek {
+  margin: 0 6px;
+}
+
+.media-player__bar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.media-player__time {
+  flex: none;
+  margin-left: 6px;
+  color: var(--media-ctl-fg);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.media-player__time-sep {
+  margin: 0 5px;
+  color: var(--media-ctl-fg-2);
+}
+
+.media-player__spacer {
+  flex: 1;
+  min-width: 4px;
+}
+
+/* The picture clips its children (rounded corners), so the outermost tooltips
+   align inward instead of centring past the edge. */
+.media-player__bar > .media-btn:first-child::after {
+  left: 0;
+  transform: translateY(-3px);
+}
+
+.media-player__bar > .media-btn:last-child::after,
+.media-player__pip::after {
+  left: auto;
+  right: 0;
+  transform: translateY(-3px);
+}
+
+.media-player__bar > .media-btn:first-child:hover::after,
+.media-player__bar > .media-btn:last-child:hover::after,
+.media-player__pip:hover::after {
+  transform: translateY(0);
+}
+
+/* Scoped under .media-player so these win over the later .media-btn display. */
+@container media-player (max-width: 520px) {
+  .media-player .media-player__loop,
+  .media-player .media-player__pip {
+    display: none;
+  }
+}
+
+@container media-player (max-width: 400px) {
+  .media-player .media-player__forward,
+  .media-player .media-player__back {
+    display: none;
+  }
+}
+
+/* Shared controls -------------------------------------------------------------- */
+
+.media-btn {
+  position: relative;
+  display: inline-grid;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  place-items: center;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--media-ctl-fg, var(--text-2));
+  cursor: pointer;
+  transition:
+    background var(--motion-fast) var(--motion-ease-standard),
+    color var(--motion-fast) var(--motion-ease-standard);
+}
+
+.media-btn:hover:not(:disabled) {
+  background: var(--media-ctl-hover, var(--surface-2));
+  color: var(--media-ctl-fg-strong, var(--text));
+}
+
+.media-btn:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+.media-btn:focus-visible {
+  outline: 2px solid rgb(var(--accent-rgb) / 0.65);
+  outline-offset: 1px;
+}
+
+/* Toggles (loop, picture in picture) take the accent and a small dot. */
+.media-btn[aria-pressed="true"] {
+  color: var(--accent);
+}
+
+.media-btn[aria-pressed="true"]::before {
+  content: "";
+  position: absolute;
+  bottom: 2px;
+  left: 50%;
+  width: 3px;
+  height: 3px;
+  margin-left: -1.5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.media-btn--text {
+  width: auto;
+  min-width: 42px;
+  padding: 0 8px;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.media-speed[data-active="true"] {
+  color: var(--accent);
+}
+
+.media-skip__num {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  padding-top: 1px;
+  place-items: center;
+  font-family: var(--font-ui);
+  font-size: 8px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.media-player .media-skip__num {
+  font-size: 6.5px;
+}
+
+.media-speed-menu .lm-menu__label {
+  font-variant-numeric: tabular-nums;
+}
+
+.media-speed-menu .lm-menu__shortcut {
+  color: var(--accent);
+}
+
+/* Seek and volume share one track: accent fill, buffered tint, quiet rest. */
+.media-seek {
+  position: relative;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-width: 0;
+  height: 22px;
+}
+
+.media-seek__input,
+.media-volume__slider {
+  width: 100%;
+  height: 4px;
+  margin: 0;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--accent) 0 var(--media-fill, 0%),
+    var(--media-track-buffered, var(--media-track, color-mix(in srgb, var(--text) 16%, transparent))) var(--media-fill, 0%)
+      var(--media-buffered, var(--media-fill, 0%)),
+    var(--media-track, color-mix(in srgb, var(--text) 16%, transparent)) var(--media-buffered, var(--media-fill, 0%)) 100%
+  );
+  outline: none;
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+}
+
+.media-seek__input::-webkit-slider-thumb,
+.media-volume__slider::-webkit-slider-thumb {
+  width: 13px;
+  height: 13px;
+  border: 0;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow:
+    0 0 0 1px rgb(0 0 0 / 0.14),
+    0 1px 3px rgb(0 0 0 / 0.32);
+  appearance: none;
+  -webkit-appearance: none;
+  transition: transform var(--motion-fast) var(--motion-ease-spring);
+}
+
+.media-seek__input::-moz-range-thumb,
+.media-volume__slider::-moz-range-thumb {
+  width: 13px;
+  height: 13px;
+  border: 0;
+  border-radius: 50%;
+  background: #fff;
+}
+
+.media-seek:hover .media-seek__input::-webkit-slider-thumb,
+.media-volume__slider:hover::-webkit-slider-thumb {
+  transform: scale(1.12);
+}
+
+/* Over the picture the thumb only appears on intent. */
+.media-player .media-seek__input::-webkit-slider-thumb {
+  transform: scale(0);
+}
+
+.media-player .media-seek:hover .media-seek__input::-webkit-slider-thumb,
+.media-player .media-seek[data-scrubbing="true"] .media-seek__input::-webkit-slider-thumb,
+.media-player .media-seek__input:focus-visible::-webkit-slider-thumb {
+  transform: scale(1);
+}
+
+.media-seek__input:focus-visible,
+.media-volume__slider:focus-visible {
+  outline: 2px solid rgb(var(--accent-rgb) / 0.55);
+  outline-offset: 5px;
+}
+
+.media-seek__input:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.media-seek__tip {
+  position: absolute;
+  bottom: calc(100% + 2px);
+  left: clamp(22px, var(--media-tip-x, 0px), calc(100% - 22px));
+  padding: 3px 7px;
+  border-radius: 6px;
+  background: rgb(22 22 26 / 0.92);
+  color: #fff;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+
+.media-volume {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+
+.media-volume__pop {
+  position: absolute;
+  z-index: 5;
+  right: -6px;
+  bottom: calc(100% + 8px);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 172px;
+  padding: 10px 12px;
+  border: 1px solid var(--media-pop-border, var(--border));
+  border-radius: 10px;
+  background: var(--media-pop-bg, var(--surface));
+  box-shadow: var(--shadow-2);
+  color: var(--media-ctl-fg, var(--text-2));
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(4px);
+  transition:
+    opacity 140ms var(--motion-ease-standard),
+    transform 140ms var(--motion-ease-standard),
+    visibility 0s linear 140ms;
+}
+
+/* Hover bridge across the gap between the button and the popover. */
+.media-volume__pop::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  right: 0;
+  left: 0;
+  height: 10px;
+}
+
+.media-volume[data-open="true"] .media-volume__pop {
+  opacity: 1;
+  visibility: visible;
+  transform: none;
+  transition-delay: 0s;
+}
+
+.media-volume__slider {
+  flex: 1;
+}
+
+.media-volume__level {
+  min-width: 34px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Audio stage ------------------------------------------------------------------ */
 
 .media-audio {
-  /* The record is the hero: 480px on a 1440×900 window, and still ~300px at 980×620. */
-  --media-disc-size: clamp(300px, min(34vw, 56vh), 480px);
   position: relative;
   display: flex;
   align-items: center;
@@ -199,276 +602,62 @@
   height: 100%;
   min-width: 0;
   min-height: 0;
-  padding: clamp(16px, 2.4vw, 40px);
+  padding: clamp(16px, 2.4vw, 32px);
+  outline: none;
+  container-type: size;
 }
 
+/* One composed unit: the record and the playback panel share a centre line and
+   one width (column) or one height band (row). The record stays the hero, up to
+   480px; the panel never drops below a readable 300px. */
 .media-audio__inner {
+  --media-disc: clamp(240px, min(100cqw, 100cqh - 250px), 480px);
   display: flex;
+  flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: clamp(20px, 3vw, 56px);
+  gap: clamp(20px, 3.4cqh, 32px);
   width: 100%;
-  max-width: 1040px;
   min-width: 0;
+  /* Auto margins centre the unit when it fits and fall back to the top edge
+     (never a clipped top) when a short pane makes it scroll. */
+  margin: auto;
 }
 
-/* Record ------------------------------------------------------------------- */
+.media-audio[data-layout="row"] .media-audio__inner {
+  --media-disc: clamp(260px, min(100cqw - 440px, 100cqh - 24px), 480px);
+  flex-direction: row;
+  justify-content: center;
+  gap: clamp(36px, 5cqw, 64px);
+}
 
 .media-audio__art {
   position: relative;
   flex: none;
-  width: var(--media-disc-size);
-  max-width: 54%;
+  width: var(--media-disc);
   aspect-ratio: 1;
   -webkit-user-select: none;
   user-select: none;
 }
 
-.vinyl {
-  position: relative;
-  width: 100%;
-  height: 100%;
-  border-radius: 50%;
-}
-
-.vinyl__disc {
-  position: absolute;
-  inset: 0;
-  border-radius: 50%;
-  background:
-    radial-gradient(circle at 31% 23%, rgb(255 255 255 / 0.11), transparent 38%),
-    repeating-radial-gradient(
-      circle at 50% 50%,
-      #191a20 0 1px,
-      #0b0c10 1px 3px,
-      #14151a 3px 4px
-    ),
-    #0a0b0e;
-  box-shadow:
-    0 2px 4px rgb(0 0 0 / 0.45),
-    0 26px 54px -18px rgb(0 0 0 / 0.66),
-    0 64px 120px -44px rgb(0 0 0 / 0.5),
-    inset 0 0 0 1px rgb(255 255 255 / 0.05),
-    inset 0 0 46px rgb(0 0 0 / 0.4);
-  animation: media-vinyl-spin 20s linear infinite;
-  /* Paused is the resting state: the animation keeps its current angle, so play
-     simply resumes the same rotation instead of restarting it. */
-  animation-play-state: paused;
-  will-change: transform;
-}
-
-.media-audio[data-playing="true"] .vinyl__disc {
-  animation-play-state: running;
-}
-
-@keyframes media-vinyl-spin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-/* A faint rotating sheen + a pressed-in stamp near the edge make the rotation
-   readable without moving the label text. */
-.vinyl__sheen {
-  position: absolute;
-  inset: 0;
-  border-radius: 50%;
-  background: conic-gradient(
-    from 202deg at 50% 50%,
-    transparent 0deg,
-    rgb(255 255 255 / 0.055) 30deg,
-    transparent 76deg,
-    transparent 166deg,
-    rgb(255 255 255 / 0.032) 212deg,
-    transparent 260deg,
-    transparent 360deg
-  );
-  mix-blend-mode: screen;
-  pointer-events: none;
-}
-
-.vinyl__stamp {
-  position: absolute;
-  top: 7%;
-  left: 50%;
-  width: 1.5px;
-  height: 9%;
-  border-radius: 2px;
-  background: linear-gradient(180deg, rgb(255 255 255 / 0.24), rgb(255 255 255 / 0));
-  opacity: 0.7;
-  transform: translateX(-50%);
-}
-
-.vinyl__label {
-  position: absolute;
-  top: 50%;
-  left: 50%;
+.media-audio__panel {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 4%;
-  width: 32%;
-  aspect-ratio: 1;
-  padding: 5%;
-  overflow: hidden;
-  border-radius: 50%;
-  background:
-    radial-gradient(circle at 34% 26%, rgb(255 255 255 / 0.2), transparent 58%),
-    var(--accent);
-  color: var(--accent-contrast);
-  text-align: center;
-  transform: translate(-50%, -50%);
-  box-shadow:
-    inset 0 0 0 1px rgb(0 0 0 / 0.16),
-    inset 0 0 0 4px rgb(255 255 255 / 0.06),
-    0 3px 12px rgb(0 0 0 / 0.45);
-}
-
-.vinyl__note {
-  width: 19%;
-  height: 19%;
-  max-width: 22px;
-  max-height: 22px;
-  opacity: 0.82;
-}
-
-.vinyl__label-name {
-  max-width: 92%;
-  overflow: hidden;
-  font-family: var(--font-ui);
-  font-size: clamp(7.5px, calc(var(--media-disc-size) * 0.023), 11px);
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  line-height: 1.25;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.vinyl__label-format {
-  font-family: var(--font-mono);
-  font-size: clamp(6.5px, calc(var(--media-disc-size) * 0.017), 8.5px);
-  letter-spacing: 0.12em;
-  opacity: 0.72;
-}
-
-/* Tonearm: pivot just outside the record's top-right edge, rod reaching to the
-   outer grooves. The arm nudges inward when playing. */
-.vinyl__arm {
-  position: absolute;
-  top: 5%;
-  right: 5%;
-  width: 1px;
-  height: 1px;
-  transform-origin: 0 0;
-  transform: rotate(123deg);
-  transition: transform 700ms var(--motion-ease-emphasized);
-  pointer-events: none;
-}
-
-.media-audio[data-playing="true"] .vinyl__arm {
-  transform: rotate(128deg);
-}
-
-.vinyl__pivot {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: clamp(12px, calc(var(--media-disc-size) * 0.05), 22px);
-  aspect-ratio: 1;
-  border-radius: 50%;
-  background: radial-gradient(circle at 34% 28%, #62666f, #2a2d34 72%);
-  box-shadow:
-    inset 0 0 0 1px rgb(255 255 255 / 0.09),
-    0 2px 6px rgb(0 0 0 / 0.5);
-  transform: translate(-50%, -50%);
-}
-
-.vinyl__rod {
-  position: absolute;
-  top: -1px;
-  left: 0;
-  width: calc(var(--media-disc-size) * 0.38);
-  height: 2px;
-  border-radius: 2px;
-  background: linear-gradient(90deg, #6c7079, #3d4048 72%, #83868f);
-  box-shadow: 0 2px 4px rgb(0 0 0 / 0.4);
-}
-
-.vinyl__stylus {
-  position: absolute;
-  top: 0;
-  left: calc(var(--media-disc-size) * 0.38);
-  width: clamp(5px, calc(var(--media-disc-size) * 0.014), 7px);
-  aspect-ratio: 1;
-  border-radius: 50%;
-  background: #9497a0;
-  box-shadow: 0 1px 3px rgb(0 0 0 / 0.5);
-  transform: translate(-50%, -50%);
-}
-
-/* Now-playing panel ------------------------------------------------------- */
-
-.media-audio__panel {
-  flex: 1 1 260px;
+  gap: 18px;
+  width: min(100%, max(320px, var(--media-disc)));
   min-width: 0;
-  max-width: 380px;
+  text-align: center;
 }
 
-.media-audio__eyebrow {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  margin: 0 0 10px;
-  overflow: hidden;
-  color: var(--text-3);
-  font-family: var(--font-mono);
-  font-size: 9px;
-  font-weight: 500;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-  white-space: nowrap;
+.media-audio[data-layout="row"] .media-audio__panel {
+  flex: 0 1 400px;
+  width: auto;
+  min-width: 320px;
+  text-align: left;
 }
 
-.media-audio__now {
-  color: var(--text-2);
-}
-
-.media-audio[data-playing="true"] .media-audio__now {
-  color: var(--accent);
-}
-
-.media-audio__sep {
-  color: var(--text-3);
-  opacity: 0.7;
-}
-
-.media-audio__dot {
-  flex: none;
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--accent);
-  box-shadow: 0 0 0 3px rgb(var(--accent-rgb) / 0.13);
-}
-
-.media-audio[data-playing="true"] .media-audio__dot {
-  animation: media-audio-pulse 2.4s var(--motion-ease-standard) infinite;
-}
-
-@keyframes media-audio-pulse {
-  0%,
-  100% {
-    transform: scale(1);
-    box-shadow: 0 0 0 3px rgb(var(--accent-rgb) / 0.13);
-  }
-  50% {
-    transform: scale(0.78);
-    box-shadow: 0 0 0 4px rgb(var(--accent-rgb) / 0.05);
-  }
+/* Type scale: title 22/28 semibold, body 13, meta 12 mono with tabular digits. */
+.media-audio__heading {
+  min-width: 0;
 }
 
 .media-audio__title {
@@ -476,42 +665,77 @@
   margin: 0;
   overflow: hidden;
   color: var(--text);
-  font-family: var(--font-serif);
-  font-size: clamp(24px, 2.5vw, 36px);
-  font-weight: 500;
-  letter-spacing: -0.015em;
-  line-height: 1.08;
-  overflow-wrap: anywhere;
+  font-family: var(--font-ui);
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.012em;
+  line-height: 28px;
+  overflow-wrap: break-word;
+  text-wrap: balance;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
 
-.media-audio__chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 12px;
-}
-
-.media-audio__chip {
-  padding: 2px 8px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: rgb(var(--bg-rgb) / 0.5);
+.media-audio__byline {
+  margin: 4px 0 0;
+  overflow: hidden;
   color: var(--text-2);
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-  letter-spacing: 0.04em;
-  line-height: 1.7;
-  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  line-height: 18px;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.media-audio__progress {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.media-audio__time {
+  flex: none;
+  min-width: 34px;
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.media-audio__time--total {
+  text-align: left;
+}
+
 .media-audio__transport {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 8px;
+}
+
+.media-audio__side {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.media-audio__side--end {
+  justify-content: flex-end;
+}
+
+.media-audio__center {
   display: flex;
   align-items: center;
   gap: 14px;
-  margin-top: clamp(18px, 2.6vw, 28px);
+}
+
+.media-audio .media-skip {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  color: var(--text);
 }
 
 .media-audio__play {
@@ -519,10 +743,10 @@
   flex: none;
   align-items: center;
   justify-content: center;
-  width: clamp(48px, 4.2vw, 58px);
+  width: 56px;
   aspect-ratio: 1;
-  border-radius: 50%;
   border: 1px solid rgb(0 0 0 / 0.08);
+  border-radius: 50%;
   background: linear-gradient(180deg, rgb(255 255 255 / 0.14), transparent), var(--accent);
   color: var(--accent-contrast);
   box-shadow:
@@ -538,10 +762,6 @@
 
 .media-audio__play:hover:not(:disabled) {
   background: linear-gradient(180deg, rgb(255 255 255 / 0.16), transparent), var(--accent-hover);
-  box-shadow:
-    0 12px 26px -10px rgb(var(--accent-rgb) / 0.72),
-    0 1px 2px rgb(0 0 0 / 0.2),
-    inset 0 1px 0 rgb(255 255 255 / 0.22);
   transform: translateY(-1px);
 }
 
@@ -563,170 +783,9 @@
   transform: translateX(1.5px);
 }
 
-.media-audio__timeline {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 7px;
-  min-width: 0;
-  padding-top: 2px;
-}
-
-.media-audio__seek,
-.media-audio__vol {
-  width: 100%;
-  height: 4px;
-  margin: 0;
-  border-radius: 999px;
-  background: linear-gradient(
-    to right,
-    var(--accent) 0%,
-    var(--accent) var(--media-fill, 0%),
-    var(--surface-3) var(--media-fill, 0%),
-    var(--surface-3) 100%
-  );
-  outline: none;
-  appearance: none;
-  -webkit-appearance: none;
-  cursor: pointer;
-}
-
-.media-audio__seek::-webkit-slider-thumb,
-.media-audio__vol::-webkit-slider-thumb {
-  width: 13px;
-  height: 13px;
-  border: 1px solid rgb(0 0 0 / 0.16);
-  border-radius: 50%;
-  background: var(--text);
-  box-shadow: 0 1px 3px rgb(0 0 0 / 0.32);
-  appearance: none;
-  -webkit-appearance: none;
-  transition: transform var(--motion-fast) var(--motion-ease-spring);
-}
-
-.media-audio__seek::-moz-range-thumb,
-.media-audio__vol::-moz-range-thumb {
-  width: 13px;
-  height: 13px;
-  border: 1px solid rgb(0 0 0 / 0.16);
-  border-radius: 50%;
-  background: var(--text);
-}
-
-.media-audio__seek:hover::-webkit-slider-thumb,
-.media-audio__vol:hover::-webkit-slider-thumb {
-  transform: scale(1.14);
-}
-
-.media-audio__seek:focus-visible,
-.media-audio__vol:focus-visible {
-  outline: 3px solid rgb(var(--accent-rgb) / 0.32);
-  outline-offset: 6px;
-}
-
-.media-audio__seek:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-
-.media-audio__times {
-  display: flex;
-  justify-content: space-between;
-  gap: 10px;
-  color: var(--text-3);
-  font-family: var(--font-mono);
-  font-size: 10px;
-  letter-spacing: 0.02em;
-  font-variant-numeric: tabular-nums;
-}
-
-.media-audio__volume {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-top: 15px;
-}
-
-.media-audio__vol {
-  flex: 1;
-  height: 3px;
-  /* Volume is a secondary control: a muted accent fill keeps the seek bar as the
-     single strong accent line in the panel. */
-  background: linear-gradient(
-    to right,
-    rgb(var(--accent-rgb) / 0.45) 0%,
-    rgb(var(--accent-rgb) / 0.45) var(--media-fill, 0%),
-    var(--surface-3) var(--media-fill, 0%),
-    var(--surface-3) 100%
-  );
-}
-
-.media-audio__level {
-  min-width: 30px;
-  color: var(--text-3);
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-
-.media-audio__level-unit {
-  margin-left: 1px;
-  font-size: 8px;
-  opacity: 0.7;
-}
-
-.media-audio__foot {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 14px;
-  margin-top: clamp(18px, 2.4vw, 26px);
-  padding-top: 12px;
-  border-top: 1px solid var(--hairline);
-}
-
-.media-audio__hint {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  color: var(--text-3);
-  font-size: 10.5px;
-  line-height: 1.45;
-}
-
-.media-audio__hint svg {
-  flex: none;
-  opacity: 0.8;
-}
-
-.media-audio__external {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 5px;
-  padding: 3px 2px;
-  border-radius: var(--radius-sm);
-  color: var(--text-2);
-  font-size: 10.5px;
-  white-space: nowrap;
-  transition: color var(--motion-fast) var(--motion-ease-standard);
-}
-
-.media-audio__external:hover {
-  color: var(--accent);
-}
-
-.media-audio__external:focus-visible {
-  outline: 3px solid rgb(var(--accent-rgb) / 0.32);
-  outline-offset: 2px;
-}
-
-/* The native player is intentionally hidden; the custom transport above owns
-   play/pause, seek and volume. It still loads metadata eagerly. */
-.media-audio__el {
+/* The native element is hidden; the transport above owns playback. */
+.media-audio__el,
+.media-audio__sr {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -734,97 +793,273 @@
   padding: 0;
   overflow: hidden;
   border: 0;
+  white-space: nowrap;
   clip-path: inset(50%);
-  opacity: 0;
   pointer-events: none;
 }
 
-.media-audio__sr {
+/* Record --------------------------------------------------------------------- */
+
+/* The shadow sits on the still wrapper, not the turning disc. Only the contact
+   shadow is a box-shadow: large blurred box-shadows on a circle are drawn as a
+   nine-patch and show straight seams, so the soft cast shadow is a radial
+   gradient instead (no blur, no tiles, cheap to composite). */
+.vinyl {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.3);
+}
+
+.vinyl::before {
+  content: "";
   position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  white-space: nowrap;
-  clip-path: inset(50%);
+  inset: -12% -14% -20%;
+  border-radius: 50%;
+  background: radial-gradient(
+    closest-side,
+    rgb(0 0 0 / 0.42) 0 72%,
+    rgb(0 0 0 / 0.3) 77%,
+    rgb(0 0 0 / 0.17) 83%,
+    rgb(0 0 0 / 0.08) 89%,
+    rgb(0 0 0 / 0.025) 95%,
+    transparent 100%
+  );
+  pointer-events: none;
 }
 
-/* Reduced motion: no spin, no pulse, no arm swing. The label + groove sheen stay
-   legible as a still record. */
-@media (prefers-reduced-motion: reduce) {
-  .vinyl__disc,
-  .media-audio[data-playing="true"] .media-audio__dot {
-    animation: none !important;
+/* Charcoal, not black, so the material reads: smooth run-out and lead-in, two
+   track gaps, a lighter rim, and fine grooves over a #24252a base. */
+.vinyl__disc {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle closest-side, transparent 0 33.5%, #1f2025 33.6% 45%, transparent 45.2%),
+    radial-gradient(
+      circle closest-side,
+      transparent 0 61%,
+      #1b1c20 61.1% 62.3%,
+      transparent 62.5% 77%,
+      #1b1c20 77.1% 78.3%,
+      transparent 78.5%
+    ),
+    radial-gradient(circle closest-side, transparent 0 95%, #2b2c31 95.2% 98.6%, #3c3d44 98.8% 100%, transparent 100%),
+    repeating-radial-gradient(circle closest-side, #2c2d33 0 1px, #222328 1px 2.4px),
+    #24252a;
+  animation: media-vinyl-spin 20s linear infinite;
+  /* Paused is the resting state: the animation keeps its current angle, so play
+     simply resumes the same rotation instead of restarting it. */
+  animation-play-state: paused;
+  will-change: transform;
+}
+
+.media-audio[data-playing="true"] .vinyl__disc {
+  animation-play-state: running;
+}
+
+@keyframes media-vinyl-spin {
+  from {
+    transform: rotate(0deg);
   }
-
-  .vinyl__arm {
-    transition: none;
+  to {
+    transform: rotate(360deg);
   }
 }
 
-:root[data-reduce-motion="true"] .vinyl__disc,
-:root[data-reduce-motion="true"] .media-audio[data-playing="true"] .media-audio__dot {
-  animation: none !important;
+.vinyl__print {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
 }
 
-/* Responsive --------------------------------------------------------------- */
-
-@media (max-width: 1100px) {
-  .media-audio {
-    --media-disc-size: 300px;
-  }
+.vinyl__band {
+  fill: rgb(255 255 255 / 0.05);
 }
+
+.vinyl__band--faint {
+  fill: rgb(255 255 255 / 0.028);
+}
+
+.vinyl__rim-mark {
+  fill: rgb(255 255 255 / 0.36);
+}
+
+.vinyl__etch {
+  fill: rgb(255 255 255 / 0.28);
+  font-family: var(--font-mono);
+  font-size: 3.6px;
+  letter-spacing: 1.1px;
+}
+
+.vinyl__label {
+  fill: var(--accent);
+}
+
+.vinyl__label-half {
+  fill: rgb(255 255 255 / 0.16);
+}
+
+.vinyl__label-ring {
+  fill: none;
+  stroke: rgb(0 0 0 / 0.16);
+  stroke-width: 0.6;
+}
+
+.vinyl__label-text {
+  fill: var(--accent-contrast);
+  font-family: var(--font-ui);
+  font-size: 6.4px;
+  font-weight: 700;
+  letter-spacing: 2.6px;
+}
+
+.vinyl__label-rpm {
+  fill: var(--accent-contrast);
+  font-family: var(--font-mono);
+  font-size: 4.6px;
+  letter-spacing: 0.6px;
+  opacity: 0.78;
+}
+
+.vinyl__label-mark {
+  fill: var(--accent-contrast);
+  opacity: 0.85;
+}
+
+.vinyl__spindle {
+  fill: var(--bg);
+  stroke: rgb(0 0 0 / 0.35);
+  stroke-width: 0.6;
+}
+
+/* Fixed reflection: a soft bow-tie along one diameter plus a top-left gloss. It
+   does not turn, so the print and rim mark visibly pass under it. */
+.vinyl__light {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background:
+    conic-gradient(
+      from 0deg at 50% 50%,
+      transparent 0deg 18deg,
+      rgb(255 255 255 / 0.11) 38deg,
+      transparent 58deg 198deg,
+      rgb(255 255 255 / 0.075) 218deg,
+      transparent 238deg 360deg
+    ),
+    radial-gradient(circle at 30% 24%, rgb(255 255 255 / 0.07), transparent 46%);
+  mix-blend-mode: screen;
+  pointer-events: none;
+  -webkit-mask: radial-gradient(circle closest-side, transparent 0 33.5%, #000 34.5%);
+  mask: radial-gradient(circle closest-side, transparent 0 33.5%, #000 34.5%);
+}
+
+.vinyl__arm {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.vinyl__arm-plinth {
+  fill: #2a2b30;
+  stroke: rgb(255 255 255 / 0.09);
+  stroke-width: 0.8;
+}
+
+/* Rest: headshell just off the rim. Playing: stylus on the outer groove band. */
+.vinyl__arm-swing {
+  transform-box: view-box;
+  transform-origin: 186px 24px;
+  transform: rotate(-2deg);
+  transition: transform 900ms var(--motion-ease-emphasized);
+}
+
+.media-audio[data-playing="true"] .vinyl__arm-swing {
+  transform: rotate(11deg);
+}
+
+.vinyl__arm-shadow {
+  fill: none;
+  stroke: rgb(0 0 0 / 0.3);
+  stroke-width: 3.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.vinyl__arm-tube {
+  fill: none;
+  stroke-width: 2.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.vinyl__arm-weight {
+  fill: #3a3b41;
+  stroke: rgb(255 255 255 / 0.12);
+  stroke-width: 0.6;
+}
+
+.vinyl__arm-head {
+  fill: #2c2d33;
+  stroke: rgb(255 255 255 / 0.16);
+  stroke-width: 0.5;
+}
+
+.vinyl__arm-cart {
+  fill: var(--accent);
+}
+
+.vinyl__arm-lift {
+  stroke: #c9cbd1;
+  stroke-width: 1;
+  stroke-linecap: round;
+}
+
+.vinyl__arm-bearing {
+  stroke: rgb(0 0 0 / 0.25);
+  stroke-width: 0.5;
+}
+
+.vinyl__arm-cap {
+  fill: #2a2b30;
+}
+
+/* Compact pane ------------------------------------------------------------------ */
 
 /* The pane, not the window, decides the audio layout: in split view or with
    both sidebars open a wide window still leaves a narrow stage. AudioPlayer
-   measures itself and sets data-compact below 560px. */
+   measures itself and sets data-compact below 560px; the stage then scrolls. */
+.media-root .office-stage.media-stage--audio:has(.media-audio[data-compact="true"]) {
+  overflow-y: auto;
+}
+
 .media-audio[data-compact="true"] {
-  --media-disc-size: clamp(200px, 52vw, 300px);
-  height: auto;
-  min-height: 100%;
+  padding: 12px 16px;
 }
 
+/* The record gives way to the panel first, so the transport stays in view;
+   below a 200px record the stage scrolls instead. */
 .media-audio[data-compact="true"] .media-audio__inner {
-  flex-direction: column;
-  gap: clamp(18px, 3vw, 28px);
-  padding-block: 8px;
-}
-
-.media-audio[data-compact="true"] .media-audio__art {
-  max-width: min(86%, 320px);
+  --media-disc: clamp(200px, min(100cqw - 24px, 100cqh - 150px), 300px);
+  gap: 16px;
 }
 
 .media-audio[data-compact="true"] .media-audio__panel {
-  flex: none;
-  width: 100%;
-  max-width: 420px;
+  gap: 14px;
+  width: min(100%, 420px);
 }
 
-@media (max-width: 900px) {
-  .media-root .office-stage.media-stage--audio {
-    overflow: auto;
-  }
-
-  .media-audio {
-    --media-disc-size: clamp(220px, 58vw, 320px);
-    height: auto;
-    min-height: 100%;
-  }
-
-  .media-audio__inner {
-    flex-direction: column;
-    gap: clamp(22px, 4vw, 34px);
-    padding-block: 8px;
-  }
-
-  .media-audio__art {
-    max-width: 86%;
-  }
-
-  .media-audio__panel {
-    flex: none;
-    width: 100%;
-    max-width: 420px;
-  }
+.media-audio[data-compact="true"] .media-audio__title {
+  font-size: 20px;
+  line-height: 26px;
 }
 
 @media (max-width: 720px) {
@@ -836,4 +1071,38 @@
   .media-toolbar__facts .office-toolbar__meta:last-of-type {
     display: none;
   }
+}
+
+/* Reduced motion: no spin, no arm swing, and the video bar shows and hides
+   instantly. The still record keeps its print and reflection. */
+@media (prefers-reduced-motion: reduce) {
+  .vinyl__disc {
+    animation: none !important;
+  }
+
+  .vinyl__arm-swing,
+  .media-player__chrome,
+  .media-volume__pop,
+  .media-video__el {
+    transition: none !important;
+  }
+
+  .media-player[data-chrome="hidden"] .media-player__chrome {
+    transform: none;
+  }
+}
+
+:root[data-reduce-motion="true"] .vinyl__disc {
+  animation: none !important;
+}
+
+:root[data-reduce-motion="true"] .vinyl__arm-swing,
+:root[data-reduce-motion="true"] .media-player__chrome,
+:root[data-reduce-motion="true"] .media-volume__pop,
+:root[data-reduce-motion="true"] .media-video__el {
+  transition: none !important;
+}
+
+:root[data-reduce-motion="true"] .media-player[data-chrome="hidden"] .media-player__chrome {
+  transform: none;
 }

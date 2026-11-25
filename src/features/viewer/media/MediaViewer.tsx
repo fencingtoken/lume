@@ -14,9 +14,12 @@ import { fetchSlice } from "../shared/rangeFetch";
 import { formatDuration } from "../shared/utils";
 import { useBinaryBlob } from "../shared/useBinaryFile";
 import { AudioPlayer } from "./AudioPlayer";
+import { ID3_PREFIX_BYTES, parseId3, type AudioTags } from "./id3";
 import { shouldFallBackToBlob, type StreamProbe } from "./streamFallback";
+import { VideoPlayer } from "./VideoPlayer";
 import "../shared/office.css";
 import "./media.css";
+import { LineIcon } from "@/ui/icon";
 
 /** Rendered media never loads on its own; the reader decides when to play. */
 type MediaPhase = "loading" | "metadata" | "ready" | "failed";
@@ -184,6 +187,29 @@ export function MediaViewer({ tab }: ViewerProps) {
 
   const mediaUrl = streamUrl ?? objectUrl;
 
+  // Embedded title/artist/album for the audio title line (ID3v2 only).
+  const [tags, setTags] = useState<AudioTags | null>(null);
+  useEffect(() => {
+    setTags(null);
+    if (isVideo) return;
+    const controller = new AbortController();
+    const prefix = readyBlob
+      ? readyBlob
+          .slice(0, ID3_PREFIX_BYTES)
+          .arrayBuffer()
+          .then((buffer) => new Uint8Array(buffer))
+      : streamUrl
+        ? fetchSlice(streamUrl, 0, ID3_PREFIX_BYTES - 1, { signal: controller.signal }).then((slice) => slice.bytes)
+        : null;
+    prefix?.then(
+      (bytes) => {
+        if (!controller.signal.aborted) setTags(parseId3(bytes));
+      },
+      () => undefined,
+    );
+    return () => controller.abort();
+  }, [isVideo, readyBlob, streamUrl]);
+
   const reload = file.reload;
   const retry = useCallback(() => {
     setFailure(null);
@@ -222,13 +248,6 @@ export function MediaViewer({ tab }: ViewerProps) {
     [streaming, probe],
   );
 
-  const onMediaError = useCallback(
-    (event: SyntheticEvent<HTMLMediaElement>) => {
-      reportFailure(event.currentTarget.error?.code ?? 0);
-    },
-    [reportFailure],
-  );
-
   let phase: MediaPhase = "loading";
   if (file.status === "error" || failure) phase = "failed";
   else if (mediaUrl) phase = metadataReady ? "ready" : "metadata";
@@ -242,9 +261,9 @@ export function MediaViewer({ tab }: ViewerProps) {
       <div className="office-toolbar media-toolbar">
         <div className="office-toolbar__title media-toolbar__title">
           {isVideo ? (
-            <Film size={14} className="media-toolbar__icon" aria-hidden="true" />
+            <LineIcon icon={Film} size={14} className="media-toolbar__icon" aria-hidden="true" />
           ) : (
-            <Music size={14} className="media-toolbar__icon" aria-hidden="true" />
+            <LineIcon icon={Music} size={14} className="media-toolbar__icon" aria-hidden="true" />
           )}
           <span className="office-toolbar__name" title={path || name}>
             {name}
@@ -271,7 +290,7 @@ export function MediaViewer({ tab }: ViewerProps) {
         <div className="office-toolbar__spacer" />
 
         <span className="media-toolbar__readonly">
-          <Lock size={11} aria-hidden="true" />
+          <LineIcon icon={Lock} size={12} aria-hidden="true" />
           {t("media.readOnly")}
         </span>
         <IconButton
@@ -290,17 +309,17 @@ export function MediaViewer({ tab }: ViewerProps) {
         {binaryError || failure ? (
           <div className="office-state media-state" role="alert">
             <div className="office-state__icon">
-              <FileWarning size={22} strokeWidth={1.6} aria-hidden="true" />
+              <LineIcon icon={FileWarning} size={20} aria-hidden="true" />
             </div>
             <div className="office-state__title">{t("media.error")}</div>
             <div className="office-state__detail">{errorDetail(t, failure, binaryError)}</div>
             <div className="office-state__actions">
               <Button size="sm" variant="soft" onClick={retry}>
-                <RefreshCw size={13} />
+                <LineIcon icon={RefreshCw} size={14} />
                 {t("common.retry")}
               </Button>
               <Button size="sm" variant="ghost" onClick={openDefaultApp}>
-                <ExternalLink size={13} />
+                <LineIcon icon={ExternalLink} size={14} />
                 {t("media.openExternal")}
               </Button>
             </div>
@@ -314,39 +333,27 @@ export function MediaViewer({ tab }: ViewerProps) {
             <div className="office-state__detail">{name}</div>
           </div>
         ) : isVideo ? (
-          <div className="media-video">
-            <video
-              key={mediaUrl}
-              className={clsx("media-video__el", metadataReady && "is-ready")}
-              src={mediaUrl}
-              controls
-              playsInline
-              preload="metadata"
-              aria-label={name}
-              onLoadedMetadata={onLoadedMetadata}
-              onError={onMediaError}
-            />
-            {metadataReady ? null : (
-              <div className="media-loading" role="status">
-                <Spinner size={15} />
-                <span>{t("media.loading")}</span>
-              </div>
-            )}
-          </div>
+          <VideoPlayer
+            key={mediaUrl}
+            src={mediaUrl}
+            name={name}
+            width={meta?.width ?? 0}
+            height={meta?.height ?? 0}
+            metadataReady={metadataReady}
+            onLoadedMetadata={onLoadedMetadata}
+            onFailure={reportFailure}
+          />
         ) : (
           <AudioPlayer
             key={mediaUrl}
             src={mediaUrl}
             name={name}
             path={path}
-            formatLabel={formatLabel}
-            sizeLabel={sizeLabel}
-            durationLabel={duration}
+            tags={tags}
             durationSeconds={meta?.duration ?? 0}
             metadataReady={metadataReady}
             onLoadedMetadata={onLoadedMetadata}
             onFailure={reportFailure}
-            onOpenExternal={openDefaultApp}
           />
         )}
       </div>
