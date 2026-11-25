@@ -5,11 +5,12 @@ import type { ViewerProps } from "@/types";
 import { useT } from "@/i18n";
 import { fileUrl, openPath } from "@/lib/ipc";
 import { viewerKindForPath } from "@/lib/language";
+import { LUME_SCHEME_TYPES, servedByFileProtocol } from "@/lib/lumeScheme";
 import { isTauri } from "@/lib/platform";
 import { Button } from "@/ui/Button";
 import { IconButton } from "@/ui/IconButton";
 import { Spinner } from "@/ui/Spinner";
-import { fetchSlice, servedByFileProtocol } from "../shared/rangeFetch";
+import { fetchSlice } from "../shared/rangeFetch";
 import { formatDuration } from "../shared/utils";
 import { useBinaryBlob } from "../shared/useBinaryFile";
 import { AudioPlayer } from "./AudioPlayer";
@@ -32,24 +33,18 @@ interface PlaybackFailure {
 }
 
 const MIME_BY_EXTENSION: Record<string, string> = {
-  mp4: "video/mp4",
-  m4v: "video/mp4",
-  mov: "video/quicktime",
-  webm: "video/webm",
-  mkv: "video/x-matroska",
+  // Types lume:// streams send the same Content-Type as the native handler.
+  ...Object.fromEntries(
+    Object.entries(LUME_SCHEME_TYPES)
+      .filter(([, type]) => type.mime.startsWith("video/") || type.mime.startsWith("audio/"))
+      .map(([ext, type]) => [ext, type.mime]),
+  ),
   avi: "video/x-msvideo",
   wmv: "video/x-ms-wmv",
   flv: "video/x-flv",
   mpg: "video/mpeg",
   mpeg: "video/mpeg",
   "3gp": "video/3gpp",
-  mp3: "audio/mpeg",
-  wav: "audio/wav",
-  flac: "audio/flac",
-  aac: "audio/aac",
-  ogg: "audio/ogg",
-  m4a: "audio/mp4",
-  opus: "audio/ogg",
   wma: "audio/x-ms-wma",
   aiff: "audio/aiff",
 };

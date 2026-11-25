@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, fileUrl } from "@/lib/ipc";
 import { isTauri } from "@/lib/platform";
-import { readWholeFile, servedByFileProtocol } from "./rangeFetch";
+import { servedByFileProtocol } from "@/lib/lumeScheme";
+import { readWholeFile } from "./rangeFetch";
 import { base64ToBytes } from "./utils";
 
 export type BinaryReadState<T> = { status: "loading" } | ({ status: "ready" } & T) | { status: "error"; error: string };

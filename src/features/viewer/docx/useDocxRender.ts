@@ -1,5 +1,6 @@
 import { useEffect, useState, type RefObject } from "react";
 import type { Options } from "docx-preview";
+import { LUME_SCHEME_TYPES } from "@/lib/lumeScheme";
 import { hardenDocxNodes } from "./docxSafety";
 
 export type DocxRenderState =
@@ -9,7 +10,7 @@ export type DocxRenderState =
   | { kind: "ready"; pages: number }
   | { kind: "error"; message: string };
 
-const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+const DOCX_MIME = LUME_SCHEME_TYPES.docx.mime;
 
 const RENDER_OPTIONS: Partial<Options> = {
   className: "docx",

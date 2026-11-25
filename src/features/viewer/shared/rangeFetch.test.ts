@@ -8,7 +8,6 @@ import {
   parseContentRange,
   readRange,
   readWholeFile,
-  servedByFileProtocol,
 } from "./rangeFetch";
 
 /** An in-memory lume:// stand-in that caps every slice at `cap` bytes. */
@@ -31,15 +30,6 @@ function server(file: Uint8Array, cap: number, log: string[] = []): typeof fetch
 }
 
 const FILE = Uint8Array.from({ length: 35 }, (_, index) => index);
-
-test("only the binary types lume:// serves skip base64 IPC", () => {
-  for (const path of ["/a/b.pdf", "/a/Deck.PPTX", "C:\\docs\\sheet.xlsx", "/m/song.opus", "/m/clip.mkv"]) {
-    assert.equal(servedByFileProtocol(path), true, path);
-  }
-  for (const path of ["/a/archive.zip", "/a/clip.avi", "/a/.pdf", "/a/pdf", "/a.pdf/readme"]) {
-    assert.equal(servedByFileProtocol(path), false, path);
-  }
-});
 
 test("Content-Range headers parse strictly", () => {
   assert.deepEqual(parseContentRange("bytes 0-65535/1234567"), { start: 0, end: 65535, total: 1234567 });

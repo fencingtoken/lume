@@ -8,38 +8,6 @@
 /** Largest slice the native protocol sends for one request. */
 export const MAX_SLICE_BYTES = 8 * 1024 * 1024;
 
-/** Binary preview types lume:// serves (mirrors the allowlist in protocol.rs). */
-const PROTOCOL_EXTENSIONS = new Set([
-  "pdf",
-  "docx",
-  "pptx",
-  "xlsx",
-  "xls",
-  "xlsm",
-  "xlsb",
-  "ods",
-  "mp4",
-  "m4v",
-  "mov",
-  "webm",
-  "mkv",
-  "mp3",
-  "m4a",
-  "aac",
-  "wav",
-  "flac",
-  "ogg",
-  "oga",
-  "opus",
-]);
-
-/** True when lume:// serves this file, so a preview can skip base64 IPC. */
-export function servedByFileProtocol(path: string): boolean {
-  const name = path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1);
-  const dot = name.lastIndexOf(".");
-  return dot > 0 && PROTOCOL_EXTENSIONS.has(name.slice(dot + 1).toLowerCase());
-}
-
 export interface ContentRange {
   /** Inclusive offsets of the bytes in the response. */
   start: number;
