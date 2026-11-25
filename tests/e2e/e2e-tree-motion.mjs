@@ -68,6 +68,9 @@ async function toggleAndTrace(rel, belowRel) {
   return handle;
 }
 
+// Row tops can land on sub-pixel offsets (716.7 vs 717) under load; allow 1px.
+const travelled = (delta, expected) => Math.abs(delta - expected) <= 1;
+
 function smooth(ys, direction, minPositions = 4) {
   const values = ys.filter((y) => y !== null);
   for (let i = 1; i < values.length; i += 1) {
@@ -88,7 +91,7 @@ await step("collapse: store updates at once, rows below slide up, copies leave i
   assert(trace.first.children === 0, "children still in the tree after the commit: " + trace.first.children);
   assert(trace.first.ghosts === 3, "expected 3 leaving copies, got " + trace.first.ghosts);
   const ys = smooth(trace.ys, -1);
-  assert(ys[0] - ys[ys.length - 1] === 90, "below row did not travel 3 rows: " + ys.join(","));
+  assert(travelled(ys[0] - ys[ys.length - 1], 90), "below row did not travel 3 rows: " + ys.join(","));
   assert(trace.ghostsAfter === 0, "leaving copies still mounted after 320ms");
 });
 
@@ -96,7 +99,7 @@ await step("expand: rows below slide down symmetrically", async () => {
   const trace = await toggleAndTrace("examples", "media");
   assert(trace.first.children === 3, "children missing after the commit");
   const ys = smooth(trace.ys, 1);
-  assert(ys[ys.length - 1] - ys[0] === 90, "below row did not travel 3 rows: " + ys.join(","));
+  assert(travelled(ys[ys.length - 1] - ys[0], 90), "below row did not travel 3 rows: " + ys.join(","));
 });
 
 await step("re-click mid-collapse re-opens the folder", async () => {
