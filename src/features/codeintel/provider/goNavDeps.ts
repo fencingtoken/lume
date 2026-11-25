@@ -1,6 +1,6 @@
 import { api } from "@/lib/ipc";
-import { rootPathForFile, rootsOf } from "@/store/appStore";
 import type { Workspace } from "@/types";
+import type { WorkspaceRootAccess } from "./definitionProvider";
 import type { GoNavDeps } from "../go/goResolve";
 
 /**
@@ -8,8 +8,8 @@ import type { GoNavDeps } from "../go/goResolve";
  * The Rust side may predate some commands, so every lookup degrades to "no
  * result" instead of rejecting: a failed call must never break the click.
  */
-export function goNavDeps(getWorkspace: () => Workspace): GoNavDeps {
-  const rootFor = (file: string) => rootPathForFile(getWorkspace(), file);
+export function goNavDeps(getWorkspace: () => Workspace, roots: WorkspaceRootAccess): GoNavDeps {
+  const rootFor = (file: string) => roots.rootPathForFile(getWorkspace(), file);
   return {
     resolveImport: (importPath, fromFile) =>
       api
@@ -28,7 +28,7 @@ export function goNavDeps(getWorkspace: () => Workspace): GoNavDeps {
     searchWorkspace: async (pattern) => {
       const workspace = getWorkspace();
       const settled = await Promise.allSettled(
-        rootsOf(workspace)
+        roots.rootsOf(workspace)
           .filter((root) => root.available !== false)
           .map((root) =>
             api.searchText({
@@ -47,7 +47,7 @@ export function goNavDeps(getWorkspace: () => Workspace): GoNavDeps {
       return settled.flatMap((result) => (result.status === "fulfilled" ? result.value.hits : []));
     },
     get workspaceRoots() {
-      return rootsOf(getWorkspace()).map((root) => root.path);
+      return roots.rootsOf(getWorkspace()).map((root) => root.path);
     },
   };
 }

@@ -1,5 +1,5 @@
 import { isTauri } from "@/lib/platform";
-import type { Workspace } from "@/types";
+import type { Workspace, WorkspaceRoot } from "@/types";
 import { goNavDeps } from "./goNavDeps";
 import { createGoResolver } from "../go/goResolve";
 import { pyNavDeps } from "./pyNavDeps";
@@ -53,6 +53,15 @@ export interface HoverInfo {
   approximate?: boolean;
 }
 
+/**
+ * Workspace root lookups the resolvers need. The caller supplies them (from
+ * the app store) so codeintel never imports UI state.
+ */
+export interface WorkspaceRootAccess {
+  rootsOf(workspace: Workspace): WorkspaceRoot[];
+  rootPathForFile(workspace: Workspace, path: string): string;
+}
+
 export interface DefinitionProvider {
   definition(request: DefinitionRequest): Promise<DefinitionResult>;
   hover?(request: DefinitionRequest): Promise<HoverInfo | null>;
@@ -63,9 +72,13 @@ export interface DefinitionProvider {
  * lookup. Providers rely on native commands, so the browser preview has none.
  * Each call creates a fresh provider with empty caches: create one per viewer.
  */
-export function providerFor(path: string, getWorkspace: () => Workspace): DefinitionProvider | null {
+export function providerFor(
+  path: string,
+  getWorkspace: () => Workspace,
+  roots: WorkspaceRootAccess,
+): DefinitionProvider | null {
   if (!isTauri) return null;
-  if (path.endsWith(".go")) return createGoResolver(goNavDeps(getWorkspace));
-  if (path.endsWith(".py") || path.endsWith(".pyi")) return createPyResolver(pyNavDeps(getWorkspace));
+  if (path.endsWith(".go")) return createGoResolver(goNavDeps(getWorkspace, roots));
+  if (path.endsWith(".py") || path.endsWith(".pyi")) return createPyResolver(pyNavDeps(getWorkspace, roots));
   return null;
 }

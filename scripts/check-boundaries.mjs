@@ -44,6 +44,17 @@ const rules = [
     applies: (rel) => rel.startsWith("src/features/"),
     forbidden: ["@/app/"],
   },
+  {
+    name: "codeintel stays UI-free",
+    applies: (rel) => rel.startsWith("src/features/codeintel/"),
+    forbidden: ["react", "react-dom", "lucide-react", "@/ui/", "@/store/", "@/app/", "@/features/"],
+    allowed: ["@/features/codeintel/"],
+  },
+  {
+    name: "store must not import features",
+    applies: (rel) => rel.startsWith("src/store/"),
+    forbidden: ["@/features/", "@/app/"],
+  },
 ];
 
 const violations = [];
@@ -52,6 +63,7 @@ for (const file of walk(src)) {
   for (const rule of rules) {
     if (!rule.applies(rel)) continue;
     for (const spec of importsOf(file)) {
+      if (rule.allowed?.some((prefix) => spec.startsWith(prefix))) continue;
       const bad = rule.forbidden.find((prefix) =>
         prefix.endsWith("/") ? spec.startsWith(prefix) : spec === prefix || spec.startsWith(prefix + "/"),
       );

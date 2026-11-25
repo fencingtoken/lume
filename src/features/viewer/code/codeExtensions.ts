@@ -1,0 +1,198 @@
+import type { MutableRefObject } from "react";
+import { Compartment, EditorState, type Extension } from "@codemirror/state";
+import {
+  EditorView,
+  closeHoverTooltips,
+  drawSelection,
+  highlightActiveLine,
+  highlightActiveLineGutter,
+  keymap,
+  lineNumbers,
+} from "@codemirror/view";
+import { bracketMatching, foldGutter } from "@codemirror/language";
+import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { highlightSelectionMatches } from "@codemirror/search";
+import { isMac } from "@/lib/platform";
+import type {
+  DefinitionLocation,
+  DefinitionProvider,
+} from "@/features/codeintel/provider/definitionProvider";
+import { symbolCardExtension, type HoverLabels } from "@/features/codeintel/doc/hoverCard";
+import { goBack, goForward } from "@/features/navigation/navigation";
+import {
+  codeDecorationFields,
+  codeHighlightExtension,
+  codeTheme,
+  definitionHintExtension,
+  multiCursorExtensions,
+  symbolRangeAt,
+} from "./editor";
+
+export interface EditorCompartments {
+  language: Compartment;
+  theme: Compartment;
+  lineNumbers: Compartment;
+  wrap: Compartment;
+}
+
+export function createCompartments(): EditorCompartments {
+  return {
+    language: new Compartment(),
+    theme: new Compartment(),
+    lineNumbers: new Compartment(),
+    wrap: new Compartment(),
+  };
+}
+
+export interface SymbolCardOptions {
+  path: string;
+  providerRef: MutableRefObject<DefinitionProvider | null>;
+  /** Opens the definition behind a hover card. */
+  open: (location: DefinitionLocation, offset: number) => void;
+  blocked: () => boolean;
+  labels: () => HoverLabels;
+}
+
+/** Cmd / Ctrl + hover card, for languages whose provider describes symbols. */
+export function codeSymbolCard(options: SymbolCardOptions): Extension {
+  return symbolCardExtension({
+    range: (current, pos) => {
+      const range = symbolRangeAt(current.state, pos);
+      return range ? { from: range.from, to: range.to } : null;
+    },
+    load: async (current, offset) => {
+      const info = await options.providerRef.current?.hover?.({
+        path: options.path,
+        text: current.state.doc.toString(),
+        offset,
+      });
+      if (!info) return null;
+      const location = info.location;
+      return {
+        signature: info.signature,
+        doc: info.doc,
+        detail: location?.detail,
+        approximate: info.approximate,
+        onOpen: location
+          ? () => options.open(location, offset)
+          : undefined,
+      };
+    },
+    blocked: options.blocked,
+    labels: options.labels,
+  });
+}
+
+export interface CodeEditorOptions {
+  compartments: EditorCompartments;
+  lineNumbers: boolean;
+  wordWrap: boolean;
+  dark: boolean;
+  editable: boolean;
+  ariaLabel: string;
+  symbolCard: Extension;
+  onDefinitionClick: (event: MouseEvent, view: EditorView) => boolean;
+  onDocChanged: (text: string) => void;
+  onSave: () => void;
+  onFind: () => void;
+  onGoToLine: () => void;
+  onClosePanels: () => void;
+  onFindReferences: () => boolean;
+}
+
+/** Extensions of the code viewer's editor; the compartments start configured. */
+export function codeEditorExtensions(options: CodeEditorOptions): Extension[] {
+  const { compartments, editable } = options;
+  return [
+    compartments.lineNumbers.of(options.lineNumbers ? lineNumbers() : []),
+    compartments.wrap.of(options.wordWrap ? EditorView.lineWrapping : []),
+    compartments.theme.of(codeTheme(options.dark)),
+    compartments.language.of([]),
+    ...(editable ? [history()] : []),
+    multiCursorExtensions,
+    codeHighlightExtension,
+    codeDecorationFields,
+    definitionHintExtension,
+    options.symbolCard,
+    highlightActiveLine(),
+    highlightActiveLineGutter(),
+    drawSelection(),
+    // Highlight repeated text only for a real selection. Highlighting the word
+    // under the cursor makes keywords look like they have a coloured shadow.
+    highlightSelectionMatches({ highlightWordAroundCursor: false, wholeWords: true, maxMatches: 120 }),
+    bracketMatching(),
+    foldGutter(),
+    EditorView.domEventHandlers({
+      mousedown: (event, view) => {
+        if (event.button !== 0 || !(isMac ? event.metaKey : event.ctrlKey)) return false;
+        return options.onDefinitionClick(event, view);
+      },
+    }),
+    editable
+      ? EditorView.updateListener.of((update) => {
+          if (!update.docChanged) return;
+          options.onDocChanged(update.state.doc.toString());
+        })
+      : [EditorState.readOnly.of(true), EditorView.editable.of(false)],
+    EditorView.contentAttributes.of({
+      "aria-label": options.ariaLabel,
+      spellcheck: "false",
+      autocorrect: "off",
+      autocapitalize: "off",
+    }),
+    keymap.of([
+      ...(editable
+        ? [
+            {
+              key: "Mod-s",
+              run: () => {
+                options.onSave();
+                return true;
+              },
+            },
+          ]
+        : []),
+      {
+        key: "Mod-f",
+        run: () => {
+          options.onFind();
+          return true;
+        },
+      },
+      {
+        key: "Mod-g",
+        run: () => {
+          options.onGoToLine();
+          return true;
+        },
+      },
+      {
+        key: "Escape",
+        run: (target) => {
+          target.dispatch({ effects: closeHoverTooltips });
+          options.onClosePanels();
+          return true;
+        },
+      },
+      // Go Back / Go Forward (VS Code defaults) are bound here as well as
+      // globally so the editing keymap (Alt-Left moves by syntax node)
+      // cannot swallow them.
+      {
+        key: isMac ? "Ctrl--" : "Alt-ArrowLeft",
+        run: () => {
+          goBack();
+          return true;
+        },
+      },
+      {
+        key: isMac ? "Ctrl-Shift--" : "Alt-ArrowRight",
+        run: () => {
+          goForward();
+          return true;
+        },
+      },
+      { key: "Shift-F12", run: () => options.onFindReferences() },
+      ...(editable ? [...historyKeymap, ...defaultKeymap, indentWithTab] : []),
+    ]),
+  ];
+}

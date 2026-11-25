@@ -1,6 +1,6 @@
 import { api } from "@/lib/ipc";
-import { rootPathForFile, rootsOf } from "@/store/appStore";
 import type { Workspace } from "@/types";
+import type { WorkspaceRootAccess } from "./definitionProvider";
 import type { PyNavDeps } from "../python/pyResolve";
 
 /**
@@ -9,8 +9,8 @@ import type { PyNavDeps } from "../python/pyResolve";
  * failed call (or a command missing from an older build) must never break
  * the click.
  */
-export function pyNavDeps(getWorkspace: () => Workspace): PyNavDeps {
-  const rootFor = (file: string) => rootPathForFile(getWorkspace(), file);
+export function pyNavDeps(getWorkspace: () => Workspace, roots: WorkspaceRootAccess): PyNavDeps {
+  const rootFor = (file: string) => roots.rootPathForFile(getWorkspace(), file);
   return {
     resolveImport: (module, level, fromFile) =>
       api
@@ -22,7 +22,7 @@ export function pyNavDeps(getWorkspace: () => Workspace): PyNavDeps {
     searchWorkspace: async (pattern) => {
       const workspace = getWorkspace();
       const settled = await Promise.allSettled(
-        rootsOf(workspace)
+        roots.rootsOf(workspace)
           .filter((root) => root.available !== false)
           .map((root) =>
             api.searchText({
@@ -41,7 +41,7 @@ export function pyNavDeps(getWorkspace: () => Workspace): PyNavDeps {
       return settled.flatMap((result) => (result.status === "fulfilled" ? result.value.hits : []));
     },
     get workspaceRoots() {
-      return rootsOf(getWorkspace()).map((root) => root.path);
+      return roots.rootsOf(getWorkspace()).map((root) => root.path);
     },
   };
 }
