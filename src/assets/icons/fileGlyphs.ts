@@ -1,71 +1,31 @@
 /**
- * Lume — file-type icon geometry (v3).
+ * Lume — file-type icon geometry (v4, "outline + monogram").
  *
- * v3 drops the uniform rounded tile entirely: the silhouette itself is the file
- * type. A Word file is a folded paper sheet with a large knocked-out W; Excel is
- * a green worksheet grid with no page behind it; PowerPoint is a wide 16:9 slide;
- * ZIP is a lidded archive box with a zipper; video is a play/film shape; audio is
- * a beamed note; an image is a photo frame; a notebook is bound.
+ * One house language on a 16-unit grid, drawn to sit beside lucide UI icons:
  *
- * Marks are removed from the filled silhouette with an SVG mask, so they show the
- * surface behind the icon (cream on Paper/Linen, near-black on Ink/Slate) with no
- * per-theme foreground colour. All geometry is one 16×16 grid.
+ * - Languages and data formats are compact letter monograms (TS, KT, SQL, …):
+ *   no container, set in the UI face at weight 750, cap height ≤ 7.1 units for
+ *   one or two letters inside a 13-unit letter box; three-letter words are
+ *   tracked tighter into a 15-unit box (cap height 5.4–6.1 units).
+ * - Everything else is an outline pictogram: two stroke weights only
+ *   (W1 = 1.35 for outlines and identity marks, W2 = 1.0 for secondary
+ *   detail), one corner radius (R = 1.5), round caps and joins; fills only
+ *   for dots and anchors no larger than 2.4 units.
+ * - Documents share one page outline (10 × 12.5 units, folded corner);
+ *   folders share one 12.5-unit-wide outline with a distinct open silhouette,
+ *   and special folders add a W2 badge inside the body.
+ * - Target ink coverage is 25–35 % of the 16 × 16 box per glyph.
  *
  * Pure data: no React, no theme colours. The renderer lives in GlyphSvg.tsx,
  * colours in src/styles/file-icons.css, the public component in FileTypeIcon.tsx.
  */
 
-/* ─────────────────────────────────────────────────────────────────────────────
-   Silhouettes
-   ───────────────────────────────────────────────────────────────────────────── */
-
-/** Portrait paper sheet with a folded top-right corner (Office pages, PDF). */
-const PAPER =
-  "M4.6 1.2H9.9L13.6 4.9V13A1.9 1.9 0 0 1 11.7 14.9H4.6A1.9 1.9 0 0 1 2.7 13V3.1A1.9 1.9 0 0 1 4.6 1.2Z";
-
-/** Worksheet grid object — no page, just the sheet of cells. */
-const WORKSHEET =
-  "M3 1.8H13A1.7 1.7 0 0 1 14.7 3.5V12.5A1.7 1.7 0 0 1 13 14.2H3A1.7 1.7 0 0 1 1.3 12.5V3.5A1.7 1.7 0 0 1 3 1.8Z";
-
-/** Wide 16:9 presentation slide. */
-const SLIDE =
-  "M2.1 3.9H13.9A1.3 1.3 0 0 1 15.2 5.2V10.8A1.3 1.3 0 0 1 13.9 12.1H2.1A1.3 1.3 0 0 1 0.8 10.8V5.2A1.3 1.3 0 0 1 2.1 3.9Z";
-
-/** Archive box: a lid and a body with a visible seam between them. */
-const BOX_LID = "M3.6 1.9H12.4A1.7 1.7 0 0 1 14.1 3.6V4.9H1.9V3.6A1.7 1.7 0 0 1 3.6 1.9Z";
-const BOX_BODY = "M2.5 5.3H13.5A1.6 1.6 0 0 1 15.1 6.9V12.2A1.7 1.7 0 0 1 13.4 13.9H2.6A1.7 1.7 0 0 1 0.9 12.2V6.9A1.6 1.6 0 0 1 2.5 5.3Z";
-
-/** Photo frame ring: outer frame with a punched-out window. */
-const FRAME_RING =
-  "M3.6 1.8H12.4A1.8 1.8 0 0 1 14.2 3.6V12.4A1.8 1.8 0 0 1 12.4 14.2H3.6A1.8 1.8 0 0 1 1.8 12.4V3.6A1.8 1.8 0 0 1 3.6 1.8ZM4.4 4.2V11.8H11.6V4.2Z";
-
-/** Notebook page (binding holes are knocked out below). */
-const NOTEBOOK =
-  "M4.2 1.4H11.8A1.9 1.9 0 0 1 13.7 3.3V12.7A1.9 1.9 0 0 1 11.8 14.6H4.2A1.9 1.9 0 0 1 2.3 12.7V3.3A1.9 1.9 0 0 1 4.2 1.4Z";
-
-/** Disk image: a wide drive with a slot and a downward arrow. */
-const DISK =
-  "M2.8 4.0H13.2A1.8 1.8 0 0 1 15.0 5.8V11A1.8 1.8 0 0 1 13.2 12.8H2.8A1.8 1.8 0 0 1 1.0 11V5.8A1.8 1.8 0 0 1 2.8 4.0Z";
-
-/** Installer package: a 3D box with a downward arrow. */
-const PACKAGE_BOX = "M8 1.9 13.7 5.1V10.7L8 13.9 2.3 10.7V5.1Z";
-
-/** Database cylinder: top ellipse plus body. */
-const DB_TOP = "M8 2.3c3.4 0 5.8 1.1 5.8 2.4S11.4 7.1 8 7.1 2.2 6 2.2 4.7 4.6 2.3 8 2.3Z";
-const DB_BODY =
-  "M2.2 4.7v6.5c0 1.3 2.4 2.4 5.8 2.4s5.8-1.1 5.8-2.4V4.7c0 1.3-2.4 2.4-5.8 2.4S2.2 6 2.2 4.7Z";
-
-/** Tabbed folder. */
-const FOLDER_CLOSED =
-  "M2.85 12.4V4.55a1.45 1.45 0 0 1 1.45-1.45h2.5l1.55 1.75h3.35a1.45 1.45 0 0 1 1.45 1.45v6.1a1.45 1.45 0 0 1-1.45 1.45H4.3a1.45 1.45 0 0 1-1.45-1.45Z";
-const FOLDER_OPEN_BACK =
-  "M2.85 12.4V4.55a1.45 1.45 0 0 1 1.45-1.45h2.5l1.55 1.75h3.35a1.45 1.45 0 0 1 1.45 1.45v.3";
-const FOLDER_OPEN_FRONT =
-  "M4.55 7.3h7.8a1.05 1.05 0 0 1 1.04 1.2l-1.05 4.5a1.15 1.15 0 0 1-1.13.93H4.0a1.05 1.05 0 0 1-1.04-1.2l1.05-4.5A1.15 1.15 0 0 1 4.55 7.3Z";
-
-/* ─────────────────────────────────────────────────────────────────────────────
-   Knock-out parts
-   ───────────────────────────────────────────────────────────────────────────── */
+/** Primary stroke: outlines and identity marks. */
+export const W1 = 1.35;
+/** Secondary stroke: ruled lines, chart bars, folder badges. */
+export const W2 = 1;
+/** The one corner radius (stroke centre). */
+export const R = 1.5;
 
 export interface GlyphRect {
   x: number;
@@ -81,27 +41,30 @@ export interface GlyphCircle {
   r: number;
 }
 
-export interface GlyphKnock {
+/** One drawn element. Stroked when `weight` is set, filled otherwise. */
+export interface GlyphMark {
   d?: string;
   rect?: GlyphRect;
   circle?: GlyphCircle;
+  /** Monogram text, set in the UI face (see .file-icon__type). */
   text?: string;
   size?: number;
   x?: number;
   y?: number;
+  /** Monogram tracking in ems (default -0.02). */
+  tracking?: number;
   weight?: number;
-  /** Render in white (Office/PDF product marks) instead of the tone. */
-  white?: boolean;
-  /** Extra opacity for marks (fold shading). */
-  opacity?: number;
 }
 
+/** @deprecated v3 name for a mark; kept for source compatibility. */
+export type GlyphKnock = GlyphMark;
+
 export interface GlyphDef {
-  field: string[];
-  openField?: string[];
-  knock?: GlyphKnock[];
-  /** Tone-coloured marks drawn without any field (typographic families). */
-  marks?: GlyphKnock[];
+  marks: GlyphMark[];
+  /** Folder only: marks used for the expanded (open) state. */
+  open?: GlyphMark[];
+  /** Folder only: badge drawn inside the body, shifted for the open state. */
+  badge?: GlyphMark[];
 }
 
 export type GlyphBase = "file" | "folder";
@@ -110,275 +73,250 @@ export type GlyphBase = "file" | "folder";
    Builders
    ───────────────────────────────────────────────────────────────────────────── */
 
-const typeMono = (text: string, size: number, y = 11.1): GlyphKnock => ({ text, size, x: 8, y });
-const bar = (
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  rx = 0.45,
-  white = false,
-  opacity?: number,
-): GlyphKnock => ({
-  rect: { x, y, w, h, rx },
-  white,
-  opacity,
+/** SF Pro cap height as a fraction of the font size. */
+const CAP = 0.71;
+
+/** Largest monogram size (cap height 7.1 units). */
+const MONO_MAX = 10;
+/** Largest three-letter size (cap height 6.1 units), so ZIG matches PHP and SQL. */
+const MONO_MAX_WIDE = 8.6;
+/** Monogram letter box width in grid units: 13 for one or two letters, 15 for three. */
+const MONO_BOX = 13;
+const MONO_BOX_WIDE = 15;
+/** Three-letter words are tracked tighter so their caps stay ≥ 5.9 units tall. */
+const TRACK = -0.02;
+const TRACK_WIDE = -0.05;
+
+/**
+ * A monogram whose caps are centred on the grid. `em` is the measured ink
+ * width of the text in ems (SF Pro, weight 750, tracking -0.02em); the size is
+ * the largest that keeps the word inside its letter box.
+ */
+const mono = (text: string, em: number): GlyphMark => {
+  const wide = text.length >= 3;
+  const tracking = wide ? TRACK_WIDE : TRACK;
+  const inkEm = em + (tracking - TRACK) * (text.length - 1);
+  const size = +Math.min(wide ? MONO_MAX_WIDE : MONO_MAX, (wide ? MONO_BOX_WIDE : MONO_BOX) / inkEm).toFixed(2);
+  return { text, size, tracking, x: 8, y: +(8 + (size * CAP) / 2).toFixed(2) };
+};
+const line = (d: string, weight = W1): GlyphMark => ({ d, weight });
+const ring = (cx: number, cy: number, r: number, weight = W1): GlyphMark => ({ circle: { cx, cy, r }, weight });
+const dot = (cx: number, cy: number, r: number): GlyphMark => ({ circle: { cx, cy, r } });
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   Shared outlines (stroke-centre coordinates, R = 1.5)
+   ───────────────────────────────────────────────────────────────────────────── */
+
+/** Page: x 3–13, y 1.75–14.25, folded top-right corner. */
+const PAGE = line("M9.5 1.75H4.5A1.5 1.5 0 0 0 3 3.25v9.5a1.5 1.5 0 0 0 1.5 1.5h7a1.5 1.5 0 0 0 1.5-1.5v-7.5Z");
+const FOLD = line("M9.5 1.75v2a1.5 1.5 0 0 0 1.5 1.5h2");
+const page = (...inner: GlyphMark[]): GlyphMark[] => [PAGE, FOLD, ...inner];
+
+/** Closed folder: x 1.75–14.25, y 2.75–13.25. */
+const FOLDER_CLOSED = line(
+  "M1.75 4.25a1.5 1.5 0 0 1 1.5-1.5h2.38a1.5 1.5 0 0 1 1.06.44l1.37 1.31h4.69a1.5 1.5 0 0 1 1.5 1.5v5.75a1.5 1.5 0 0 1-1.5 1.5h-9.5a1.5 1.5 0 0 1-1.5-1.5Z",
+);
+/** Open folder: the back panel plus a front flap tilted forward. */
+const FOLDER_OPEN_BACK = line(
+  "M1.75 12V4.25a1.5 1.5 0 0 1 1.5-1.5h2.38a1.5 1.5 0 0 1 1.06.44l1.37 1.31h3.44a1.5 1.5 0 0 1 1.5 1.5V7.25",
+);
+const FOLDER_OPEN_FRONT = line(
+  "M1.9 12.55l1.6-4.25a1.5 1.5 0 0 1 1.4-.97h8.65a.9.9 0 0 1 .84 1.22l-1.48 3.98a1.5 1.5 0 0 1-1.4.97H3.25a1.5 1.5 0 0 1-1.35-.95Z",
+);
+const folder = (badge?: GlyphMark[]): GlyphDef => ({
+  marks: [FOLDER_CLOSED],
+  open: [FOLDER_OPEN_BACK, FOLDER_OPEN_FRONT],
+  badge,
 });
-const dot = (cx: number, cy: number, r: number): GlyphKnock => ({ circle: { cx, cy, r } });
-const stroke = (d: string, weight: number): GlyphKnock => ({ d, weight });
-const fill = (d: string): GlyphKnock => ({ d });
+
+/** Page with lines of text (W2). */
+const TEXT_LINES = line("M5.5 8h5M5.5 10.25h5M5.5 12.5h3", W2);
 
 /* ─────────────────────────────────────────────────────────────────────────────
    The table
    ───────────────────────────────────────────────────────────────────────────── */
 
 const GLYPH_TABLE = {
-  /* Typographic families — the letters ARE the icon. No page, no field. */
-  ts: { field: [], marks: [typeMono("TS", 10.6)] },
-  js: { field: [], marks: [typeMono("JS", 10.6)] },
-  rust: { field: [], marks: [typeMono("RS", 10.6)] },
-  py: { field: [], marks: [typeMono("PY", 10.6)] },
-  go: { field: [], marks: [typeMono("GO", 10.6)] },
-  code: { field: [], marks: [typeMono("CO", 10.4)] },
+  /* Monograms — languages. Second argument: measured ink width in ems. */
+  ts: { marks: [mono("TS", 1.18)] },
+  js: { marks: [mono("JS", 1.15)] },
+  rust: { marks: [mono("RS", 1.19)] },
+  py: { marks: [mono("PY", 1.19)] },
+  go: { marks: [mono("GO", 1.41)] },
+  java: { marks: [mono("JV", 1.21)] },
+  kotlin: { marks: [mono("KT", 1.18)] },
+  swift: { marks: [mono("SW", 1.53)] },
+  c: { marks: [mono("C", 0.66)] },
+  cpp: { marks: [mono("C++", 1.89)] },
+  csharp: { marks: [mono("C#", 1.32)] },
+  ruby: { marks: [mono("RB", 1.2)] },
+  php: { marks: [mono("PHP", 1.87)] },
+  lua: { marks: [mono("LUA", 1.82)] },
+  dart: { marks: [mono("DT", 1.18)] },
+  scala: { marks: [mono("SC", 1.28)] },
+  elixir: { marks: [mono("EX", 1.18)] },
+  haskell: { marks: [mono("HS", 1.28)] },
+  sql: { marks: [mono("SQL", 1.85)] },
+  vue: { marks: [mono("VUE", 1.88)] },
+  svelte: { marks: [mono("SV", 1.25)] },
+  terraform: { marks: [mono("TF", 1.09)] },
+  proto: { marks: [mono("PB", 1.18)] },
+  graphql: { marks: [mono("GQL", 1.94)] },
+  zig: { marks: [mono("ZIG", 1.52)] },
+  r: { marks: [mono("R", 0.58)] },
 
-  /* Documents */
-  md: { field: [], marks: [typeMono("MD", 10.6)] },
-  text: {
-    field: [],
-    marks: [bar(4.2, 5.0, 7.6, 1.9, 0.95), bar(4.2, 8.05, 7.6, 1.9, 0.95), bar(4.2, 11.1, 4.9, 1.9, 0.95)],
-  },
-  doc: {
-    field: [PAPER],
+  /* Monograms — document and data formats. */
+  md: { marks: [mono("MD", 1.47)] },
+  yaml: { marks: [mono("YML", 2.01)] },
+  toml: { marks: [mono("TML", 1.93)] },
+  csv: { marks: [mono("CSV", 1.95)] },
+  tsv: { marks: [mono("TSV", 1.85)] },
+  font: { marks: [mono("Aa", 1.18)] },
+
+  /* Pages — every document-like file shares the page outline. */
+  file: { marks: page() },
+  text: { marks: page(TEXT_LINES) },
+  code: { marks: page(line("M6.5 8 5 9.75l1.5 1.75M9.5 8l1.5 1.75-1.5 1.75", W2), line("M8.6 7.6 7.4 11.9", W2)) },
+  doc: { marks: page(line("M5.25 7.75l1.1 4.5L8 9.25l1.65 3 1.1-4.5")) },
+  pdf: { marks: page(line("M6.25 12.5V7.75h1.9a1.6 1.6 0 0 1 0 3.2h-1.9")) },
+  patch: { marks: page(line("M8 6.75v3.5M6.25 8.5h3.5M6.25 12h3.5")) },
+
+  /* Outline pictograms. */
+  sheet: {
     marks: [
-      { d: "M9.9 1.2 13.6 4.9H9.9Z", white: true, opacity: 0.45 },
-      { d: "M9.9 1.2V4.9H13.6", weight: 0.8, white: true, opacity: 0.65 },
-      { text: "W", size: 11.0, x: 8, y: 12.5, white: true },
-      bar(4.4, 13.55, 7.4, 0.55, 0.27, true, 0.7),
+      line("M3.75 2.25h8.5a1.5 1.5 0 0 1 1.5 1.5v8.5a1.5 1.5 0 0 1-1.5 1.5h-8.5a1.5 1.5 0 0 1-1.5-1.5v-8.5a1.5 1.5 0 0 1 1.5-1.5Z"),
+      line("M2.25 6h11.5M2.25 9.9h11.5M6.25 2.25v11.5", W2),
     ],
   },
-  pdf: {
-    field: [PAPER],
+  slides: {
     marks: [
-      { d: "M9.9 1.2 13.6 4.9H9.9Z", white: true, opacity: 0.45 },
-      { d: "M9.9 1.2V4.9H13.6", weight: 0.8, white: true, opacity: 0.65 },
-      { text: "P", size: 9.8, x: 5.1, y: 12.2, white: true },
-      { text: "DF", size: 4.4, x: 10.5, y: 11.9, white: true },
-      { d: "M4.2 12.8c1.3-1.0 2.5 1.0 3.8 0s2.5 1.0 3.8 0", weight: 1.0, white: true },
-      bar(4.4, 13.55, 7.4, 0.55, 0.27, true, 0.7),
+      line("M3.25 2.25h9.5a1.5 1.5 0 0 1 1.5 1.5v5.5a1.5 1.5 0 0 1-1.5 1.5h-9.5a1.5 1.5 0 0 1-1.5-1.5v-5.5a1.5 1.5 0 0 1 1.5-1.5Z"),
+      line("M8 10.75v3M5.5 13.75h5"),
+      line("M5.5 8V6.5M8 8V4.75M10.5 8V5.75", W2),
     ],
   },
-  patch: {
-    field: [],
-    marks: [stroke("M8 3.4v4.8M5.7 5.8h4.6", 2.2), stroke("M5.7 12.0h4.6", 2.2)],
+  image: {
+    marks: [
+      line("M3.75 2.75h8.5a1.5 1.5 0 0 1 1.5 1.5v7.5a1.5 1.5 0 0 1-1.5 1.5h-8.5a1.5 1.5 0 0 1-1.5-1.5v-7.5a1.5 1.5 0 0 1 1.5-1.5Z"),
+      line("M2.5 11.75 5.6 8.7a1 1 0 0 1 1.4 0l4.5 4.4M9.2 10.8l1.3-1.25a1 1 0 0 1 1.4 0l1.75 1.7"),
+      dot(10.25, 6.1, 1.15),
+    ],
+  },
+  svg: {
+    marks: [
+      line("M3.75 12.25C3.75 7.5 12.25 8.5 12.25 3.75"),
+      line("M3.75 12.25V8.25M12.25 3.75v4", W2),
+      { rect: { x: 2.55, y: 11.05, w: 2.4, h: 2.4, rx: 0.5 } },
+      { rect: { x: 11.05, y: 2.55, w: 2.4, h: 2.4, rx: 0.5 } },
+      dot(3.75, 8, 0.9),
+      dot(12.25, 8, 0.9),
+    ],
+  },
+  video: {
+    marks: [
+      line("M3.25 3.25h9.5a1.5 1.5 0 0 1 1.5 1.5v6.5a1.5 1.5 0 0 1-1.5 1.5h-9.5a1.5 1.5 0 0 1-1.5-1.5v-6.5a1.5 1.5 0 0 1 1.5-1.5Z"),
+      line("M6.6 5.9v4.2a.5.5 0 0 0 .76.43l3.4-2.1a.5.5 0 0 0 0-.86l-3.4-2.1a.5.5 0 0 0-.76.43Z"),
+    ],
+  },
+  audio: { marks: [line("M6 12V3.6l8-1.35v8.4"), ring(4.1, 12, 1.9), ring(12.1, 10.65, 1.9)] },
+  notebook: {
+    marks: [
+      line("M5 1.75h6.75a1.5 1.5 0 0 1 1.5 1.5v9.5a1.5 1.5 0 0 1-1.5 1.5H5a1.5 1.5 0 0 1-1.5-1.5v-9.5A1.5 1.5 0 0 1 5 1.75Z"),
+      line("M2.25 4.75h2.5M2.25 8h2.5M2.25 11.25h2.5"),
+      line("M7.25 5.5h3.5M7.25 8h3.5", W2),
+    ],
+  },
+  book: {
+    marks: [
+      line("M8 4.6v9.15"),
+      line("M2 12.5a.75.75 0 0 1-.75-.75v-8.5A.75.75 0 0 1 2 2.5h3.25A2.75 2.75 0 0 1 8 5.25 2.75 2.75 0 0 1 10.75 2.5H14a.75.75 0 0 1 .75.75v8.5a.75.75 0 0 1-.75.75h-3.9A2.1 2.1 0 0 0 8 13.75a2.1 2.1 0 0 0-2.1-1.25Z"),
+    ],
+  },
+  archive: {
+    marks: [
+      line("M3.25 2.25h9.5a1.5 1.5 0 0 1 1.5 1.5v.25a1.5 1.5 0 0 1-1.5 1.5h-9.5A1.5 1.5 0 0 1 1.75 4v-.25a1.5 1.5 0 0 1 1.5-1.5Z"),
+      line("M2.75 5.5v6.75a1.5 1.5 0 0 0 1.5 1.5h7.5a1.5 1.5 0 0 0 1.5-1.5V5.5"),
+      line("M6.5 8.5h3"),
+    ],
+  },
+  disk: { marks: [ring(8, 8, 6), ring(8, 8, 1.75, W2), line("M8 3.9a4.1 4.1 0 0 1 4.1 4.1", W2)] },
+  pkg: {
+    marks: [
+      line("M8 2v7.25M5.25 6.5 8 9.25l2.75-2.75"),
+      line("M2.25 9.75v2.5a1.5 1.5 0 0 0 1.5 1.5h8.5a1.5 1.5 0 0 0 1.5-1.5v-2.5"),
+    ],
+  },
+  package: { marks: [line("M8 1.75 13.75 4.9v6.2L8 14.25 2.25 11.1V4.9Z"), line("M2.25 4.9 8 8.05l5.75-3.15M8 8.05v6.2", W2)] },
+  db: {
+    marks: [
+      line("M2 3.75a6 2 0 1 0 12 0a6 2 0 1 0-12 0"),
+      line("M2 3.75v8.5a6 2 0 0 0 12 0v-8.5"),
+      line("M2 8a6 2 0 0 0 12 0", W2),
+    ],
+  },
+  html: { marks: [line("M5.25 3.75 1.75 8l3.5 4.25M10.75 3.75l3.5 4.25-3.5 4.25")] },
+  style: { marks: [line("M7.1 2.75 5.6 13.25M10.4 2.75 8.9 13.25M3.25 6h10M2.75 10h10")] },
+  json: {
+    marks: [
+      line("M5.5 2H5a1.5 1.5 0 0 0-1.5 1.5v3c0 .8-.65 1.5-1.5 1.5.85 0 1.5.7 1.5 1.5v3A1.5 1.5 0 0 0 5 14h.5M10.5 14h.5a1.5 1.5 0 0 0 1.5-1.5v-3c0-.8.65-1.5 1.5-1.5-.85 0-1.5-.7-1.5-1.5v-3A1.5 1.5 0 0 0 11 2h-.5"),
+      dot(8, 8, 0.95),
+    ],
   },
   shell: {
-    field: [],
-    marks: [stroke("M4.5 4.3 9.2 8.2l-4.7 3.9M10.5 12.1h2.7", 2.4)],
-  },
-  html: {
-    field: [],
-    marks: [stroke("M6.6 3.8 2.7 8l3.9 4.2M9.4 3.8 13.3 8l-3.9 4.2", 2.3)],
-  },
-  style: {
-    field: [],
-    marks: [stroke("M7.7 3.2 5.8 12.8M10.2 3.2 8.3 12.8M4.1 6.5h7.8M3.7 9.5h7.8", 2.0)],
-  },
-  json: {
-    field: [],
-    marks: [stroke("M6.1 2.8H4.7L3.5 4.2v2.8L1.8 8.4l1.7 1.4v2.8l1.2 1.4h1.4M9.9 2.8h1.4l1.2 1.4v2.8l1.7 1.4-1.7 1.4v2.8l-1.2 1.4H9.9", 2.0)],
-  },
-  yaml: {
-    field: [],
-    marks: [stroke("M3.8 5.2h8.4M3.8 10.8h8.4", 2.1), dot(6.2, 5.2, 1.6), dot(9.8, 10.8, 1.6)],
-  },
-  toml: {
-    field: [],
-    marks: [stroke("M3.8 4.1h8.4M3.8 8h8.4M3.8 11.9h8.4", 2.0), dot(7.2, 4.1, 1.45), dot(10.3, 8, 1.45), dot(5.7, 11.9, 1.45)],
+    marks: [
+      line("M3.25 2.75h9.5a1.5 1.5 0 0 1 1.5 1.5v7.5a1.5 1.5 0 0 1-1.5 1.5h-9.5a1.5 1.5 0 0 1-1.5-1.5v-7.5a1.5 1.5 0 0 1 1.5-1.5Z"),
+      line("M4.75 6.25 6.9 8.1l-2.15 1.85M8.5 10.25h2.75"),
+    ],
   },
   config: {
-    field: [],
     marks: [
-      stroke("M8 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z", 2.1),
-      stroke("M8 2.0v2.0M8 12.0v2.0M2.0 8h2.0M12.0 8h2.0M3.8 3.8l1.4 1.4M10.8 10.8l1.4 1.4M12.2 3.8l-1.4 1.4M5.2 10.8l-1.4 1.4", 2.1),
+      line("M2.25 3.75h5.75M11.5 3.75h2.25M2.25 8h1.5M7.25 8h6.5M2.25 12.25h6.5M12.25 12.25h1.5"),
+      ring(9.75, 3.75, 1.75),
+      ring(5.5, 8, 1.75),
+      ring(10.5, 12.25, 1.75),
     ],
   },
   lock: {
-    field: [],
-    marks: [stroke("M6.4 8.1V6.4a1.6 1.6 0 0 1 3.2 0v1.7", 2.0), bar(4.8, 8.1, 6.4, 5.0, 1.4), dot(8, 10.5, 0.9)],
-  },
-  git: {
-    field: [],
     marks: [
-      stroke("M6.2 4.4v7.2M6.2 9.5c2.4 0 3.3-1.1 3.9-2.4", 1.9),
-      dot(6.2, 4.3, 1.2),
-      dot(6.2, 11.7, 1.2),
-      dot(10.1, 6.9, 1.2),
+      line("M4.75 7h6.5a1.5 1.5 0 0 1 1.5 1.5v3.75a1.5 1.5 0 0 1-1.5 1.5h-6.5a1.5 1.5 0 0 1-1.5-1.5V8.5A1.5 1.5 0 0 1 4.75 7Z"),
+      line("M5.25 7V5a2.75 2.75 0 0 1 5.5 0v2"),
+      dot(8, 10.4, 0.95),
     ],
   },
-  package: {
-    field: [],
-    marks: [stroke("M8 2.8 13.1 5.6v5.6L8 14 2.9 11.2V5.6Z", 1.9), stroke("M2.9 5.6 8 8.4l5.1-2.8M8 8.4V14", 1.7)],
-  },
-  file: { field: [], marks: [typeMono("?", 10.4, 11.4)] },
-
-  /* Typographic object extras */
-  font: { field: [], marks: [typeMono("Aa", 8.8, 11.2)] },
-
-
-  /* Worksheet — green Excel tablet: one header band + a dominant white X. */
-  sheet: {
-    field: [WORKSHEET],
-    marks: [
-      bar(2.6, 2.65, 10.8, 1.0, 0.3, true),
-      { d: "M4.0 5.8 12.0 13.6M12.0 5.8 4.0 13.6", weight: 2.2, white: true },
-    ],
-  },
-
-  /* Presentation — orange 16:9 slide: dominant white P + small chart accent. */
-  slides: {
-    field: [SLIDE],
-    marks: [
-      { text: "P", size: 10.8, x: 5.3, y: 12.0, white: true },
-      bar(9.8, 9.3, 0.85, 2.1, 0.25, true),
-      bar(11.25, 8.2, 0.85, 3.2, 0.25, true),
-    ],
-  },
-
-  /* Video — a play/film shape, not a card. */
-  video: {
-    field: ["M5.5 2.3 14.6 8 5.5 13.7Z"],
-    knock: [],
-  },
-
-  /* Audio — a beamed note built from heads, stems and beam. */
-  audio: {
-    field: [
-      "M5.9 10.6a1.75 1.75 0 1 0 0 3.5 1.75 1.75 0 0 0 0-3.5Z",
-      "M11.0 9.7a1.75 1.75 0 1 0 0 3.5 1.75 1.75 0 0 0 0-3.5Z",
-      "M6.1 2.8h1.7v9.2H6.1Z",
-      "M11.2 1.9h1.7v9.2h-1.7Z",
-      "M6.1 2.8 11.2 1.9v2.0L6.1 4.8Z",
-    ],
-    knock: [],
-  },
-
-  /* Image — photo frame ring with a mountain and sun inside the window. */
-  image: {
-    field: [
-      FRAME_RING,
-      "M4.4 11.8 6.9 7.5 8.5 9.9 9.4 8.7 11.6 11.8Z",
-      "M10.3 5.2a1.15 1.15 0 1 0 0 2.3 1.15 1.15 0 0 0 0-2.3Z",
-    ],
-    knock: [],
-  },
-  svg: {
-    field: [
-      FRAME_RING,
-      "M5.0 11.1 4.0 10.2 10.8 4.9 11.8 5.8Z",
-      "M4.9 9.6a1.05 1.05 0 1 0 0 2.1 1.05 1.05 0 0 0 0-2.1Z",
-      "M10.9 5.0a1.05 1.05 0 1 0 0 2.1 1.05 1.05 0 0 0 0-2.1Z",
-    ],
-    knock: [],
-  },
-
-  /* Bound notebook — covered spine, punched binding, ruled lines. */
-  notebook: {
-    field: [NOTEBOOK],
-    knock: [
-      dot(4.3, 3.5, 0.6),
-      dot(4.3, 6.5, 0.6),
-      dot(4.3, 9.5, 0.6),
-      dot(4.3, 12.5, 0.6),
-      stroke("M6.3 5.0h4.9M6.3 8.0h4.9M6.3 11.0h3.5", 1.5),
-    ],
-  },
-
-  /* Archive — lidded box + zipper. */
-  archive: {
-    field: [BOX_LID, BOX_BODY],
-    knock: [
-      bar(7.72, 5.3, 0.56, 8.2, 0.28),
-      bar(6.7, 5.7, 2.6, 1.5, 0.6),
-      dot(8, 8.6, 0.62),
-    ],
-  },
-
-  /* Desktop / data extras — each gets its own silhouette, never the paper fallback. */
-  disk: {
-    field: [DISK],
-    knock: [bar(4.2, 5.45, 7.6, 0.9, 0.45), stroke("M8 7.2v1.7", 1.9), fill("M6.55 8.65 8 10.35 9.45 8.65Z")],
-  },
-  pkg: {
-    field: [PACKAGE_BOX],
-    knock: [stroke("M2.3 5.1 8 8.3l5.7-3.2", 1.45), stroke("M8 3.9v2.7", 1.9), fill("M6.55 6.35 8 8.2 9.45 6.35Z")],
-  },
-  db: {
-    field: [DB_TOP, DB_BODY],
-    knock: [bar(3.4, 8.05, 9.2, 0.75, 0.37), bar(3.4, 10.4, 9.2, 0.75, 0.37)],
-  },
-  /* Folders — tabbed silhouette, no page. */
-  folder: { field: [FOLDER_CLOSED], openField: [FOLDER_OPEN_BACK, FOLDER_OPEN_FRONT] },
-  "folder-src": {
-    field: [FOLDER_CLOSED],
-    openField: [FOLDER_OPEN_BACK, FOLDER_OPEN_FRONT],
-    knock: [stroke("M6.95 8.75 5.35 10.15l1.6 1.4M9.05 8.75l1.6 1.4-1.6 1.4", 1.45)],
-  },
-  "folder-docs": {
-    field: [FOLDER_CLOSED],
-    openField: [FOLDER_OPEN_BACK, FOLDER_OPEN_FRONT],
-    knock: [stroke("M5.85 9h4.3M5.85 10.2h4.3M5.85 11.4h2.55", 1.4)],
-  },
-  "folder-assets": {
-    field: [FOLDER_CLOSED],
-    openField: [FOLDER_OPEN_BACK, FOLDER_OPEN_FRONT],
-    knock: [dot(9.95, 8.95, 0.75), fill("M5.05 11.9 7.15 9.1l1.2 1.6 1-1.3 1.55 2.5Z")],
-  },
-  "folder-package": {
-    field: [FOLDER_CLOSED],
-    openField: [FOLDER_OPEN_BACK, FOLDER_OPEN_FRONT],
-    knock: [
-      stroke("M8 8.4 10.4 9.75v2.6L8 13.7l-2.4-1.35v-2.6Z", 1.35),
-      stroke("M5.6 9.75 8 11.1l2.4-1.35M8 11.1v2.6", 1.3),
-    ],
-  },
-  "folder-git": {
-    field: [FOLDER_CLOSED],
-    openField: [FOLDER_OPEN_BACK, FOLDER_OPEN_FRONT],
-    knock: [
-      stroke("M6.6 9.2v2.6M6.6 10.2c1.2 0 1.65-.3 2.1-.9", 1.35),
-      dot(6.6, 8.9, 0.65),
-      dot(6.6, 12.3, 0.65),
-      dot(9.35, 9.25, 0.65),
-    ],
-  },
-  "folder-media": {
-    field: [FOLDER_CLOSED],
-    openField: [FOLDER_OPEN_BACK, FOLDER_OPEN_FRONT],
-    knock: [fill("M6.1 8.55 10 10.4 6.1 12.25Z")],
-  },
+  key: { marks: [ring(5.25, 10.75, 3), line("M7.4 8.6 13.5 2.5M11.25 4.75l1.75 1.75M9.5 6.5l1.25 1.25")] },
+  git: { marks: [line("M4 2v8.1M12 6a6 6 0 0 1-6 6"), ring(12, 4, 2), ring(4, 12, 2)] },
+  /* Folders — one outline, a distinct open silhouette, W2 badges. */
+  folder: folder(),
+  "folder-src": folder([line("M6.5 7.25 4.75 9l1.75 1.75M9.5 7.25 11.25 9 9.5 10.75", W2)]),
+  "folder-docs": folder([line("M5.25 7.75h5.5M5.25 10.25h3.5", W2)]),
+  "folder-assets": folder([line("M4.5 11.25 6.6 9.2a.7.7 0 0 1 1 0l2.6 2.05", W2), dot(10.25, 7.75, 0.95)]),
+  "folder-package": folder([line("M8 6.5l2.6 1.35v2.8L8 12l-2.6-1.35v-2.8ZM5.4 7.85 8 9.2l2.6-1.35M8 9.2V12", W2)]),
+  "folder-git": folder([line("M6 6.75v4.5M10 7.75c0 1.75-1.5 2.5-4 2.5", W2), dot(6, 6.75, 0.95), dot(6, 11.25, 0.95), dot(10, 7.5, 0.95)]),
+  "folder-media": folder([line("M6.75 7.1v3.8l3.25-1.9Z", W2)]),
+  "folder-test": folder([line("M5.25 9.1 7.1 10.9l3.65-3.65", W2)]),
+  "folder-config": folder([line("M4.75 7.5h2.6M9.85 7.5h1.4M4.75 10.5h.9M8.15 10.5h3.1", W2), ring(8.6, 7.5, 1.25, W2), ring(6.9, 10.5, 1.25, W2)]),
 } satisfies Record<string, GlyphDef>;
 
 export type GlyphId = keyof typeof GLYPH_TABLE;
 export const GLYPHS: Record<GlyphId, GlyphDef> = GLYPH_TABLE;
 export const GLYPH_IDS = Object.keys(GLYPH_TABLE) as GlyphId[];
 
+/** Badge placement for an open folder: centred on the tilted front flap. */
+export const OPEN_BADGE_TRANSFORM = "translate(8.55 10.1) scale(0.82) translate(-8 -9.25)";
+
 /* ─────────────────────────────────────────────────────────────────────────────
    Semantic colour tones — names only; values live in file-icons.css.
    ───────────────────────────────────────────────────────────────────────────── */
 
-export type FileTone =
-  | "ts" | "js" | "rust" | "py" | "go" | "code"
-  | "md" | "text" | "pdf" | "notebook"
-  | "json" | "yaml" | "toml" | "config" | "lock"
-  | "style" | "html" | "image" | "svg"
-  | "video" | "audio"
-  | "doc" | "slides" | "sheet"
-  | "patch" | "shell" | "git" | "archive" | "package"
-  | "folder" | "muted";
-
-export const TONE_IDS: readonly FileTone[] = [
+export const TONE_IDS = [
   "ts", "js", "rust", "py", "go", "code", "md", "text", "pdf", "notebook",
   "json", "yaml", "toml", "config", "lock", "style", "html", "image", "svg",
   "video", "audio", "doc", "slides", "sheet",
   "patch", "shell", "git", "archive", "package", "folder", "muted",
-];
+  // v4: own tones for formerly borrowed ones, and per-language monograms.
+  "csv", "font", "db", "disk", "key",
+  "java", "kotlin", "swift", "c", "cpp", "csharp", "ruby", "php", "lua", "dart", "scala",
+  "elixir", "haskell", "sql", "vue", "svelte", "terraform", "proto", "graphql", "zig", "r",
+] as const;
+
+export type FileTone = (typeof TONE_IDS)[number];

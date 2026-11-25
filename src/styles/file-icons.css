@@ -1,91 +1,146 @@
 /**
- * Lume — file-type icon system (v3.1).
+ * Lume — file-type icon system (v4, "outline + monogram").
  *
  * Inline SVG on a 16×16 grid (geometry in src/assets/icons/fileGlyphs.ts).
- * Typographic families are letters alone, painted in the tone with no container.
- * Object families are filled silhouettes — worksheet, slide, archive box, disk,
- * installer box, play shape, note, photo frame, notebook, database cylinder,
- * folder — with their marks knocked out by an SVG mask so the surface shows through.
+ * Languages and data formats are letter monograms; everything else is an
+ * outline pictogram (strokes 1.35 / 1.0, radius 1.5). Every mark is painted in
+ * one colour: the tone, via currentColor.
  *
- * The field fill is the only colour, and it comes from a token. Light values
- * are the base; `:root[data-mode="dark"]` lifts them for Ink and Slate so a
- * solid field keeps the same optical weight on cream and on near-black.
+ * Palette: one OKLCH curve for every tone, so no tone shouts louder than
+ * another. Only the hue changes between tones; lightness and chroma come from
+ * the curve (values below are generated from it; change the curve, not single values):
  *
- * Naming: `.file-icon--<tone>` maps a semantic tone to `--file-tone`, which
- * the field inherits.
+ *   light  chromatic L 0.53 C 0.105 · neutral L 0.52 · folder L 0.56 · muted L 0.58
+ *   dark   chromatic L 0.79 C 0.090 · neutral L 0.76 · folder L 0.73 · muted L 0.66
+ *
+ * Neutral tones (code, text, config, lock, archive, package, disk, folder,
+ * muted) scale chroma down to 10–55 % of the curve. Contrast at the tree's
+ * 0.92 row opacity: chromatic ≥ 3.8:1 on Linen/Paper and ≥ 8:1 on Ink/Slate;
+ * folder ≥ 3.5:1 and muted ≥ 3.2:1 on Linen/Paper. No two tones share a value
+ * and none equals a theme accent.
+ *
+ * Naming: `.file-icon--<tone>` maps a semantic tone to `--file-tone`.
  */
 
-/* ─── Palette ─────────────────────────────────────────────────────────────
-   Light: slightly deeper, lower-chroma inks that sit on paper without
-   shouting. Dark: the same hues lifted and desaturated so a 1.4px hairline
-   keeps its apparent weight on a near-black surface.
-   ------------------------------------------------------------------------- */
+/* ─── Palette (generated — edit the curve, not single values) ──────────── */
 :root {
-  --fi-ts: #2f7290;
-  --fi-js: #8a6a12;
-  --fi-rust: #a8552b;
-  --fi-py: #4f5f9e;
-  --fi-go: #2c7d72;
-  --fi-code: #5b6b7a;
-  --fi-md: #b0632c;
-  --fi-text: #7f7669;
-  --fi-pdf: #b30b00;
-  --fi-notebook: #4f5f9e;
-  --fi-json: #64791f;
-  --fi-yaml: #6c5a96;
-  --fi-toml: #96506f;
-  --fi-config: #776c5f;
-  --fi-lock: #86765a;
-  --fi-style: #a2407a;
-  --fi-html: #b04f3d;
-  --fi-image: #6f5aa8;
-  --fi-svg: #8a4f96;
-  --fi-video: #45658a;
-  --fi-audio: #8e5160;
-  --fi-doc: #185abd;
-  --fi-slides: #c43e1c;
-  --fi-sheet: #107c41;
-  --fi-patch: #3f7a4d;
-  --fi-shell: #2c7d72;
-  --fi-git: #8f6b2a;
-  --fi-archive: #86765a;
-  --fi-package: #776c5f;
-  --fi-folder: #7f7669;
-  --fi-muted: #93897c;
+  --fi-ts: #0c759e;
+  --fi-js: #85670b;
+  --fi-rust: #9c5731;
+  --fi-py: #5468a9;
+  --fi-go: #077b7c;
+  --fi-md: #507938;
+  --fi-java: #9f5344;
+  --fi-kotlin: #755d9f;
+  --fi-swift: #9a5929;
+  --fi-c: #3470a5;
+  --fi-cpp: #3c6ea7;
+  --fi-csharp: #6d5fa3;
+  --fi-ruby: #9e5060;
+  --fi-php: #5e65a8;
+  --fi-lua: #496ba8;
+  --fi-dart: #037a89;
+  --fi-scala: #9f5057;
+  --fi-elixir: #7a5b9c;
+  --fi-haskell: #6662a6;
+  --fi-sql: #925f18;
+  --fi-vue: #247e56;
+  --fi-svelte: #9e553b;
+  --fi-terraform: #725ea1;
+  --fi-proto: #067d6e;
+  --fi-graphql: #93527f;
+  --fi-zig: #8b640f;
+  --fi-r: #2872a3;
+  --fi-pdf: #a0514c;
+  --fi-doc: #446ca8;
+  --fi-sheet: #357d4d;
+  --fi-slides: #985b25;
+  --fi-notebook: #855793;
+  --fi-json: #70711a;
+  --fi-yaml: #7e5999;
+  --fi-toml: #9c5069;
+  --fi-csv: #417b44;
+  --fi-style: #975176;
+  --fi-html: #9f533f;
+  --fi-image: #885690;
+  --fi-svg: #8f5387;
+  --fi-video: #2473a2;
+  --fi-audio: #9a506f;
+  --fi-font: #835895;
+  --fi-patch: #497a3e;
+  --fi-shell: #087e65;
+  --fi-git: #88642f;
+  --fi-db: #077892;
+  --fi-key: #7c6b27;
+  --fi-code: #586b7f;
+  --fi-text: #6f685c;
+  --fi-config: #75655b;
+  --fi-lock: #736849;
+  --fi-archive: #826147;
+  --fi-package: #5d6b75;
+  --fi-disk: #566d77;
+  --fi-folder: #817261;
+  --fi-muted: #7e7a73;
 }
 
 :root[data-mode="dark"] {
-  --fi-ts: #8fc0d8;
-  --fi-js: #e5c36b;
-  --fi-rust: #e59c78;
-  --fi-py: #a8b0e8;
-  --fi-go: #7fd0c2;
-  --fi-code: #9fb0c0;
-  --fi-md: #e3a267;
-  --fi-text: #b6aea2;
-  --fi-pdf: #c92b20;
-  --fi-notebook: #a8b0e8;
-  --fi-json: #c2cd78;
-  --fi-yaml: #bcb0e8;
-  --fi-toml: #dda5c0;
-  --fi-config: #b3a898;
-  --fi-lock: #c3b394;
-  --fi-style: #dd9ac9;
-  --fi-html: #e8907f;
-  --fi-image: #b8b0ee;
-  --fi-svg: #d4a8dd;
-  --fi-video: #94b3dc;
-  --fi-audio: #e892ac;
-  --fi-doc: #3e7fd1;
-  --fi-slides: #d75a35;
-  --fi-sheet: #1e9556;
-  --fi-patch: #7fbf8f;
-  --fi-shell: #7fd0c2;
-  --fi-git: #d8b27c;
-  --fi-archive: #c3b394;
-  --fi-package: #b3a898;
-  --fi-folder: #b6aea2;
-  --fi-muted: #9a938a;
+  --fi-ts: #7dc5eb;
+  --fi-js: #d3b876;
+  --fi-rust: #eba988;
+  --fi-py: #a4b8f5;
+  --fi-go: #6ecdcc;
+  --fi-md: #a2c88d;
+  --fi-java: #efa596;
+  --fi-kotlin: #c3aeec;
+  --fi-swift: #e8ab83;
+  --fi-c: #8cc0f2;
+  --fi-cpp: #91bef3;
+  --fi-csharp: #bbb0f0;
+  --fi-ruby: #eda3af;
+  --fi-php: #adb5f4;
+  --fi-lua: #9bbbf5;
+  --fi-dart: #6fcbda;
+  --fi-scala: #efa3a7;
+  --fi-elixir: #c8ace9;
+  --fi-haskell: #b4b3f3;
+  --fi-sql: #e0b17a;
+  --fi-vue: #86cda7;
+  --fi-svelte: #eda78f;
+  --fi-terraform: #bfafee;
+  --fi-proto: #75cebd;
+  --fi-graphql: #e2a4cd;
+  --fi-zig: #d9b577;
+  --fi-r: #86c2f0;
+  --fi-pdf: #efa49d;
+  --fi-doc: #97bdf4;
+  --fi-sheet: #8ecc9e;
+  --fi-slides: #e7ac81;
+  --fi-notebook: #d3a9e0;
+  --fi-json: #bec07b;
+  --fi-yaml: #ccabe6;
+  --fi-toml: #eba2b8;
+  --fi-csv: #96ca97;
+  --fi-style: #e6a3c5;
+  --fi-html: #eea693;
+  --fi-image: #d6a8dd;
+  --fi-svg: #dda5d4;
+  --fi-video: #84c3ef;
+  --fi-audio: #e9a3bd;
+  --fi-font: #d1a9e3;
+  --fi-patch: #9cc992;
+  --fi-shell: #7bceb4;
+  --fi-git: #d6b487;
+  --fi-db: #74c8e3;
+  --fi-key: #cabb82;
+  --fi-code: #a1b3c7;
+  --fi-text: #b7b0a5;
+  --fi-config: #bdaea4;
+  --fi-lock: #bbb094;
+  --fi-archive: #c9aa92;
+  --fi-package: #a6b3bd;
+  --fi-disk: #a0b5be;
+  --fi-folder: #b3a596;
+  --fi-muted: #95928c;
 }
 
 /* ─── Structure ─────────────────────────────────────────────────────────── */
@@ -98,29 +153,11 @@
   opacity: 1;
 }
 
-/* The one ink of the family: the silhouette fill. Marks are knocked out. */
-.file-icon__field {
-  fill: var(--file-tone, currentColor);
-}
-
-/* Folders sit a touch quieter than files so the tree keeps its hierarchy. */
-.file-icon[data-base="folder"] .file-icon__field {
-  fill-opacity: 0.88;
-}
-
-/* Monograms are set in the UI face at heavy weight, not drawn as paths. */
-/* Monograms knocked out of object silhouettes (Office P) */
-.file-icon__mono {
-  font-family: var(--font-ui);
-  font-weight: 900;
-  letter-spacing: -0.02em;
-}
-
-/* Typographic families: the letters are the icon, drawn in the tone. */
+/* Monograms: the UI face at 750. At the 18px tree size the stem is ≈1.6px,
+   matching the 1.5px W1 outline and lucide's 1.33px strokes. */
 .file-icon__type {
   font-family: var(--font-ui);
-  font-weight: 900;
-  letter-spacing: -0.05em;
+  font-weight: 750;
 }
 
 /* ─── Tones ─────────────────────────────────────────────────────────────── */
@@ -129,30 +166,56 @@
 .file-icon--rust { --file-tone: var(--fi-rust); }
 .file-icon--py { --file-tone: var(--fi-py); }
 .file-icon--go { --file-tone: var(--fi-go); }
-.file-icon--code { --file-tone: var(--fi-code); }
 .file-icon--md { --file-tone: var(--fi-md); }
-.file-icon--text { --file-tone: var(--fi-text); }
+.file-icon--java { --file-tone: var(--fi-java); }
+.file-icon--kotlin { --file-tone: var(--fi-kotlin); }
+.file-icon--swift { --file-tone: var(--fi-swift); }
+.file-icon--c { --file-tone: var(--fi-c); }
+.file-icon--cpp { --file-tone: var(--fi-cpp); }
+.file-icon--csharp { --file-tone: var(--fi-csharp); }
+.file-icon--ruby { --file-tone: var(--fi-ruby); }
+.file-icon--php { --file-tone: var(--fi-php); }
+.file-icon--lua { --file-tone: var(--fi-lua); }
+.file-icon--dart { --file-tone: var(--fi-dart); }
+.file-icon--scala { --file-tone: var(--fi-scala); }
+.file-icon--elixir { --file-tone: var(--fi-elixir); }
+.file-icon--haskell { --file-tone: var(--fi-haskell); }
+.file-icon--sql { --file-tone: var(--fi-sql); }
+.file-icon--vue { --file-tone: var(--fi-vue); }
+.file-icon--svelte { --file-tone: var(--fi-svelte); }
+.file-icon--terraform { --file-tone: var(--fi-terraform); }
+.file-icon--proto { --file-tone: var(--fi-proto); }
+.file-icon--graphql { --file-tone: var(--fi-graphql); }
+.file-icon--zig { --file-tone: var(--fi-zig); }
+.file-icon--r { --file-tone: var(--fi-r); }
 .file-icon--pdf { --file-tone: var(--fi-pdf); }
+.file-icon--doc { --file-tone: var(--fi-doc); }
+.file-icon--sheet { --file-tone: var(--fi-sheet); }
+.file-icon--slides { --file-tone: var(--fi-slides); }
 .file-icon--notebook { --file-tone: var(--fi-notebook); }
 .file-icon--json { --file-tone: var(--fi-json); }
 .file-icon--yaml { --file-tone: var(--fi-yaml); }
 .file-icon--toml { --file-tone: var(--fi-toml); }
-.file-icon--config { --file-tone: var(--fi-config); }
-.file-icon--lock { --file-tone: var(--fi-lock); }
+.file-icon--csv { --file-tone: var(--fi-csv); }
 .file-icon--style { --file-tone: var(--fi-style); }
 .file-icon--html { --file-tone: var(--fi-html); }
 .file-icon--image { --file-tone: var(--fi-image); }
 .file-icon--svg { --file-tone: var(--fi-svg); }
 .file-icon--video { --file-tone: var(--fi-video); }
 .file-icon--audio { --file-tone: var(--fi-audio); }
-.file-icon--doc { --file-tone: var(--fi-doc); }
-.file-icon--slides { --file-tone: var(--fi-slides); }
-.file-icon--sheet { --file-tone: var(--fi-sheet); }
+.file-icon--font { --file-tone: var(--fi-font); }
 .file-icon--patch { --file-tone: var(--fi-patch); }
 .file-icon--shell { --file-tone: var(--fi-shell); }
 .file-icon--git { --file-tone: var(--fi-git); }
+.file-icon--db { --file-tone: var(--fi-db); }
+.file-icon--key { --file-tone: var(--fi-key); }
+.file-icon--code { --file-tone: var(--fi-code); }
+.file-icon--text { --file-tone: var(--fi-text); }
+.file-icon--config { --file-tone: var(--fi-config); }
+.file-icon--lock { --file-tone: var(--fi-lock); }
 .file-icon--archive { --file-tone: var(--fi-archive); }
 .file-icon--package { --file-tone: var(--fi-package); }
+.file-icon--disk { --file-tone: var(--fi-disk); }
 .file-icon--folder { --file-tone: var(--fi-folder); }
 .file-icon--muted { --file-tone: var(--fi-muted); }
 

@@ -18,9 +18,9 @@ export interface FileTypeIconProps {
 /**
  * The one icon component for files and folders.
  *
- * v3.1 renders typographic families as letters alone and object families as
- * silhouettes with knocked-out marks (see GlyphSvg and docs/ICONS.md), sized for
- * the 18px tree and 15px tabs.
+ * v4 renders languages and data formats as letter monograms and everything
+ * else as outline pictograms in one tone (see fileGlyphs.ts and GlyphSvg),
+ * sized for the 18px tree and 15px tabs.
  *
  * ```tsx
  * <FileTypeIcon name="fileIcons.ts" size={18} />    // TS document
