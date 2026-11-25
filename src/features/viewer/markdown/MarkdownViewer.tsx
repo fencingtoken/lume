@@ -19,6 +19,7 @@ import {
   FileWarning,
   Link2,
   ListTree,
+  MoveHorizontal,
   RefreshCw,
   Save,
   WrapText,
@@ -314,6 +315,8 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
   const draft = useDraftPersistence(tab.id);
   const sourceViewRef = useRef<EditorView | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  // Compact toolbar: the document-width group collapses into this menu.
+  const [widthMenu, setWidthMenu] = useState<{ x: number; y: number } | null>(null);
   const [menuToast, setMenuToast] = useState<string | null>(null);
   const menuToastTimer = useRef<number | null>(null);
 
@@ -880,7 +883,8 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
   useEffect(() => {
     if (mode !== "rendered" || !rendered || !contentNode) return;
     return attachMermaid(contentNode);
-  }, [mode, rendered, contentNode]);
+    // The document size re-runs the pass: diagram labels follow it.
+  }, [mode, rendered, contentNode, settings.docFontSize]);
 
   // DOM behaviour (links, copy, images) ------------------------------------
   useMarkdownDom(contentNode, rendered?.html ?? "", { headingLink, onAnchor: scrollToHeadingLocal });
@@ -919,6 +923,7 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
   const toolbar = (
     <div className="md-toolbar">
       <Segmented<Mode>
+        className="md-toolbar__mode"
         size="sm"
         value={mode}
         onChange={switchMode}
@@ -936,6 +941,7 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
       />
       {mode === "rendered" ? (
         <Segmented<DocWidth>
+          className="md-toolbar__width"
           size="sm"
           value={settings.docWidth}
           onChange={(docWidth) => updateSettings({ docWidth })}
@@ -948,6 +954,42 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
       ) : null}
       <span className="md-toolbar__spacer" />
       <div className="md-toolbar__actions">
+        {mode === "rendered" ? (
+          <IconButton
+            className="md-toolbar__width-menu"
+            icon={MoveHorizontal}
+            label={t("settings.docWidth")}
+            tip={t("settings.docWidth")}
+            portalTip
+            size="sm"
+            aria-haspopup="menu"
+            aria-expanded={widthMenu !== null}
+            onClick={(event) => {
+              const rect = event.currentTarget.getBoundingClientRect();
+              setWidthMenu(widthMenu ? null : { x: rect.left, y: rect.bottom + 4 });
+            }}
+          />
+        ) : null}
+        {widthMenu && mode === "rendered" ? (
+          <Menu
+            x={widthMenu.x}
+            y={widthMenu.y}
+            minWidth={140}
+            onClose={() => setWidthMenu(null)}
+            items={(
+              [
+                ["narrow", t("markdown.width.narrow")],
+                ["wide", t("markdown.width.wide")],
+                ["full", t("markdown.width.full")],
+              ] as const
+            ).map(([docWidth, label]) => ({
+              id: "width-" + docWidth,
+              label,
+              shortcut: settings.docWidth === docWidth ? "✓" : undefined,
+              onSelect: () => updateSettings({ docWidth }),
+            }))}
+          />
+        ) : null}
         {editable ? (
           <>
             {save.phase === "saving" ? (

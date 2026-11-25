@@ -47,7 +47,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 11.5px;
+  font-size: var(--fs-12);
   letter-spacing: 0.01em;
   color: var(--text-2);
 }
@@ -116,24 +116,43 @@
    two panes gets the compact toolbar while the same file in a single pane
    keeps the full one. The pane ancestor keeps these overrides ahead of
    markdown.css, which loads later with the split-out Markdown viewer. */
+/* The document-width group is the widest and least used: below this width it
+   folds into one menu button among the actions. */
+@container viewer-pane (max-width: 560px) {
+  .app-viewer__pane .md-toolbar > .md-toolbar__width {
+    display: none;
+  }
+
+  .app-viewer__pane .md-toolbar .md-toolbar__width-menu {
+    display: inline-flex;
+  }
+}
+
 @container viewer-pane (max-width: 380px) {
   .app-viewer__pane .md-toolbar {
     gap: 6px;
     padding: 0 6px 0 9px;
   }
 
-  /* The document-width segmented control is the least essential group. */
-  .md-toolbar > .lm-segmented:nth-child(2) {
-    display: none;
+  /* Rendered / source keep their icons; the labels stay for assistive tech. */
+  .app-viewer__pane .md-toolbar__mode .lm-segmented__item > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 }
 
 @container viewer-pane (max-width: 340px) {
-  .app-viewer__pane .md-toolbar__actions {
-    display: none;
-  }
-
   .split-pane__actions {
     opacity: 1;
+  }
+}
+
+@container viewer-pane (max-width: 240px) {
+  .app-viewer__pane .md-toolbar__actions {
+    display: none;
   }
 }

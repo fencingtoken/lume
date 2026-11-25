@@ -72,7 +72,16 @@ function cssVar(style: CSSStyleDeclaration, name: string): string {
   return style.getPropertyValue(name).trim();
 }
 
-function themeVariables(): Record<string, string> {
+/** Diagram labels sit one step under body text: 14px at the 16px default. */
+const MERMAID_FONT_RATIO = 0.875;
+
+/** Whole-pixel label size that follows the document size setting. */
+function diagramFontPx(container: HTMLElement): number {
+  const docPx = parseFloat(getComputedStyle(container).fontSize);
+  return Math.round((Number.isFinite(docPx) && docPx > 0 ? docPx : 16) * MERMAID_FONT_RATIO);
+}
+
+function themeVariables(fontPx: number): Record<string, string> {
   const style = getComputedStyle(document.documentElement);
   const darkMode = document.documentElement.dataset.mode === "dark";
   const bg = cssVar(style, "--bg");
@@ -129,7 +138,7 @@ function themeVariables(): Record<string, string> {
     activationBorderColor: borderStrong,
     sequenceNumberColor: surface,
     fontFamily: cssVar(style, "--font-ui"),
-    fontSize: "14px",
+    fontSize: fontPx + "px",
   };
 }
 
@@ -191,7 +200,8 @@ async function renderContainer(container: HTMLElement): Promise<void> {
   }
   if (container.dataset.mermaidVersion !== version) return;
 
-  const variables = themeVariables();
+  const fontPx = diagramFontPx(container);
+  const variables = themeVariables(fontPx);
   const themeKey = JSON.stringify(variables);
   try {
     mermaid.initialize({
@@ -214,7 +224,9 @@ async function renderContainer(container: HTMLElement): Promise<void> {
     const body = node.querySelector<HTMLElement>(".md-mermaid__body");
     const source = node.querySelector<HTMLElement>(".md-mermaid__src")?.textContent ?? "";
     if (!body) continue;
-    if (node.dataset.state === "done" && node.dataset.renderedSource === source) continue;
+    if (node.dataset.state === "done" && node.dataset.renderedSource === source && node.dataset.renderedFont === String(fontPx)) {
+      continue;
+    }
 
     const id = "lume-mermaid-" + (++counter);
     const cacheKey = themeKey + "\u0000" + source;
@@ -223,6 +235,7 @@ async function renderContainer(container: HTMLElement): Promise<void> {
       showSvg(body, cached);
       node.dataset.state = "done";
       node.dataset.renderedSource = source;
+      node.dataset.renderedFont = String(fontPx);
       continue;
     }
 
@@ -238,6 +251,7 @@ async function renderContainer(container: HTMLElement): Promise<void> {
       result.bindFunctions?.(wrapper);
       node.dataset.state = "done";
       node.dataset.renderedSource = source;
+      node.dataset.renderedFont = String(fontPx);
     } catch (error) {
       // A failed render leaves Mermaid's scratch element in <body>; remove it
       // even when this pass has been superseded.

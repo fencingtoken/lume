@@ -330,7 +330,7 @@
   padding: 11px 17px 4px;
   color: var(--alert-color);
   font-family: var(--font-ui);
-  font-size: 12px;
+  font-size: var(--fs-12);
   font-weight: 640;
   letter-spacing: 0.01em;
 }

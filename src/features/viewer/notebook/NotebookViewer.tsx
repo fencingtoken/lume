@@ -305,13 +305,15 @@ function MarkdownCellView({
   const t = useT();
   const [raw, setRaw] = useState(false);
   const [contentNode, setContentNode] = useState<HTMLDivElement | null>(null);
+  const docFontSize = useAppStore((state) => state.settings.docFontSize);
   // Each cell runs Mermaid on its own content: switching a cell back from its
   // source view mounts fresh placeholders that a notebook-wide pass, attached
   // once, would leave spinning.
   useEffect(() => {
     if (raw || !contentNode || !html.includes("data-mermaid")) return;
     return attachMermaid(contentNode);
-  }, [raw, contentNode, html]);
+    // The document size re-runs the pass: diagram labels follow it.
+  }, [raw, contentNode, html, docFontSize]);
   return (
     <article className="nb-cell nb-cell--markdown">
       <div className="nb-gutter">
