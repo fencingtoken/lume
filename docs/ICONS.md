@@ -20,8 +20,9 @@ do not inline a lucide file icon, or the same file will show two different shape
 
 | Family | Treatment |
 | --- | --- |
-| Monogram | **Languages and data formats**: compact capitals in the tone, no container — TS JS RS PY GO JV KT SW C C++ C# RB PHP LUA DT SC EX HS SQL VUE SV TF PB GQL ZIG R, plus MD YML TML CSV TSV and Aa (fonts). |
-| Outline pictogram | **Everything else**: a page (text, code, doc, pdf, patch, unknown), a worksheet grid, a presentation board, a photo frame, a vector curve, a play frame, a note, a notebook, an open book, an archive box, a disc, an install tray, a cube, a database, `<>`, `#`, `{·}`, a terminal, sliders, a padlock, a key, a git branch, folders. |
+| Monogram | **Languages and data formats**: compact capitals in the tone, no container — GO (go.mod/go.work) KT SW C C++ C# RB PHP LUA DT SC EX HS SQL VUE SV TF PB GQL ZIG R, plus MD YML TML CSV TSV and Aa (fonts). |
+| Brand mark | **Six common languages** (§3a): Go gopher, Python snakes, Rust gear, Java Duke, JavaScript logo.js square, and Lume's own TypeScript tile. Flat fills, 1–3 per-theme tokens. |
+| Outline pictogram | **Everything else**: a page (text, code, doc, pdf, patch, unknown), a worksheet grid, a presentation board, a photo frame, a vector curve, a play frame, a note, a notebook, an open book, an archive box, a disc, an install tray, a cube, a database, a shipping container (Dockerfile, compose), `<>`, `#`, `{·}`, a terminal, sliders, a padlock, a key, a git branch, folders. |
 
 Office and PDF are no longer brand tiles: Word is a page with a stroked **W**, PDF a
 page with a stroked **P**, Excel a worksheet grid, PowerPoint a presentation board.
@@ -64,6 +65,30 @@ Their tones sit on the same curve as every other tone.
 | `folder-test` | check | `test tests __tests__ spec e2e` (patch) |
 | `folder-config` | sliders | `config configs .config .vscode .idea` (config) |
 
+## 3a. Brand marks
+
+Six languages that dominate real trees get a brand mark instead of a monogram. The
+construction follows the flat New-UI approach (no gradients, outlines on fills or
+shadows) on the same 16-unit grid and padding as the rest of the family, drawn
+from scratch and simplified for 15–18px. Each part is painted with a per-tone token
+`--fi-<tone>-<n>` (`GlyphMark.paint`), so GlyphSvg needs no per-icon CSS.
+
+| Glyph | Files | Parts (light → dark) | Licence |
+| --- | --- | --- | --- |
+| `gopher` | `.go` (go.mod/go.work keep GO) | head `#007a99` → `#00add8`, eyes/tooth white, pupils/nose dark | CC BY 4.0, Renée French |
+| `python` | `.py .pyi .pyw` | official `#3776ab` + `#ffd43b` in every theme; light themes add a 1-unit olive `#7a6a00` edge outside the yellow snake | PSF Trademark Usage Policy |
+| `rust-gear` | `.rs` | one fill `#a4421a` → `#e8875a` | CC BY 4.0, Rust Foundation |
+| `duke` | `.java` | head `#1f2124` → `#666c75`, nose `#d0281f` → `#ff8a7a` (no white body: it vanishes on light themes) | New BSD (Duke) |
+| `js-logo` | `.js .jsx .mjs .cjs` | logo.js `#f7df1e` + black letters in every theme; light themes add an olive `#7a6a00` ring | MIT, Christopher Williams |
+| `ts-tile` | `.ts .tsx .mts .cts` | Lume's own: TS monogram in a W1 outline tile, ts tone | — |
+
+Shape and edge parts clear 3:1 against `--bg` at the tree's 0.92 row opacity in all
+four themes (`node scripts/assets/palette.mjs` prints the table; lowest: Duke head
+3.23:1 on Ink, Python blue 3.51:1 on Ink). Kotlin keeps KT and Java's coffee cup is
+not used. Dockerfiles use Lume's own container pictogram (no whale, no stacked
+containers) in Docker's blue `#1d63ed`, fixed in every theme (3.27:1 on Ink, 4.08:1
+on Linen). Attribution and licence texts: `THIRD-PARTY-NOTICES.md`.
+
 ## 4. Colour
 
 One OKLCH curve for every tone (`scripts/assets/palette.mjs`). Only the hue changes
@@ -80,6 +105,9 @@ Out-of-gamut colours lose chroma, never lightness. No two tones share a value, a
 none equals a theme accent (md is green, away from the Paper/Ink orange accent and
 the Linen teal). Contrast is measured at the tree's 0.92 row opacity against `--bg`.
 
+Brand tokens (`--fi-go-1` …) and fixed brand tones (`docker`) live in the same
+generator (`BRAND`, `FIXED`) and are written into the same token blocks.
+
 To change colours, edit the hue table or the curve and run
 `node scripts/assets/palette.mjs --write` (`node scripts/assets/palette.mjs`
 prints the contrast report). Do not hand-edit the token blocks.
@@ -90,7 +118,7 @@ prints the contrast report). Do not hand-edit the token blocks.
 | `js` | `#85670b` | `#d3b876` | 4.13 / 4.01 | 8.49 / 8.51 | JavaScript |
 | `rust` | `#9c5731` | `#eba988` | 4.27 / 4.15 | 8.23 / 8.31 | Rust |
 | `py` | `#5468a9` | `#a4b8f5` | 4.12 / 4.01 | 8.40 / 8.41 | Python |
-| `go` | `#077b7c` | `#6ecdcc` | 3.98 / 3.92 | 8.76 / 8.85 | Go, go.mod/go.sum |
+| `go` | `#077b7c` | `#6ecdcc` | 3.98 / 3.92 | 8.76 / 8.85 | go.mod/go.work monogram |
 | `md` | `#507938` | `#a2c88d` | 3.93 / 3.86 | 8.67 / 8.75 | Markdown, docs folders |
 | `java` | `#9f5344` | `#efa596` | 4.27 / 4.19 | 8.16 / 8.25 | Java |
 | `kotlin` | `#755d9f` | `#c3aeec` | 4.22 / 4.11 | 8.23 / 8.29 | Kotlin |
@@ -136,24 +164,28 @@ prints the contrast report). Do not hand-edit the token blocks.
 | `key` | `#7c6b27` | `#cabb82` | 4.07 / 3.94 | 8.49 / 8.57 | keys, certificates |
 | `code` | `#586b7f` | `#a1b3c7` | 4.21 / 4.09 | 7.64 / 7.72 | other code, src folders |
 | `text` | `#6f685c` | `#b7b0a5` | 4.23 / 4.10 | 7.60 / 7.67 | plain text, LICENSE, e-books |
-| `config` | `#75655b` | `#bdaea4` | 4.28 / 4.16 | 7.59 / 7.66 | config, Dockerfile, Makefile |
+| `config` | `#75655b` | `#bdaea4` | 4.28 / 4.16 | 7.59 / 7.66 | config, Makefile |
 | `lock` | `#736849` | `#bbb094` | 4.23 / 4.11 | 7.60 / 7.67 | lock files |
 | `archive` | `#826147` | `#c9aa92` | 4.27 / 4.20 | 7.55 / 7.63 | archives |
 | `package` | `#5d6b75` | `#a6b3bd` | 4.20 / 4.08 | 7.66 / 7.73 | binaries, installers, packages |
 | `disk` | `#566d77` | `#a0b5be` | 4.17 / 4.09 | 7.69 / 7.77 | disk images |
 | `folder` | `#817261` | `#b3a596` | 3.64 / 3.54 | 6.85 / 6.92 | plain folders |
 | `muted` | `#7e7a73` | `#95928c` | 3.36 / 3.29 | 5.37 / 5.42 | unknown files, build output folders |
+| `docker` | `#1d63ed` | `#1d63ed` | 4.08 / 4.02 | 3.27 / 3.31 | Docker files (fixed official blue) |
 
 ## 5. Extension matrix (current)
 
-Special names win over the extension (lock files, git files, keys, README, LICENSE,
-Dockerfile/Makefile). Wrapper suffixes (`.example .sample .template .dist .orig
+Special names win over the extension (lock files, git files, keys, Docker files,
+README, LICENSE, Makefile). The mapping is pure data in `src/ui/fileIconMap.ts`
+and covered by `src/ui/fileIconMap.test.ts`. Wrapper suffixes (`.example .sample .template .dist .orig
 .bak .old .tmp`) resolve to the inner type.
 
 | Glyph | Extensions / names | Drawing |
 | --- | --- | --- |
-| `ts js rust py go` | `ts tsx mts cts` · `js jsx mjs cjs` · `rs` · `py pyi pyw` · `go`, `go.mod go.work` | TS JS RS PY GO |
-| language monograms | `java` JV · `kt kts` KT · `swift` SW · `c h` C · `cc cpp cxx c++ hpp hh hxx ipp` C++ · `cs csx` C# · `rb rake gemspec` RB · `php phtml` PHP · `lua luau` LUA · `dart` DT · `scala sc sbt` SC · `ex exs heex` EX · `hs lhs` HS · `sql psql pgsql mysql` SQL · `vue` VUE · `svelte` SV · `tf tfvars hcl` TF · `proto` PB · `graphql gql graphqls` GQL · `zig zon` ZIG · `r` R | monogram |
+| brand marks | `ts tsx mts cts` · `js jsx mjs cjs` · `rs` · `py pyi pyw` · `go` · `java` | §3a |
+| `go` | `go.mod go.work` | GO |
+| `container` | `Dockerfile*`, `*.dockerfile`, `Containerfile`, `.dockerignore`, `docker-compose*.yml/yaml`, `compose*.yml/yaml` | shipping container, Docker blue |
+| language monograms | `kt kts` KT · `swift` SW · `c h` C · `cc cpp cxx c++ hpp hh hxx ipp` C++ · `cs csx` C# · `rb rake gemspec` RB · `php phtml` PHP · `lua luau` LUA · `dart` DT · `scala sc sbt` SC · `ex exs heex` EX · `hs lhs` HS · `sql psql pgsql mysql` SQL · `vue` VUE · `svelte` SV · `tf tfvars hcl` TF · `proto` PB · `graphql gql graphqls` GQL · `zig zon` ZIG · `r` R | monogram |
 | `code` | other source: `astro erl clj cljs jl nim vim sol prisma pl pm f90 m vb fs fsx elm v asm groovy tex glsl hlsl wgsl cmake bzl nix …`, templates, snapshots | page + `</>` |
 | `md` | `md markdown mdx mdown mkd mdoc rst adoc qmd rmd mdc` | MD |
 | `yaml toml` | `yaml yml` · `toml` | YML · TML |
@@ -167,7 +199,7 @@ Dockerfile/Makefile). Wrapper suffixes (`.example .sample .template .dist .orig
 | `video` · `audio` | movie formats · audio formats | play frame · beamed note |
 | `notebook` | `ipynb` | bound notebook |
 | `json` | `json jsonc json5 jsonl ndjson webmanifest map tsbuildinfo har geojson topojson avsc tfstate` | `{·}` |
-| `config` | `ini env conf cfg properties plist xml …`, project files, `Dockerfile* Makefile* .env* .editorconfig .htaccess .clang-format`, tool dotfiles ending in `rc`/`ignore` | three sliders |
+| `config` | `ini env conf cfg properties plist xml …`, project files, `Makefile* .env* .editorconfig .htaccess .clang-format`, tool dotfiles ending in `rc`/`ignore` | three sliders |
 | `lock` | `.lock .lockb`, package-lock, pnpm-lock, yarn.lock, Cargo.lock, go.sum, `.terraform.lock.hcl` … | padlock |
 | `key` | `pem key crt cer csr der p12 pfx pub asc gpg sig jks keystore`, `id_rsa id_ed25519 known_hosts authorized_keys` | key |
 | `git` | `.gitignore .gitattributes .gitmodules .gitkeep .gitconfig CODEOWNERS .mailmap` | branch |
@@ -209,7 +241,8 @@ import { FileTypeIcon } from "@/ui/FileTypeIcon";
 
 ## 8. Adding a new type
 
-1. Prefer mapping the extension to an existing glyph in `src/ui/fileIcons.ts`.
+1. Prefer mapping the extension to an existing glyph in `src/ui/fileIconMap.ts` and
+   add the name to `fileIconMap.test.ts`.
 2. Only add a glyph when identity is genuinely ambiguous:
    - a language or data format → `mono(text, em)` with the measured ink width
      (SF Pro, weight 750) and a tone of the same name;

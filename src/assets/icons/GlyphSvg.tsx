@@ -13,7 +13,8 @@ export interface GlyphSvgProps {
  *
  * v4 draw model: every glyph is a list of marks painted in the tone
  * (`currentColor`) — W1/W2 outlines with round caps, small solid dots, or a
- * monogram set in the UI face. No fields, masks or per-theme foregrounds.
+ * monogram set in the UI face. Brand marks (gopher, snakes, …) paint each part
+ * with a per-tone token `--fi-<tone>-<n>` that has light and dark values.
  * Folders swap to their open outline when `expanded`, and their badge moves
  * onto the front flap.
  *
@@ -40,33 +41,45 @@ export function GlyphSvg({ glyph, tone, size = 14, expanded = false, className }
       data-glyph={glyph}
       data-open={isFolder ? String(open) : undefined}
     >
-      {marks.map((mark, index) => renderMark(mark, "m" + index))}
+      {marks.map((mark, index) => renderMark(mark, "m" + index, tone))}
       {badge.length > 0 ? (
         <g className="file-icon__badge" transform={open ? OPEN_BADGE_TRANSFORM : undefined}>
-          {badge.map((mark, index) => renderMark(mark, "b" + index))}
+          {badge.map((mark, index) => renderMark(mark, "b" + index, tone))}
         </g>
       ) : null}
     </svg>
   );
 }
 
-function renderMark(mark: GlyphMark, key: string) {
-  const stroke = mark.weight
-    ? { fill: "none", stroke: "currentColor", strokeWidth: mark.weight, strokeLinecap: "round" as const, strokeLinejoin: "round" as const }
-    : { fill: "currentColor" };
+function renderMark(mark: GlyphMark, key: string, tone: FileTone) {
+  const ink = mark.paint ? "var(--fi-" + tone + "-" + mark.paint + ", currentColor)" : "currentColor";
+  const paint = mark.weight
+    ? { fill: "none", stroke: ink, strokeWidth: mark.weight, strokeLinecap: "round" as const, strokeLinejoin: "round" as const }
+    : mark.edge
+      ? {
+          fill: ink,
+          stroke: "var(--fi-" + tone + "-" + mark.edge.paint + ", transparent)",
+          strokeWidth: mark.edge.width,
+          strokeLinejoin: "round" as const,
+          paintOrder: "stroke",
+        }
+      : { fill: ink };
+  const shape = { ...paint, fillRule: mark.evenodd ? ("evenodd" as const) : undefined, transform: mark.transform };
   if (mark.text) {
     const x = mark.x ?? 8;
+    const className =
+      "file-icon__type" + (mark.squeeze ? " file-icon__type--condensed" : "") + (mark.paint ? " file-icon__type--logo" : "");
     return (
       <text
         key={key}
-        className={"file-icon__type" + (mark.squeeze ? " file-icon__type--condensed" : "")}
+        className={className}
         x={x}
         y={mark.y ?? 11}
-        textAnchor="middle"
+        textAnchor={mark.anchor ?? "middle"}
         fontSize={mark.size ?? 9.4}
         letterSpacing={(mark.tracking ?? -0.02) + "em"}
         transform={mark.squeeze ? "translate(" + x + " 0) scale(" + mark.squeeze + " 1) translate(" + -x + " 0)" : undefined}
-        fill="currentColor"
+        fill={ink}
       >
         {mark.text}
       </text>
@@ -74,11 +87,11 @@ function renderMark(mark: GlyphMark, key: string) {
   }
   if (mark.rect) {
     const { x, y, w, h, rx } = mark.rect;
-    return <rect key={key} x={x} y={y} width={w} height={h} rx={rx ?? 0} {...stroke} />;
+    return <rect key={key} x={x} y={y} width={w} height={h} rx={rx ?? 0} {...shape} />;
   }
   if (mark.circle) {
-    return <circle key={key} cx={mark.circle.cx} cy={mark.circle.cy} r={mark.circle.r} {...stroke} />;
+    return <circle key={key} cx={mark.circle.cx} cy={mark.circle.cy} r={mark.circle.r} {...shape} />;
   }
-  if (mark.d) return <path key={key} d={mark.d} {...stroke} />;
+  if (mark.d) return <path key={key} d={mark.d} {...shape} />;
   return null;
 }

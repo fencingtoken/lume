@@ -56,7 +56,18 @@ export interface GlyphMark {
   tracking?: number;
   /** Monogram horizontal scale around x = 8 (three-letter words only). */
   squeeze?: number;
+  /** Monogram anchor (default "middle"). */
+  anchor?: "middle" | "end";
   weight?: number;
+  /**
+   * Brand marks only: paint with the per-tone token `--fi-<tone>-<paint>`
+   * (light and dark values in file-icons.css) instead of the tone itself.
+   */
+  paint?: 1 | 2 | 3;
+  /** Brand marks only: a hairline edge under the fill, in token `paint`, `width` units wide. */
+  edge?: { paint: 1 | 2 | 3; width: number };
+  evenodd?: boolean;
+  transform?: string;
 }
 
 /** @deprecated v3 name for a mark; kept for source compatibility. */
@@ -71,6 +82,7 @@ export interface GlyphDef {
 }
 
 export type GlyphBase = "file" | "folder";
+
 
 /* ─────────────────────────────────────────────────────────────────────────────
    Builders
@@ -137,6 +149,85 @@ const folder = (badge?: GlyphMark[]): GlyphDef => ({
   open: [FOLDER_OPEN_BACK, FOLDER_OPEN_FRONT],
   badge,
 });
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   Brand marks — flat fills, 1–3 per-theme tokens, same 16-unit grid and padding.
+   Drawn for Lume, simplified for 15–18px; licences in THIRD-PARTY-NOTICES.md.
+   ───────────────────────────────────────────────────────────────────────────── */
+
+const paint = (n: 1 | 2 | 3, d: string, extra: Partial<GlyphMark> = {}): GlyphMark => ({ d, paint: n, ...extra });
+const paintDot = (n: 1 | 2 | 3, cx: number, cy: number, r: number): GlyphMark => ({ circle: { cx, cy, r }, paint: n });
+
+/** Rounded 13-unit square (R = 1.5), inset by `i` units. */
+const square = (i: number) =>
+  `M${3 + i} ${1.5 + i}h${10 - 2 * i}a1.5 1.5 0 0 1 1.5 1.5v${10 - 2 * i}a1.5 1.5 0 0 1-1.5 1.5H${3 + i}a1.5 1.5 0 0 1-1.5-1.5V${3 + i}a1.5 1.5 0 0 1 1.5-1.5Z`;
+
+/** Eight-tooth gear ring for the Rust mark. */
+function gearPath(): string {
+  const at = (deg: number, r: number) => {
+    const a = (deg * Math.PI) / 180;
+    return +(8 + r * Math.cos(a)).toFixed(2) + " " + +(8 + r * Math.sin(a)).toFixed(2);
+  };
+  const points: string[] = [];
+  for (let i = 0; i < 8; i++) {
+    const a = i * 45 - 90;
+    points.push(at(a - 16, 6.05), at(a - 8, 7.25), at(a + 8, 7.25), at(a + 16, 6.05));
+  }
+  return "M" + points.join("L") + "Z";
+}
+
+/** One Python snake; the second is the same shape turned 180°. */
+const SNAKE =
+  "M8 1.25C5.2 1.25 4.6 2.4 4.6 3.6V5.4H8.2V6.1H3.4C2.1 6.1 1.25 7.1 1.25 8.9 1.25 10.8 2.1 11.75 3.4 11.75H4.6V9.9C4.6 8.6 5.5 7.55 6.8 7.55H9.6C10.7 7.55 11.4 6.8 11.4 5.8V3.6C11.4 2.4 10.4 1.6 9.3 1.4 8.9 1.3 8.4 1.25 8 1.25Z M6.3 2.55a.7.7 0 1 0 0 1.4.7.7 0 1 0 0-1.4Z";
+
+const BRAND_TABLE = {
+  /* Go gopher head (adapted, simplified): body 1, eyes and tooth 2, pupils and nose 3. */
+  gopher: {
+    marks: [
+      paintDot(1, 3.1, 3.6, 1.55),
+      paintDot(1, 12.9, 3.6, 1.55),
+      paint(1, "M8 2.1c3.5 0 5.75 2.35 5.75 5.8v4.3c0 1.3-1.05 2.3-2.35 2.3H4.6c-1.3 0-2.35-1-2.35-2.3V7.9C2.25 4.45 4.5 2.1 8 2.1Z"),
+      paintDot(2, 5.55, 6.7, 2.05),
+      paintDot(2, 10.45, 6.7, 2.05),
+      paintDot(3, 6.15, 6.95, 0.9),
+      paintDot(3, 11.05, 6.95, 0.9),
+      paint(3, "M8 8.75c.75 0 1.25.35 1.25.8S8.75 10.4 8 10.4s-1.25-.4-1.25-.85.5-.8 1.25-.8Z"),
+      paint(2, "M7.15 10.55h1.7v1.25a.45.45 0 0 1-.45.45h-.8a.45.45 0 0 1-.45-.45Z"),
+    ],
+  },
+  /* Python: two snakes in the official colours; light themes add an olive edge (3) to the yellow one. */
+  python: {
+    marks: [
+      paint(1, SNAKE, { evenodd: true }),
+      paint(2, SNAKE, { evenodd: true, transform: "rotate(180 8 8)", edge: { paint: 3, width: 1 } }),
+    ],
+  },
+  /* Rust: gear and R in one fill. */
+  "rust-gear": {
+    marks: [
+      paint(1, gearPath() + " M5.6 4.7h3.1a2.05 2.05 0 0 1 1 3.85l1.45 2.75H9.5L8.3 8.9H7.2v2.4H5.6Z M7.2 6v1.65h1.45a.82.82 0 0 0 0-1.65Z", { evenodd: true }),
+    ],
+  },
+  /* Java: Duke — tapered head (1) and round nose (2). */
+  duke: {
+    marks: [
+      paint(1, "M8 1.6c.95 0 1.55.95 2.05 2.25l3.05 7.65c.5 1.3-.4 2.6-1.8 2.6H4.7c-1.4 0-2.3-1.3-1.8-2.6l3.05-7.65C6.45 2.55 7.05 1.6 8 1.6Z"),
+      paintDot(2, 8, 8.7, 2.05),
+    ],
+  },
+  /* JavaScript: logo.js square (1) with black letters (2) and an edge ring (3) for light themes. */
+  "js-logo": {
+    marks: [
+      paint(3, square(0)),
+      paint(1, square(0.8)),
+      { text: "JS", size: 7.6, x: 13.4, y: 13.1, anchor: "end", tracking: -0.03, paint: 2 },
+    ],
+  },
+  /* TypeScript: Lume's own mark — the TS monogram inside a W1 outline tile, in the ts tone. */
+  "ts-tile": {
+    marks: [line(square(0.75)), { text: "TS", size: 7, x: 8, y: 10.5, tracking: -0.02 }],
+  },
+} satisfies Record<string, GlyphDef>;
 
 /** Page with lines of text (W2). */
 const TEXT_LINES = line("M5.5 8h5M5.5 10.25h5M5.5 12.5h3", W2);
@@ -293,6 +384,13 @@ const GLYPH_TABLE = {
     ],
   },
   key: { marks: [ring(5.25, 10.75, 3), line("M7.4 8.6 13.5 2.5M11.25 4.75l1.75 1.75M9.5 6.5l1.25 1.25")] },
+  /* Container image config (Dockerfile, compose files): one shipping container, side view with ribs. */
+  container: {
+    marks: [
+      line("M3.25 4h9.5a1.5 1.5 0 0 1 1.5 1.5v5a1.5 1.5 0 0 1-1.5 1.5h-9.5a1.5 1.5 0 0 1-1.5-1.5v-5A1.5 1.5 0 0 1 3.25 4Z"),
+      line("M4.75 6.25v3.5M7 6.25v3.5M9.25 6.25v3.5M11.5 6.25v3.5", W2),
+    ],
+  },
   git: { marks: [line("M4 2v8.1M12 6a6 6 0 0 1-6 6"), ring(12, 4, 2), ring(4, 12, 2)] },
   /* Folders — one outline, a distinct open silhouette, W2 badges. */
   folder: folder(),
@@ -304,10 +402,13 @@ const GLYPH_TABLE = {
   "folder-media": folder([line("M6.75 7.1v3.8l3.25-1.9Z", W2)]),
   "folder-test": folder([line("M5.25 9.1 7.1 10.9l3.65-3.65", W2)]),
   "folder-config": folder([line("M4.75 7.5h2.6M9.85 7.5h1.4M4.75 10.5h.9M8.15 10.5h3.1", W2), ring(8.6, 7.5, 1.25, W2), ring(6.9, 10.5, 1.25, W2)]),
+  ...BRAND_TABLE,
 } satisfies Record<string, GlyphDef>;
 
 export type GlyphId = keyof typeof GLYPH_TABLE;
 export const GLYPHS: Record<GlyphId, GlyphDef> = GLYPH_TABLE;
+/** Glyphs painted with per-tone brand tokens rather than the tone alone. */
+export const BRAND_GLYPH_IDS = Object.keys(BRAND_TABLE) as GlyphId[];
 export const GLYPH_IDS = Object.keys(GLYPH_TABLE) as GlyphId[];
 
 /** Badge placement for an open folder: centred on the tilted front flap. */
@@ -323,7 +424,7 @@ export const TONE_IDS = [
   "video", "audio", "doc", "slides", "sheet",
   "patch", "shell", "git", "archive", "package", "folder", "muted",
   // v4: own tones for formerly borrowed ones, and per-language monograms.
-  "csv", "font", "db", "disk", "key",
+  "csv", "font", "db", "disk", "key", "docker",
   "java", "kotlin", "swift", "c", "cpp", "csharp", "ruby", "php", "lua", "dart", "scala",
   "elixir", "haskell", "sql", "vue", "svelte", "terraform", "proto", "graphql", "zig", "r",
 ] as const;

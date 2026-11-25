@@ -12,6 +12,9 @@
  *                                             # .file-icon--<tone> rules in
  *                                             # src/styles/file-icons.css
  *
+ * Brand marks (gopher, snakes, Duke, …) paint their parts with BRAND tokens
+ * --fi-<tone>-<n>; FIXED tones keep an official colour in every theme.
+ *
  * Adding a tone: add it here, add the name to TONE_IDS in
  * src/assets/icons/fileGlyphs.ts, then run --write. Report contrast is measured
  * at the tree's 0.92 row opacity against each theme's --bg.
@@ -54,11 +57,26 @@ const CURVE = {
   light: { c: [0.53, 0.105], n: [0.52, 0.105], f: [0.56, 0.105], m: [0.58, 0.105] },
   dark: { c: [0.79, 0.09], n: [0.76, 0.09], f: [0.73, 0.09], m: [0.66, 0.09] },
 };
+// Brand tones that keep an official colour in every theme (not on the curve).
+const FIXED = { docker: ["#1d63ed", "#1d63ed"] };
+
+// Brand-mark paint tokens --fi-<tone>-<n>: [light, dark, role]. "shape" parts must
+// clear 3:1 against the tree background; "detail" parts sit inside a shape;
+// "edge" parts are hairlines that give a pale official colour its edge.
+const BRAND = {
+  "go-1": ["#007a99", "#00add8", "shape"], "go-2": ["#ffffff", "#f3f7f9", "detail"], "go-3": ["#13262e", "#0e1015", "detail"],
+  "py-1": ["#3776ab", "#3776ab", "shape"], "py-2": ["#ffd43b", "#ffd43b", "detail"], "py-3": ["#7a6a00", "transparent", "edge"],
+  "rust-1": ["#a4421a", "#e8875a", "shape"],
+  "java-1": ["#1f2124", "#666c75", "shape"], "java-2": ["#d0281f", "#ff8a7a", "detail"],
+  "js-1": ["#f7df1e", "#f7df1e", "detail"], "js-2": ["#000000", "#000000", "detail"], "js-3": ["#7a6a00", "#f7df1e", "edge"],
+};
+
 function palette() {
   const out = { light: {}, dark: {} };
   for (const [t, [h, cs = 1, k = "c"]] of Object.entries(TONES)) for (const mode of ["light", "dark"]) {
     const [L, C] = CURVE[mode][k]; out[mode][t] = hex(L, C * cs, h);
   }
+  for (const [t, [light, dark]] of Object.entries(FIXED)) { out.light[t] = light; out.dark[t] = dark; }
   return out;
 }
 
@@ -68,7 +86,7 @@ const ROW_OPACITY = 0.92;
 
 function report() {
   const p = palette();
-  for (const tone of Object.keys(TONES)) {
+  for (const tone of Object.keys(p.light)) {
     const cells = Object.entries(BACKGROUNDS).map(([theme, bg]) => {
       const fg = LIGHT_THEMES.has(theme) ? p.light[tone] : p.dark[tone];
       return theme + " " + cr(blend(fg, bg, ROW_OPACITY), bg).toFixed(2);
@@ -79,14 +97,23 @@ function report() {
     const values = Object.values(p[mode]);
     console.log(mode + " duplicates: " + (values.length - new Set(values).size));
   }
+  console.log("\nbrand tokens (shape and edge parts must clear 3:1):");
+  for (const [token, [light, dark, role]] of Object.entries(BRAND)) {
+    const cells = Object.entries(BACKGROUNDS).map(([theme, bg]) => {
+      const fg = LIGHT_THEMES.has(theme) ? light : dark;
+      return theme + " " + (fg.startsWith("#") ? cr(blend(fg, bg, ROW_OPACITY), bg).toFixed(2) : "  -  ");
+    });
+    console.log([token.padEnd(8), light.padEnd(11), dark.padEnd(11), role.padEnd(6), ...cells].join("  "));
+  }
 }
 
 function write() {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
   const file = path.join(root, "src/styles/file-icons.css");
   const p = palette();
-  const tokens = (mode) => Object.keys(TONES).map((t) => "  --fi-" + t + ": " + p[mode][t] + ";").join("\n");
-  const rules = Object.keys(TONES).map((t) => ".file-icon--" + t + " { --file-tone: var(--fi-" + t + "); }").join("\n") + "\n";
+  const brand = (mode) => Object.entries(BRAND).map(([t, v]) => "  --fi-" + t + ": " + v[mode === "light" ? 0 : 1] + ";").join("\n");
+  const tokens = (mode) => Object.keys(p[mode]).map((t) => "  --fi-" + t + ": " + p[mode][t] + ";").join("\n") + "\n" + brand(mode);
+  const rules = Object.keys(p.light).map((t) => ".file-icon--" + t + " { --file-tone: var(--fi-" + t + "); }").join("\n") + "\n";
   const css = fs.readFileSync(file, "utf8");
   const blocks = /:root \{\n[\s\S]*?\n\}\n\n:root\[data-mode="dark"\] \{\n[\s\S]*?\n\}/;
   const toneRules = /(?:\.file-icon--[a-z0-9-]+ \{ --file-tone: var\(--fi-[a-z0-9-]+\); \}\n)+/;

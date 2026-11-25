@@ -4,7 +4,9 @@
  * Inline SVG on a 16×16 grid (geometry in src/assets/icons/fileGlyphs.ts).
  * Languages and data formats are letter monograms; everything else is an
  * outline pictogram (strokes 1.35 / 1.0, radius 1.5). Every mark is painted in
- * one colour: the tone, via currentColor.
+ * one colour: the tone, via currentColor. Brand marks (Go, Python, Rust, Java,
+ * JavaScript) paint each part with a token --fi-<tone>-<n>; Docker's container
+ * pictogram uses the fixed official blue.
  *
  * Palette: one OKLCH curve for every tone, so no tone shouts louder than
  * another. Only the hue changes between tones; lightness and chroma come from
@@ -82,6 +84,19 @@
   --fi-disk: #566d77;
   --fi-folder: #817261;
   --fi-muted: #7e7a73;
+  --fi-docker: #1d63ed;
+  --fi-go-1: #007a99;
+  --fi-go-2: #ffffff;
+  --fi-go-3: #13262e;
+  --fi-py-1: #3776ab;
+  --fi-py-2: #ffd43b;
+  --fi-py-3: #7a6a00;
+  --fi-rust-1: #a4421a;
+  --fi-java-1: #1f2124;
+  --fi-java-2: #d0281f;
+  --fi-js-1: #f7df1e;
+  --fi-js-2: #000000;
+  --fi-js-3: #7a6a00;
 }
 
 :root[data-mode="dark"] {
@@ -142,6 +157,19 @@
   --fi-disk: #a0b5be;
   --fi-folder: #b3a596;
   --fi-muted: #95928c;
+  --fi-docker: #1d63ed;
+  --fi-go-1: #00add8;
+  --fi-go-2: #f3f7f9;
+  --fi-go-3: #0e1015;
+  --fi-py-1: #3776ab;
+  --fi-py-2: #ffd43b;
+  --fi-py-3: transparent;
+  --fi-rust-1: #e8875a;
+  --fi-java-1: #666c75;
+  --fi-java-2: #ff8a7a;
+  --fi-js-1: #f7df1e;
+  --fi-js-2: #000000;
+  --fi-js-3: #f7df1e;
 }
 
 /* ─── Structure ─────────────────────────────────────────────────────────── */
@@ -164,6 +192,11 @@
 /* Three-letter monograms are condensed to 86 %; one step heavier keeps their
    vertical stems as wide as the two-letter ones. */
 .file-icon__type--condensed {
+  font-weight: 800;
+}
+
+/* Letters inside a brand mark (logo.js) follow the mark, not the monogram scale. */
+.file-icon__type--logo {
   font-weight: 800;
 }
 
@@ -225,6 +258,7 @@
 .file-icon--disk { --file-tone: var(--fi-disk); }
 .file-icon--folder { --file-tone: var(--fi-folder); }
 .file-icon--muted { --file-tone: var(--fi-muted); }
+.file-icon--docker { --file-tone: var(--fi-docker); }
 
 /* The tree row reserves 18px for the icon slot (the tree renders at 18px);
    tabs, search headers and quick open render the same family at 15px. */
