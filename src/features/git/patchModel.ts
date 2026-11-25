@@ -39,51 +39,113 @@ export interface ParsedPatch {
   looksValid: boolean;
 }
 
+const C_ESCAPES: Record<string, string> = {
+  a: "\x07",
+  b: "\b",
+  t: "\t",
+  n: "\n",
+  v: "\v",
+  f: "\f",
+  r: "\r",
+};
+
+const utf8 = new TextDecoder();
+
+/**
+ * Read a C-style quoted path starting at `start` (the opening quote). Git
+ * quotes paths with spaces, control or non-ASCII characters and writes every
+ * non-ASCII byte as an octal escape, so the escapes are decoded as UTF-8.
+ */
+function readQuoted(input: string, start: number): { text: string; end: number } {
+  let text = "";
+  let bytes: number[] = [];
+  const flush = () => {
+    if (bytes.length === 0) return;
+    text += utf8.decode(new Uint8Array(bytes));
+    bytes = [];
+  };
+  let index = start + 1;
+  while (index < input.length && input[index] !== '"') {
+    const character = input[index];
+    if (character === "\\" && index + 1 < input.length) {
+      let digits = "";
+      while (digits.length < 3 && /[0-7]/.test(input[index + 1 + digits.length] ?? "")) {
+        digits += input[index + 1 + digits.length];
+      }
+      if (digits) {
+        bytes.push(Number.parseInt(digits, 8) & 0xff);
+        index += 1 + digits.length;
+        continue;
+      }
+      flush();
+      const escaped = input[index + 1];
+      text += C_ESCAPES[escaped] ?? escaped;
+      index += 2;
+      continue;
+    }
+    flush();
+    text += character;
+    index += 1;
+  }
+  flush();
+  return { text, end: Math.min(input.length, index + 1) };
+}
+
 function tokenize(input: string): string[] {
   const tokens: string[] = [];
-  let current = "";
-  let quoted = false;
-  for (let index = 0; index < input.length; index += 1) {
+  let index = 0;
+  while (index < input.length) {
     const character = input[index];
-    if (quoted) {
-      if (character === "\\" && index + 1 < input.length) {
-        index += 1;
-        current += input[index];
-      } else if (character === '"') {
-        quoted = false;
-      } else {
-        current += character;
-      }
+    if (character === " " || character === "\t") {
+      index += 1;
     } else if (character === '"') {
-      quoted = true;
-    } else if (character === " " || character === "\t") {
-      if (current) {
-        tokens.push(current);
-        current = "";
-      }
+      const quoted = readQuoted(input, index);
+      tokens.push(quoted.text);
+      index = quoted.end;
     } else {
-      current += character;
+      let end = index;
+      while (end < input.length && input[end] !== " " && input[end] !== "\t") end += 1;
+      tokens.push(input.slice(index, end));
+      index = end;
     }
   }
-  if (current) tokens.push(current);
   return tokens;
 }
 
-function cleanPath(raw: string | undefined): string | null {
+/**
+ * Normalise a header path. `stripPrefix` drops git's a/ and b/ markers; the
+ * rename from/to lines carry bare paths, where a leading "a/" is a real folder.
+ */
+function cleanPath(raw: string | undefined, stripPrefix = true): string | null {
   if (!raw) return null;
-  let value = raw;
-  if (value.startsWith('"') && value.endsWith('"')) value = value.slice(1, -1);
-  const tab = value.indexOf("\t");
-  if (tab >= 0) value = value.slice(0, tab);
-  value = value.trim();
+  let value = raw.trim();
+  if (value.startsWith('"')) {
+    value = readQuoted(value, 0).text;
+  } else {
+    const tab = value.indexOf("\t");
+    if (tab >= 0) value = value.slice(0, tab);
+    value = value.trim();
+  }
   if (!value || value === "/dev/null") return null;
-  if (value.startsWith("a/") || value.startsWith("b/")) value = value.slice(2);
+  if (stripPrefix && (value.startsWith("a/") || value.startsWith("b/"))) value = value.slice(2);
   if (!value) return null;
   return value;
 }
 
 function parseGitHeader(rest: string): { oldPath: string | null; newPath: string | null } {
-  const tokens = tokenize(rest.trim());
+  const trimmed = rest.trim();
+  // Unquoted paths may contain spaces ("a/my file b/my file"). Without a rename
+  // both halves are equal, which is also how git itself splits this line.
+  if (!trimmed.startsWith('"') && trimmed.startsWith("a/") && trimmed.length % 2 === 1) {
+    const half = (trimmed.length - 1) / 2;
+    const left = trimmed.slice(0, half);
+    const right = trimmed.slice(half + 1);
+    if (trimmed[half] === " " && right.startsWith("b/") && left.slice(2) === right.slice(2)) {
+      const path = left.slice(2) || null;
+      return { oldPath: path, newPath: path };
+    }
+  }
+  const tokens = tokenize(trimmed);
   if (tokens.length >= 2) {
     return { oldPath: cleanPath(tokens[0]), newPath: cleanPath(tokens[1]) };
   }
@@ -158,6 +220,50 @@ export function parsePatch(input: string): ParsedPatch {
   while (index < lines.length) {
     const line = lines[index];
 
+    // Hunk bodies come first: while a hunk still expects lines, "--- x" is a
+    // removed "-- x" (an SQL or Lua comment), not a new file header.
+    if (hunk) {
+      const first = line.charAt(0);
+      if (first === "+" || first === "-" || first === " " || line === "") {
+        if (oldRemaining <= 0 && newRemaining <= 0) {
+          // Hunk claims to be finished; let the outer loop classify the line.
+          closeHunk();
+          continue;
+        }
+        if (first === "+") {
+          hunk.lines.push({ kind: "add", text: line.slice(1), oldLine: null, newLine });
+          newLine += 1;
+          newRemaining -= 1;
+          current!.additions += 1;
+        } else if (first === "-") {
+          hunk.lines.push({ kind: "del", text: line.slice(1), oldLine, newLine: null });
+          oldLine += 1;
+          oldRemaining -= 1;
+          current!.deletions += 1;
+        } else {
+          hunk.lines.push({
+            kind: "context",
+            text: line === "" ? "" : line.slice(1),
+            oldLine,
+            newLine,
+          });
+          oldLine += 1;
+          newLine += 1;
+          oldRemaining -= 1;
+          newRemaining -= 1;
+        }
+        index += 1;
+        continue;
+      }
+      if (first === "\\") {
+        hunk.lines.push({ kind: "nonewline", text: line.slice(1).trim(), oldLine: null, newLine: null });
+        index += 1;
+        continue;
+      }
+      closeHunk();
+      continue;
+    }
+
     if (line.startsWith("diff --git ")) {
       closeHunk();
       const paths = parseGitHeader(line.slice("diff --git ".length));
@@ -222,58 +328,16 @@ export function parsePatch(input: string): ParsedPatch {
       continue;
     }
 
-    if (hunk) {
-      const first = line.charAt(0);
-      if (first === "+" || first === "-" || first === " " || line === "") {
-        if (oldRemaining <= 0 && newRemaining <= 0) {
-          // Hunk claims to be finished; let the outer loop classify the line.
-          closeHunk();
-          continue;
-        }
-        if (first === "+") {
-          hunk.lines.push({ kind: "add", text: line.slice(1), oldLine: null, newLine });
-          newLine += 1;
-          newRemaining -= 1;
-          current!.additions += 1;
-        } else if (first === "-") {
-          hunk.lines.push({ kind: "del", text: line.slice(1), oldLine, newLine: null });
-          oldLine += 1;
-          oldRemaining -= 1;
-          current!.deletions += 1;
-        } else {
-          hunk.lines.push({
-            kind: "context",
-            text: line === "" ? "" : line.slice(1),
-            oldLine,
-            newLine,
-          });
-          oldLine += 1;
-          newLine += 1;
-          oldRemaining -= 1;
-          newRemaining -= 1;
-        }
-        index += 1;
-        continue;
-      }
-      if (first === "\\") {
-        hunk.lines.push({ kind: "nonewline", text: line.slice(1).trim(), oldLine: null, newLine: null });
-        index += 1;
-        continue;
-      }
-      closeHunk();
-      continue;
-    }
-
     if (line.startsWith("rename from ")) {
       const file = ensureFile();
-      file.oldPath = cleanPath(line.slice("rename from ".length)) ?? file.oldPath;
+      file.oldPath = cleanPath(line.slice("rename from ".length), false) ?? file.oldPath;
       file.meta.push(line);
       index += 1;
       continue;
     }
     if (line.startsWith("rename to ")) {
       const file = ensureFile();
-      file.newPath = cleanPath(line.slice("rename to ".length)) ?? file.newPath;
+      file.newPath = cleanPath(line.slice("rename to ".length), false) ?? file.newPath;
       file.displayPath = file.newPath ?? file.oldPath ?? "(unknown)";
       file.meta.push(line);
       index += 1;

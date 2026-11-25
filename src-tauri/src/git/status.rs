@@ -1,11 +1,11 @@
 //! Repository info and working-tree status.
 
 use git2::{BranchType, Oid};
-use std::path::Path;
 
 use super::repo::{
-    abs_path, build_globs, canonical_workdir, index_status, is_ignored, lossy, open_repo,
-    path_string, short_oid, status_options, workspace_prefix, workspace_rel, worktree_status,
+    abs_path, build_globs, canonical_workdir, has_changes, index_status, is_ignored, open_repo,
+    path_string, short_oid, status_entry_path, status_options, workspace_prefix, workspace_rel,
+    worktree_status,
 };
 use super::{GitInfo, GitStatusEntry};
 
@@ -78,13 +78,18 @@ pub(crate) fn git_info_sync(workspace_path: String) -> Result<Option<GitInfo>, S
     }
 
     let mut remote: Option<String> = None;
-    if let Some(upstream_name) = upstream.as_deref() {
-        if let Some((remote_name, _)) = upstream_name.split_once('/') {
-            if let Ok(handle) = repo.find_remote(remote_name) {
-                if let Some(url) = handle.url() {
-                    remote = Some(url.to_string());
-                }
-            }
+    if upstream.is_some() {
+        // Remote names may contain '/', so read the branch's configured remote
+        // instead of splitting the upstream shorthand at the first slash.
+        let remote_name = branch_name
+            .as_deref()
+            .and_then(|name| {
+                repo.branch_upstream_remote(&format!("refs/heads/{name}"))
+                    .ok()
+            })
+            .and_then(|buf| buf.as_str().map(str::to_string));
+        if let Some(handle) = remote_name.and_then(|name| repo.find_remote(&name).ok()) {
+            remote = handle.url().map(str::to_string);
         }
     }
     if remote.is_none() {
@@ -99,10 +104,9 @@ pub(crate) fn git_info_sync(workspace_path: String) -> Result<Option<GitInfo>, S
         }
     }
 
-    let dirty = match repo.statuses(Some(&mut status_options())) {
-        Ok(statuses) => !statuses.is_empty(),
-        Err(_) => false,
-    };
+    // git_status runs the full listing beside this call; the cheaper check
+    // keeps a refresh from scanning every untracked file twice.
+    let dirty = has_changes(&repo).unwrap_or(false);
 
     let root = path_string(&workdir);
 
@@ -145,7 +149,7 @@ pub(crate) fn git_status_sync(
         if entries.len() >= MAX_STATUS_ENTRIES {
             break;
         }
-        let repo_relative = path_string(Path::new(&lossy(entry.path_bytes())));
+        let repo_relative = status_entry_path(&entry);
         if repo_relative.is_empty() || repo_relative.ends_with('/') {
             // Directories are represented by the files they contain.
             continue;
@@ -157,11 +161,10 @@ pub(crate) fn git_status_sync(
             Some(rel) => rel,
             None => continue,
         };
-        let absolute = abs_path(&workspace, &rel_path);
-        if is_ignored(&globs, &absolute, &rel_path) {
+        if is_ignored(&globs, &rel_path) {
             continue;
         }
-        let path = path_string(&absolute);
+        let path = path_string(&abs_path(&workspace, &rel_path));
         let status = entry.status();
 
         if status.is_conflicted() {
@@ -192,12 +195,13 @@ pub(crate) fn git_status_sync(
         }
     }
 
-    entries.sort_by(|a, b| {
-        a.rel_path
-            .to_lowercase()
-            .cmp(&b.rel_path.to_lowercase())
-            .then_with(|| a.rel_path.cmp(&b.rel_path))
-            .then_with(|| a.staged.cmp(&b.staged))
+    // Lower-case once per entry instead of twice per comparison.
+    entries.sort_by_cached_key(|entry| {
+        (
+            entry.rel_path.to_lowercase(),
+            entry.rel_path.clone(),
+            entry.staged,
+        )
     });
     Ok(entries)
 }
@@ -209,6 +213,7 @@ mod tests {
 
     use crate::git::{git_commit_detail_sync, git_log_sync, git_worktree_diff_sync};
     use std::fs;
+    use std::path::Path;
 
     #[test]
     fn info_on_empty_repository() {
@@ -345,6 +350,85 @@ mod tests {
                 .expect("nested worktree diff");
         assert_eq!(diff.original, "inside\n");
         assert_eq!(diff.modified, "changed inside\n");
+    }
+
+    #[test]
+    fn status_lists_renames_under_their_current_path() {
+        let temp = TempDir::new();
+        let repo = init_repo(&temp);
+        let workdir = repo.workdir().expect("workdir").to_path_buf();
+        write_file(&repo, "a.txt", "same content line\nmore lines here\n");
+        write_file(&repo, "c.txt", "another file body\nwith text\n");
+        commit_all(&repo, "initial");
+
+        // Staged rename (git mv a.txt b.txt) and an unstaged move of c.txt.
+        fs::rename(workdir.join("a.txt"), workdir.join("b.txt")).unwrap();
+        let mut index = repo.index().unwrap();
+        index.remove_path(Path::new("a.txt")).unwrap();
+        index.add_path(Path::new("b.txt")).unwrap();
+        index.write().unwrap();
+        fs::rename(workdir.join("c.txt"), workdir.join("d.txt")).unwrap();
+
+        let entries = git_status_sync(temp.display(), Vec::new()).expect("status");
+        let rows: Vec<(&str, &str, bool)> = entries
+            .iter()
+            .map(|entry| (entry.rel_path.as_str(), entry.status.as_str(), entry.staged))
+            .collect();
+        // Like `git status`: the staged rename shows its new path, and the
+        // unstaged move is a deletion plus an untracked file.
+        assert_eq!(
+            rows,
+            vec![
+                ("b.txt", "renamed", true),
+                ("c.txt", "deleted", false),
+                ("d.txt", "untracked", false),
+            ]
+        );
+    }
+
+    #[test]
+    fn ignore_patterns_only_match_inside_the_workspace() {
+        let temp = TempDir::new();
+        // The workspace itself lives under a folder named like a pattern.
+        let root = temp.path().join("build").join("app");
+        fs::create_dir_all(&root).unwrap();
+        let repo = git2::Repository::init(&root).expect("init");
+        write_file(&repo, "src/main.rs", "fn main() {}\n");
+        write_file(&repo, "build/out.txt", "artifact\n");
+
+        let entries = git_status_sync(root.to_string_lossy().to_string(), vec!["build".into()])
+            .expect("status");
+        let rels: Vec<&str> = entries
+            .iter()
+            .map(|entry| entry.rel_path.as_str())
+            .collect();
+        assert_eq!(rels, vec!["src/main.rs"]);
+    }
+
+    #[test]
+    fn info_dirty_sees_untracked_folders_and_slashed_remote_names() {
+        let temp = TempDir::new();
+        let repo = init_repo(&temp);
+        write_file(&repo, "a.txt", "one\n");
+        let base = commit_all(&repo, "base");
+        repo.remote("alpha", "https://example.com/alpha.git")
+            .unwrap();
+        repo.remote("team/fork", "https://example.com/fork.git")
+            .unwrap();
+        repo.reference("refs/remotes/team/fork/main", base, true, "track")
+            .unwrap();
+        {
+            let mut branch = repo.find_branch("main", BranchType::Local).unwrap();
+            branch.set_upstream(Some("team/fork/main")).unwrap();
+        }
+        let info = git_info_sync(temp.display()).expect("info").expect("repo");
+        assert_eq!(info.upstream.as_deref(), Some("team/fork/main"));
+        assert_eq!(info.remote.as_deref(), Some("https://example.com/fork.git"));
+        assert!(!info.dirty);
+
+        write_file(&repo, "new/deep/file.txt", "untracked\n");
+        let info = git_info_sync(temp.display()).expect("info").expect("repo");
+        assert!(info.dirty, "an untracked folder makes the tree dirty");
     }
 
     #[test]

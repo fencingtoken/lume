@@ -38,6 +38,8 @@ interface DirAcc {
   path: string;
   dirs: Map<string, DirAcc>;
   files: GitTreeFile[];
+  /** File names already placed here; a linear scan was O(n^2) on wide folders. */
+  names: Set<string>;
 }
 
 function compareName(a: { name: string }, b: { name: string }): number {
@@ -49,16 +51,22 @@ function finalizeDir(acc: DirAcc): GitTreeDir {
     .sort(compareName)
     .map(finalizeDir);
   const files = [...acc.files].sort(compareName);
-  const all = [...dirs.flatMap(filesOfDir), ...files];
-  const statuses = STATUS_ORDER.filter((status) => all.some((file) => file.entry.status === status));
+  // Aggregate from the finished children instead of re-flattening the whole
+  // subtree at every level.
+  const present = new Set<GitFileStatus>(files.map((file) => file.entry.status));
+  let count = files.length;
+  for (const dir of dirs) {
+    count += dir.count;
+    for (const status of dir.statuses) present.add(status);
+  }
   return {
     kind: "dir",
     name: acc.name,
     path: acc.path,
     dirs,
     files,
-    count: all.length,
-    statuses,
+    count,
+    statuses: STATUS_ORDER.filter((status) => present.has(status)),
   };
 }
 
@@ -73,7 +81,7 @@ function filesOfDir(dir: GitTreeDir): GitTreeFile[] {
  * never a git entry by itself, only an aggregate of the files below it.
  */
 export function buildGitTree(entries: GitStatusEntry[]): GitTreeNode[] {
-  const root: DirAcc = { name: "", path: "", dirs: new Map(), files: [] };
+  const root: DirAcc = { name: "", path: "", dirs: new Map(), files: [], names: new Set() };
   for (const entry of entries) {
     const segments = entry.relPath.split("/").filter(Boolean);
     if (segments.length === 0) continue;
@@ -83,13 +91,14 @@ export function buildGitTree(entries: GitStatusEntry[]): GitTreeNode[] {
       const path = dir.path ? dir.path + "/" + segment : segment;
       let child = dir.dirs.get(segment);
       if (!child) {
-        child = { name: segment, path, dirs: new Map(), files: [] };
+        child = { name: segment, path, dirs: new Map(), files: [], names: new Set() };
         dir.dirs.set(segment, child);
       }
       dir = child;
     }
     const name = segments[segments.length - 1];
-    if (dir.files.some((file) => file.name === name)) continue;
+    if (dir.names.has(name)) continue;
+    dir.names.add(name);
     dir.files.push({ kind: "file", name, relPath: entry.relPath, entry });
   }
   const finalized = finalizeDir(root);

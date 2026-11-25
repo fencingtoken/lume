@@ -13,6 +13,10 @@ use std::path::{Path, PathBuf};
 pub(super) const MAX_DIFF_BYTES: usize = 1_572_864;
 /// Bytes inspected when deciding whether a blob is binary.
 const BINARY_PROBE: usize = 8 * 1024;
+/// Git treats blobs above core.bigFileThreshold (512 MiB by default) as
+/// binary. Doing the same avoids inflating a multi-gigabyte object only to
+/// show a truncated prefix of it.
+const BIG_FILE_THRESHOLD: usize = 512 * 1024 * 1024;
 
 // ---------------------------------------------------------------------------
 // Repository discovery and path mapping
@@ -125,6 +129,41 @@ pub(super) fn abs_path(workspace: &Path, rel_path: &str) -> PathBuf {
     path
 }
 
+/// Normalise one renderer path. The IPC contract says paths are workspace
+/// relative; anything absolute, climbing (..) or inside .git is rejected
+/// before the filesystem or the index is touched.
+pub(super) fn clean_relative_path(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("No file path was given".into());
+    }
+    let normalized = trimmed.replace('\\', "/");
+    if normalized.starts_with('/') {
+        return Err("Paths must be relative to the workspace".into());
+    }
+    let bytes = normalized.as_bytes();
+    if bytes.len() > 1 && bytes[1] == b':' {
+        return Err("Paths must be relative to the workspace".into());
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    for part in normalized.split('/') {
+        if part.is_empty() || part == "." {
+            continue;
+        }
+        if part == ".." {
+            return Err("Paths must stay inside the workspace".into());
+        }
+        if part.eq_ignore_ascii_case(".git") {
+            return Err("The .git folder cannot be modified".into());
+        }
+        parts.push(part);
+    }
+    if parts.is_empty() {
+        return Err("No file path was given".into());
+    }
+    Ok(parts.join("/"))
+}
+
 // ---------------------------------------------------------------------------
 // Status, ignore and byte helpers
 // ---------------------------------------------------------------------------
@@ -152,24 +191,61 @@ pub(super) fn build_globs(patterns: &[String]) -> GlobSet {
         .unwrap_or_else(|_| GlobSetBuilder::new().build().unwrap())
 }
 
-pub(super) fn is_ignored(globs: &GlobSet, abs: &Path, rel: &str) -> bool {
-    if globs.is_empty() {
-        return false;
-    }
-    globs.is_match(abs) || globs.is_match(rel)
+/// Match the user's ignore patterns against the workspace-relative path only.
+/// A bare pattern such as "build" expands to `**/build/**`; matched against the
+/// absolute path it also hit ancestors, hiding every entry of a workspace that
+/// lives under a folder with such a name (~/build/app).
+pub(super) fn is_ignored(globs: &GlobSet, rel: &str) -> bool {
+    !globs.is_empty() && globs.is_match(rel)
 }
 
 pub(super) fn status_options() -> StatusOptions {
     let mut options = StatusOptions::new();
+    // Worktree rename detection stays off, as in `git status`: pairing deleted
+    // tracked files with untracked ones hashed every untracked file on each
+    // refresh, and the paired row hid the new path from the list.
     options
         .include_untracked(true)
         .recurse_untracked_dirs(true)
         .include_ignored(false)
         .exclude_submodules(false)
         .renames_head_to_index(true)
-        .renames_index_to_workdir(true)
+        .renames_index_to_workdir(false)
         .update_index(false);
     options
+}
+
+/// True when the repository has any staged, unstaged or untracked change.
+///
+/// Only emptiness matters here, so untracked folders are not expanded and no
+/// rename detection runs; the answer is the same as for `status_options`.
+pub(super) fn has_changes(repo: &Repository) -> Result<bool, git2::Error> {
+    let mut options = StatusOptions::new();
+    options
+        .include_untracked(true)
+        .recurse_untracked_dirs(false)
+        .include_ignored(false)
+        .exclude_submodules(false)
+        .update_index(false);
+    repo.statuses(Some(&mut options))
+        .map(|statuses| !statuses.is_empty())
+}
+
+/// Workdir-relative path of a status entry as it exists now.
+///
+/// `StatusEntry::path_bytes` reports the old side of a rename, which listed a
+/// staged rename under a path that is gone and made it impossible to act on.
+pub(super) fn status_entry_path(entry: &git2::StatusEntry<'_>) -> String {
+    let current = entry
+        .index_to_workdir()
+        .and_then(|delta| delta.new_file().path_bytes())
+        .or_else(|| {
+            entry
+                .head_to_index()
+                .and_then(|delta| delta.new_file().path_bytes())
+        })
+        .unwrap_or_else(|| entry.path_bytes());
+    path_string(Path::new(&lossy(current)))
 }
 
 pub(super) fn index_status(status: Status) -> Option<&'static str> {
@@ -245,11 +321,25 @@ pub(super) fn resolve_commit<'a>(
         .map_err(|_| "The object is not a commit".to_string())
 }
 
+fn blob_is_big(repo: &Repository, oid: Oid) -> bool {
+    repo.odb()
+        .and_then(|odb| odb.read_header(oid))
+        .map(|(size, _)| size > BIG_FILE_THRESHOLD)
+        .unwrap_or(false)
+}
+
+/// Blob bytes for one diff side, already capped to what a diff can show.
 pub(super) fn read_commit_blob(repo: &Repository, oid: Oid) -> Option<Vec<u8>> {
     if oid.is_zero() {
         return None;
     }
-    repo.find_blob(oid).ok().map(|blob| blob.content().to_vec())
+    if blob_is_big(repo, oid) {
+        // A lone NUL byte makes build_diff report the side as binary.
+        return Some(vec![0]);
+    }
+    repo.find_blob(oid)
+        .ok()
+        .map(|blob| capped(blob.content()).to_vec())
 }
 
 pub(super) fn delta_paths(delta: &git2::DiffDelta<'_>) -> (String, Option<String>) {
@@ -276,6 +366,9 @@ pub(super) fn delta_is_binary(repo: &Repository, delta: &git2::DiffDelta<'_>) ->
     for oid in candidates {
         if oid.is_zero() {
             continue;
+        }
+        if blob_is_big(repo, oid) {
+            return true;
         }
         if let Ok(blob) = repo.find_blob(oid) {
             if is_binary_bytes(blob.content()) {

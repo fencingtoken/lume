@@ -1,8 +1,10 @@
 //! Branch listing and checkout for the title-bar switcher.
 
-use git2::{build::CheckoutBuilder, BranchType, Repository};
+use git2::{build::CheckoutBuilder, BranchType, Oid, Repository};
+use std::fs;
+use std::path::Path;
 
-use super::repo::{open_for_write, open_repo, status_options};
+use super::repo::{has_changes, open_for_write, open_repo};
 use super::{GitBranch, GitBranches, GitCheckoutResult};
 
 /// Upper bound for the branch switcher list (local + remote refs).
@@ -31,11 +33,11 @@ pub(crate) fn git_branches_sync(
     let (repo, _workspace) = open_repo(&workspace_path)?;
     let current = current_branch(&repo);
     let include_remote = include_remote.unwrap_or(false);
-    let mut branches: Vec<GitBranch> = Vec::new();
+    let mut branches: Vec<(GitBranch, Option<(Oid, Oid)>)> = Vec::new();
 
     if let Ok(local) = repo.branches(Some(BranchType::Local)) {
         for (branch, _) in local.flatten() {
-            if let Some(entry) = branch_entry(&repo, &branch, false, current.as_deref()) {
+            if let Some(entry) = branch_entry(&branch, false, current.as_deref()) {
                 branches.push(entry);
             }
         }
@@ -55,7 +57,7 @@ pub(crate) fn git_branches_sync(
             }
             remote_count += 1;
             if include_remote {
-                if let Some(entry) = branch_entry(&repo, &branch, true, current.as_deref()) {
+                if let Some(entry) = branch_entry(&branch, true, current.as_deref()) {
                     branches.push(entry);
                 }
             }
@@ -64,7 +66,7 @@ pub(crate) fn git_branches_sync(
 
     // The current branch always leads; everything else is most-recent first so
     // the popover can show a useful Recent section without its own sort.
-    branches.sort_by(|a, b| {
+    branches.sort_by(|(a, _), (b, _)| {
         b.is_current
             .cmp(&a.is_current)
             .then_with(|| b.last_commit_time.cmp(&a.last_commit_time))
@@ -72,6 +74,20 @@ pub(crate) fn git_branches_sync(
             .then_with(|| a.is_remote.cmp(&b.is_remote))
     });
     branches.truncate(MAX_BRANCHES);
+    // Ahead/behind walks the commit graph, so it only runs for the rows that
+    // survive the cap instead of for every branch in a large repository.
+    let branches: Vec<GitBranch> = branches
+        .into_iter()
+        .map(|(mut branch, tips)| {
+            if let Some((local_oid, upstream_oid)) = tips {
+                if let Ok((a, b)) = repo.graph_ahead_behind(local_oid, upstream_oid) {
+                    branch.ahead = a.min(u32::MAX as usize) as u32;
+                    branch.behind = b.min(u32::MAX as usize) as u32;
+                }
+            }
+            branch
+        })
+        .collect();
 
     Ok(GitBranches {
         current,
@@ -87,12 +103,13 @@ fn current_branch(repo: &Repository) -> Option<String> {
         .and_then(|head| head.shorthand().map(str::to_string))
 }
 
+/// One switcher row plus the (local, upstream) tips its ahead/behind counts
+/// are computed from once the list has been capped.
 fn branch_entry(
-    repo: &Repository,
     branch: &git2::Branch<'_>,
     is_remote: bool,
     current: Option<&str>,
-) -> Option<GitBranch> {
+) -> Option<(GitBranch, Option<(Oid, Oid)>)> {
     let name = branch.name().ok().flatten()?.to_string();
     // refs/remotes/origin/HEAD is a symbolic alias of another remote branch.
     if is_remote && name.ends_with("/HEAD") {
@@ -103,8 +120,7 @@ fn branch_entry(
 
     let mut is_current = false;
     let mut upstream = None;
-    let mut ahead = 0u32;
-    let mut behind = 0u32;
+    let mut tips = None;
     if is_remote {
         // A remote ref is never checked out directly; its local counterpart is.
     } else {
@@ -114,10 +130,7 @@ fn branch_entry(
             if let (Some(local_oid), Some(upstream_oid)) =
                 (reference.target(), tracking.get().target())
             {
-                if let Ok((a, b)) = repo.graph_ahead_behind(local_oid, upstream_oid) {
-                    ahead = a.min(u32::MAX as usize) as u32;
-                    behind = b.min(u32::MAX as usize) as u32;
-                }
+                tips = Some((local_oid, upstream_oid));
             }
         }
     }
@@ -128,24 +141,57 @@ fn branch_entry(
         .map(|commit| commit.time().seconds().saturating_mul(1000))
         .unwrap_or(0);
 
-    Some(GitBranch {
-        name,
-        full_name,
-        is_remote,
-        is_current,
-        upstream,
-        ahead,
-        behind,
-        last_commit_time,
-    })
+    Some((
+        GitBranch {
+            name,
+            full_name,
+            is_remote,
+            is_current,
+            upstream,
+            ahead: 0,
+            behind: 0,
+            last_commit_time,
+        },
+        tips,
+    ))
 }
 
 /// Cheap dirty check shared by checkout: any status entry (staged, worktree or
 /// untracked) means the working tree must not be switched under the user.
 fn worktree_has_changes(repo: &Repository) -> Result<bool, String> {
-    repo.statuses(Some(&mut status_options()))
-        .map(|statuses| !statuses.is_empty())
-        .map_err(|e| format!("Cannot read the git status ({e})"))
+    has_changes(repo).map_err(|e| format!("Cannot read the git status ({e})"))
+}
+
+/// Folder of another worktree whose HEAD is `full_name`. Git refuses to check
+/// a branch out twice: a commit in one worktree would move the other's HEAD
+/// out from under its index and files.
+fn checked_out_elsewhere(repo: &Repository, full_name: &str) -> Option<String> {
+    let own_gitdir = fs::canonicalize(repo.path()).ok();
+    // The main worktree owns the common dir; linked ones are listed there.
+    let mut others: Vec<Repository> = Vec::new();
+    if let Ok(main) = Repository::open(repo.commondir()) {
+        others.push(main);
+    }
+    if let Ok(names) = repo.worktrees() {
+        for name in names.iter().flatten() {
+            if let Ok(linked) = repo
+                .find_worktree(name)
+                .and_then(|worktree| Repository::open_from_worktree(&worktree))
+            {
+                others.push(linked);
+            }
+        }
+    }
+    others.into_iter().find_map(|other| {
+        if other.is_bare() || fs::canonicalize(other.path()).ok() == own_gitdir {
+            return None;
+        }
+        let head = other.find_reference("HEAD").ok()?;
+        if head.symbolic_target() != Some(full_name) {
+            return None;
+        }
+        Some(other.workdir().map(Path::display)?.to_string())
+    })
 }
 
 fn normalize_branch_name(raw: &str) -> Result<String, String> {
@@ -217,10 +263,17 @@ pub(crate) fn git_checkout_sync(
             let remote = repo
                 .find_branch(&requested, BranchType::Remote)
                 .map_err(|_| format!("Branch \"{requested}\" does not exist"))?;
-            // origin/feature/x -> feature/x
-            let local_name = requested
-                .split_once('/')
-                .map(|(_, rest)| rest.to_string())
+            // origin/feature/x -> feature/x. Remote names may contain '/', so
+            // ask which remote owns the ref before falling back to the first
+            // slash.
+            let owner = remote
+                .get()
+                .name()
+                .and_then(|full_name| repo.branch_remote_name(full_name).ok())
+                .and_then(|buf| buf.as_str().map(|name| format!("{name}/")));
+            let local_name = owner
+                .and_then(|owner| requested.strip_prefix(owner.as_str()).map(str::to_string))
+                .or_else(|| requested.split_once('/').map(|(_, rest)| rest.to_string()))
                 .filter(|rest| !rest.is_empty())
                 .ok_or_else(|| "This remote branch has no local name".to_string())?;
             if repo.find_branch(&local_name, BranchType::Local).is_err() {
@@ -241,6 +294,11 @@ pub(crate) fn git_checkout_sync(
 
     if current.as_deref() == Some(local_name.as_str()) {
         return Ok(GitCheckoutResult { branch: local_name });
+    }
+    if let Some(location) = checked_out_elsewhere(&repo, &target_ref) {
+        return Err(format!(
+            "Branch \"{local_name}\" is already checked out in another worktree ({location})"
+        ));
     }
 
     // Check out the target tree while HEAD still points at the old branch, then
@@ -502,6 +560,62 @@ mod tests {
         assert_eq!(repo.head().unwrap().shorthand(), Some("main"));
         assert!(workdir.join("scratch.txt").exists());
         let _ = fs::remove_file(workdir.join("scratch.txt"));
+    }
+
+    #[test]
+    fn checkout_of_a_remote_branch_strips_a_slashed_remote_name() {
+        let temp = TempDir::new();
+        let repo = init_repo(&temp);
+        write_file(&repo, "a.txt", "main\n");
+        let base = commit_all(&repo, "base");
+        repo.remote("team/fork", "https://example.com/fork.git")
+            .expect("remote");
+        repo.reference("refs/remotes/team/fork/feature", base, true, "fetch")
+            .expect("remote ref");
+
+        let result = git_checkout(temp.display(), "team/fork/feature".into()).expect("checkout");
+        assert_eq!(result.branch, "feature");
+        let local = repo
+            .find_branch("feature", BranchType::Local)
+            .expect("local branch");
+        assert_eq!(
+            local.upstream().expect("upstream").name().unwrap(),
+            Some("team/fork/feature")
+        );
+    }
+
+    #[test]
+    fn checkout_refuses_a_branch_checked_out_in_another_worktree() {
+        let temp = TempDir::new();
+        let linked_parent = TempDir::new();
+        let repo = init_repo(&temp);
+        write_file(&repo, "a.txt", "main\n");
+        let base = commit_all(&repo, "base");
+        {
+            let base_commit = repo.find_commit(base).expect("base commit");
+            repo.branch("feature", &base_commit, false)
+                .expect("feature");
+            repo.branch("free", &base_commit, false).expect("free");
+        }
+        let linked = linked_parent.path().join("feature-tree");
+        {
+            let feature = repo.find_reference("refs/heads/feature").expect("ref");
+            let mut options = git2::WorktreeAddOptions::new();
+            options.reference(Some(&feature));
+            repo.worktree("feature-tree", &linked, Some(&options))
+                .expect("linked worktree");
+        }
+
+        let error = git_checkout(temp.display(), "feature".into()).expect_err("in use");
+        assert!(error.contains("another worktree"), "{error}");
+        assert_eq!(repo.head().unwrap().shorthand(), Some("main"));
+
+        // The same rule applies from inside the linked worktree.
+        let linked_path = linked.to_string_lossy().to_string();
+        let error = git_checkout(linked_path.clone(), "main".into()).expect_err("main in use");
+        assert!(error.contains("another worktree"), "{error}");
+        let switched = git_checkout(linked_path, "free".into()).expect("free branch");
+        assert_eq!(switched.branch, "free");
     }
 
     #[test]

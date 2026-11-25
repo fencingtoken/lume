@@ -62,7 +62,13 @@ export function DiffViewer({ tab, workspace }: ViewerProps) {
   // A diff tab in a multi-root group belongs to the root that owns its path.
   const rootPath = rootPathForFile(workspace, absolutePath);
 
-  const [diff, setDiff] = useState<GitDiff | null>(null);
+  // The loaded diff remembers which file it belongs to. A refresh of the same
+  // file keeps it on screen (no spinner flash, no CodeMirror rebuild, scroll
+  // kept) while a different target never shows the previous file's contents.
+  const targetKey = rootPath + "\u0000" + (commitId ?? "") + "\u0000" + relPath;
+  const [loaded, setLoaded] = useState<{ key: string; diff: GitDiff | null } | null>(null);
+  const diff = loaded?.key === targetKey ? loaded.diff : null;
+  const historyRequest = useRef(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
@@ -85,6 +91,15 @@ export function DiffViewer({ tab, workspace }: ViewerProps) {
       normalizeSlashes(relPath).startsWith(path + "/"),
   );
   useEffect(() => {
+    setHistoryLoading(false);
+    setHistoryMenu(null);
+    // Leaving the file (or the tab unmounting) invalidates a pending history read.
+    return () => {
+      historyRequest.current += 1;
+    };
+  }, [targetKey]);
+
+  useEffect(() => {
     if (!diffTarget || !fsRelevant) return;
     setReload((value) => value + 1);
   }, [workspaceFsRevision, fsRelevant, diffTarget]);
@@ -100,11 +115,11 @@ export function DiffViewer({ tab, workspace }: ViewerProps) {
     request
       .then((next) => {
         if (cancelled) return;
-        setDiff(next);
+        setLoaded({ key: targetKey, diff: next });
       })
       .catch((reason: unknown) => {
         if (cancelled) return;
-        setDiff(null);
+        setLoaded(null);
         setError(errorMessage(reason));
       })
       .finally(() => {
@@ -113,7 +128,7 @@ export function DiffViewer({ tab, workspace }: ViewerProps) {
     return () => {
       cancelled = true;
     };
-  }, [rootPath, relPath, commitId, refreshToken, gitMetadataVersion, reload]);
+  }, [rootPath, relPath, commitId, targetKey, refreshToken, gitMetadataVersion, reload]);
 
   const changeMode = (next: DiffMode) => {
     setMode(next);
@@ -132,15 +147,19 @@ export function DiffViewer({ tab, workspace }: ViewerProps) {
 
   const openFileHistory = async (event: React.MouseEvent<HTMLButtonElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
+    // A slow history read must not pop a menu for a file the tab has left.
+    const request = historyRequest.current + 1;
+    historyRequest.current = request;
     setHistoryLoading(true);
+    let items: GitCommit[] = [];
     try {
-      const items = await api.gitFileHistory(rootPath, relPath, 30);
-      setHistoryMenu({ x: rect.left, y: rect.bottom + 6, items });
+      items = await api.gitFileHistory(rootPath, relPath, 30);
     } catch {
-      setHistoryMenu({ x: rect.left, y: rect.bottom + 6, items: [] });
-    } finally {
-      setHistoryLoading(false);
+      items = [];
     }
+    if (historyRequest.current !== request) return;
+    setHistoryLoading(false);
+    setHistoryMenu({ x: rect.left, y: rect.bottom + 6, items });
   };
 
   const historyItems: MenuEntry[] = historyMenu
@@ -242,7 +261,7 @@ export function DiffViewer({ tab, workspace }: ViewerProps) {
       </header>
 
       <div className="diff-body">
-        {loading ? (
+        {loading && !diff ? (
           <div className="diff-state">
             <Spinner size={16} />
             <span>{t("common.loading")}</span>

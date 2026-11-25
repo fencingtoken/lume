@@ -131,10 +131,13 @@ export function FileCompareViewer({ tab }: ViewerProps) {
     bothReady && !blocked && displayLeft!.content === displayRight!.content;
   const canDiff = bothReady && !blocked && !identical;
 
+  // Depend on the blocked kind, not the per-render object: the LCS pass is the
+  // heaviest work here and used to rerun on every change-navigation step.
+  const blockedKind = blocked?.kind ?? null;
   const stats = useMemo(() => {
-    if (!displayLeft || !displayRight || blocked) return { additions: 0, deletions: 0 };
+    if (!displayLeft || !displayRight || blockedKind) return { additions: 0, deletions: 0 };
     return countLineStats(displayLeft.content ?? "", displayRight.content ?? "");
-  }, [displayLeft, displayRight, blocked]);
+  }, [displayLeft, displayRight, blockedKind]);
 
   const changeMode = (next: DiffMode) => {
     setMode(next);

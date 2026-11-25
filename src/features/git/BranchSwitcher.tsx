@@ -133,6 +133,7 @@ export function BranchSwitcher() {
   const listRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const requestRef = useRef(0);
+  const keyboardNavRef = useRef(false);
 
   const load = useCallback(
     async (includeRemote: boolean) => {
@@ -293,6 +294,26 @@ export function BranchSwitcher() {
     if (activeIndex >= rows.length) setActiveIndex(Math.max(0, rows.length - 1));
   }, [rows.length, activeIndex]);
 
+  useEffect(() => {
+    // Keep the keyboard-selected row visible while arrowing through a long
+    // list. Hover also moves the active row, but must not scroll under the mouse.
+    if (!open || !keyboardNavRef.current) return;
+    keyboardNavRef.current = false;
+    listRef.current
+      ?.querySelector<HTMLElement>("#branch-row-" + activeIndex)
+      ?.scrollIntoView({ block: "nearest" });
+  }, [open, activeIndex]);
+
+  useEffect(() => {
+    // Branches belong to one repository: after a workspace switch the cached
+    // rows (and a pending reply) must not be offered for checkout in another.
+    requestRef.current += 1;
+    setData(null);
+    setLoading(false);
+    setRemoteLoading(false);
+    setOpen(false);
+  }, [rootPath]);
+
   const measure = useCallback(() => {
     const chip = chipRef.current;
     const popover = popRef.current;
@@ -382,6 +403,7 @@ export function BranchSwitcher() {
         event.preventDefault();
         event.stopPropagation();
         const delta = event.key === "ArrowDown" ? 1 : -1;
+        keyboardNavRef.current = true;
         setActiveIndex((index) => (index + delta + rows.length) % rows.length);
         return;
       }
@@ -508,8 +530,14 @@ export function BranchSwitcher() {
                     {query.trim() ? t("branch.noMatches") : t("branch.none")}
                   </div>
                 ) : (
-                  sections.map((section) => {
-                    const sectionRows = rows.filter((row) => row.section === section.key);
+                  sections.map((section, sectionIndex) => {
+                    // Rows are flattened in section order, so a section's rows
+                    // start after all previous sections. Filtering and indexOf
+                    // per row was O(n^2) on every hover over large remote lists.
+                    const offset = sections
+                      .slice(0, sectionIndex)
+                      .reduce((total, previous) => total + previous.branches.length, 0);
+                    const sectionRows = rows.slice(offset, offset + section.branches.length);
                     return (
                       <div
                         key={section.key}
@@ -523,8 +551,8 @@ export function BranchSwitcher() {
                             {section.branches.length}
                           </span>
                         </div>
-                        {sectionRows.map((row) => {
-                          const index = rows.indexOf(row);
+                        {sectionRows.map((row, rowIndex) => {
+                          const index = offset + rowIndex;
                           const branch = row.branch;
                           return (
                             <button

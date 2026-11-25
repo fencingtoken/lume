@@ -86,9 +86,26 @@ function errorMessage(error: unknown): string {
   return String(error);
 }
 
+const EMPTY_STATUS: GitStatusEntry[] = [];
+
+interface GroupedStatuses {
+  staged: GitStatusEntry[];
+  changed: GitStatusEntry[];
+  untracked: GitStatusEntry[];
+  conflicted: GitStatusEntry[];
+  total: number;
+}
+
+// Status lists are immutable store snapshots, so the buckets can be cached by
+// identity. Stable bucket arrays let ChangesSection keep its memoized tree
+// instead of rebuilding every section on each keystroke in the composer.
+const groupedCache = new WeakMap<GitStatusEntry[], GroupedStatuses>();
+
 /** Bucket a status list into the four Changes sections (per root for groups). */
-function groupStatuses(all: GitStatusEntry[]) {
-  return {
+function groupStatuses(all: GitStatusEntry[]): GroupedStatuses {
+  const cached = groupedCache.get(all);
+  if (cached) return cached;
+  const grouped = {
     staged: all.filter((entry) => entry.staged && entry.status !== "conflicted"),
     changed: all.filter(
       (entry) => !entry.staged && entry.status !== "untracked" && entry.status !== "conflicted",
@@ -97,6 +114,8 @@ function groupStatuses(all: GitStatusEntry[]) {
     conflicted: all.filter((entry) => entry.status === "conflicted"),
     total: all.length,
   };
+  groupedCache.set(all, grouped);
+  return grouped;
 }
 
 export function GitPanel() {
@@ -117,7 +136,7 @@ export function GitPanel() {
   const rootGitStatus = useAppStore((state) => state.rootGitStatus);
   const refreshGit = useAppStore((state) => state.refreshGit);
   const refreshToken = useAppStore((state) => state.refreshToken);
-  const gitVersion = useAppStore((state) => state.gitVersion);
+  const gitMetadataVersion = useAppStore((state) => state.gitMetadataVersion);
   const openDiff = useAppStore((state) => state.openDiff);
   const openFile = useAppStore((state) => state.openFile);
   const openCommit = useAppStore((state) => state.openCommit);
@@ -163,6 +182,13 @@ export function GitPanel() {
   );
   const historyWorkspacePath = isMulti ? (activeHistoryRoot?.path ?? null) : workspacePath;
   const historyIsRepo = isMulti ? Boolean(activeHistoryRoot?.isGit) : Boolean(workspace?.isGit);
+  // History only changes when HEAD or refs move. gitVersion bumps on every
+  // status refresh (each filesystem batch), which re-read the whole log; the
+  // .git watcher marker plus the HEAD id (commits made in Lume, the browser
+  // mock without a watcher) cover the real changes.
+  const historyHead = isMulti
+    ? (activeHistoryRoot ? rootGitInfo[activeHistoryRoot.id]?.head : null) ?? null
+    : info?.head ?? null;
 
   const hasWorkspace = Boolean(workspace && workspacePath);
   const isRepo = isMulti ? gitRoots.length > 0 : Boolean(workspace?.isGit) && info !== null;
@@ -228,15 +254,15 @@ export function GitPanel() {
     return () => {
       cancelled = true;
     };
-  }, [tab, historyWorkspacePath, historyIsRepo, historyLimit, gitVersion, historyNonce]);
+  }, [tab, historyWorkspacePath, historyIsRepo, historyLimit, gitMetadataVersion, historyHead, historyNonce]);
 
-  const grouped = useMemo(() => groupStatuses(entries ?? []), [entries]);
+  const grouped = useMemo(() => groupStatuses(entries ?? EMPTY_STATUS), [entries]);
 
-  const changeEntries = entries ?? [];
+  const changeEntries = entries ?? EMPTY_STATUS;
   const allStatuses = useMemo(
     () =>
       isMulti
-        ? gitRoots.flatMap((root) => rootGitStatus[root.id] ?? [])
+        ? gitRoots.flatMap((root) => rootGitStatus[root.id] ?? EMPTY_STATUS)
         : changeEntries,
     [isMulti, gitRoots, rootGitStatus, changeEntries],
   );
@@ -246,7 +272,7 @@ export function GitPanel() {
   const allDirKeys = useMemo(() => {
     const keys = new Set<string>();
     const sources = isMulti
-      ? gitRoots.map((root) => rootGitStatus[root.id] ?? [])
+      ? gitRoots.map((root) => rootGitStatus[root.id] ?? EMPTY_STATUS)
       : [changeEntries];
     for (const statuses of sources) {
       const groups = groupStatuses(statuses);
@@ -306,7 +332,7 @@ export function GitPanel() {
       gitRoots.map((root) => ({
         path: root.path,
         name: root.name,
-        staged: (rootGitStatus[root.id] ?? []).filter(
+        staged: (rootGitStatus[root.id] ?? EMPTY_STATUS).filter(
           (entry) => entry.staged && entry.status !== "conflicted",
         ).length,
       })),
@@ -317,14 +343,14 @@ export function GitPanel() {
     return (
       gitRoots.find((root) => root.path === commitRootPath) ??
       gitRoots.find((root) =>
-        (rootGitStatus[root.id] ?? []).some((entry) => entry.staged),
+        (rootGitStatus[root.id] ?? EMPTY_STATUS).some((entry) => entry.staged),
       ) ??
       primaryGitRoot
     );
   }, [isMulti, gitRoots, commitRootPath, rootGitStatus, primaryGitRoot]);
   const activeCommitStatus = activeCommitRoot
     ? isMulti
-      ? rootGitStatus[activeCommitRoot.id] ?? []
+      ? rootGitStatus[activeCommitRoot.id] ?? EMPTY_STATUS
       : changeEntries
     : [];
   const stagedCount = activeCommitStatus.filter(
@@ -465,6 +491,8 @@ export function GitPanel() {
 
   const refresh = () => {
     if (!workspaceId) return;
+    // An explicit refresh also re-reads the log, even when HEAD did not move.
+    if (tab === "history") setHistoryNonce((value) => value + 1);
     setRefreshing(true);
     void refreshGit(workspaceId).finally(() => setRefreshing(false));
   };
@@ -694,7 +722,7 @@ export function GitPanel() {
       <div className="git-roots">
         {roots.map((root) => {
           const rootInfo = rootGitInfo[root.id];
-          const statuses = rootGitStatus[root.id] ?? [];
+          const statuses = rootGitStatus[root.id] ?? EMPTY_STATUS;
           const rootGrouped = groupStatuses(statuses);
           const collapsed = collapsedGitRoots.has(root.id);
           return (

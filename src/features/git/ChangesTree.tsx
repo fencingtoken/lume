@@ -83,10 +83,14 @@ export function ChangesSection({
 }: ChangesSectionProps) {
   const t = useT();
   const treeRef = useRef<HTMLDivElement>(null);
-  const tree = useMemo(() => buildGitTree(entries), [entries]);
+  // Only the active layout is built; both are cheap to rebuild on a toggle.
+  const tree = useMemo(() => (mode === "flat" ? [] : buildGitTree(entries)), [entries, mode]);
   const flatEntries = useMemo(
-    () => [...entries].sort((a, b) => a.relPath.toLowerCase().localeCompare(b.relPath.toLowerCase())),
-    [entries],
+    () =>
+      mode === "flat"
+        ? [...entries].sort((a, b) => a.relPath.toLowerCase().localeCompare(b.relPath.toLowerCase()))
+        : [],
+    [entries, mode],
   );
 
   const actions: ActionSpec[] = useMemo(() => {
@@ -124,7 +128,8 @@ export function ChangesSection({
   /** The action slot is always laid out (never overlaid) so status, path and
    * folder counts never sit underneath a hover control. */
   const renderActions = (node: GitTreeNode, folder: boolean) => {
-    const files = filesInNode(node);
+    // Folder file lists are collected on click; building them for every folder
+    // on every render cost O(files x depth) per keystroke in the composer.
     return (
       <span className={clsx("git-row__actions", actions.length === 0 && "is-empty")}>
         {actions.map((spec) => (
@@ -133,7 +138,7 @@ export function ChangesSection({
             spec={spec}
             folder={folder}
             busy={busy}
-            onTrigger={(event) => trigger(event, spec.action, files)}
+            onTrigger={(event) => trigger(event, spec.action, filesInNode(node))}
           />
         ))}
       </span>
@@ -167,6 +172,9 @@ export function ChangesSection({
         onClick={() => onOpen(entry)}
         onKeyDown={(event) => {
           if (event.key !== "Enter" && event.key !== " ") return;
+          // Enter/Space on a nested stage/discard button must activate that
+          // button, not open the diff (preventDefault here cancelled its click).
+          if (event.target !== event.currentTarget) return;
           event.preventDefault();
           onOpen(entry);
         }}

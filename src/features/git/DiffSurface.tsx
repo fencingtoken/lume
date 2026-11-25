@@ -203,6 +203,10 @@ export const DiffSurface = forwardRef<DiffSurfaceHandle, DiffSurfaceProps>(funct
       if (document.querySelector(".lm-menu, .lm-modal")) return;
       const target = event.target as HTMLElement | null;
       if (target?.closest("input, textarea, select, [contenteditable='true']")) return;
+      // With two diff panes open, only the focused pane's surface navigates;
+      // every mounted surface listens on window.
+      const pane = surfaceRef.current?.closest(".app-viewer__pane");
+      if (!surfaceRef.current?.isConnected || (pane && !pane.classList.contains("is-focused"))) return;
       event.preventDefault();
       event.stopPropagation();
       navigate(event.key === "ArrowDown" ? 1 : -1);

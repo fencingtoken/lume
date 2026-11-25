@@ -1,7 +1,8 @@
 //! Commit history: walking, ref decorations and commit detail.
 
-use git2::{BranchType, Delta, DiffFindOptions, DiffOptions, Oid, Patch, Repository, Sort};
+use git2::{BranchType, Delta, DiffFindOptions, DiffOptions, Oid, Patch, Repository, Sort, Tree};
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 
 use super::repo::{
     canonical_workdir, delta_is_binary, delta_paths, delta_status, lossy, open_repo, repo_path,
@@ -14,8 +15,8 @@ const DEFAULT_FILE_HISTORY_LIMIT: usize = 50;
 const MAX_LIMIT: usize = 500;
 /// Decorations rendered on one history row; keeps the chip row readable.
 const MAX_REFS_PER_COMMIT: usize = 6;
-/// Upper bound for the upstream reachability walk used to flag local-only commits.
-const MAX_UPSTREAM_WALK: usize = 5_000;
+/// Upper bound for the local-only commits collected for one history read.
+const MAX_LOCAL_ONLY: usize = 5_000;
 
 /// Map one full reference name to `(sort_rank, display_name, kind)`.
 /// HEAD decorations sort first, then local branches, remotes and tags.
@@ -35,24 +36,21 @@ fn ref_decoration(full_name: &str) -> Option<(u8, String, &'static str)> {
         .map(|name| (3, name.to_string(), "tag"))
 }
 
-/// Commit decorations shared by one history read: a ref map plus the set of
-/// commits reachable from the HEAD branch upstream (when one exists).
+/// Commit decorations shared by one history read: a ref map plus the commits
+/// of `upstream..HEAD` (when the HEAD branch has an upstream).
 #[derive(Default)]
 struct CommitDecorations {
     refs: HashMap<Oid, Vec<GitCommitRef>>,
-    upstream: Option<HashSet<Oid>>,
+    local_only: Option<HashSet<Oid>>,
 }
 
 impl CommitDecorations {
-    fn decorate(&self, commit: &mut GitCommit) {
-        let Ok(oid) = commit.id.parse::<Oid>() else {
-            return;
-        };
+    fn decorate(&self, oid: Oid, commit: &mut GitCommit) {
         if let Some(refs) = self.refs.get(&oid) {
             commit.refs = refs.clone();
         }
-        if let Some(upstream) = &self.upstream {
-            commit.local_only = !upstream.contains(&oid);
+        if let Some(local_only) = &self.local_only {
+            commit.local_only = local_only.contains(&oid);
         }
     }
 }
@@ -106,10 +104,9 @@ fn collect_refs(repo: &Repository) -> HashMap<Oid, Vec<GitCommitRef>> {
     refs
 }
 
-/// Commits reachable from the upstream of the current HEAD branch, capped so a
-/// huge remote history cannot stall the log. `None` means the branch has no
+/// Tip of the current HEAD branch's upstream. `None` means the branch has no
 /// upstream (or HEAD is detached), so nothing can be called local-only.
-fn upstream_reachable(repo: &Repository) -> Option<HashSet<Oid>> {
+fn upstream_tip(repo: &Repository) -> Option<Oid> {
     let head = repo.head().ok()?;
     if !head.is_branch() {
         return None;
@@ -117,22 +114,31 @@ fn upstream_reachable(repo: &Repository) -> Option<HashSet<Oid>> {
     let branch = repo
         .find_branch(head.shorthand()?, BranchType::Local)
         .ok()?;
-    let upstream_oid = branch.upstream().ok()?.get().target()?;
+    let upstream = branch.upstream().ok()?;
+    upstream.get().target()
+}
+
+/// Commits reachable from HEAD but not from its upstream (`upstream..HEAD`):
+/// for a history walked from HEAD, exactly the local-only ones. The hidden
+/// walk stops near the merge base. Scanning a fixed window of upstream commits
+/// instead cost the same on every read and flagged every commit once HEAD
+/// fell further behind its upstream than that window.
+fn local_only_commits(repo: &Repository, upstream: Oid) -> Option<HashSet<Oid>> {
     let mut revwalk = repo.revwalk().ok()?;
-    revwalk.push(upstream_oid).ok()?;
-    let mut reachable = HashSet::new();
-    for oid in revwalk.take(MAX_UPSTREAM_WALK) {
-        if let Ok(oid) = oid {
-            reachable.insert(oid);
-        }
-    }
-    Some(reachable)
+    revwalk.push_head().ok()?;
+    revwalk.hide(upstream).ok()?;
+    Some(
+        revwalk
+            .take(MAX_LOCAL_ONLY)
+            .filter_map(Result::ok)
+            .collect(),
+    )
 }
 
 fn collect_decorations(repo: &Repository) -> CommitDecorations {
     CommitDecorations {
         refs: collect_refs(repo),
-        upstream: upstream_reachable(repo),
+        local_only: upstream_tip(repo).and_then(|upstream| local_only_commits(repo, upstream)),
     }
 }
 
@@ -163,9 +169,22 @@ fn commit_touches_path(
         .tree()
         .map_err(|_| "Cannot read the commit tree".to_string())?;
     let old_tree = commit.parent(0).ok().and_then(|parent| parent.tree().ok());
+    // Most commits leave the path alone, and equal tree entries (same id and
+    // mode, or absent on both sides) prove it without building a diff. A
+    // changed entry still goes through the diff so the submodule and
+    // type-change rules below decide exactly as before.
+    let entry_key = |tree: Option<&Tree<'_>>| {
+        tree.and_then(|tree| tree.get_path(Path::new(repo_relative)).ok())
+            .map(|entry| (entry.id(), entry.filemode()))
+    };
+    if entry_key(Some(&new_tree)) == entry_key(old_tree.as_ref()) {
+        return Ok(false);
+    }
     let mut options = DiffOptions::new();
+    // Literal match: brackets or a leading "!" in a file name are not patterns.
     options
         .pathspec(repo_relative)
+        .disable_pathspec_match(true)
         .include_typechange(true)
         .ignore_submodules(true);
     let diff = repo
@@ -218,7 +237,7 @@ fn walk_history(
             }
         }
         let mut decorated = commit_to_commit(&commit);
-        decorations.decorate(&mut decorated);
+        decorations.decorate(oid, &mut decorated);
         commits.push(decorated);
     }
     Ok(commits)
@@ -284,7 +303,18 @@ fn commit_detail(repo: &Repository, commit: &git2::Commit<'_>) -> Result<GitComm
     }
 
     let mut decorated = commit_to_commit(commit);
-    collect_decorations(repo).decorate(&mut decorated);
+    if let Some(refs) = collect_refs(repo).remove(&commit.id()) {
+        decorated.refs = refs;
+    }
+    // Any commit can be opened here, not only ones on HEAD's history, so ask
+    // whether the upstream reaches it rather than consulting upstream..HEAD.
+    if let Some(upstream) = upstream_tip(repo) {
+        decorated.local_only = upstream != commit.id()
+            && repo
+                .graph_descendant_of(upstream, commit.id())
+                .map(|reachable| !reachable)
+                .unwrap_or(false);
+    }
     Ok(GitCommitDetail {
         commit: decorated,
         files,
@@ -518,6 +548,79 @@ mod tests {
         assert_eq!(diff.original, "line one\nline two\n");
         assert_eq!(diff.modified, "line one\nline two\nline three\n");
         assert_eq!(diff.status, "modified");
+    }
+
+    #[test]
+    fn local_only_follows_reachability_from_the_upstream() {
+        let temp = TempDir::new();
+        let repo = init_repo(&temp);
+        write_file(&repo, "a.txt", "one\n");
+        let base = commit_all(&repo, "base");
+        write_file(&repo, "a.txt", "two\n");
+        let pushed = commit_all(&repo, "pushed");
+        // origin/main is one commit ahead of the local branch.
+        let ahead = {
+            let tree = repo.find_commit(pushed).unwrap().tree().unwrap();
+            let parent = repo.find_commit(pushed).unwrap();
+            let sig = signature_at(next_commit_time(&repo));
+            repo.commit(None, &sig, &sig, "upstream only", &tree, &[&parent])
+                .unwrap()
+        };
+        repo.remote("origin", "https://example.com/lume.git")
+            .unwrap();
+        repo.reference("refs/remotes/origin/main", ahead, true, "fetch")
+            .unwrap();
+        {
+            let mut main = repo.find_branch("main", BranchType::Local).unwrap();
+            main.set_upstream(Some("origin/main")).unwrap();
+        }
+
+        // Behind the upstream: everything on HEAD is already published.
+        let log = git_log_sync(temp.display(), None, None).expect("log");
+        assert_eq!(log.len(), 2);
+        assert!(log.iter().all(|commit| !commit.local_only));
+
+        // A commit on an unpushed side branch is local-only in its detail.
+        let side = {
+            let parent = repo.find_commit(base).unwrap();
+            let tree = parent.tree().unwrap();
+            let sig = signature_at(next_commit_time(&repo));
+            repo.commit(
+                Some("refs/heads/side"),
+                &sig,
+                &sig,
+                "side",
+                &tree,
+                &[&parent],
+            )
+            .unwrap()
+        };
+        let detail = git_commit_detail_sync(temp.display(), side.to_string()).expect("side");
+        assert!(detail.commit.local_only);
+        let detail = git_commit_detail_sync(temp.display(), base.to_string()).expect("base");
+        assert!(!detail.commit.local_only);
+    }
+
+    #[test]
+    fn file_history_matches_bracketed_paths_literally() {
+        let temp = TempDir::new();
+        let repo = init_repo(&temp);
+        write_file(&repo, "app/[slug]/page.tsx", "one\n");
+        write_file(&repo, "app/s/page.tsx", "one\n");
+        commit_all(&repo, "routes");
+        write_file(&repo, "app/s/page.tsx", "two\n");
+        commit_all(&repo, "plain route");
+
+        // As a pattern, "[slug]" also matched the single-letter folder "s".
+        let history = git_file_history_sync(temp.display(), "app/[slug]/page.tsx".into(), None)
+            .expect("history");
+        let summaries: Vec<&str> = history
+            .iter()
+            .map(|commit| commit.summary.as_str())
+            .collect();
+        assert_eq!(summaries, vec!["routes"]);
+        let folder = git_file_history_sync(temp.display(), "app".into(), None).expect("folder");
+        assert_eq!(folder.len(), 2);
     }
 
     #[test]

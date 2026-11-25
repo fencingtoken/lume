@@ -117,8 +117,12 @@ export function CommitView({ tab, workspace }: ViewerProps) {
   useEffect(() => {
     if (!detail || !selected) {
       setDiff(null);
+      setDiffLoading(false);
       return;
     }
+    // A new commit arrives before the selection effect re-points `selected`;
+    // skip the read for a path this commit does not touch.
+    if (!detail.files.some((file) => file.path === selected)) return;
     let cancelled = false;
     setDiffLoading(true);
     setDiffError(null);
