@@ -5,7 +5,7 @@ import {
   type MutableRefObject,
   type SetStateAction,
 } from "react";
-import { EditorSelection } from "@codemirror/state";
+import { EditorSelection, type EditorState, type SelectionRange } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { useAppStore } from "@/store/appStore";
 import type { NavLocation } from "@/store/navigationHistory";
@@ -15,6 +15,34 @@ import { buildLineAnchorDecorations, clampLine, lineFromHash, setLineAnchor } fr
 import { placeOf } from "../definitionCandidates";
 
 export type RevealAt = (line: number, column?: number, name?: string) => void;
+
+/**
+ * Selection for a line target. With a column (code points or UTF-16 units)
+ * or a name, the cursor lands on that identifier and selects it when the
+ * column points at its start (definition targets).
+ */
+export function lineTargetSelection(
+  state: EditorState,
+  requested: number,
+  column?: number,
+  name?: string,
+): { range: SelectionRange; lineFrom: number; lineNumber: number } {
+  const lineNumber = clampLine(state, requested);
+  const info = state.doc.line(lineNumber);
+  const offset = column !== undefined || name ? resolveColumnOffset(info.text, column, name) : null;
+  let range = EditorSelection.cursor(info.from);
+  if (offset !== null) {
+    const pos = info.from + offset;
+    const word = state.wordAt(pos);
+    range = word && word.from === pos ? EditorSelection.range(word.from, word.to) : EditorSelection.cursor(pos);
+  }
+  return { range, lineFrom: info.from, lineNumber };
+}
+
+/** Scroll effect that centres a line target, shared by mount and later reveals. */
+export function lineTargetScroll(range: SelectionRange) {
+  return EditorView.scrollIntoView(range, { y: "center", yMargin: 40 });
+}
 export type OriginAt = (pos?: number) => NavLocation | null;
 
 interface CodeNavigationOptions {
@@ -42,33 +70,14 @@ export function useCodeNavigation({
   revealAtRef,
   originAtRef,
 }: CodeNavigationOptions) {
-  /**
-   * Reveal a line with the line-anchor flash. With a column (code points or
-   * UTF-16 units) or a name, the cursor lands on that identifier and selects
-   * it when the column points at its start (definition targets).
-   */
+  /** Reveal a line with the line-anchor flash; see lineTargetSelection. */
   const revealAt = useCallback((requested: number, column?: number, name?: string) => {
     const view = viewRef.current;
     if (!view) return;
-    const lineNumber = clampLine(view.state, requested);
-    const info = view.state.doc.line(lineNumber);
-    const offset =
-      column !== undefined || name ? resolveColumnOffset(info.text, column, name) : null;
-    let range = EditorSelection.cursor(info.from);
-    if (offset !== null) {
-      const pos = info.from + offset;
-      const word = view.state.wordAt(pos);
-      range =
-        word && word.from === pos
-          ? EditorSelection.range(word.from, word.to)
-          : EditorSelection.cursor(pos);
-    }
+    const { range, lineFrom, lineNumber } = lineTargetSelection(view.state, requested, column, name);
     view.dispatch({
       selection: EditorSelection.create([range]),
-      effects: [
-        EditorView.scrollIntoView(range, { y: "center", yMargin: 40 }),
-        setLineAnchor.of(buildLineAnchorDecorations(info.from)),
-      ],
+      effects: [lineTargetScroll(range), setLineAnchor.of(buildLineAnchorDecorations(lineFrom))],
     });
     anchorNonceRef.current += 1;
     setAnchor({ line: lineNumber, nonce: anchorNonceRef.current });

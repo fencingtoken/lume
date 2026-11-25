@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
-import { EditorState } from "@codemirror/state";
+import { EditorSelection, EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import clsx from "clsx";
 import { Check, Link2 } from "lucide-react";
@@ -35,6 +35,8 @@ import { useCodeFileLoad } from "./hooks/useCodeFileLoad";
 import { useEditorUndoRedo } from "./hooks/useEditorUndoRedo";
 import { useCodeSymbols } from "./hooks/useCodeSymbols";
 import {
+  lineTargetScroll,
+  lineTargetSelection,
   useCodeNavigation,
   useLineTargetReveal,
   type OriginAt,
@@ -68,6 +70,7 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
   // Captured for the one-time editor mount decision. Reading the live state
   // here would recreate the editor when a line target is consumed.
   const initialTargetLineRef = useRef(targetLine);
+  const initialTargetColumnRef = useRef(targetColumn);
 
   const [status, setStatus] = useState<LoadStatus>("loading");
   const [content, setContent] = useState<FileContent | null>(null);
@@ -291,11 +294,23 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
       }),
     });
 
-    const view = new EditorView({ state, parent: host });
+    // A tab opened at a line (definition jump, search hit, #L42 link) paints
+    // its first frame there instead of at line 1. The line-target effect then
+    // adds the anchor flash without moving the scroll position.
+    const mountLine = initialTargetLineRef.current ?? lineFromHash(window.location.hash);
+    const hasLineTarget = mountLine != null;
+    let mountState = state;
+    let scrollTo: ReturnType<typeof lineTargetScroll> | undefined;
+    if (mountLine != null) {
+      const column = initialTargetLineRef.current != null ? initialTargetColumnRef.current : undefined;
+      const { range } = lineTargetSelection(state, mountLine, column);
+      mountState = state.update({ selection: EditorSelection.create([range]) }).state;
+      scrollTo = lineTargetScroll(range);
+    }
+
+    const view = new EditorView({ state: mountState, parent: host, scrollTo });
     viewRef.current = view;
 
-    const hasLineTarget =
-      initialTargetLineRef.current != null || lineFromHash(window.location.hash) != null;
     if (!hasLineTarget) {
       window.requestAnimationFrame(() => {
         if (viewRef.current === view) restoreReading(view, "reading:" + tab.id);
