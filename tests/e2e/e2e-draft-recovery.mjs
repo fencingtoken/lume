@@ -7,9 +7,9 @@
 // is gone, and reports drafts that hit the 512 KiB / 2 MiB caps.
 //
 // Run with the shared dev server: node tests/e2e/e2e-draft-recovery.mjs
-import { chromium } from "playwright";
+import { baseUrl, frames, getBrowser, quiet, shot, until } from "./harness.mjs";
 
-const base = process.env.LUME_URL ?? "http://127.0.0.1:5183";
+const base = baseUrl;
 const ATLAS = "/Users/demo/atlas";
 const CODE_FILE = ATLAS + "/src/main.rs";
 const RENAMED_FILE = ATLAS + "/src/main-renamed.rs";
@@ -24,7 +24,7 @@ const SESSION_URL = "/?theme=ink&lang=zh";
 const results = [];
 const errors = [];
 
-const browser = await chromium.launch();
+const browser = await getBrowser();
 const context = await browser.newContext({
   viewport: { width: 1440, height: 900 },
   deviceScaleFactor: 2,
@@ -45,7 +45,7 @@ async function step(name, fn) {
   } catch (error) {
     results.push({ name, ok: false, error: String(error).split("\n")[0] });
     console.log("FAIL " + name + " :: " + String(error).split("\n")[0]);
-    await page.screenshot({ path: ".screenshots/draft-recovery-fail.png" }).catch(() => undefined);
+    await shot(page, { path: ".screenshots/draft-recovery-fail.png" }).catch(() => undefined);
   }
 }
 
@@ -55,7 +55,11 @@ async function goto(path, wait = "networkidle") {
 
 async function waitCodeEditor() {
   await page.locator(".cm-content").first().waitFor({ timeout: 15000 });
-  await page.waitForTimeout(500);
+  // The editor mounts before the file text (and a restored draft) arrives.
+  await until(async () => {
+    if (!(await page.locator(".cm-content").first().innerText()).trim()) throw new Error("code editor stayed empty");
+  }, { timeout: 8000 });
+  await quiet(page, { idleMs: 150 });
 }
 
 const dirtyDots = () => page.locator(".tabbar__dirty").count();
@@ -106,14 +110,19 @@ async function typeInCode(text) {
   await page.locator(".cm-content").first().click();
   await page.keyboard.press("Control+End");
   await page.keyboard.insertText(text);
-  await page.waitForTimeout(400);
+  await page.locator(".tabbar__dirty").first().waitFor({ timeout: 5000 }).catch(() => {});
 }
 
 async function saveWithShortcut() {
   const tab = page.locator(".tabbar__tab").filter({ has: page.locator(".tabbar__dirty") }).first();
   if ((await tab.count()) > 0) await tab.click();
   await page.keyboard.press("Meta+s");
-  await page.waitForTimeout(700);
+  // A save either clears the dirty dot or raises a conflict banner.
+  await until(async () => {
+    const dirty = await page.locator(".tabbar__dirty").count();
+    const conflict = await page.locator(".is-conflict").count();
+    if (dirty !== 0 && conflict === 0) throw new Error("save did not settle");
+  }).catch(() => {});
 }
 
 const row = (rel) => page.locator('[data-rel="' + rel + '"]').first();
@@ -128,7 +137,7 @@ async function renameOpenFile(oldRel, newName) {
   await dialog().locator("input").first().fill(newName);
   await page.keyboard.press("Enter");
   await dialog().waitFor({ state: "detached", timeout: 5000 });
-  await page.waitForTimeout(500);
+  await quiet(page, { idleMs: 150 });
 }
 
 /* ------------------------------------------------------------------ */
@@ -173,7 +182,7 @@ await step("reloading restores the draft as a dirty tab with the exact text", as
   if (!text.includes("e2e-draft-crash")) throw new Error("restored editor lost the draft text");
   const restored = await page.locator(".app-toast--draft").innerText({ timeout: 4000 }).catch(() => "");
   if (!restored.includes("已恢复")) throw new Error("no localized restored-draft notice: " + restored);
-  await page.screenshot({ path: ".screenshots/draft-recovery-code-ink.png" });
+  await shot(page, { path: ".screenshots/draft-recovery-code-ink.png" });
 });
 
 /* ------------------------------------------------------------------ */
@@ -202,8 +211,8 @@ await step("a restored draft keeps the mtime so Save reports a conflict", async 
   if (typeof record.savedMtime !== "number") throw new Error("draft has no saved mtime");
   // Simulate another program writing the file while Lume is closed. The mock
   // filesystem survives the reload in sessionStorage (the file was saved above).
+  // The mock touch is synchronous and bumps the mtime by at least 1 s.
   await page.evaluate((path) => window.__lumeMockTouch?.(path), CODE_FILE);
-  await page.waitForTimeout(300);
   await page.reload({ waitUntil: "networkidle" });
   await waitCodeEditor();
   if ((await dirtyDots()) !== 1) throw new Error("draft was not restored after the external change");
@@ -211,10 +220,11 @@ await step("a restored draft keeps the mtime so Save reports a conflict", async 
   await page.keyboard.press("Meta+s");
   await page.locator(".code-banner.is-conflict").waitFor({ timeout: 6000 });
   if (!(await codeText()).includes("e2e-draft-conflict")) throw new Error("conflict discarded the local text");
-  await page.screenshot({ path: ".screenshots/draft-recovery-conflict-linen.png" });
+  await shot(page, { path: ".screenshots/draft-recovery-conflict-linen.png" });
   await page.locator(".code-banner.is-conflict button", { hasText: "从磁盘重新加载" }).click();
-  await page.waitForTimeout(700);
-  if ((await dirtyDots()) !== 0) throw new Error("reload-from-disk did not clear dirty");
+  await until(async () => {
+    if ((await dirtyDots()) !== 0) throw new Error("reload-from-disk did not clear dirty");
+  });
   await waitForNoDraft(CODE_FILE);
 });
 
@@ -226,27 +236,29 @@ await step("Markdown drafts restore into edit mode after a reload", async () => 
   await page.locator(".md-content h1").first().waitFor({ timeout: 15000 });
   await page.locator(".md-toolbar .lm-segmented__item", { hasText: "编辑" }).click();
   await page.locator(".md-source-editor .cm-content").waitFor({ timeout: 8000 });
-  await page.waitForTimeout(300);
+  await frames(page);
   await page.locator(".md-source-editor .cm-content").click();
   await page.keyboard.press("Control+End");
   await page.keyboard.insertText("\n\n## Draft survives a restart");
-  await page.waitForTimeout(500);
+  await page.locator(".tabbar__dirty").first().waitFor({ timeout: 5000 }).catch(() => {});
   await waitForDraft(README, "Draft survives a restart");
   if ((await dirtyDots()) !== 1) throw new Error("Markdown tab is not dirty");
   await page.reload({ waitUntil: "networkidle" });
   await page.locator(".md-source-editor .cm-content").waitFor({ timeout: 15000 });
-  await page.waitForTimeout(700);
-  if ((await dirtyDots()) !== 1) throw new Error("restored Markdown tab is not dirty");
+  await until(async () => {
+    if ((await dirtyDots()) !== 1) throw new Error("restored Markdown tab is not dirty");
+  });
   const text = await page.locator(".md-source-editor .cm-content").innerText();
   if (!text.includes("Draft survives a restart")) throw new Error("Markdown editor lost the draft text");
-  await page.screenshot({ path: ".screenshots/draft-recovery-markdown-linen.png" });
+  await shot(page, { path: ".screenshots/draft-recovery-markdown-linen.png" });
   await page.keyboard.press("Meta+s");
-  await page.waitForTimeout(800);
+  await page.locator(".tabbar__dirty").first().waitFor({ state: "detached", timeout: 5000 }).catch(() => {});
   await waitForNoDraft(README);
   await page.reload({ waitUntil: "networkidle" });
   await page.locator(".md-content h1").first().waitFor({ timeout: 15000 });
-  await page.waitForTimeout(600);
-  if ((await dirtyDots()) !== 0) throw new Error("saved Markdown tab is still dirty");
+  await until(async () => {
+    if ((await dirtyDots()) !== 0) throw new Error("saved Markdown tab is still dirty");
+  });
   if ((await page.locator(".md-content h2", { hasText: "Draft survives a restart" }).count()) !== 1) {
     throw new Error("saved Markdown heading is missing from the preview");
   }
@@ -273,7 +285,7 @@ await step("renaming a file moves its draft to the new identity", async () => {
   }
   if ((await dirtyDots()) !== 1) throw new Error("remapped draft did not mark the tab dirty");
   if (!(await codeText()).includes("e2e-draft-rename")) throw new Error("remapped draft text was lost");
-  await page.screenshot({ path: ".screenshots/draft-recovery-rename-ink.png" });
+  await shot(page, { path: ".screenshots/draft-recovery-rename-ink.png" });
 });
 
 /* ------------------------------------------------------------------ */
@@ -282,6 +294,8 @@ await step("renaming a file moves its draft to the new identity", async () => {
 await step("drafts for a closed tab are dropped and pruned on launch", async () => {
   // Add a ghost record next to the live one, then reload: the live draft must
   // come back and the ghost must be removed from the state file.
+  // The session state is written on a debounce timer; let any pending write
+  // land first so it cannot overwrite the record injected below.
   await page.waitForTimeout(1200);
   await page.evaluate((key) => {
     const state = JSON.parse(localStorage.getItem(key));
@@ -314,6 +328,7 @@ await step("drafts for a closed tab are dropped and pruned on launch", async () 
 });
 
 await step("dropping the tab removes its draft from the persisted state", async () => {
+  // Same debounce as above: let the pending session write land first.
   await page.waitForTimeout(1000);
   // Simulate "the tab was closed before the crash": keep the draft record but
   // remove the tab from the persisted session, then reload.
@@ -325,7 +340,7 @@ await step("dropping the tab removes its draft from the persisted state", async 
     localStorage.setItem(key, JSON.stringify(state));
   }, { key: STATE_KEY, path: RENAMED_FILE });
   await page.reload({ waitUntil: "networkidle" });
-  await page.waitForTimeout(1200);
+  await quiet(page);
   if ((await dirtyDots()) !== 0) throw new Error("a draft without a tab was restored as dirty");
   const deadline = Date.now() + 6000;
   let remaining = await savedDrafts();
@@ -344,21 +359,21 @@ await step("a 512 KiB+ draft is skipped and reported instead of persisted", asyn
   await page.locator(".md-content h1").first().waitFor({ timeout: 15000 });
   await page.locator(".md-toolbar .lm-segmented__item", { hasText: "编辑" }).click();
   await page.locator(".md-source-editor .cm-content").waitFor({ timeout: 8000 });
-  await page.waitForTimeout(300);
+  await frames(page);
   await page.locator(".md-source-editor .cm-content").click();
   await page.keyboard.press("Control+End");
   await page.keyboard.insertText("\n" + "x".repeat(540 * 1024));
-  await page.waitForTimeout(1200);
   await page.locator(".app-toast--draft").waitFor({ timeout: 8000 });
   const notice = await page.locator(".app-toast--draft").innerText();
   if (!notice.includes("过大")) throw new Error("oversize draft notice is missing/not localized: " + notice);
-  await page.screenshot({ path: ".screenshots/draft-recovery-oversize-linen.png" });
+  await shot(page, { path: ".screenshots/draft-recovery-oversize-linen.png" });
   const drafts = await savedDrafts();
   if (drafts.some((item) => item?.path === README)) throw new Error("oversize draft was persisted anyway");
   await page.reload({ waitUntil: "networkidle" });
   await page.locator(".md-content h1").first().waitFor({ timeout: 15000 });
-  await page.waitForTimeout(600);
-  if ((await dirtyDots()) !== 0) throw new Error("skipped oversize draft came back dirty");
+  await until(async () => {
+    if ((await dirtyDots()) !== 0) throw new Error("skipped oversize draft came back dirty");
+  });
   if ((await page.locator(".md-content").innerText()).includes("xxxxxxxxxx")) {
     throw new Error("oversize draft text leaked into the restored document");
   }

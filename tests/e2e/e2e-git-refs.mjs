@@ -1,4 +1,4 @@
-import { chromium } from "playwright";
+import { animationsDone, baseUrl, frames, getBrowser, quiet, shot as takeShot, until } from "./harness.mjs";
 
 /**
  * Git history decorations e2e (task-32).
@@ -14,11 +14,11 @@ import { chromium } from "playwright";
  *  - ink + paper/zh at 1440 and 980, no horizontal overflow, zero console errors
  */
 
-const base = process.env.LUME_URL ?? "http://127.0.0.1:5183";
+const base = baseUrl;
 const results = [];
 const errors = [];
 
-const browser = await chromium.launch();
+const browser = await getBrowser();
 const page = await browser.newPage({
   viewport: { width: 1440, height: 900 },
   deviceScaleFactor: 2,
@@ -47,7 +47,8 @@ async function expandCommitBox() {
   const box = page.locator(".git-commit-box");
   if ((await box.getAttribute("data-commit-collapsed")) === "true") {
     await box.locator(".git-commit-box__collapse").click();
-    await page.waitForTimeout(160);
+    await until(async () => assert((await box.getAttribute("data-commit-collapsed")) !== "true", "commit box did not expand"));
+    await animationsDone(page);
   }
 }
 
@@ -55,17 +56,17 @@ async function open(theme, lang) {
   await page.goto(base + "/?scene=diff&theme=" + theme + "&lang=" + lang, {
     waitUntil: "networkidle",
   });
-  await page.waitForTimeout(2000);
+  await quiet(page);
 }
 
 async function shot(name) {
-  await page.screenshot({ path: ".screenshots/" + name + ".png" });
+  await takeShot(page, { path: ".screenshots/" + name + ".png" });
 }
 
 async function openHistory() {
   await page.locator(".git-tabs .lm-segmented__item").nth(1).click();
   await page.locator(".git-commit").first().waitFor({ timeout: 9000 });
-  await page.waitForTimeout(500);
+  await quiet(page, { idleMs: 150 });
 }
 
 async function noOverflow(label) {
@@ -87,7 +88,7 @@ async function rowAction(sectionId, rel, action) {
   const row = page.locator('.git-section[data-section="' + sectionId + '"] [data-rel-path="' + rel + '"]');
   await row.first().waitFor({ state: "visible", timeout: 9000 });
   await row.first().hover();
-  await page.waitForTimeout(160);
+  await animationsDone(page);
   const button = row.first().locator('[data-action="' + action + '"]');
   await button.waitFor({ state: "visible", timeout: 4000 });
   await button.click();
@@ -203,11 +204,10 @@ await step("history screenshots at 1440 and 980 in ink", async () => {
   await noOverflow("ink history at 1440px");
   await shot("e2e-git-refs-history-ink-1440");
   await page.setViewportSize({ width: 980, height: 620 });
-  await page.waitForTimeout(600);
-  await noOverflow("ink history at 980px");
+  await until(() => noOverflow("ink history at 980px"));
   await shot("e2e-git-refs-history-ink-980");
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.waitForTimeout(500);
+  await frames(page);
 });
 
 await step("history rows stay clickable and the commit detail repeats the refs", async () => {
@@ -237,11 +237,11 @@ await step("history rows stay clickable and the commit detail repeats the refs",
 
 await step("a new local commit appears in history with branch + Local chips", async () => {
   await page.locator(".git-tabs .lm-segmented__item").first().click();
-  await page.waitForTimeout(400);
+  await quiet(page, { idleMs: 150 });
   await rowAction("changes", "README.md", "stage");
   await expandCommitBox();
   await page.locator(".git-commit-box__input").fill("test: refs e2e");
-  await page.waitForTimeout(200);
+  await frames(page);
   await page.locator('[data-action="commit"]').click();
   await page
     .locator('.git-section[data-section="staged"]')
@@ -285,8 +285,7 @@ await step("a new local commit appears in history with branch + Local chips", as
 
 await step("no horizontal overflow after the commit at 980px", async () => {
   await page.setViewportSize({ width: 980, height: 620 });
-  await page.waitForTimeout(600);
-  await noOverflow("ink history after commit at 980px");
+  await until(() => noOverflow("ink history after commit at 980px"));
   await shot("e2e-git-refs-after-commit-ink-980");
   await page.setViewportSize({ width: 1440, height: 900 });
 });
@@ -327,8 +326,8 @@ await step("paper/zh history localizes refs and the local-only hint", async () =
 
 await step("paper history at 980px has no overflow and keeps chips readable", async () => {
   await page.setViewportSize({ width: 980, height: 620 });
-  await page.waitForTimeout(700);
-  await noOverflow("paper history at 980px");
+  await until(() => noOverflow("paper history at 980px"));
+  await animationsDone(page);
   const chip = firstRow().locator(".git-ref").first();
   const metrics = await chip.evaluate((element) => {
     const rect = element.getBoundingClientRect();

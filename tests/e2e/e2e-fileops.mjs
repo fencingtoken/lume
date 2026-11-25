@@ -6,13 +6,13 @@
 // screenshots of the dialogs.
 //
 // Run with the shared dev server: node scripts/e2e-fileops.mjs
-import { chromium } from "playwright";
+import { baseUrl, getBrowser, quiet, shot } from "./harness.mjs";
 
-const base = process.env.LUME_URL ?? "http://127.0.0.1:5183";
+const base = baseUrl;
 const results = [];
 const errors = [];
 
-const browser = await chromium.launch();
+const browser = await getBrowser();
 const context = await browser.newContext({
   viewport: { width: 1440, height: 900 },
   deviceScaleFactor: 2,
@@ -32,7 +32,7 @@ async function step(name, fn) {
   } catch (error) {
     results.push({ name, ok: false, error: String(error).split("\n")[0] });
     console.log("FAIL " + name + " :: " + String(error).split("\n")[0]);
-    await page.screenshot({ path: ".screenshots/fileops-fail.png" }).catch(() => undefined);
+    await shot(page, { path: ".screenshots/fileops-fail.png" }).catch(() => undefined);
   }
 }
 
@@ -64,7 +64,7 @@ async function chooseMenu(label) {
 }
 
 async function openNewMenu() {
-  await page.locator('.explorer-actions button[aria-label="新建…"]').click();
+  await page.locator('.explorer-actions button[aria-label="新建文件或文件夹"]').click();
   await page.locator(".lm-menu").waitFor();
 }
 
@@ -97,7 +97,7 @@ await step("header + menu offers New File and New Folder", async () => {
   if (!labels.includes("新建文件") || !labels.includes("新建文件夹")) {
     throw new Error("menu items missing: " + labels.join(", "));
   }
-  await page.screenshot({ path: ".screenshots/fileops-newmenu-ink.png" });
+  await shot(page, { path: ".screenshots/fileops-newmenu-ink.png" });
   await page.keyboard.press("Escape");
 });
 
@@ -108,7 +108,7 @@ await step("New file creates an empty file, toast and opens a tab", async () => 
   await openNewMenu();
   await menuItem("新建文件").click();
   await dialog().waitFor();
-  await page.screenshot({ path: ".screenshots/fileops-prompt-ink.png" });
+  await shot(page, { path: ".screenshots/fileops-prompt-ink.png" });
   await submitPrompt("e2e-created.md");
   await dialogClosed();
   await row("e2e-created.md").waitFor();
@@ -159,7 +159,7 @@ await step("duplicate names are rejected inline and the dialog stays open", asyn
   const text = await error.innerText();
   if (!text.includes("已存在")) throw new Error("wrong duplicate message: " + text);
   if ((await dialog().count()) !== 1) throw new Error("dialog closed on a rejected create");
-  await page.screenshot({ path: ".screenshots/fileops-dup-ink.png" });
+  await shot(page, { path: ".screenshots/fileops-dup-ink.png" });
   await page.keyboard.press("Escape");
   await dialogClosed();
 });
@@ -198,7 +198,7 @@ await step("renaming an open file remaps its tab", async () => {
   await dialog().waitFor();
   const value = await dialog().locator("input").first().inputValue();
   if (value !== "README.md") throw new Error("rename was not prefilled: " + value);
-  await page.screenshot({ path: ".screenshots/fileops-rename-ink.png" });
+  await shot(page, { path: ".screenshots/fileops-rename-ink.png" });
   await submitPrompt("INDEX.md");
   await dialogClosed();
   await row("INDEX.md").waitFor();
@@ -208,7 +208,6 @@ await step("renaming an open file remaps its tab", async () => {
   if (!labels.includes("INDEX.md")) throw new Error("renamed tab is missing: " + labels.join(", "));
   if ((await tabCount()) !== before) throw new Error("rename changed the tab count");
   await page.locator(".tabbar__tab", { hasText: "INDEX.md" }).first().click();
-  await page.waitForTimeout(300);
   await page.locator(".md-viewer, .code-root").first().waitFor({ timeout: 10000 });
   await page.waitForFunction(
     () => {
@@ -234,6 +233,7 @@ await step("moving an open file updates the tab target without duplicating it", 
   if ((await row("INDEX.md").count()) !== 0) throw new Error("file row stayed at the old location");
   // Clicking the moved row must reuse the existing tab (target path was remapped).
   await row("docs/INDEX.md").click();
+  // Absence check: give a duplicate tab time to appear.
   await page.waitForTimeout(400);
   const after = await tabCount();
   if (after !== before) throw new Error("move opened a duplicate tab: " + before + " -> " + after);
@@ -256,7 +256,7 @@ await step("folder move rewrites nested expanded paths", async () => {
 await step("delete-to-Trash confirms, names the item and closes its tab", async () => {
   // Open the created file so the delete has a tab to close.
   await row("e2e-created.md").click();
-  await page.waitForTimeout(250);
+  await quiet(page, { idleMs: 150 });
   await openContextMenu("e2e-created.md");
   await menuItem("移到废纸篓").click();
   await dialog().waitFor();
@@ -264,7 +264,7 @@ await step("delete-to-Trash confirms, names the item and closes its tab", async 
   const body = await dialog().locator(".explorer-dialog__desc").innerText();
   if (!title.includes("e2e-created.md")) throw new Error("confirm dialog does not name the item: " + title);
   if (!body.includes("废纸篓")) throw new Error("confirm dialog does not mention the Trash: " + body);
-  await page.screenshot({ path: ".screenshots/fileops-confirm-ink.png" });
+  await shot(page, { path: ".screenshots/fileops-confirm-ink.png" });
   await dialog().locator("button", { hasText: "移到废纸篓" }).click();
   await dialogClosed();
   await row("e2e-created.md").waitFor({ state: "detached" });
@@ -294,10 +294,10 @@ await step("deleting a folder removes its whole subtree", async () => {
 await step("dialogs render in the paper theme and Escape cancels", async () => {
   await goto("/?scene=docs&theme=paper&lang=en");
   await page.locator("[data-rel]").first().waitFor();
-  await page.locator('.explorer-actions button[aria-label="New…"]').click();
+  await page.locator('.explorer-actions button[aria-label="New file or folder"]').click();
   await menuItem("New file").click();
   await dialog().waitFor();
-  await page.screenshot({ path: ".screenshots/fileops-prompt-paper.png" });
+  await shot(page, { path: ".screenshots/fileops-prompt-paper.png" });
   await page.keyboard.press("Escape");
   await dialogClosed();
   const labels = await page.locator(".lm-menu__label").allInnerTexts();
@@ -311,9 +311,9 @@ await step("standalone file mode hides the create menu", async () => {
   const openFile = page.locator("button", { hasText: "打开文件…" }).first();
   if ((await openFile.count()) > 0) {
     await openFile.click();
-    await page.waitForTimeout(700);
+    await quiet(page, { idleMs: 250 });
     if ((await page.locator(".explorer-filecard").count()) === 1) {
-      if ((await page.locator('.explorer-actions button[aria-label="新建…"]').count()) !== 0) {
+      if ((await page.locator('.explorer-actions button[aria-label="新建文件或文件夹"]').count()) !== 0) {
         throw new Error("standalone file mode still shows the create menu");
       }
     }

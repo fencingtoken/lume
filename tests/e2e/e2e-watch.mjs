@@ -3,13 +3,13 @@
 // The desktop app receives debounced native events on `lume://fs-change`. The
 // browser mock has no filesystem, so App.tsx listens on the same payload through
 // a `lume:fs-change` CustomEvent. That seam is what this suite drives.
-import { chromium } from "playwright";
+import { baseUrl, getBrowser, quiet, shot, until } from "./harness.mjs";
 
-const base = process.env.LUME_URL ?? "http://127.0.0.1:5183";
+const base = baseUrl;
 const WORKSPACE = "/Users/demo/atlas";
 const results = [];
 const errors = [];
-const browser = await chromium.launch();
+const browser = await getBrowser();
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
 page.on("pageerror", (error) => errors.push(String(error)));
 page.on("console", (message) => {
@@ -73,7 +73,7 @@ async function toggleAutoRefresh(expected) {
 
 await page.goto(base + "/?scene=docs&theme=ink&lang=en", { waitUntil: "networkidle" });
 await page.locator(".md-scroll").first().waitFor({ timeout: 15000 });
-await page.waitForTimeout(800);
+await quiet(page);
 
 await step("settings exposes the auto-refresh switch (default on)", async () => {
   await page.keyboard.press("Meta+,");
@@ -117,24 +117,28 @@ await step("the open markdown viewer remounts and restores its scroll position",
     },
     { timeout: 5000 },
   );
-  await page.waitForTimeout(700);
-  const scrollTop = await page.evaluate(() => document.querySelector(".md-scroll")?.scrollTop ?? 0);
-  if (Math.abs(scrollTop - expectedScroll) > 10) {
-    throw new Error("scroll lost after remount: " + scrollTop + " vs " + expectedScroll);
-  }
-  await page.screenshot({ path: ".screenshots/e2e-watch-toast.png" });
+  await until(async () => {
+    const scrollTop = await page.evaluate(() => document.querySelector(".md-scroll")?.scrollTop ?? 0);
+    if (Math.abs(scrollTop - expectedScroll) > 10) {
+      throw new Error("scroll lost after remount: " + scrollTop + " vs " + expectedScroll);
+    }
+  });
+  await shot(page, { path: ".screenshots/e2e-watch-toast.png" });
 });
 
 await step("the notice auto-dismisses", async () => {
-  await page.waitForTimeout(2400);
-  const count = await page.locator(".app-toast", { hasText: "File updated" }).count();
-  if (count !== 0) throw new Error("toast is still visible");
+  let count;
+  await until(async () => {
+    count = await page.locator(".app-toast", { hasText: "File updated" }).count();
+    if (count !== 0) throw new Error("toast is still visible");
+  });
 });
 
 await step("tree expansion is preserved across a silent refresh", async () => {
   const before = await page.locator('.explorer-row[aria-expanded="true"]').count();
   if (before === 0) throw new Error("no expanded folders to begin with");
   await dispatchChange(["docs/architecture.md", "src/main.rs"]);
+  // Absence check: give a wrongly triggered tree reload time to happen.
   await page.waitForTimeout(700);
   const after = await page.locator('.explorer-row[aria-expanded="true"]').count();
   if (after !== before) throw new Error("expanded folders changed: " + before + " -> " + after);
@@ -153,12 +157,13 @@ await step("with auto-refresh off the viewer is not remounted", async () => {
   await toggleAutoRefresh(false);
   await markViewer("auto-off");
   await dispatchChange(["README.md"]);
+  // Absence check: give a wrongly raised toast time to appear.
   await page.waitForTimeout(900);
   const toast = await page.locator(".app-toast", { hasText: "File updated" }).count();
   if (toast !== 0) throw new Error("toast shown while auto-refresh is off");
   const probe = await page.evaluate(() => document.querySelector(".md-scroll")?.dataset.watchProbe);
   if (probe !== "auto-off") throw new Error("viewer remounted while auto-refresh is off");
-  await page.screenshot({ path: ".screenshots/e2e-watch-off.png" });
+  await shot(page, { path: ".screenshots/e2e-watch-off.png" });
 });
 
 await step("auto-refresh can be turned back on", async () => {
@@ -176,3 +181,4 @@ await step("auto-refresh can be turned back on", async () => {
 
 console.log("\nSUMMARY " + JSON.stringify({ results, errors: errors.slice(0, 8) }, null, 2));
 await browser.close();
+if (results.some((result) => !result.ok) || errors.length > 0) process.exitCode = 1;

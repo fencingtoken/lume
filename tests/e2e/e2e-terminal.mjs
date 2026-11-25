@@ -1,13 +1,13 @@
-import { chromium } from "playwright";
+import { baseUrl, frames, getBrowser, quiet, shot, until } from "./harness.mjs";
 import { mkdir } from "node:fs/promises";
 
-const base = process.env.LUME_URL ?? "http://127.0.0.1:5183";
+const base = baseUrl;
 const shots = process.env.LUME_SHOTS ?? ".screenshots";
 const results = [];
 const errors = [];
 
 await mkdir(shots, { recursive: true });
-const browser = await chromium.launch();
+const browser = await getBrowser();
 
 /* ------------------------------------------------------------------ */
 /* Suite 1: real browser mock backend (no PTY) — hide/reopen + chrome   */
@@ -37,7 +37,7 @@ async function step(name, fn) {
 
 async function openScene(query) {
   await page.goto(base + "/?" + query, { waitUntil: "networkidle" });
-  await page.waitForTimeout(1500);
+  await quiet(page);
 }
 
 async function panelState() {
@@ -147,8 +147,8 @@ await step("Meta+J reopens the same mounted panel", async () => {
 
 await step("ink theme screenshot", async () => {
   await page.mouse.move(720, 420);
-  await page.waitForTimeout(500);
-  await page.screenshot({ path: shots + "/terminal-ink.png" });
+  await frames(page);
+  await shot(page, { path: shots + "/terminal-ink.png" });
 });
 
 await step("drawer height survives hide and reopen", async () => {
@@ -169,8 +169,8 @@ await step("paper theme renders the Chinese desktop-only state", async () => {
   const text = await state.innerText();
   if (!text.includes("桌面")) throw new Error("missing Chinese copy: " + JSON.stringify(text));
   await page.mouse.move(720, 420);
-  await page.waitForTimeout(500);
-  await page.screenshot({ path: shots + "/terminal-paper.png" });
+  await frames(page);
+  await shot(page, { path: shots + "/terminal-paper.png" });
 });
 
 await step("hide and reopen keeps the panel node in place", async () => {
@@ -492,9 +492,11 @@ await ptyStep("PTY output is written into the active xterm", async () => {
 await ptyStep("typing sends terminal_write to the active PTY", async () => {
   await ptyPage.locator(".terminal-session.is-active .terminal-host").click();
   await ptyPage.keyboard.type("echo hi");
-  await ptyPage.waitForTimeout(300);
-  const writes = await ptyCalls("terminal_write");
-  if (writes.length === 0) throw new Error("no terminal_write calls");
+  let writes;
+  await until(async () => {
+    writes = await ptyCalls("terminal_write");
+    if (writes.length === 0) throw new Error("no terminal_write calls");
+  });
 });
 
 await ptyStep("New tab creates a second independent session", async () => {
@@ -522,8 +524,8 @@ await ptyStep("New tab creates a second independent session", async () => {
     throw new Error("inactive first session lost its scrollback");
   }
   await ptyPage.mouse.move(720, 420);
-  await ptyPage.waitForTimeout(400);
-  await ptyPage.screenshot({ path: shots + "/terminal-tabs-ink.png" });
+  await frames(ptyPage);
+  await shot(ptyPage, { path: shots + "/terminal-tabs-ink.png" });
 });
 
 await ptyStep("switching tabs keeps every xterm mounted", async () => {
@@ -598,8 +600,8 @@ await ptyStep("closing the last tab shows the empty state", async () => {
   const closes = await ptyCalls("terminal_close");
   if (closes.length !== 2) throw new Error("expected 2 terminal_close calls, got " + closes.length);
   await ptyPage.mouse.move(720, 420);
-  await ptyPage.waitForTimeout(300);
-  await ptyPage.screenshot({ path: shots + "/terminal-empty-ink.png" });
+  await frames(ptyPage);
+  await shot(ptyPage, { path: shots + "/terminal-empty-ink.png" });
   await ptyPage.locator(".terminal-empty button").click();
   await waitForSessionCount(1);
   await waitForCallCount("terminal_create", 3);
@@ -656,4 +658,5 @@ console.log(
     ),
 );
 await browser.close();
-process.exitCode = failures.length ? 1 : 0;
+// Mock-suite page errors have no dedicated step, so they fail the run here.
+process.exitCode = failures.length || errors.length ? 1 : 0;

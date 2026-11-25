@@ -7,13 +7,13 @@
 // ink/linen screenshots.
 //
 // Run with the shared dev server: node tests/e2e/e2e-file-compare.mjs
-import { chromium } from "playwright";
+import { animationsDone, baseUrl, frames, getBrowser, quiet, shot } from "./harness.mjs";
 
-const base = process.env.LUME_URL ?? "http://127.0.0.1:5183";
+const base = baseUrl;
 const results = [];
 const errors = [];
 
-const browser = await chromium.launch();
+const browser = await getBrowser();
 const context = await browser.newContext({
   viewport: { width: 1440, height: 900 },
   deviceScaleFactor: 2,
@@ -33,7 +33,7 @@ async function step(name, fn) {
   } catch (error) {
     results.push({ name, ok: false, error: String(error).split("\n")[0] });
     console.log("FAIL " + name + " :: " + String(error).split("\n")[0]);
-    await page.screenshot({ path: ".screenshots/file-compare-fail.png" }).catch(() => undefined);
+    await shot(page, { path: ".screenshots/file-compare-fail.png" }).catch(() => undefined);
   }
 }
 
@@ -52,8 +52,9 @@ async function reset(scene = "docs", theme = "ink") {
   await goto("/?scene=" + scene + "&theme=" + theme + "&lang=zh");
   await page.locator("[data-rel]").first().waitFor();
   // Tree rows play a short entrance stagger; right-clicking mid-reveal can land
-  // on the neighbouring row, so let the first paint settle.
-  await page.waitForTimeout(420);
+  // on the neighbouring row, so let the stagger finish.
+  await animationsDone(page);
+  await quiet(page, { idleMs: 150 });
 }
 
 const row = (rel) => page.locator('[data-rel="' + rel + '"]').first();
@@ -65,7 +66,7 @@ async function openContextMenu(rel) {
   const target = row(rel);
   await target.waitFor();
   await target.scrollIntoViewIfNeeded();
-  await page.waitForTimeout(120);
+  await frames(page);
   await target.click({ button: "right" });
   await page.locator(".lm-menu").waitFor();
 }
@@ -115,7 +116,7 @@ await step("file context menu offers Select for Compare, folders do not", async 
   assert(labels.includes("选择以进行比较"), "missing Select for Compare: " + labels.join(" | "));
   assert(!labels.includes("清除比较选择"), "clear must not show before selecting");
   assert(!labels.some((label) => label.startsWith("与“")), "Compare with must not show before selecting");
-  await page.screenshot({ path: ".screenshots/file-compare-menu-ink.png" });
+  await shot(page, { path: ".screenshots/file-compare-menu-ink.png" });
   await closeMenu();
 
   await openContextMenu("docs");
@@ -143,7 +144,7 @@ await step("Select for Compare marks the row without changing the active tab", a
   );
   const after = await page.locator(".tabbar__label").allInnerTexts();
   assert(JSON.stringify(before) === JSON.stringify(after), "selecting must not change tabs");
-  await page.screenshot({ path: ".screenshots/file-compare-selected-ink.png" });
+  await shot(page, { path: ".screenshots/file-compare-selected-ink.png" });
 });
 
 await step("Compare with “README.md” opens a file-diff tab for a different file", async () => {
@@ -190,7 +191,7 @@ await step("header shows both names, paths, stats and change navigation", async 
   assert(/\+\d+/.test(stats) && /[-\u2212]\d+/.test(stats), "stats missing: " + stats);
   const count = await navCount();
   assert(/^0\/\d+$/.test(count) || /^1\/\d+$/.test(count), "unexpected nav count: " + count);
-  await page.screenshot({ path: ".screenshots/file-compare-ink.png" });
+  await shot(page, { path: ".screenshots/file-compare-ink.png" });
 });
 
 /* ------------------------------------------------------------------ */
@@ -203,7 +204,7 @@ await step("split and unified modes both render the merge surface", async () => 
   );
   await page.locator('.file-compare .lm-segmented__item:has-text("统一")').click();
   await page.locator('.file-compare .diff-surface[data-mode="unified"]').waitFor();
-  await page.screenshot({ path: ".screenshots/file-compare-unified-ink.png" });
+  await shot(page, { path: ".screenshots/file-compare-unified-ink.png" });
   await page.locator('.file-compare .lm-segmented__item:has-text("分栏")').click();
   await page.locator('.file-compare .diff-surface[data-mode="split"]').waitFor();
 });
@@ -285,7 +286,7 @@ await step("switching workspace clears the pending comparison", async () => {
 /* 4. Persistence: file-diff tab survives a reload                    */
 /* ------------------------------------------------------------------ */
 await step("file-diff tab hydrates after a reload (saved session)", async () => {
-  await page.waitForTimeout(1400); // let the debounced state save run
+  await page.waitForTimeout(1400); // the session is persisted on a 700 ms debounce
   await goto("/");
   await compareView().waitFor();
   await page.locator(".file-compare .diff-surface").waitFor();
@@ -321,7 +322,7 @@ await step("multi-chunk comparison enables prev/next across several changes", as
   assert(await prev.isEnabled(), "prev should enable on the second change");
   await prev.click();
   assert((await navCount()) === "1/" + total, "prev should return to 1/N");
-  await page.screenshot({ path: ".screenshots/file-compare-nav-ink.png" });
+  await shot(page, { path: ".screenshots/file-compare-nav-ink.png" });
 });
 
 /* ------------------------------------------------------------------ */
@@ -352,7 +353,7 @@ await step("multi-root comparison works across two roots of one group", async ()
       tabTitle.includes("/Users/demo/research/docs/plan.md"),
     "multi-root tooltip=" + tabTitle,
   );
-  await page.screenshot({ path: ".screenshots/file-compare-multiroot-ink.png" });
+  await shot(page, { path: ".screenshots/file-compare-multiroot-ink.png" });
 });
 
 /* ------------------------------------------------------------------ */
@@ -369,7 +370,7 @@ await step("binary side shows a clear empty state instead of a diff", async () =
   assert(description.includes("lume-overview.pdf"), "binary description=" + description);
   assert((await page.locator(".file-compare .diff-surface").count()) === 0, "binary file rendered a diff");
   assert((await page.locator(".file-compare").count()) === 1, "viewer unmounted on binary");
-  await page.screenshot({ path: ".screenshots/file-compare-binary-ink.png" });
+  await shot(page, { path: ".screenshots/file-compare-binary-ink.png" });
 });
 
 await step("unreadable side shows the error state with a retry action", async () => {
@@ -383,7 +384,7 @@ await step("unreadable side shows the error state with a retry action", async ()
   assert(detail.includes("mock file not found"), "error detail=" + detail);
   const retry = page.locator('.file-compare .lm-btn:has-text("重试")');
   assert((await retry.count()) === 1, "retry button missing");
-  await page.screenshot({ path: ".screenshots/file-compare-error-ink.png" });
+  await shot(page, { path: ".screenshots/file-compare-error-ink.png" });
   await page.evaluate(() => window.__lumeMockRestorePath?.("/Users/demo/atlas/CHANGELOG.md"));
 });
 
@@ -394,7 +395,7 @@ await step("compare scene renders in the linen theme", async () => {
   await goto("/?scene=compare&theme=linen&lang=zh");
   await compareView().waitFor();
   await page.locator(".file-compare .diff-surface").waitFor();
-  await page.screenshot({ path: ".screenshots/file-compare-linen.png" });
+  await shot(page, { path: ".screenshots/file-compare-linen.png" });
 });
 
 /* ------------------------------------------------------------------ */

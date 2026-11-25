@@ -4,16 +4,16 @@
 // `.code-workspace` through the native-menu seam, then exercise the unified
 // tree, tabs, quick open, search, git sections, watchers, hydration and paper
 // theme. Screenshots land in .screenshots/multiroot-*.png.
-import { chromium } from "playwright";
+import { baseUrl, frames, getBrowser, quiet, shot, until } from "./harness.mjs";
 
-const base = process.env.LUME_URL ?? "http://127.0.0.1:5183";
+const base = baseUrl;
 const GROUP = "lume";
 const ATLAS = "/Users/demo/atlas";
 const NOTES = "/Users/demo/field-notes";
 const RESEARCH = "/Users/demo/research";
 const results = [];
 const errors = [];
-const browser = await chromium.launch();
+const browser = await getBrowser();
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
 const page = await context.newPage();
 page.setDefaultTimeout(10000);
@@ -57,7 +57,7 @@ async function clearToasts() {
     const close = page.locator(".app-toast__close").first();
     if ((await close.count()) === 0) return;
     await close.click().catch(() => undefined);
-    await page.waitForTimeout(120);
+    await frames(page);
   }
 }
 
@@ -79,17 +79,29 @@ async function openFileFromRoot(root, dirs, file) {
     const row = section.locator('.explorer-row[title="' + dir + '"]').first();
     await row.waitFor({ timeout: 6000 });
     if ((await row.getAttribute("aria-expanded")) !== "true") await row.click();
-    await page.waitForTimeout(220);
+    await until(async () => {
+      if ((await row.getAttribute("aria-expanded")) !== "true") throw new Error(dir + " did not expand");
+    }).catch(() => {});
   }
   const fileRow = section.locator('.explorer-row[title="' + file + '"]').first();
   await fileRow.waitFor({ timeout: 6000 });
   await fileRow.dblclick();
-  await page.waitForTimeout(450);
+  await quiet(page, { idleMs: 150 });
+}
+
+// Meta+L steps to the next theme; wait for the switch before pressing again.
+async function cycleTheme() {
+  const before = await page.evaluate(() => document.documentElement.dataset.theme);
+  await page.keyboard.press("Meta+l");
+  await until(async () => {
+    const now = await page.evaluate(() => document.documentElement.dataset.theme);
+    if (now === before) throw new Error("theme did not change from " + before);
+  });
 }
 
 await page.goto(base + "/?scene=docs&theme=ink&lang=zh", { waitUntil: "networkidle" });
 await page.locator(".md-scroll").first().waitFor({ timeout: 15000 });
-await page.waitForTimeout(900);
+await quiet(page);
 
 /* ------------------------------------------------------------------ */
 /* 1. Open a .code-workspace → ONE group with three roots              */
@@ -118,15 +130,17 @@ await step("Open Workspace File creates one group with three roots", async () =>
   if (names.join("|") !== "atlas|field-notes|research") throw new Error("root order/names: " + names.join("|"));
   // The visible meta-row button folds every root into a single header at once.
   await page.locator("[data-fold-all-roots]").click();
-  await page.waitForTimeout(250);
-  if ((await page.locator(".explorer-root.is-collapsed").count()) !== 3) {
-    throw new Error("collapse all roots did not fold every root");
-  }
+  await until(async () => {
+    if ((await page.locator(".explorer-root.is-collapsed").count()) !== 3) {
+      throw new Error("collapse all roots did not fold every root");
+    }
+  });
   await page.locator("[data-fold-all-roots]").click();
-  await page.waitForTimeout(250);
-  if ((await page.locator(".explorer-root.is-collapsed").count()) !== 0) {
-    throw new Error("expand all roots did not restore every root");
-  }
+  await until(async () => {
+    if ((await page.locator(".explorer-root.is-collapsed").count()) !== 0) {
+      throw new Error("expand all roots did not restore every root");
+    }
+  });
   // One switcher entry, not three folder entries.
   await page.locator(".ws-switcher").click();
   await page.locator(".ws-switcher-pop").waitFor({ timeout: 3000 });
@@ -164,11 +178,12 @@ await step("files from two roots share one tab set", async () => {
   if (!/plan/i.test(heading)) throw new Error("wrong viewer heading: " + heading);
   // Switch back to the atlas tab: tabs across roots coexist.
   await page.locator(".tabbar__tab", { hasText: "README.md" }).first().click();
-  await page.waitForTimeout(350);
-  if ((await page.locator(".statusbar__path").first().innerText()).includes("plan.md")) {
-    throw new Error("tab switch did not activate the atlas tab");
-  }
-  await page.screenshot({ path: ".screenshots/multiroot-tabs-ink.png" });
+  await until(async () => {
+    if ((await page.locator(".statusbar__path").first().innerText()).includes("plan.md")) {
+      throw new Error("tab switch did not activate the atlas tab");
+    }
+  });
+  await shot(page, { path: ".screenshots/multiroot-tabs-ink.png" });
 });
 
 /* ------------------------------------------------------------------ */
@@ -185,12 +200,13 @@ await step("quick open finds files from a non-first root and opens them in the g
   if (!planDir.includes("research")) throw new Error("root prefix missing from quick open: " + planDir);
   const scope = await page.locator(".quickopen-scope").innerText();
   if (!scope.includes(GROUP) || !scope.includes("3 个文件夹")) throw new Error("scope label: " + scope);
-  await page.screenshot({ path: ".screenshots/multiroot-quickopen-ink.png" });
+  await shot(page, { path: ".screenshots/multiroot-quickopen-ink.png" });
   await page.locator(".quickopen-input").press("Enter");
   await page.locator(".quickopen").waitFor({ state: "detached", timeout: 4000 });
-  await page.waitForTimeout(350);
-  const tabs = await page.locator(".tabbar__tab").allInnerTexts();
-  if (!tabs.some((item) => item.includes("plan.md"))) throw new Error("quick open did not open the tab");
+  await until(async () => {
+    const tabs = await page.locator(".tabbar__tab").allInnerTexts();
+    if (!tabs.some((item) => item.includes("plan.md"))) throw new Error("quick open did not open the tab");
+  });
 });
 
 /* ------------------------------------------------------------------ */
@@ -202,7 +218,8 @@ await step("search merges results from every root with root badges", async () =>
   await input.waitFor({ timeout: 5000 });
   await input.fill("read");
   await page.locator(".search-group").first().waitFor({ timeout: 8000 });
-  await page.waitForTimeout(600);
+  // Results stream in per root; wait for the list to stop growing.
+  await quiet(page, { idleMs: 200 });
   const rootBadges = await page.locator(".search-file-root").allInnerTexts();
   const unique = Array.from(new Set(rootBadges));
   if (!unique.includes("atlas") || !unique.includes("research")) {
@@ -212,7 +229,7 @@ await step("search merges results from every root with root badges", async () =>
   if (!(scope.includes("全部根") || scope.includes("all roots")) || !scope.includes("3 个文件夹")) {
     throw new Error("search scope: " + scope);
   }
-  await page.screenshot({ path: ".screenshots/multiroot-search-ink.png" });
+  await shot(page, { path: ".screenshots/multiroot-search-ink.png" });
 });
 
 /* ------------------------------------------------------------------ */
@@ -234,16 +251,18 @@ await step("git changes renders one section per root with its branch", async () 
   if (!body.includes("3 个文件夹")) throw new Error("header folder count missing");
   // One click folds every root section, including root-level files.
   await page.locator('[data-action="toggle-all-dirs"]').click();
-  await page.waitForTimeout(200);
-  if ((await page.locator(".git-root-body").count()) !== 0) {
-    throw new Error("collapse all git changes left root bodies visible");
-  }
+  await until(async () => {
+    if ((await page.locator(".git-root-body").count()) !== 0) {
+      throw new Error("collapse all git changes left root bodies visible");
+    }
+  });
   await page.locator('[data-action="toggle-all-dirs"]').click();
-  await page.waitForTimeout(200);
-  if ((await page.locator(".git-root-body").count()) !== 3) {
-    throw new Error("expand all git changes did not restore root bodies");
-  }
-  await page.screenshot({ path: ".screenshots/multiroot-git-ink.png" });
+  await until(async () => {
+    if ((await page.locator(".git-root-body").count()) !== 3) {
+      throw new Error("expand all git changes did not restore root bodies");
+    }
+  });
+  await shot(page, { path: ".screenshots/multiroot-git-ink.png" });
 });
 
 await step("git history can be scoped to a chosen root", async () => {
@@ -252,9 +271,10 @@ await step("git history can be scoped to a chosen root", async () => {
   const chips = await page.locator(".git-root-chip").allInnerTexts();
   if (chips.length !== 2) throw new Error("expected two git roots in history selector: " + chips.join(","));
   await page.locator(".git-root-chip", { hasText: "research" }).click();
-  await page.waitForTimeout(500);
-  const active = await page.locator(".git-root-chip.is-active").innerText();
-  if (!active.includes("research")) throw new Error("history root did not switch: " + active);
+  await until(async () => {
+    const active = await page.locator(".git-root-chip.is-active").innerText();
+    if (!active.includes("research")) throw new Error("history root did not switch: " + active);
+  });
   await page.locator(".git-commit").first().waitFor({ timeout: 5000 });
 });
 
@@ -270,15 +290,14 @@ await step("a filesystem change in one root refreshes the group tab and notice",
     );
   });
   await waitToast("文件已更新");
-  await page.screenshot({ path: ".screenshots/multiroot-watch-ink.png" });
-  await page.waitForTimeout(2400);
+  await shot(page, { path: ".screenshots/multiroot-watch-ink.png" });
 });
 
 /* ------------------------------------------------------------------ */
 /* 7. Hydration: group, roots and tabs restore on relaunch             */
 /* ------------------------------------------------------------------ */
 await step("group id, roots and cross-root tabs survive a relaunch", async () => {
-  await page.waitForTimeout(1200); // debounced persist
+  await page.waitForTimeout(1200); // the session is persisted on a debounce timer
   await page.goto(base + "/?theme=ink&lang=zh", { waitUntil: "networkidle" });
   // The saved sidebar view is Search; bring the files pane back to inspect roots.
   await page.locator('.activity-rail button[aria-label="文件"]').click();
@@ -293,26 +312,22 @@ await step("group id, roots and cross-root tabs survive a relaunch", async () =>
   await page.locator(".md-content h1").first().waitFor({ timeout: 8000 });
   // Collapse the first root so the screenshot shows all three root headers.
   await rootSection(ATLAS).locator(".explorer-root__toggle").click();
-  await page.waitForTimeout(350);
-  await page.screenshot({ path: ".screenshots/multiroot-ink.png" });
+  await frames(page);
+  await shot(page, { path: ".screenshots/multiroot-ink.png" });
 });
 
 /* ------------------------------------------------------------------ */
 /* 8. Paper theme, same tree                                          */
 /* ------------------------------------------------------------------ */
 await step("multi-root tree and badges render in paper theme", async () => {
-  await page.keyboard.press("Meta+l");
-  await page.waitForTimeout(300);
-  await page.keyboard.press("Meta+l");
-  await page.waitForTimeout(800);
+  await cycleTheme();
+  await cycleTheme();
   const theme = await page.evaluate(() => document.documentElement.dataset.theme);
   if (theme !== "paper") throw new Error("theme=" + theme);
-  await page.screenshot({ path: ".screenshots/multiroot-paper.png" });
+  await shot(page, { path: ".screenshots/multiroot-paper.png" });
   // leave the UI in ink for the remaining checks
-  await page.keyboard.press("Meta+l");
-  await page.waitForTimeout(300);
-  await page.keyboard.press("Meta+l");
-  await page.waitForTimeout(800);
+  await cycleTheme();
+  await cycleTheme();
 });
 
 /* ------------------------------------------------------------------ */

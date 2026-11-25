@@ -8,16 +8,16 @@
 // hidden layers with no layout impact, 980 px and the Linen theme.
 //
 // Run with the shared dev server: node tests/e2e/e2e-viewer-cache.mjs
-import { chromium } from "playwright";
+import { animationsDone, baseUrl, getBrowser, quiet, shot, until } from "./harness.mjs";
 
-const base = process.env.LUME_URL ?? "http://127.0.0.1:5183";
+const base = baseUrl;
 const ATLAS = "/Users/demo/atlas";
 const fileId = (rel) => "file:" + ATLAS + "/" + rel;
 
 const results = [];
 const errors = [];
 
-const browser = await chromium.launch();
+const browser = await getBrowser();
 const context = await browser.newContext({
   viewport: { width: 1440, height: 900 },
   deviceScaleFactor: 2,
@@ -37,7 +37,7 @@ async function step(name, fn) {
   } catch (error) {
     results.push({ name, ok: false, error: String(error).split("\n")[0] });
     console.log("FAIL " + name + " :: " + String(error).split("\n")[0]);
-    await page.screenshot({ path: ".screenshots/viewer-cache-fail.png" }).catch(() => undefined);
+    await shot(page, { path: ".screenshots/viewer-cache-fail.png" }).catch(() => undefined);
   }
 }
 
@@ -57,7 +57,7 @@ async function reset(scene = "docs", theme = "ink", width = 1440, height = 900) 
   await page.evaluate(() => sessionStorage.clear());
   await goto(url);
   await page.locator("[data-rel]").first().waitFor();
-  await page.waitForTimeout(500);
+  await quiet(page);
 }
 
 const row = (rel) => page.locator('[data-rel="' + rel + '"]').first();
@@ -73,13 +73,22 @@ async function openPinned(rel) {
   const target = row(rel);
   await target.scrollIntoViewIfNeeded();
   await target.dblclick();
-  await page.waitForTimeout(900);
+  await shown(rel);
 }
 
 async function activate(rel) {
   await tab(rel).scrollIntoViewIfNeeded();
   await tab(rel).click();
-  await page.waitForTimeout(900);
+  await shown(rel);
+}
+
+// A tab is on screen once it is selected, its cache layer is visible and the
+// viewer inside has finished rendering.
+async function shown(rel) {
+  await page.locator('.tabbar__tab[aria-selected="true"][data-tab-id="' + fileId(rel) + '"]').first().waitFor({ timeout: 8000 });
+  await layer(rel).and(page.locator('[data-visible="true"]')).first().waitFor({ timeout: 8000 });
+  await quiet(page, { idleMs: 150 });
+  await animationsDone(page);
 }
 
 async function visibleEditors() {
@@ -116,7 +125,8 @@ async function openToSide(rel) {
   await page.locator(".lm-menu").waitFor();
   await menuItem("Open to the Side").click();
   await page.locator(".app-viewer[data-split='true']").waitFor();
-  await page.waitForTimeout(600);
+  await quiet(page, { idleMs: 150 });
+  await animationsDone(page);
 }
 
 /* ------------------------------------------------------------------ */
@@ -187,9 +197,9 @@ await step("code scroll position survives a tab switch", async () => {
   await page.keyboard.press("Meta+p");
   await page.locator(".quickopen-input").waitFor();
   await page.locator(".quickopen-input").fill("inventory");
-  await page.waitForTimeout(400);
+  await page.locator(".quickopen-item", { hasText: "inventory" }).first().waitFor();
   await page.keyboard.press("Enter");
-  await page.waitForTimeout(1400);
+  await shown("config/inventory.json");
   const scroller = page.locator(".app-viewer__pane--primary .cm-scroller").first();
   const before = await scroller.evaluate((el) => {
     el.scrollTop = 2000;
@@ -198,6 +208,7 @@ await step("code scroll position survives a tab switch", async () => {
     return { top: el.scrollTop, max: el.scrollHeight - el.clientHeight };
   });
   assert(before.max > 2000, "JSON file is too short for a scroll test: " + before.max);
+  // Let the scroll event settle into the viewer's saved position before switching.
   await page.waitForTimeout(500);
   await activate("README.md");
   await activate("config/inventory.json");
@@ -219,6 +230,7 @@ await step("Markdown reading position survives a tab switch", async () => {
     return el.scrollTop;
   });
   assert(before > 0, "Markdown document is not scrollable");
+  // Let the scroll event settle into the viewer's saved position before switching.
   await page.waitForTimeout(450);
   await activate("config/inventory.json");
   await activate("README.md");
@@ -240,7 +252,7 @@ await step("undo history and unsaved text survive a tab switch", async () => {
   await editor.click();
   await page.keyboard.press("Control+End");
   await page.keyboard.insertText("// cache-undo-marker");
-  await page.waitForTimeout(400);
+  await page.locator(".tabbar__dirty").first().waitFor({ timeout: 5000 });
   await activate("README.md");
   await activate("src/main.rs");
   const text = await page.locator(".app-viewer__pane--primary .cm-content").innerText();
@@ -248,16 +260,17 @@ await step("undo history and unsaved text survive a tab switch", async () => {
   assert((await page.locator(".tabbar__dirty").count()) === 1, "dirty state was lost on a tab switch");
   await page.locator(".app-viewer__pane--primary .cm-content").click();
   await page.keyboard.press("Meta+z");
-  await page.waitForTimeout(500);
-  const undone = await page.locator(".app-viewer__pane--primary .cm-content").innerText();
-  assert(!undone.includes("cache-undo-marker"), "undo history was lost on a tab switch");
+  await until(async () => {
+    const undone = await page.locator(".app-viewer__pane--primary .cm-content").innerText();
+    assert(!undone.includes("cache-undo-marker"), "undo history was lost on a tab switch");
+  });
   if (await page.locator(".tabbar__dirty").count()) {
     await page.evaluate(() => {
       const button = document.querySelector('.tabbar__tab[aria-selected="true"] .tabbar__close');
       button?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
     page.once("dialog", (dialog) => void dialog.accept());
-    await page.waitForTimeout(700);
+    await quiet(page, { idleMs: 150 });
   }
 });
 
@@ -279,7 +292,13 @@ await step("an external file change remounts the cached viewer", async () => {
       }),
     );
   });
-  await page.waitForTimeout(1600);
+  // The watcher debounces before it remounts; wait for the token to advance.
+  await page.waitForFunction(
+    (token) => Number(document.querySelector('[data-viewer-cache-layer][data-visible="true"]')?.dataset.cacheToken ?? 0) > Number(token),
+    before,
+    { timeout: 8000 },
+  ).catch(() => {});
+  await quiet(page, { idleMs: 150 });
   const after = await page.evaluate(() => {
     const el = document.querySelector(".app-viewer__pane--primary .cm-editor");
     const layerEl = document.querySelector('[data-viewer-cache-layer][data-visible="true"]');
@@ -304,8 +323,7 @@ await step("closing a tab evicts its cached viewer", async () => {
   await openPinned("src/main.rs");
   assert((await layers().count()) === 2, "setup: expected two cached layers");
   await tab("README.md").locator(".tabbar__close").click();
-  await page.waitForTimeout(900);
-  assert((await layers().count()) === 1, "layer survived its tab close");
+  await until(async () => assert((await layers().count()) === 1, "layer survived its tab close"));
   assert((await layer("README.md").count()) === 0, "closed tab still has a cached layer");
   assert((await page.locator(".md-scroll").count()) === 0, "closed Markdown DOM survived the eviction");
 });
@@ -396,14 +414,15 @@ await step("split view caches both panes and keeps them across switches", async 
 
   // Swap: both viewers move panes without remounting.
   await page.locator('.split-pane__actions button[aria-label="Swap with main pane"]').click();
-  await page.waitForTimeout(900);
-  const swapped = await page.evaluate(() => ({
-    cm: window.__cmSplit === document.querySelector(".app-viewer__pane--secondary .cm-editor"),
-    md: window.__mdSplit === document.querySelector(".app-viewer__pane--primary .md-scroll"),
-  }));
-  assert(swapped.cm, "swap remounted the code viewer");
-  assert(swapped.md, "swap remounted the Markdown viewer");
-  await page.screenshot({ path: ".screenshots/viewer-cache-split-ink.png" });
+  await until(async () => {
+    const swapped = await page.evaluate(() => ({
+      cm: window.__cmSplit === document.querySelector(".app-viewer__pane--secondary .cm-editor"),
+      md: window.__mdSplit === document.querySelector(".app-viewer__pane--primary .md-scroll"),
+    }));
+    assert(swapped.cm, "swap remounted the code viewer");
+    assert(swapped.md, "swap remounted the Markdown viewer");
+  });
+  await shot(page, { path: ".screenshots/viewer-cache-split-ink.png" });
 });
 
 await step("switching primary tabs keeps exactly two visible cached layers", async () => {
@@ -421,8 +440,10 @@ await step("switching primary tabs keeps exactly two visible cached layers", asy
 
 await step("closing the split parks the secondary viewer in the hidden pool", async () => {
   await page.locator('.split-pane__actions button[aria-label="Close split view"]').click();
-  await page.waitForTimeout(900);
-  assert((await page.locator(".app-viewer").getAttribute("data-split")) === "false", "split did not close");
+  await until(async () =>
+    assert((await page.locator(".app-viewer").getAttribute("data-split")) === "false", "split did not close"),
+  );
+  await quiet(page, { idleMs: 150 });
   assert((await page.locator(".app-viewer__pane").count()) === 1, "pane survived closing the split");
   // README stayed active in the primary pane; the old secondary (main.rs) is
   // now a hidden cache entry rather than an unmounted viewer.
@@ -443,21 +464,25 @@ await step("only the focused cached Markdown viewer publishes the outline", asyn
   assert((await layers().count()) === 3, "expected three cached Markdown viewers");
   // Focus the secondary README pane: the outline shows README's headings.
   await page.locator(".app-viewer__pane--secondary .split-pane__header").click();
-  await page.waitForTimeout(800);
-  assert((await page.locator(".app-viewer").getAttribute("data-focused-pane")) === "secondary", "focus did not move");
-  let texts = await outlineTexts();
-  assert(texts[0] === "Lume", "secondary README did not own the outline: " + texts.slice(0, 3).join(" | "));
+  let texts = [];
+  await until(async () => {
+    assert((await page.locator(".app-viewer").getAttribute("data-focused-pane")) === "secondary", "focus did not move");
+    texts = await outlineTexts();
+    assert(texts[0] === "Lume", "secondary README did not own the outline: " + texts.slice(0, 3).join(" | "));
+  });
   // Focus the primary CHANGELOG viewer: its headings replace README's.
   await page.locator(".app-viewer__pane--primary .md-meta").click();
-  await page.waitForTimeout(900);
-  assert((await page.locator(".app-viewer").getAttribute("data-focused-pane")) === "primary", "focus did not return");
-  texts = await outlineTexts();
-  assert(texts[0] === "Changelog", "primary CHANGELOG did not own the outline: " + texts.slice(0, 3).join(" | "));
+  await until(async () => {
+    assert((await page.locator(".app-viewer").getAttribute("data-focused-pane")) === "primary", "focus did not return");
+    texts = await outlineTexts();
+    assert(texts[0] === "Changelog", "primary CHANGELOG did not own the outline: " + texts.slice(0, 3).join(" | "));
+  });
   // A hidden Markdown tab (architecture.md) must not publish its headings.
   await activate("docs/architecture.md");
-  await page.waitForTimeout(800);
-  texts = await outlineTexts();
-  assert(texts[0] === "Architecture", "hidden/focused outline mismatch: " + texts.slice(0, 3).join(" | "));
+  await until(async () => {
+    texts = await outlineTexts();
+    assert(texts[0] === "Architecture", "hidden/focused outline mismatch: " + texts.slice(0, 3).join(" | "));
+  });
   assert(!texts.includes("Changelog"), "a hidden CHANGELOG viewer kept its outline: " + texts.slice(0, 4).join(" | "));
 });
 
@@ -469,7 +494,11 @@ await step("the cached viewers stay inside a 980 px split without overflow", asy
   await openPinned("src/main.rs");
   await openToSide("README.md");
   await page.setViewportSize({ width: 980, height: 620 });
-  await page.waitForTimeout(700);
+  await until(() => checkLayout980());
+  await shot(page, { path: ".screenshots/viewer-cache-980-ink.png" });
+});
+
+async function checkLayout980() {
   const layout = await page.evaluate(() => ({
     scrollWidth: document.documentElement.scrollWidth,
     innerWidth: window.innerWidth,
@@ -481,8 +510,7 @@ await step("the cached viewers stay inside a 980 px split without overflow", asy
   assert(layout.scrollWidth <= layout.innerWidth, "horizontal overflow at 980: " + JSON.stringify(layout));
   assert(layout.primary > 250 && layout.secondary > 250, "panes too narrow: " + JSON.stringify(layout));
   assert(layout.visibleLayers === 2, "expected two visible layers at 980");
-  await page.screenshot({ path: ".screenshots/viewer-cache-980-ink.png" });
-});
+}
 
 /* ------------------------------------------------------------------ */
 /* 12. Linen theme screenshot                                         */
@@ -491,9 +519,8 @@ await step("cached readers render in the Linen theme", async () => {
   await reset("docs", "linen", 1440, 900);
   await openPinned("src/main.rs");
   await activate("README.md");
-  await page.waitForTimeout(600);
   assert((await page.locator(".app-viewer__pane--primary .md-scroll").count()) === 1, "Linen Markdown viewer missing");
-  await page.screenshot({ path: ".screenshots/viewer-cache-linen.png" });
+  await shot(page, { path: ".screenshots/viewer-cache-linen.png" });
 });
 
 /* ------------------------------------------------------------------ */

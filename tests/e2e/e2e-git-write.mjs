@@ -1,4 +1,4 @@
-import { chromium } from "playwright";
+import { animationsDone, baseUrl, frames, getBrowser, quiet, shot as takeShot, until } from "./harness.mjs";
 
 /**
  * Git working-tree write workflow e2e (task-31).
@@ -18,11 +18,11 @@ import { chromium } from "playwright";
  *  - ink + paper screenshots at 1440 and 980 (tree + flat), zero console errors
  */
 
-const base = process.env.LUME_URL ?? "http://127.0.0.1:5183";
+const base = baseUrl;
 const results = [];
 const errors = [];
 
-const browser = await chromium.launch();
+const browser = await getBrowser();
 const page = await browser.newPage({
   viewport: { width: 1440, height: 900 },
   deviceScaleFactor: 2,
@@ -63,7 +63,8 @@ async function expandCommitBox() {
   const box = page.locator(".git-commit-box");
   if ((await box.getAttribute("data-commit-collapsed")) === "true") {
     await box.locator(".git-commit-box__collapse").click();
-    await page.waitForTimeout(160);
+    await until(async () => assert((await box.getAttribute("data-commit-collapsed")) !== "true", "commit box did not expand"));
+    await animationsDone(page);
   }
 }
 
@@ -71,11 +72,11 @@ async function open(scene, theme, lang) {
   await page.goto(base + "/?scene=" + scene + "&theme=" + theme + "&lang=" + lang, {
     waitUntil: "networkidle",
   });
-  await page.waitForTimeout(2000);
+  await quiet(page);
 }
 
 async function shot(name) {
-  await page.screenshot({ path: ".screenshots/" + name + ".png" });
+  await takeShot(page, { path: ".screenshots/" + name + ".png" });
 }
 
 const section = (id) => page.locator('.git-section[data-section="' + id + '"]');
@@ -97,7 +98,7 @@ async function rowAction(sectionId, rel, action) {
   const row = fileRow(sectionId, rel);
   await waitVisible(row);
   await row.hover();
-  await page.waitForTimeout(140);
+  await animationsDone(page);
   const button = row.locator('[data-action="' + action + '"]');
   await button.waitFor({ state: "visible", timeout: 4000 });
   await button.click();
@@ -107,7 +108,7 @@ async function dirAction(sectionId, path, action) {
   const node = dirNode(sectionId, path);
   await waitVisible(node);
   await node.locator("> .git-tree__dir-row").hover();
-  await page.waitForTimeout(140);
+  await animationsDone(page);
   const button = node.locator(
     '> .git-tree__dir-row > .git-row__actions [data-action="' + action + '"]',
   );
@@ -131,13 +132,13 @@ async function noOverflow(label) {
 async function historyFirstSummary() {
   await page.locator(".git-tabs .lm-segmented__item").nth(1).click();
   await page.locator(".git-commit").first().waitFor({ timeout: 8000 });
-  await page.waitForTimeout(400);
+  await quiet(page, { idleMs: 150 });
   return (await page.locator(".git-commit__summary").first().innerText()).trim();
 }
 
 async function setView(mode) {
   await page.locator('.git-view-btn[data-view="' + mode + '"]').click();
-  await page.waitForTimeout(400);
+  await frames(page);
 }
 
 async function waitMode(mode) {
@@ -214,7 +215,7 @@ await step("file rows use a fixed icon | name | badge | path | actions layout", 
   assert(metrics.badgeText === "M", "unexpected status badge " + metrics.badgeText);
   assert(!metrics.oldBadge, "legacy leading badge is still rendered");
   await row.hover();
-  await page.waitForTimeout(180);
+  await animationsDone(page);
   const hoveredSlot = await row.locator(".git-row__actions").evaluate((element) => element.getBoundingClientRect().width);
   assert(hoveredSlot >= 20, "actions do not expand on hover: " + hoveredSlot);
   const slotLabel = await row.locator('[data-action="unstage"]').getAttribute("aria-label");
@@ -262,7 +263,7 @@ await step("folder rows keep their count clear of the action slot and show no st
     assert(!info.oldBadge, "folder " + path + " still renders a big letter badge");
   }
   await dirNode("untracked", "docs").locator("> .git-tree__dir-row").hover();
-  await page.waitForTimeout(200);
+  await animationsDone(page);
   const folderHover = await dirNode("untracked", "docs")
     .locator("> .git-tree__dir-row > .git-row__actions")
     .evaluate((element) => element.getBoundingClientRect().width);
@@ -297,7 +298,7 @@ await step("view toggle choice survives a reload", async () => {
   const stored = await page.evaluate(() => localStorage.getItem("lume.git.changesView"));
   assert(stored === "flat", "view preference not stored: " + stored);
   await page.reload({ waitUntil: "networkidle" });
-  await page.waitForTimeout(2000);
+  await quiet(page);
   await waitVisible(section("changes"));
   await waitMode("flat");
   assert((await page.locator(".git-view-btn[data-view=flat]").getAttribute("aria-pressed")) === "true", "flat not restored");
@@ -308,8 +309,7 @@ await step("view toggle choice survives a reload", async () => {
 
 await step("tree and flat render at 980px without overlap", async () => {
   await page.setViewportSize({ width: 980, height: 620 });
-  await page.waitForTimeout(600);
-  await noOverflow("ink tree at 980px");
+  await until(() => noOverflow("ink tree at 980px"));
   await shot("e2e-git-write-tree-ink-980");
   await setView("flat");
   await waitMode("flat");
@@ -318,13 +318,13 @@ await step("tree and flat render at 980px without overlap", async () => {
   await setView("tree");
   await waitMode("tree");
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.waitForTimeout(500);
+  await frames(page);
 });
 
 await step("hover and keyboard focus reveal the reserved action slot", async () => {
   const row = fileRow("changes", "README.md");
   await row.hover();
-  await page.waitForTimeout(180);
+  await animationsDone(page);
   const opacity = await row
     .locator(".git-row__actions")
     .evaluate((element) => getComputedStyle(element).opacity);
@@ -344,24 +344,27 @@ await step("hover and keyboard focus reveal the reserved action slot", async () 
 await step("collapsing a folder survives a refresh", async () => {
   const toggle = dirNode("untracked", "docs").locator("> .git-tree__dir-row > [data-dir-toggle]");
   await toggle.click();
-  await page.waitForTimeout(250);
-  assert(
-    (await dirNode("untracked", "docs").locator("> .git-tree__children").count()) === 0,
-    "docs did not collapse",
+  await until(async () =>
+    assert(
+      (await dirNode("untracked", "docs").locator("> .git-tree__children").count()) === 0,
+      "docs did not collapse",
+    ),
   );
   assert((await toggle.getAttribute("aria-expanded")) === "false", "aria-expanded not false");
   // The changes view has no manual refresh now; use the native menu fallback.
   await page.evaluate(() => window.dispatchEvent(new CustomEvent("lume:menu", { detail: "refresh" })));
-  await page.waitForTimeout(1400);
+  // Absence check: let the refreshed status render before looking.
+  await quiet(page, { idleMs: 300 });
   assert(
     (await dirNode("untracked", "docs").locator("> .git-tree__children").count()) === 0,
     "collapse state lost on refresh",
   );
   await toggle.click();
-  await page.waitForTimeout(250);
-  assert(
-    (await dirNode("untracked", "docs").locator("> .git-tree__children").count()) === 1,
-    "docs did not expand",
+  await until(async () =>
+    assert(
+      (await dirNode("untracked", "docs").locator("> .git-tree__children").count()) === 1,
+      "docs did not expand",
+    ),
   );
 });
 
@@ -402,7 +405,7 @@ await step("Stage all stages changes and untracked files, Unstage all reverts th
   // Stage-all now lives on each section header: Changes and Untracked each own
   // their action, so a global "stage everything" click is two scoped clicks.
   await page.locator('.git-section[data-section="changes"] [data-action="stage-all"]').click();
-  await page.waitForTimeout(250);
+  await page.locator('.git-section[data-section="changes"]').waitFor({ state: "detached", timeout: 9000 });
   await page.locator('.git-section[data-section="untracked"] [data-action="stage-all"]').click();
   await page.locator('.git-section[data-section="changes"]').waitFor({ state: "detached", timeout: 9000 });
   await page.locator('.git-section[data-section="untracked"]').waitFor({ state: "detached", timeout: 9000 });
@@ -423,7 +426,7 @@ await step("Stage all stages changes and untracked files, Unstage all reverts th
 await step("discard a tracked change requires confirmation and can be cancelled", async () => {
   const row = fileRow("changes", "src/app/session.ts");
   await row.hover();
-  await page.waitForTimeout(140);
+  await animationsDone(page);
   await row.locator('[data-action="discard"]').click();
   const dialog = page.locator(".git-discard-dialog");
   await dialog.waitFor({ state: "visible", timeout: 4000 });
@@ -437,7 +440,7 @@ await step("discard a tracked change requires confirmation and can be cancelled"
   assert((await row.count()) === 1, "cancel discarded the file");
 
   await row.hover();
-  await page.waitForTimeout(140);
+  await animationsDone(page);
   await row.locator('[data-action="discard"]').click();
   await page.locator(".git-discard-dialog").waitFor({ state: "visible", timeout: 4000 });
   await page.locator('[data-action="confirm-discard"]').click();
@@ -483,8 +486,9 @@ await step("commit button stays disabled without a message or staged changes", a
   await waitVisible(fileRow("staged", "README.md"));
   assert(await button.isDisabled(), "commit enabled with an empty message");
   await page.locator(".git-commit-box__input").fill("chore: tidy working tree");
-  await page.waitForTimeout(200);
-  assert(!(await button.isDisabled()), "commit still disabled with message + staged change");
+  await until(async () => {
+    assert(!(await button.isDisabled()), "commit still disabled with message + staged change");
+  });
   const countText = await page.locator(".git-commit-box__count").innerText();
   assert(countText.includes("1 staged"), "staged count label: " + countText);
   const placeholder = await page.locator(".git-commit-box__input").getAttribute("placeholder");
@@ -510,7 +514,7 @@ await step("committing with the button clears the message and refreshes history"
   const summary = await historyFirstSummary();
   assert(summary === "chore: tidy working tree", "history did not refresh: " + summary);
   await page.locator(".git-tabs .lm-segmented__item").first().click();
-  await page.waitForTimeout(500);
+  await quiet(page, { idleMs: 150 });
 });
 
 await step("Cmd+Enter commits the staged index", async () => {
@@ -519,7 +523,7 @@ await step("Cmd+Enter commits the staged index", async () => {
   await waitVisible(fileRow("staged", "src/app/state.ts"));
   const input = page.locator(".git-commit-box__input");
   await input.fill("feat: final pass");
-  await page.waitForTimeout(200);
+  await frames(page);
   await input.focus();
   await page.keyboard.press("Meta+Enter");
   await page.locator('.git-section[data-section="staged"]').waitFor({ state: "detached", timeout: 12000 });
@@ -527,7 +531,7 @@ await step("Cmd+Enter commits the staged index", async () => {
   const summary = await historyFirstSummary();
   assert(summary === "feat: final pass", "Cmd+Enter commit not in history: " + summary);
   await page.locator(".git-tabs .lm-segmented__item").first().click();
-  await page.waitForTimeout(500);
+  await quiet(page, { idleMs: 150 });
 });
 
 // ---------------------------------------------------------------------------
@@ -552,19 +556,21 @@ await step("context menu adds absolute-path copy and open-original", async () =>
   }
   await shot("e2e-git-write-menu-ink");
   await page.locator(".lm-menu__item", { hasText: "Copy absolute path" }).click();
-  await page.waitForTimeout(300);
-  const copied = await page.evaluate(() => window.__lumeClipboard?.at(-1));
-  assert(copied === "/Users/demo/atlas/assets/lume-cover.png", "absolute path clipboard: " + copied);
+  await until(async () => {
+    const copied = await page.evaluate(() => window.__lumeClipboard?.at(-1));
+    assert(copied === "/Users/demo/atlas/assets/lume-cover.png", "absolute path clipboard: " + copied);
+  });
 
   await row.click({ button: "right" });
   await page.locator(".lm-menu").first().waitFor({ timeout: 4000 });
   await page.locator(".lm-menu__item", { hasText: "Open original file" }).click();
-  await page.waitForTimeout(900);
-  assert((await page.locator(".lm-menu").count()) === 0, "open original did not close the menu");
+  await until(async () => {
+    assert((await page.locator(".lm-menu").count()) === 0, "open original did not close the menu");
+  });
   const labels = await page.locator(".tabbar__label").allInnerTexts();
   assert(labels.includes("lume-cover.png"), "open original did not open a file tab: " + JSON.stringify(labels));
 
-  await page.waitForTimeout(200);
+  await frames(page);
   await row.click();
   await page.locator(".diff-root").first().waitFor({ timeout: 9000 });
   const selectable = await page.evaluate(() => {
@@ -605,8 +611,7 @@ await step("paper tree and flat render at 1440px with zh labels", async () => {
 
 await step("paper tree and flat render at 980px without overflow", async () => {
   await page.setViewportSize({ width: 980, height: 620 });
-  await page.waitForTimeout(600);
-  await noOverflow("paper tree at 980px");
+  await until(() => noOverflow("paper tree at 980px"));
   await shot("e2e-git-write-tree-paper-980");
   await setView("flat");
   await waitMode("flat");
@@ -627,7 +632,7 @@ await step("zh row action toasts and updates the tree", async () => {
 await step("zh discard confirmation is localized and non-destructive on cancel", async () => {
   const row = fileRow("changes", "src/app/session.ts");
   await row.hover();
-  await page.waitForTimeout(140);
+  await animationsDone(page);
   await row.locator('[data-action="discard"]').click();
   const dialog = page.locator(".git-discard-dialog");
   await dialog.waitFor({ state: "visible", timeout: 4000 });

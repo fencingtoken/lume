@@ -6,9 +6,9 @@
 // preserved/closed), surface an inline error for a missing spec, prove the group
 // survives a relaunch, and finally remove the last root back to Welcome.
 // Screenshots land in .screenshots/workspace-manage-*.png.
-import { chromium } from "playwright";
+import { baseUrl, frames, getBrowser, quiet, shot, until } from "./harness.mjs";
 
-const base = process.env.LUME_URL ?? "http://127.0.0.1:5183";
+const base = baseUrl;
 const GROUP = "lume";
 const GROUP_ID = "workspace:/Users/demo/lume.code-workspace";
 const SPEC = "/Users/demo/lume.code-workspace";
@@ -18,7 +18,7 @@ const RESEARCH = "/Users/demo/research";
 const LAB = "/Users/demo/lab";
 const results = [];
 const errors = [];
-const browser = await chromium.launch();
+const browser = await getBrowser();
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
 const page = await context.newPage();
 page.setDefaultTimeout(10000);
@@ -118,12 +118,14 @@ async function openFileFromRoot(root, dirs, file) {
     const row = section.locator('.explorer-row[title="' + dir + '"]').first();
     await row.waitFor({ timeout: 6000 });
     if ((await row.getAttribute("aria-expanded")) !== "true") await row.click();
-    await page.waitForTimeout(220);
+    await until(async () => {
+      if ((await row.getAttribute("aria-expanded")) !== "true") throw new Error(dir + " did not expand");
+    }).catch(() => {});
   }
   const fileRow = section.locator('.explorer-row[title="' + file + '"]').first();
   await fileRow.waitFor({ timeout: 6000 });
   await fileRow.dblclick();
-  await page.waitForTimeout(500);
+  await quiet(page, { idleMs: 150 });
 }
 
 async function tabsText() {
@@ -155,7 +157,7 @@ async function filesPane() {
   if (isActive) return;
   await button.click();
   await page.locator(".explorer-root").first().waitFor({ timeout: 5000 });
-  await page.waitForTimeout(200);
+  await frames(page);
 }
 
 async function cycleThemeTo(theme) {
@@ -163,14 +165,16 @@ async function cycleThemeTo(theme) {
     const current = await page.evaluate(() => document.documentElement.dataset.theme);
     if (current === theme) return;
     await page.keyboard.press("Meta+l");
-    await page.waitForTimeout(500);
+    await until(async () => {
+      if ((await page.evaluate(() => document.documentElement.dataset.theme)) === current) throw new Error("theme did not change");
+    });
   }
   throw new Error("theme " + theme + " not reached");
 }
 
 await page.goto(base + "/?scene=multiroot&theme=ink&lang=zh", { waitUntil: "networkidle" });
 await page.locator(".md-scroll").first().waitFor({ timeout: 15000 });
-await page.waitForTimeout(900);
+await quiet(page);
 
 /* ------------------------------------------------------------------ */
 /* 1. Overflow menus: group + root, items, Escape / outside dismiss    */
@@ -184,7 +188,7 @@ await step("group overflow menu lists add, reload and reveal; Escape and outside
       throw new Error("missing menu item " + expected + " in " + labels.join(" | "));
     }
   }
-  await page.screenshot({ path: ".screenshots/workspace-manage-menu-ink.png" });
+  await shot(page, { path: ".screenshots/workspace-manage-menu-ink.png" });
   await closeMenu();
   await groupMenu();
   // Outside click (explorer body, away from the menu) dismisses.
@@ -221,7 +225,7 @@ await step("removing a root confirms by name, keeps files on disk and closes onl
   const modalText = await page.locator(".lm-modal").innerText();
   if (!modalText.includes("field-notes")) throw new Error("dialog does not name the root");
   if (!modalText.includes("不会删除磁盘上的任何文件")) throw new Error("dialog does not say files are kept");
-  await page.screenshot({ path: ".screenshots/workspace-manage-remove-confirm-ink.png" });
+  await shot(page, { path: ".screenshots/workspace-manage-remove-confirm-ink.png" });
   await page.locator(".lm-modal .lm-btn--ghost").click();
   await page.locator(".lm-modal").waitFor({ state: "detached", timeout: 3000 });
   if ((await rootSections()) !== 3) throw new Error("cancelled removal changed roots");
@@ -246,7 +250,7 @@ await step("add folder via the keyboard menu appends a mock root and refreshes t
   // Open with the mouse, activate the first item with the keyboard.
   await groupMenu();
   await page.keyboard.press("ArrowDown");
-  await page.waitForTimeout(150);
+  await page.locator(".lm-menu__item.is-active").first().waitFor({ timeout: 3000 }).catch(() => {});
   await page.keyboard.press("Enter");
   await page.locator(".lm-menu").waitFor({ state: "detached", timeout: 3000 });
   await waitManageToast("已将「lab」添加到工作区");
@@ -268,14 +272,15 @@ await step("add folder via the keyboard menu appends a mock root and refreshes t
   await openFileFromRoot(LAB, [], "README.md");
   const tabs = await tabsText();
   if (!tabs.some((text) => text.includes("README.md"))) throw new Error("lab tab did not open: " + tabs.join(" | "));
-  await page.screenshot({ path: ".screenshots/workspace-manage-added-ink.png" });
+  await shot(page, { path: ".screenshots/workspace-manage-added-ink.png" });
   // Search fans out to the new root.
   await page.locator('.activity-rail button[aria-label="搜索"]').click();
   const input = page.locator(".search-panel input").first();
   await input.waitFor({ timeout: 5000 });
   await input.fill("read");
   await page.locator(".search-group").first().waitFor({ timeout: 8000 });
-  await page.waitForTimeout(700);
+  // Results stream in per root; wait for the list to stop growing.
+  await quiet(page, { idleMs: 300 });
   const badges = Array.from(new Set(await page.locator(".search-file-root").allInnerTexts()));
   if (!badges.includes("lab")) throw new Error("search did not include the added root: " + badges.join(","));
   const scope = await page.locator(".search-scope").innerText();
@@ -305,7 +310,7 @@ await step("workspace menus render in the paper theme at 1440", async () => {
   await rootMenu(ATLAS);
   const labels = await menuLabels();
   if (!labels.some((label) => label.includes("从工作区移除文件夹"))) throw new Error("remove root missing in paper theme");
-  await page.screenshot({ path: ".screenshots/workspace-manage-paper.png" });
+  await shot(page, { path: ".screenshots/workspace-manage-paper.png" });
   await closeMenu();
   await cycleThemeTo("ink");
 });
@@ -342,7 +347,7 @@ await step("reload workspace file from the switcher drops a removed root and pre
   // copy closes with its root. plan.md from research must survive.
   if (!tabs.some((text) => text.includes("README.md"))) throw new Error("atlas README tab was closed: " + tabs.join(" | "));
   if (!tabs.some((text) => text.includes("plan.md"))) throw new Error("surviving research tab was closed: " + tabs.join(" | "));
-  await page.screenshot({ path: ".screenshots/workspace-manage-reloaded-ink.png" });
+  await shot(page, { path: ".screenshots/workspace-manage-reloaded-ink.png" });
 });
 
 /* ------------------------------------------------------------------ */
@@ -386,7 +391,7 @@ await step("a missing workspace file fails inline and leaves the roots untouched
   await clickMenu("重新加载工作区文件");
   await waitManageError("Could not read the workspace file");
   if ((await rootSections()) !== 2) throw new Error("failed reload changed the roots");
-  await page.screenshot({ path: ".screenshots/workspace-manage-error-ink.png" });
+  await shot(page, { path: ".screenshots/workspace-manage-error-ink.png" });
   await dismissManageError();
   // Restore the fixture for the following steps.
   await setMockOpen({ specFiles: { [SPEC]: { folders: [{ path: ATLAS, name: "atlas" }, { path: NOTES, name: "field-notes" }], skipped: 0 } } });
@@ -396,7 +401,7 @@ await step("a missing workspace file fails inline and leaves the roots untouched
 /* 9. Group, roots and tabs survive a relaunch                         */
 /* ------------------------------------------------------------------ */
 await step("group, roots and tabs survive a relaunch", async () => {
-  await page.waitForTimeout(1400); // debounced persist (700 ms) + margin
+  await page.waitForTimeout(1400); // the session is persisted on a 700 ms debounce
   await page.goto(base + "/?theme=ink&lang=zh", { waitUntil: "networkidle" });
   await page.locator(".explorer-root").first().waitFor({ timeout: 12000 });
   await filesPane();
@@ -417,7 +422,7 @@ await step("switcher exposes current-group actions and still closes on Escape or
   const actions = await page.locator(".ws-switcher-action").allInnerTexts();
   if (!actions.some((text) => text.includes("添加文件夹到工作区…"))) throw new Error("add-folder action missing: " + actions.join(" | "));
   if (!actions.some((text) => text.includes("重新加载工作区文件"))) throw new Error("reload action missing: " + actions.join(" | "));
-  await page.screenshot({ path: ".screenshots/workspace-manage-switcher-ink.png" });
+  await shot(page, { path: ".screenshots/workspace-manage-switcher-ink.png" });
   await closeSwitcher();
   // Keyboard path still opens/closes: Enter on the current group chooses it.
   await openSwitcher();
@@ -441,7 +446,7 @@ await step("the last root cannot be removed; closing the workspace returns to We
   const removeItem = page.locator('.lm-menu .lm-menu__item', { hasText: "从工作区移除文件夹" }).first();
   if (!(await removeItem.isDisabled())) throw new Error("last root was removable");
   await closeMenu();
-  await page.screenshot({ path: ".screenshots/workspace-manage-last-root-ink.png" });
+  await shot(page, { path: ".screenshots/workspace-manage-last-root-ink.png" });
   await groupMenu();
   await clickMenu("关闭工作区");
   await page.locator(".welcome-screen").waitFor({ timeout: 8000 });
@@ -449,7 +454,7 @@ await step("the last root cannot be removed; closing the workspace returns to We
   await openSwitcher();
   if ((await page.locator(".ws-switcher-pop__empty").count()) !== 1) throw new Error("closed group is still listed");
   await closeSwitcher();
-  await page.screenshot({ path: ".screenshots/workspace-manage-welcome-ink.png" });
+  await shot(page, { path: ".screenshots/workspace-manage-welcome-ink.png" });
 });
 
 console.log("\nSUMMARY " + JSON.stringify({ results, errors: errors.slice(0, 10) }, null, 2));

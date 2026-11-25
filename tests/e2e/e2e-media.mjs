@@ -1,7 +1,7 @@
-import { chromium } from "playwright";
+import { baseUrl, frames, getBrowser, shot, until } from "./harness.mjs";
 import { mkdir } from "node:fs/promises";
 
-const base = process.env.LUME_URL ?? "http://127.0.0.1:5183";
+const base = baseUrl;
 const shots = process.env.LUME_SHOTS ?? ".screenshots";
 const results = [];
 const consoleErrors = [];
@@ -93,7 +93,7 @@ async function waitDiscMotion(page, playState) {
 }
 
 await mkdir(shots, { recursive: true });
-const browser = await chromium.launch();
+const browser = await getBrowser();
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
 
 const page = await context.newPage();
@@ -164,7 +164,7 @@ await step("video scene: loading state, then real mp4 metadata", async () => {
   assert(await page.locator(".media-toolbar__readonly").isVisible(), "read-only hint hidden");
   assert((await page.locator(".media-toolbar .lm-icon-btn").count()) >= 1, "open-external button missing");
 
-  await page.screenshot({ path: shots + "/video-ink.png" });
+  await shot(page, { path: shots + "/video-ink.png" });
 });
 
 await step("audio scene: large vinyl stage, hidden audio, real mp3 metadata", async () => {
@@ -226,7 +226,10 @@ await step("audio scene: large vinyl stage, hidden audio, real mp3 metadata", as
   assert(info.src.startsWith("blob:"), "src is not a blob URL: " + info.src);
   assert(info.audioWidth <= 2 && info.audioHeight <= 2, "audio element is visible: " + info.audioWidth + "x" + info.audioHeight);
 
-  assert(info.artWidth >= 440 && info.artWidth <= 500, "record width=" + info.artWidth);
+  // The record fills the stage: size follows the pane width, so assert the
+  // proportion and the cap rather than one pixel window.
+  const stageWidth = info.stage?.clientW ?? 0;
+  assert(info.artWidth >= Math.max(280, stageWidth * 0.45) && info.artWidth <= 500, "record width=" + info.artWidth + " stage=" + stageWidth);
   assert(Math.abs(info.artWidth - info.artHeight) < 1, "record is not circular");
   assert(info.playWidth >= 48, "play button too small: " + info.playWidth);
   assert(info.playLabel === "播放", "play aria-label=" + info.playLabel);
@@ -260,7 +263,7 @@ await step("audio scene: large vinyl stage, hidden audio, real mp3 metadata", as
   assert(toolbar.includes("只读预览"), "read-only hint missing from toolbar");
   assert((await page.locator(".media-toolbar .lm-icon-btn").count()) >= 1, "toolbar open-external button missing");
 
-  await page.screenshot({ path: shots + "/audio-ink.png" });
+  await shot(page, { path: shots + "/audio-ink.png" });
 });
 
 await step("audio: play spins the record, pause freezes it, resume continues without a jump", async () => {
@@ -282,16 +285,28 @@ await step("audio: play spins the record, pause freezes it, resume continues wit
   assert(started.playLabel === "暂停", "play aria-label=" + started.playLabel);
 
   const angleStart = await discAngle(page);
-  await page.waitForTimeout(550);
-  const angleMoved = await discAngle(page);
-  assert(Math.abs(angleDelta(angleStart, angleMoved)) > 2, "record did not rotate: " + angleStart + " -> " + angleMoved);
+  let angleMoved;
+  await until(async () => {
+    angleMoved = await discAngle(page);
+    assert(Math.abs(angleDelta(angleStart, angleMoved)) > 2, "record did not rotate: " + angleStart + " -> " + angleMoved);
+  });
 
   await page.locator(".media-audio__play").click();
   await waitPaused(page, true);
   await waitDiscMotion(page, "paused");
+  // Let the compositor settle the frozen frame first: under load the style read can
+  // still return the previous animation frame for one tick.
+  await frames(page, 3);
   const pausedA = await discAngle(page);
+  // Absence check: a paused disc must not drift over time.
   await page.waitForTimeout(450);
   const pausedB = await discAngle(page);
+  const frozen = await page.evaluate(() => {
+    const disc = document.querySelector(".vinyl__disc");
+    const anim = disc ? disc.getAnimations()[0] : null;
+    return { currentTime: anim ? anim.currentTime : null, state: anim ? anim.playState : null };
+  });
+  assert(frozen.state === "paused", "animation did not pause: " + JSON.stringify(frozen));
   const pausedState = await page.evaluate(() => getComputedStyle(document.querySelector(".vinyl__disc")).animationPlayState);
   assert(pausedState === "paused", "disc still running while paused: " + pausedState);
   assert(Math.abs(angleDelta(pausedA, pausedB)) < 0.01, "record drifted while paused: " + pausedA + " -> " + pausedB);
@@ -302,11 +317,13 @@ await step("audio: play spins the record, pause freezes it, resume continues wit
   const resumed = await discAngle(page);
   const jump = Math.abs(angleDelta(pausedB, resumed));
   assert(jump < 8, "record jumped on resume: " + pausedB + " -> " + resumed);
-  await page.waitForTimeout(320);
-  const resumedMoved = await discAngle(page);
-  assert(Math.abs(angleDelta(resumed, resumedMoved)) > 1.5, "resumed record is not spinning: " + resumed + " -> " + resumedMoved);
+  let resumedMoved;
+  await until(async () => {
+    resumedMoved = await discAngle(page);
+    assert(Math.abs(angleDelta(resumed, resumedMoved)) > 1.5, "resumed record is not spinning: " + resumed + " -> " + resumedMoved);
+  });
   await page.mouse.move(4, 4);
-  await page.screenshot({ path: shots + "/audio-ink-playing.png" });
+  await shot(page, { path: shots + "/audio-ink-playing.png" });
 });
 
 await step("audio: seek to 50%, volume, mute and keyboard controls", async () => {
@@ -319,54 +336,62 @@ await step("audio: seek to 50%, volume, mute and keyboard controls", async () =>
   const seekBox = await seek.boundingBox();
   assert(seekBox, "seek bar missing");
   await page.mouse.click(seekBox.x + seekBox.width * 0.5, seekBox.y + seekBox.height / 2);
-  await page.waitForTimeout(250);
-  const seeked = await page.evaluate(() => ({
-    current: document.querySelector("audio.media-audio__el")?.currentTime ?? -1,
-    times: document.querySelector(".media-audio__times")?.innerText ?? "",
-    value: Number(document.querySelector(".media-audio__seek")?.value ?? -1),
-    valueText: document.querySelector(".media-audio__seek")?.getAttribute("aria-valuetext") ?? "",
-    fill: getComputedStyle(document.querySelector(".media-audio__seek")).getPropertyValue("--media-fill").trim(),
-  }));
-  assert(seeked.current > 5.2 && seeked.current < 6.8, "seek currentTime=" + seeked.current);
-  assert(seeked.value > 5.2 && seeked.value < 6.8, "seek value=" + seeked.value);
-  assert(seeked.times.includes("0:06"), "seek readout=" + JSON.stringify(seeked.times));
-  assert(/5\d%|6\d%/.test(seeked.fill), "seek fill=" + seeked.fill);
+  let seeked;
+  await until(async () => {
+    seeked = await page.evaluate(() => ({
+      current: document.querySelector("audio.media-audio__el")?.currentTime ?? -1,
+      times: document.querySelector(".media-audio__times")?.innerText ?? "",
+      value: Number(document.querySelector(".media-audio__seek")?.value ?? -1),
+      valueText: document.querySelector(".media-audio__seek")?.getAttribute("aria-valuetext") ?? "",
+      fill: getComputedStyle(document.querySelector(".media-audio__seek")).getPropertyValue("--media-fill").trim(),
+    }));
+    assert(seeked.current > 5.2 && seeked.current < 6.8, "seek currentTime=" + seeked.current);
+    assert(seeked.value > 5.2 && seeked.value < 6.8, "seek value=" + seeked.value);
+    assert(seeked.times.includes("0:06"), "seek readout=" + JSON.stringify(seeked.times));
+    assert(/5\d%|6\d%/.test(seeked.fill), "seek fill=" + seeked.fill);
+  });
 
   const vol = page.locator(".media-audio__vol");
   const volBox = await vol.boundingBox();
   assert(volBox, "volume slider missing");
   await page.mouse.click(volBox.x + volBox.width * 0.25, volBox.y + volBox.height / 2);
-  await page.waitForTimeout(200);
-  const volume = await page.evaluate(() => ({
-    volume: document.querySelector("audio.media-audio__el")?.volume ?? -1,
-    muted: document.querySelector("audio.media-audio__el")?.muted,
-    level: document.querySelector(".media-audio__level")?.innerText ?? "",
-    valueText: document.querySelector(".media-audio__vol")?.getAttribute("aria-valuetext") ?? "",
-  }));
-  assert(volume.volume > 0.15 && volume.volume < 0.35, "volume=" + volume.volume);
-  assert(volume.muted === false, "volume change left audio muted");
-  assert(/2\d%/.test(volume.level) && /2\d%/.test(volume.valueText), "volume readout=" + JSON.stringify(volume));
+  let volume;
+  await until(async () => {
+    volume = await page.evaluate(() => ({
+      volume: document.querySelector("audio.media-audio__el")?.volume ?? -1,
+      muted: document.querySelector("audio.media-audio__el")?.muted,
+      level: document.querySelector(".media-audio__level")?.innerText ?? "",
+      valueText: document.querySelector(".media-audio__vol")?.getAttribute("aria-valuetext") ?? "",
+    }));
+    assert(volume.volume > 0.15 && volume.volume < 0.35, "volume=" + volume.volume);
+    assert(volume.muted === false, "volume change left audio muted");
+    assert(/2\d%/.test(volume.level) && /2\d%/.test(volume.valueText), "volume readout=" + JSON.stringify(volume));
+  });
 
   await page.locator(".media-audio__mute").click();
-  await page.waitForTimeout(150);
-  const muted = await page.evaluate(() => ({
-    muted: document.querySelector("audio.media-audio__el")?.muted,
-    label: document.querySelector(".media-audio__mute")?.getAttribute("aria-label") ?? "",
-    level: document.querySelector(".media-audio__level")?.innerText ?? "",
-  }));
-  assert(muted.muted === true, "mute did not mute");
-  assert(muted.label === "取消静音", "mute aria-label=" + muted.label);
-  assert(muted.level.includes("0%"), "muted readout=" + muted.level);
+  let muted;
+  await until(async () => {
+    muted = await page.evaluate(() => ({
+      muted: document.querySelector("audio.media-audio__el")?.muted,
+      label: document.querySelector(".media-audio__mute")?.getAttribute("aria-label") ?? "",
+      level: document.querySelector(".media-audio__level")?.innerText ?? "",
+    }));
+    assert(muted.muted === true, "mute did not mute");
+    assert(muted.label === "取消静音", "mute aria-label=" + muted.label);
+    assert(muted.level.includes("0%"), "muted readout=" + muted.level);
+  });
 
   await page.locator(".media-audio__mute").click();
-  await page.waitForTimeout(150);
-  const unmuted = await page.evaluate(() => ({
-    muted: document.querySelector("audio.media-audio__el")?.muted,
-    label: document.querySelector(".media-audio__mute")?.getAttribute("aria-label") ?? "",
-    volume: document.querySelector("audio.media-audio__el")?.volume ?? -1,
-  }));
-  assert(unmuted.muted === false && unmuted.label === "静音", "unmute state=" + JSON.stringify(unmuted));
-  assert(unmuted.volume > 0.15, "unmute lost volume: " + unmuted.volume);
+  let unmuted;
+  await until(async () => {
+    unmuted = await page.evaluate(() => ({
+      muted: document.querySelector("audio.media-audio__el")?.muted,
+      label: document.querySelector(".media-audio__mute")?.getAttribute("aria-label") ?? "",
+      volume: document.querySelector("audio.media-audio__el")?.volume ?? -1,
+    }));
+    assert(unmuted.muted === false && unmuted.label === "静音", "unmute state=" + JSON.stringify(unmuted));
+    assert(unmuted.volume > 0.15, "unmute lost volume: " + unmuted.volume);
+  });
 
   // Keyboard: focus-visible ring + Space on the play button. Re-enter the button
   // with a keyboard Tab so :focus-visible matches, as a real Tab user would.
@@ -387,36 +412,40 @@ await step("audio: seek to 50%, volume, mute and keyboard controls", async () =>
   const beforeSeek = await page.evaluate(() => document.querySelector("audio.media-audio__el")?.currentTime ?? -1);
   await page.locator(".media-audio__seek").focus();
   await page.keyboard.press("ArrowRight");
-  await page.waitForTimeout(120);
-  const afterSeek = await page.evaluate(() => ({
-    current: document.querySelector("audio.media-audio__el")?.currentTime ?? -1,
-    valueText: document.querySelector(".media-audio__seek")?.getAttribute("aria-valuetext") ?? "",
-  }));
-  assert(afterSeek.current > beforeSeek + 3, "ArrowRight did not seek: " + beforeSeek + " -> " + afterSeek.current);
-  assert(afterSeek.valueText.length > 0, "seek aria-valuetext missing");
+  let afterSeek;
+  await until(async () => {
+    afterSeek = await page.evaluate(() => ({
+      current: document.querySelector("audio.media-audio__el")?.currentTime ?? -1,
+      valueText: document.querySelector(".media-audio__seek")?.getAttribute("aria-valuetext") ?? "",
+    }));
+    assert(afterSeek.current > beforeSeek + 3, "ArrowRight did not seek: " + beforeSeek + " -> " + afterSeek.current);
+    assert(afterSeek.valueText.length > 0, "seek aria-valuetext missing");
+  });
 
   const beforeVol = await page.evaluate(() => document.querySelector("audio.media-audio__el")?.volume ?? -1);
   await page.locator(".media-audio__vol").focus();
   await page.keyboard.press("ArrowLeft");
-  await page.waitForTimeout(120);
-  const afterVol = await page.evaluate(() => ({
-    volume: document.querySelector("audio.media-audio__el")?.volume ?? -1,
-    valueText: document.querySelector(".media-audio__vol")?.getAttribute("aria-valuetext") ?? "",
-  }));
-  assert(afterVol.volume < beforeVol - 0.02, "ArrowLeft did not lower volume: " + beforeVol + " -> " + afterVol.volume);
-  assert(afterVol.valueText.length > 0, "volume aria-valuetext missing");
+  let afterVol;
+  await until(async () => {
+    afterVol = await page.evaluate(() => ({
+      volume: document.querySelector("audio.media-audio__el")?.volume ?? -1,
+      valueText: document.querySelector(".media-audio__vol")?.getAttribute("aria-valuetext") ?? "",
+    }));
+    assert(afterVol.volume < beforeVol - 0.02, "ArrowLeft did not lower volume: " + beforeVol + " -> " + afterVol.volume);
+    assert(afterVol.valueText.length > 0, "volume aria-valuetext missing");
+  });
 
   // Calm, paused still at the midpoint for the ink screenshot (no focus ring).
   const finalSeek = await page.locator(".media-audio__seek").boundingBox();
   assert(finalSeek, "seek bar missing for the final still");
   await page.mouse.click(finalSeek.x + finalSeek.width * 0.5, finalSeek.y + finalSeek.height / 2);
-  await page.waitForTimeout(200);
+  await frames(page);
   await page.evaluate(() => {
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
   });
   await page.mouse.move(4, 4);
-  await page.waitForTimeout(150);
-  await page.screenshot({ path: shots + "/audio-ink.png" });
+  await frames(page);
+  await shot(page, { path: shots + "/audio-ink.png" });
 });
 
 await step("audio paper theme: English copy and paper tokens at 2x", async () => {
@@ -436,7 +465,7 @@ await step("audio paper theme: English copy and paper tokens at 2x", async () =>
   assert(/plays locally/i.test(copy.hint), "hint=" + JSON.stringify(copy.hint));
   assert(/open in default app/i.test(copy.external), "external=" + JSON.stringify(copy.external));
   assert(copy.background === "rgb(244, 239, 230)", "paper background=" + copy.background);
-  await page.screenshot({ path: shots + "/audio-paper.png" });
+  await shot(page, { path: shots + "/audio-paper.png" });
 });
 
 await step("blob URL is revoked when the viewer unmounts", async () => {
@@ -481,6 +510,9 @@ await step("audio stays usable at 980x620 without horizontal overflow", async ()
       const footer = rect(".media-audio__external");
       return {
         viewport: { w: innerWidth, h: innerHeight },
+        compact: document.querySelector(".media-audio")?.getAttribute("data-compact"),
+        root: rect(".media-audio"),
+        inner: rect(".media-audio__inner"),
         art: art ? { w: art.width, h: art.height } : null,
         panel: panel ? { w: panel.width, h: panel.height } : null,
         seek: seek ? { w: seek.width } : null,
@@ -490,15 +522,22 @@ await step("audio stays usable at 980x620 without horizontal overflow", async ()
         stage: stage ? { scrollW: stage.scrollWidth, clientW: stage.clientWidth } : null,
       };
     });
-    assert(layout.art && layout.art.w >= 296 && layout.art.w <= 340, "record width at 980=" + JSON.stringify(layout.art));
+    const stageWidth = layout.stage?.clientW ?? 0;
+    assert(
+      layout.art && layout.art.w >= Math.max(170, stageWidth * 0.4) && layout.art.w <= 340,
+      "record width at 980=" + JSON.stringify(layout.art) + " stage=" + stageWidth,
+    );
     assert(Math.abs(layout.art.w - layout.art.h) < 1, "record is not circular at 980");
-    assert(layout.panel && layout.panel.w >= 200, "panel too narrow at 980: " + JSON.stringify(layout.panel));
+    assert(
+      layout.panel && layout.panel.w >= 200,
+      "panel too narrow at 980: " + JSON.stringify({ compact: layout.compact, root: layout.root, inner: layout.inner, art: layout.art, panel: layout.panel }),
+    );
     assert(layout.seek && layout.seek.w >= 140, "seek bar too narrow at 980: " + JSON.stringify(layout.seek));
     assert(layout.play && layout.play.w >= 44, "play button too small at 980");
     assert(layout.footerVisible, "open-external action hidden at 980");
     assert(layout.docScrollWidth <= 980, "document overflows horizontally: " + layout.docScrollWidth);
     assert(layout.stage && layout.stage.scrollW <= layout.stage.clientW, "stage overflows horizontally: " + JSON.stringify(layout.stage));
-    await smallPage.screenshot({ path: shots + "/audio-980.png" });
+    await shot(smallPage, { path: shots + "/audio-980.png" });
   } finally {
     await smallContext.close();
   }
@@ -525,6 +564,7 @@ await step("audio respects prefers-reduced-motion and the in-app reduce-motion s
       };
     });
     assert(osReduced.animation === "none", "OS reduced motion still animates: " + osReduced.animation);
+    // Absence check: the disc must stay still for a while under reduced motion.
     await reducedPage.waitForTimeout(350);
     const osReducedLater = await reducedPage.evaluate(() => getComputedStyle(document.querySelector(".vinyl__disc")).transform);
     assert(osReduced.transform === osReducedLater, "record moved under prefers-reduced-motion");
@@ -548,6 +588,7 @@ await step("audio respects prefers-reduced-motion and the in-app reduce-motion s
       transform: getComputedStyle(document.querySelector(".vinyl__disc")).transform,
     }));
     assert(appReduced.animation === "none", "in-app reduced motion still animates: " + appReduced.animation);
+    // Absence check: the disc must stay still for a while under reduced motion.
     await appPage.waitForTimeout(350);
     const appReducedLater = await appPage.evaluate(() => getComputedStyle(document.querySelector(".vinyl__disc")).transform);
     assert(appReduced.transform === appReducedLater, "record moved under data-reduce-motion");
@@ -573,7 +614,7 @@ await step("codec failure shows the error state, retry recovers", async () => {
     assert(state.includes("暂不支持这种媒体格式"), "codec copy missing: " + JSON.stringify(state));
     assert(state.includes("重试"), "retry action missing");
     assert(state.includes("用默认应用打开"), "open-external action missing");
-    await errorPage.screenshot({ path: shots + "/e2e-media-codec.png" });
+    await shot(errorPage, { path: shots + "/e2e-media-codec.png" });
 
     await errorPage.unroute(asset);
     await errorPage.locator(".media-state .lm-btn", { hasText: "重试" }).click();
@@ -596,7 +637,7 @@ await step("binary read failure shows the error state, retry recovers", async ()
     const state = await errorPage.locator(".media-state").innerText();
     assert(state.includes("无法播放这个文件"), "error title missing: " + JSON.stringify(state));
     assert(state.includes("重试"), "retry action missing");
-    await errorPage.screenshot({ path: shots + "/e2e-media-binary.png" });
+    await shot(errorPage, { path: shots + "/e2e-media-binary.png" });
 
     await errorPage.unroute(asset);
     await errorPage.locator(".media-state .lm-btn", { hasText: "重试" }).click();

@@ -7,9 +7,9 @@
 // entries, and 980 px responsive layout. Ink + Linen screenshots.
 //
 // Run with the shared dev server: node tests/e2e/e2e-split-view.mjs
-import { chromium } from "playwright";
+import { animationsDone, baseUrl, frames, getBrowser, quiet, shot, until } from "./harness.mjs";
 
-const base = process.env.LUME_URL ?? "http://127.0.0.1:5183";
+const base = baseUrl;
 const RATIO_KEY = "lume.split.ratio";
 const ATLAS = "/Users/demo/atlas";
 const README_ID = "file:" + ATLAS + "/README.md";
@@ -19,7 +19,7 @@ const PLAN_ID = "file:/Users/demo/research/docs/plan.md";
 const results = [];
 const errors = [];
 
-const browser = await chromium.launch();
+const browser = await getBrowser();
 const context = await browser.newContext({
   viewport: { width: 1440, height: 900 },
   deviceScaleFactor: 2,
@@ -39,7 +39,7 @@ async function step(name, fn) {
   } catch (error) {
     results.push({ name, ok: false, error: String(error).split("\n")[0] });
     console.log("FAIL " + name + " :: " + String(error).split("\n")[0]);
-    await page.screenshot({ path: ".screenshots/split-view-fail.png" }).catch(() => undefined);
+    await shot(page, { path: ".screenshots/split-view-fail.png" }).catch(() => undefined);
   }
 }
 
@@ -65,7 +65,8 @@ async function reset(scene = "docs", theme = "ink", width = 1440, height = 900) 
   await goto("/?scene=" + scene + "&theme=" + theme + "&lang=zh");
   await page.locator("[data-rel]").first().waitFor();
   // Let the tree entrance stagger settle before clicking rows.
-  await page.waitForTimeout(450);
+  await animationsDone(page);
+  await quiet(page, { idleMs: 150 });
 }
 
 const row = (rel) => page.locator('[data-rel="' + rel + '"]').first();
@@ -80,7 +81,7 @@ async function openTreeFile(rel) {
   const target = row(rel);
   await target.scrollIntoViewIfNeeded();
   await target.click();
-  await page.waitForTimeout(500);
+  await quiet(page, { idleMs: 150 });
 }
 
 async function openTabMenu(tabId) {
@@ -103,7 +104,8 @@ async function openToSide(tabId) {
   await menuItem("在侧边打开").click();
   await page.locator(".lm-menu").waitFor({ state: "detached" });
   await page.locator('.app-viewer[data-split="true"]').waitFor();
-  await page.waitForTimeout(450);
+  await quiet(page, { idleMs: 150 });
+  await animationsDone(page);
 }
 
 async function splitRatio() {
@@ -122,7 +124,8 @@ async function paletteSearch(query) {
   await page.keyboard.press("Meta+k");
   await page.locator(".palette").waitFor();
   await page.locator(".palette__input").fill(query);
-  await page.waitForTimeout(250);
+  await page.locator(".palette__item").first().waitFor();
+  await frames(page);
 }
 
 /* ------------------------------------------------------------------ */
@@ -146,7 +149,8 @@ await step("open-to-side splits the viewer beside the active tab", async () => {
   assert(!(await menuItem("在侧边打开").isDisabled()), "inactive tab should be openable to the side");
   await menuItem("在侧边打开").click();
   await page.locator(".lm-menu").waitFor({ state: "detached" });
-  await page.waitForTimeout(600);
+  await page.locator('.app-viewer[data-split="true"]').waitFor().catch(() => {});
+  await quiet(page, { idleMs: 150 });
 
   assert((await splitView().getAttribute("data-split")) === "true", "split did not open");
   assert((await page.locator(".app-viewer__pane").count()) === 2, "expected exactly two panes");
@@ -156,7 +160,7 @@ await step("open-to-side splits the viewer beside the active tab", async () => {
   assert((await secondaryHeader().innerText()) === "README.md", "secondary header title mismatch");
   assert((await page.locator(".app-viewer__pane--secondary .md-viewer").count()) === 1, "secondary viewer missing");
   assert((await page.locator(".app-viewer__pane--primary .cm-content").count()) === 1, "primary editor missing");
-  await page.screenshot({ path: ".screenshots/split-view-ink.png" });
+  await shot(page, { path: ".screenshots/split-view-ink.png" });
 });
 
 await step("the secondary tab carries a small split marker", async () => {
@@ -188,7 +192,8 @@ await step("divider drag changes the ratio and persists it", async () => {
   await page.mouse.down();
   await page.mouse.move(divider.x - 130, divider.y + divider.height / 2, { steps: 8 });
   await page.mouse.up();
-  await page.waitForTimeout(350);
+  await frames(page);
+  await animationsDone(page);
 
   const ratio = await splitRatio();
   assert(ratio > 0.55, "drag did not widen the secondary pane: " + ratio);
@@ -202,14 +207,15 @@ await step("divider keyboard arrows adjust the ratio and double-click resets 50%
   await page.locator(".app-splitter").focus();
   const before = await splitRatio();
   for (let index = 0; index < 5; index += 1) await page.keyboard.press("ArrowLeft");
-  await page.waitForTimeout(300);
+  await frames(page);
   const after = await splitRatio();
   assert(after > before, "ArrowLeft did not widen the secondary pane: " + before + " -> " + after);
   assert(after <= 0.75, "ratio exceeded the 75% cap: " + after);
 
   await page.locator(".app-splitter").dblclick();
-  await page.waitForTimeout(350);
-  assert(Math.abs((await splitRatio()) - 0.5) < 0.001, "double-click did not reset the ratio");
+  await until(async () => {
+    assert(Math.abs((await splitRatio()) - 0.5) < 0.001, "double-click did not reset the ratio");
+  });
 });
 
 /* ------------------------------------------------------------------ */
@@ -218,7 +224,7 @@ await step("divider keyboard arrows adjust the ratio and double-click resets 50%
 await step("swap exchanges both panes without closing either tab", async () => {
   const before = await paneIds();
   await page.locator('.split-pane__actions button[aria-label="与主窗格交换"]').click();
-  await page.waitForTimeout(600);
+  await until(async () => assert((await paneIds()).primary === before.secondary, "swap not applied"));
   const after = await paneIds();
   assert(after.primary === before.secondary, "primary did not receive the old secondary tab");
   assert(after.secondary === before.primary, "secondary did not receive the old primary tab");
@@ -229,13 +235,15 @@ await step("swap exchanges both panes without closing either tab", async () => {
 await step("focus control follows the pane and the outline changes with it", async () => {
   // After the swap README.md is primary and main.rs is secondary.
   await page.locator('.split-pane__actions button[aria-label="聚焦副窗格"]').click();
-  await page.waitForTimeout(300);
-  assert((await splitView().getAttribute("data-focused-pane")) === "secondary", "focus did not move to secondary");
+  await until(async () => {
+    assert((await splitView().getAttribute("data-focused-pane")) === "secondary", "focus did not move to secondary");
+  });
   // Click the document metadata row (plain text) rather than the body: the body
   // contains the cover image, and clicking an image intentionally opens it.
   await page.locator(".app-viewer__pane--primary .md-meta").click();
-  await page.waitForTimeout(400);
-  assert((await splitView().getAttribute("data-focused-pane")) === "primary", "focus did not return to primary");
+  await until(async () => {
+    assert((await splitView().getAttribute("data-focused-pane")) === "primary", "focus did not return to primary");
+  });
 });
 
 /* ------------------------------------------------------------------ */
@@ -246,13 +254,13 @@ await step("editing in the secondary pane marks its tab dirty and Cmd+S saves it
   const ids = await paneIds();
   if (ids.secondary !== MAIN_ID) {
     await page.locator('.split-pane__actions button[aria-label="与主窗格交换"]').click();
-    await page.waitForTimeout(500);
+    await until(async () => assert((await paneIds()).secondary === MAIN_ID, "swap not applied"));
   }
   const editor = page.locator(".app-viewer__pane--secondary .cm-content").first();
   await editor.click();
   await page.keyboard.press("Control+End");
   await page.keyboard.insertText("// e2e-split-marker");
-  await page.waitForTimeout(400);
+  await page.locator(".split-pane__dirty").first().waitFor({ timeout: 5000 }).catch(() => {});
 
   assert(
     (await tabById(MAIN_ID).locator(".tabbar__dirty").count()) === 1,
@@ -260,7 +268,7 @@ await step("editing in the secondary pane marks its tab dirty and Cmd+S saves it
   );
   assert((await page.locator(".split-pane__dirty").count()) === 1, "secondary header dirty dot missing");
   await page.keyboard.press("Meta+s");
-  await page.waitForTimeout(800);
+  await tabById(MAIN_ID).locator(".tabbar__dirty").waitFor({ state: "detached", timeout: 5000 }).catch(() => {});
   assert(
     (await tabById(MAIN_ID).locator(".tabbar__dirty").count()) === 0,
     "secondary tab stayed dirty after save",
@@ -281,28 +289,31 @@ await step("activating the secondary tab closes the split instead of duplicating
   const ids = await paneIds();
   assert(ids.secondary === MAIN_ID, "setup: main.rs should be secondary");
   await tabById(MAIN_ID).click();
-  await page.waitForTimeout(600);
-  assert((await splitView().getAttribute("data-split")) === "false", "split survived activating the secondary tab");
-  assert((await page.locator(".app-viewer__pane").count()) === 1, "a duplicate pane was left behind");
+  await until(async () => {
+    assert((await splitView().getAttribute("data-split")) === "false", "split survived activating the secondary tab");
+    assert((await page.locator(".app-viewer__pane").count()) === 1, "a duplicate pane was left behind");
+  });
 });
 
 await step("closing the split keeps the secondary tab open in the tab bar", async () => {
   await openToSide(README_ID);
   await page.locator('.split-pane__actions button[aria-label="关闭分屏"]').click();
-  await page.waitForTimeout(450);
-  assert((await splitView().getAttribute("data-split")) === "false", "close split did not close");
-  assert((await page.locator(".tabbar__tab").count()) === 2, "close split closed a tab");
-  assert((await page.locator(".tabbar__split").count()) === 0, "split marker survived close split");
+  await until(async () => {
+    assert((await splitView().getAttribute("data-split")) === "false", "close split did not close");
+    assert((await page.locator(".tabbar__tab").count()) === 2, "close split closed a tab");
+    assert((await page.locator(".tabbar__split").count()) === 0, "split marker survived close split");
+  });
 });
 
 await step("closing the secondary tab clears the split automatically", async () => {
   await openToSide(README_ID);
   await tabById(README_ID).locator(".tabbar__close").click();
-  await page.waitForTimeout(700);
-  assert((await splitView().getAttribute("data-split")) === "false", "split stayed open after closing its tab");
-  assert((await page.locator(".app-viewer__pane").count()) === 1, "pane count after tab close is " + (await page.locator(".app-viewer__pane").count()));
-  assert((await page.locator(".tabbar__tab").count()) === 1, "expected only main.rs to remain");
-  assert((await tabById(MAIN_ID).count()) === 1, "the primary tab was closed by mistake");
+  await until(async () => {
+    assert((await splitView().getAttribute("data-split")) === "false", "split stayed open after closing its tab");
+    assert((await page.locator(".app-viewer__pane").count()) === 1, "pane count after tab close is " + (await page.locator(".app-viewer__pane").count()));
+    assert((await page.locator(".tabbar__tab").count()) === 1, "expected only main.rs to remain");
+    assert((await tabById(MAIN_ID).count()) === 1, "the primary tab was closed by mistake");
+  });
 });
 
 /* ------------------------------------------------------------------ */
@@ -316,11 +327,13 @@ await step("switching workspace clears a split that cannot cross workspaces", as
   await page.locator("button.ws-switcher").click();
   await page.locator('.ws-switcher-item[data-workspace-id="/Users/demo/field-notes"]').click();
   await page.locator("[data-rel]").first().waitFor();
-  await page.waitForTimeout(500);
-  assert((await splitView().getAttribute("data-split")) === "false", "split survived a workspace switch");
+  await until(async () => {
+    assert((await splitView().getAttribute("data-split")) === "false", "split survived a workspace switch");
+  });
   await page.locator("button.ws-switcher").click();
   await page.locator('.ws-switcher-item[data-workspace-id="' + ATLAS + '"]').click();
   await page.locator('[data-rel="README.md"]').first().waitFor();
+  // Absence check: give a wrongly restored split time to reappear.
   await page.waitForTimeout(400);
   assert((await splitView().getAttribute("data-split")) === "false", "split came back after switching back");
 });
@@ -330,11 +343,12 @@ await step("the divider ratio survives a reload (localStorage)", async () => {
   await openToSide(README_ID);
   await page.locator(".app-splitter").focus();
   for (let index = 0; index < 5; index += 1) await page.keyboard.press("ArrowLeft");
-  await page.waitForTimeout(300);
+  await frames(page);
   const ratio = await splitRatio();
   assert(ratio > 0.55, "setup: ratio did not change: " + ratio);
   await page.reload({ waitUntil: "networkidle" });
   await page.locator("[data-rel]").first().waitFor();
+  // Absence check: give a wrongly restored split time to reappear.
   await page.waitForTimeout(500);
   assert((await splitView().getAttribute("data-split")) === "false", "split is runtime-only and should not restore");
   const restored = await splitRatio();
@@ -351,8 +365,9 @@ await step("command palette opens the active tab to the side", async () => {
   const labels = await page.locator(".palette__item").allInnerTexts();
   assert(labels.some((label) => label.includes("将当前标签页打开到侧边")), "palette item missing: " + labels.join(" | "));
   await page.keyboard.press("Enter");
-  await page.waitForTimeout(600);
-  assert((await splitView().getAttribute("data-split")) === "true", "palette command did not open the split");
+  await until(async () => {
+    assert((await splitView().getAttribute("data-split")) === "true", "palette command did not open the split");
+  });
   const ids = await paneIds();
   assert(ids.secondary === MAIN_ID, "active tab should move to the secondary pane: " + ids.secondary);
   assert(ids.primary === README_ID, "left neighbour should become primary: " + ids.primary);
@@ -363,8 +378,9 @@ await step("command palette closes the split", async () => {
   const labels = await page.locator(".palette__item").allInnerTexts();
   assert(labels.some((label) => label.includes("关闭分屏")), "palette item missing: " + labels.join(" | "));
   await page.keyboard.press("Enter");
-  await page.waitForTimeout(450);
-  assert((await splitView().getAttribute("data-split")) === "false", "palette command did not close the split");
+  await until(async () => {
+    assert((await splitView().getAttribute("data-split")) === "false", "palette command did not close the split");
+  });
 });
 
 /* ------------------------------------------------------------------ */
@@ -379,7 +395,7 @@ await step("a secondary tab can come from another root of the same group", async
   assert((await secondaryHeader().innerText()) === "plan.md", "header=" + (await secondaryHeader().innerText()));
   await page.locator(".app-viewer__pane--secondary .md-doc").waitFor();
   await page.locator('.tabbar__tab[data-tab-id="' + PLAN_ID + '"] .tabbar__split').waitFor();
-  await page.screenshot({ path: ".screenshots/split-view-multiroot-ink.png" });
+  await shot(page, { path: ".screenshots/split-view-multiroot-ink.png" });
 });
 
 /* ------------------------------------------------------------------ */
@@ -388,7 +404,6 @@ await step("a secondary tab can come from another root of the same group", async
 await step("both panes stay usable at 980 px without horizontal overflow", async () => {
   await reset("multiroot", "ink", 980, 620);
   await openToSide(PLAN_ID);
-  await page.waitForTimeout(500);
 
   const overflow = await page.evaluate(() => ({
     scrollWidth: document.documentElement.scrollWidth,
@@ -405,7 +420,7 @@ await step("both panes stay usable at 980 px without horizontal overflow", async
     clientWidth: el.clientWidth,
   }));
   assert(toolbar.scrollWidth <= toolbar.clientWidth + 1, "narrow pane toolbar overflows: " + JSON.stringify(toolbar));
-  await page.screenshot({ path: ".screenshots/split-view-980-ink.png" });
+  await shot(page, { path: ".screenshots/split-view-980-ink.png" });
 });
 
 /* ------------------------------------------------------------------ */
@@ -415,9 +430,10 @@ await step("split view renders in the linen theme", async () => {
   await reset("docs", "linen", 1440, 900);
   await openTreeFile("src/main.rs");
   await openToSide(README_ID);
-  await page.waitForTimeout(600);
-  assert((await splitView().getAttribute("data-split")) === "true", "linen split did not open");
-  await page.screenshot({ path: ".screenshots/split-view-linen.png" });
+  await until(async () => {
+    assert((await splitView().getAttribute("data-split")) === "true", "linen split did not open");
+  });
+  await shot(page, { path: ".screenshots/split-view-linen.png" });
 });
 
 /* ------------------------------------------------------------------ */

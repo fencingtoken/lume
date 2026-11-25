@@ -1,4 +1,4 @@
-import { chromium } from "playwright";
+import { baseUrl, frames, getBrowser, quiet, shot, until } from "./harness.mjs";
 import { mkdir } from "node:fs/promises";
 import { createRequire } from "node:module";
 import process from "node:process";
@@ -7,7 +7,7 @@ import process from "node:process";
 const require = createRequire(import.meta.url);
 const XLSX = require("xlsx");
 
-const base = process.env.LUME_URL ?? "http://127.0.0.1:5183";
+const base = baseUrl;
 const outDir = process.env.LUME_SHOTS ?? ".screenshots";
 
 const results = [];
@@ -43,7 +43,7 @@ function buildFormulaOnlyWorkbook() {
 const corruptWorkbook = Buffer.concat([Buffer.from("PK\x03\x04"), Buffer.from("garbage data, not a zip")]);
 const largeWorkbook = buildLargeWorkbook();
 
-const browser = await chromium.launch();
+const browser = await getBrowser();
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
 const page = await context.newPage();
 
@@ -69,9 +69,15 @@ async function step(name, fn) {
 
 async function openScene(scene, theme, lang, viewport) {
   await page.goto(base + "/?scene=" + scene + "&theme=" + theme + "&lang=" + lang, { waitUntil: "networkidle" });
-  await page.waitForTimeout(700);
+  await quiet(page);
   await page.locator(".xlsx-grid").first().waitFor({ timeout: 20000 });
-  await page.waitForTimeout(400);
+  await quiet(page, { idleMs: 150 });
+}
+
+// Sheet switches render the new grid in the same commit as the active tab.
+async function waitSheet(name, target = page) {
+  await target.locator(".xlsx-tab.is-active, .xlsx-tab[aria-selected='true']", { hasText: name }).first().waitFor({ timeout: 6000 }).catch(() => {});
+  await quiet(target, { idleMs: 120 });
 }
 
 async function sheetState() {
@@ -117,7 +123,7 @@ async function openWithWorkbook(body) {
     }),
   );
   await custom.goto(base + "/?scene=xlsx&theme=ink&lang=zh", { waitUntil: "networkidle" });
-  await custom.waitForTimeout(1500);
+  await quiet(custom);
   return custom;
 }
 
@@ -157,7 +163,7 @@ await step("xlsx shows cached formula values, aligned numbers and formulas", asy
 await step("xlsx sheet switching updates grid and reads currency formats", async () => {
   const fetchesBefore = demoRequests;
   await page.locator('.xlsx-tab', { hasText: "Budget detail" }).click();
-  await page.waitForTimeout(700);
+  await waitSheet("Budget detail");
   let state = await sheetState();
   if (state.activeTab !== "Budget detail") throw new Error("active tab=" + state.activeTab);
   if (state.cols.join("") !== "ABCDE") throw new Error("columns=" + state.cols.join(""));
@@ -166,7 +172,7 @@ await step("xlsx sheet switching updates grid and reads currency formats", async
   const currency = await page.locator('.xlsx-cell', { hasText: "$2,035" }).count();
   if (currency === 0) throw new Error("formatted currency missing");
   await page.locator('.xlsx-tab', { hasText: "Notes" }).click();
-  await page.waitForTimeout(600);
+  await waitSheet("Notes");
   state = await sheetState();
   if (state.activeTab !== "Notes") throw new Error("active tab=" + state.activeTab);
   if (state.cols.join("") !== "A") throw new Error("columns=" + state.cols.join(""));
@@ -179,41 +185,43 @@ await step("xlsx sheet switching updates grid and reads currency formats", async
 await step("xlsx sheet tabs support arrow-key navigation", async () => {
   await page.locator('.xlsx-tab', { hasText: "Notes" }).focus();
   await page.keyboard.press("ArrowLeft");
-  await page.waitForTimeout(600);
-  const state = await sheetState();
-  if (state.activeTab !== "Budget detail") throw new Error("active tab after ArrowLeft=" + state.activeTab);
+  await until(async () => {
+    const state = await sheetState();
+    if (state.activeTab !== "Budget detail") throw new Error("active tab after ArrowLeft=" + state.activeTab);
+  });
   await page.keyboard.press("Home");
-  await page.waitForTimeout(500);
-  const home = await sheetState();
-  if (home.activeTab !== "Overview") throw new Error("active tab after Home=" + home.activeTab);
+  await until(async () => {
+    const home = await sheetState();
+    if (home.activeTab !== "Overview") throw new Error("active tab after Home=" + home.activeTab);
+  });
 });
 
 await step("xlsx captures the ink screenshot on the first sheet", async () => {
   await page.evaluate(() => {
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
   });
-  await page.waitForTimeout(400);
-  await page.screenshot({ path: outDir + "/xlsx-ink-2x.png" });
+  await quiet(page, { idleMs: 120 });
+  await shot(page, { path: outDir + "/xlsx-ink-2x.png" });
 });
 
 await step("xlsx survives the 980px minimum window", async () => {
   await page.setViewportSize({ width: 980, height: 620 });
-  await page.waitForTimeout(700);
-  const state = await sheetState();
-  if (state.documentOverflow > 2) throw new Error("horizontal overflow " + state.documentOverflow);
+  await until(async () => {
+    const state = await sheetState();
+    if (state.documentOverflow > 2) throw new Error("horizontal overflow " + state.documentOverflow);
+  });
   await page.locator('.xlsx-tab', { hasText: "Overview" }).waitFor({ timeout: 3000 });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.waitForTimeout(500);
 });
 
 await step("xlsx paper theme and english copy", async () => {
   await openScene("xlsx", "paper", "en");
   await page.locator('.xlsx-tab', { hasText: "Budget detail" }).click();
-  await page.waitForTimeout(700);
+  await waitSheet("Budget detail");
   const state = await sheetState();
   if (!state.meta || !state.meta.includes("rows")) throw new Error("meta=" + state.meta);
   if (!state.readOnly || !state.readOnly.toLowerCase().includes("read-only")) throw new Error("readonly=" + state.readOnly);
-  await page.screenshot({ path: outDir + "/xlsx-paper-en-2x.png" });
+  await shot(page, { path: outDir + "/xlsx-paper-en-2x.png" });
 });
 
 // Large sheet: rows/columns are capped with a notice and headers stay sticky.
@@ -221,7 +229,7 @@ const largePage = await openWithWorkbook(largeWorkbook);
 
 await step("xlsx caps rows and columns and explains the truncation", async () => {
   await largePage.locator('.xlsx-grid').first().waitFor({ timeout: 20000 });
-  await largePage.waitForTimeout(700);
+  await quiet(largePage, { idleMs: 150 });
   const state = await largePage.evaluate(() => ({
     rows: document.querySelectorAll('.xlsx-rowhead').length,
     cols: document.querySelectorAll('.xlsx-colhead').length,
@@ -242,7 +250,7 @@ await step("xlsx headers stay sticky while scrolling both axes", async () => {
     stage.scrollTop = 420;
     stage.scrollLeft = 520;
   });
-  await largePage.waitForTimeout(500);
+  await frames(largePage);
   const sticky = await largePage.evaluate(() => {
     const stage = document.querySelector('.xlsx-stage');
     const stageBox = stage.getBoundingClientRect();
@@ -258,27 +266,28 @@ await step("xlsx headers stay sticky while scrolling both axes", async () => {
   if (sticky.scrollTop < 100 || sticky.scrollLeft < 100) throw new Error("did not scroll: " + JSON.stringify(sticky));
   if (Math.abs(sticky.headOffset) > 1) throw new Error("column header not sticky: " + sticky.headOffset);
   if (Math.abs(sticky.rowHeadOffset) > 1) throw new Error("row header not sticky: " + sticky.rowHeadOffset);
-  await largePage.screenshot({ path: outDir + "/xlsx-truncated-ink-2x.png" });
+  await shot(largePage, { path: outDir + "/xlsx-truncated-ink-2x.png" });
 });
 
 await step("xlsx falls back to formula text only when no cached value exists", async () => {
   const workbook = buildFormulaOnlyWorkbook();
   const fallback = await openWithWorkbook(workbook);
   await fallback.locator(".xlsx-grid").first().waitFor({ timeout: 20000 });
-  await fallback.waitForTimeout(600);
+  await quiet(fallback, { idleMs: 150 });
   const state = await fallback.evaluate(() => ({
     unresolved: [...document.querySelectorAll(".xlsx-cell.is-unresolved")].map((cell) => cell.textContent),
     text: document.querySelector(".xlsx-grid")?.innerText ?? "",
   }));
   if (!state.unresolved.includes("=1+1")) throw new Error("fallback formula=" + JSON.stringify(state.unresolved));
   if (state.text.includes("\n2\n") || /(^|\n)2(\n|$)/.test(state.text)) throw new Error("viewer implied a recalculated value");
-  await fallback.screenshot({ path: outDir + "/xlsx-formula-fallback-ink-2x.png" });
+  await shot(fallback, { path: outDir + "/xlsx-formula-fallback-ink-2x.png" });
   await fallback.close();
 });
 
 await step("xlsx empty sheet shows the empty state", async () => {
   await largePage.locator('.xlsx-tab', { hasText: "Empty" }).click();
-  await largePage.waitForTimeout(600);
+  await largePage.locator(".office-state").first().waitFor({ timeout: 6000 }).catch(() => {});
+  await quiet(largePage, { idleMs: 120 });
   const state = await largePage.evaluate(() => ({
     empty: document.querySelector('.office-state')?.innerText?.trim() ?? null,
     grid: Boolean(document.querySelector('.xlsx-grid')),
@@ -299,7 +308,7 @@ await step("xlsx corrupt file shows the parse error state", async () => {
   if (!state.title || !state.title.includes("无法解析这个工作簿")) throw new Error("title=" + state.title);
   if (!state.detail) throw new Error("missing error detail");
   if (state.actions.length < 2) throw new Error("actions=" + JSON.stringify(state.actions));
-  await broken.screenshot({ path: outDir + "/xlsx-error-ink-2x.png" });
+  await shot(broken, { path: outDir + "/xlsx-error-ink-2x.png" });
   await broken.close();
 });
 

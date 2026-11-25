@@ -1,15 +1,15 @@
 import { readFile } from "node:fs/promises";
-import { chromium } from "playwright";
+import { animationsDone, baseUrl, frames, getBrowser, quiet, shot, until } from "./harness.mjs";
 import process from "node:process";
 
-const base = process.env.LUME_URL ?? "http://127.0.0.1:5183";
+const base = baseUrl;
 const outDir = process.env.LUME_SHOTS ?? ".screenshots";
 const results = [];
 const errors = [];
 let coverBlobUrl = null;
 let activeStep = "boot";
 
-const browser = await chromium.launch();
+const browser = await getBrowser();
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
 // Record revocations instead of probing a dead blob URL (a failed fetch would log a network error).
 await context.addInitScript(() => {
@@ -64,9 +64,15 @@ async function step(name, fn) {
   }
 }
 
-async function go(scene, theme, lang, wait = 2600) {
+// Waits for the scene's viewer to report content (or a state card), then
+// for rendering and entrance transitions to settle.
+async function go(scene, theme, lang) {
   await page.goto(base + "/?scene=" + scene + "&theme=" + theme + "&lang=" + lang, { waitUntil: "networkidle" });
-  await page.waitForTimeout(wait);
+  const ready = scene === "pptx" ? ".pptx-counter" : ".zip-row, .office-state__title";
+  await page.locator(ready).first().waitFor({ timeout: 20000 }).catch(() => {});
+  if (scene === "pptx") await until(async () => assert(await pptxLayout(), "slide layout missing"), { timeout: 20000 }).catch(() => {});
+  await quiet(page, { idleMs: 200 });
+  await animationsDone(page);
 }
 
 async function pptxLayout() {
@@ -155,40 +161,49 @@ await step("PPTX ink: slide 1 uses its own background, styled text and centered 
   assert(/Georgia/i.test(title.fontFamily), "title font=" + title.fontFamily);
   const subtitle = layout.texts.find((entry) => entry.text.includes("Read what matters"));
   assert(subtitle && luminance(subtitle.color) > 120, "subtitle missing or too dark");
-  await page.screenshot({ path: outDir + "/office-pptx-ink-1.png" });
+  await shot(page, { path: outDir + "/office-pptx-ink-1.png" });
 });
 
 await step("PPTX ink: next/prev keep one slide in the DOM and update the indicator", async () => {
   await page.locator('[aria-label="下一张"]').click();
-  await page.waitForTimeout(600);
-  assert((await page.locator(".pptx-counter").textContent()).includes("2"), "counter did not advance");
+  await until(async () => {
+    assert((await page.locator(".pptx-counter").textContent()).includes("2"), "counter did not advance");
+  });
   let layout = await pptxLayout();
   assert(layout && layout.background === "rgb(244, 239, 230)", "slide 2 background=" + layout?.background);
   let texts = await textColors();
   const accent = texts.find((entry) => entry.text === "from writing to reading.");
   assert(accent && luminance(accent.color) < 160 && luminance(accent.color) > 60, "accent line color=" + accent?.color);
   assert((await page.locator(".pptx-preview-slide-wrapper").count()) === 1, "more than one slide in the DOM");
-  await page.screenshot({ path: outDir + "/office-pptx-ink-2.png" });
+  await shot(page, { path: outDir + "/office-pptx-ink-2.png" });
   await page.locator('[aria-label="下一张"]').click();
-  await page.waitForTimeout(600);
-  assert((await page.locator(".pptx-counter").textContent()).includes("3"), "counter did not reach 3");
-  await page.screenshot({ path: outDir + "/office-pptx-ink-3.png" });
+  await until(async () => {
+    assert((await page.locator(".pptx-counter").textContent()).includes("3"), "counter did not reach 3");
+  });
+  await shot(page, { path: outDir + "/office-pptx-ink-3.png" });
   await page.locator('[aria-label="上一张"]').click();
-  await page.waitForTimeout(500);
-  assert((await page.locator(".pptx-counter").textContent()).includes("2"), "counter did not go back");
+  await until(async () => {
+    assert((await page.locator(".pptx-counter").textContent()).includes("2"), "counter did not go back");
+  });
 });
 
 await step("PPTX ink: zoom changes transform and fit restores equal margins", async () => {
   const initialPercent = percentValue(await page.locator(".pptx-zoom").textContent());
   await page.locator('[aria-label="放大"]').click();
-  await page.waitForTimeout(600);
-  const zoomText = await page.locator(".pptx-zoom").textContent();
-  assert(percentValue(zoomText) > initialPercent, "zoom percentage=" + zoomText);
+  let zoomText;
+  await until(async () => {
+    zoomText = await page.locator(".pptx-zoom").textContent();
+    assert(percentValue(zoomText) > initialPercent, "zoom percentage=" + zoomText);
+  });
   let layout = await pptxLayout();
   assert(layout && layout.stageScrollWidth > layout.stageClientWidth, "zoomed slide does not scroll");
-  await page.screenshot({ path: outDir + "/office-pptx-zoom.png" });
+  await shot(page, { path: outDir + "/office-pptx-zoom.png" });
   await page.locator('[aria-label="适应宽度"]').click();
-  await page.waitForTimeout(700);
+  await until(async () =>
+    assert(percentValue(await page.locator(".pptx-zoom").textContent()) === initialPercent, "fit did not reset zoom"),
+  );
+  await quiet(page, { idleMs: 150 });
+  await animationsDone(page);
   layout = await pptxLayout();
   assert(percentValue(await page.locator(".pptx-zoom").textContent()) === initialPercent, "fit did not reset zoom");
   assert(layout && Math.abs(layout.leftMargin - layout.rightMargin) <= 2, "fit margins unbalanced");
@@ -198,14 +213,17 @@ await step("PPTX ink: zoom changes transform and fit restores equal margins", as
 await step("PPTX ink: keyboard navigation covers first/last", async () => {
   await page.locator(".pptx-stage").focus();
   await page.keyboard.press("End");
-  await page.waitForTimeout(500);
-  assert((await page.locator(".pptx-counter").textContent()).includes("3"), "End did not go to last slide");
+  await until(async () => {
+    assert((await page.locator(".pptx-counter").textContent()).includes("3"), "End did not go to last slide");
+  });
   await page.keyboard.press("Home");
-  await page.waitForTimeout(500);
-  assert((await page.locator(".pptx-counter").textContent()).includes("1"), "Home did not go to first slide");
+  await until(async () => {
+    assert((await page.locator(".pptx-counter").textContent()).includes("1"), "Home did not go to first slide");
+  });
   await page.keyboard.press("ArrowRight");
-  await page.waitForTimeout(500);
-  assert((await page.locator(".pptx-counter").textContent()).includes("2"), "ArrowRight did not advance");
+  await until(async () => {
+    assert((await page.locator(".pptx-counter").textContent()).includes("2"), "ArrowRight did not advance");
+  });
 });
 
 await step("PPTX paper: light theme keeps slide surface and readable text", async () => {
@@ -215,17 +233,20 @@ await step("PPTX paper: light theme keeps slide surface and readable text", asyn
   assert(Math.abs(layout.leftMargin - layout.rightMargin) <= 2, "unbalanced margins " + layout.leftMargin + "/" + layout.rightMargin);
   const title = layout.texts.find((entry) => entry.text === "Lume");
   assert(title && luminance(title.color) > 200, "paper slide 1 title color=" + title?.color);
-  await page.screenshot({ path: outDir + "/office-pptx-paper-1.png" });
+  await shot(page, { path: outDir + "/office-pptx-paper-1.png" });
   await page.locator('[aria-label="Next slide"]').click();
-  await page.waitForTimeout(600);
+  await until(async () => assert((await page.locator(".pptx-counter").textContent()).includes("2"), "counter did not advance"));
+  await quiet(page, { idleMs: 150 });
+  await animationsDone(page);
   const texts = await textColors();
   const heading = texts.find((entry) => entry.text === "The bottleneck moved");
   assert(heading && luminance(heading.color) < 90, "paper slide 2 heading color=" + heading?.color);
-  await page.screenshot({ path: outDir + "/office-pptx-paper-2.png" });
+  await shot(page, { path: outDir + "/office-pptx-paper-2.png" });
   await page.locator('[aria-label="Next slide"]').click();
-  await page.waitForTimeout(600);
-  assert((await page.locator(".pptx-counter").textContent()).includes("3"), "paper counter did not reach 3");
-  await page.screenshot({ path: outDir + "/office-pptx-paper-3.png" });
+  await until(async () => {
+    assert((await page.locator(".pptx-counter").textContent()).includes("3"), "paper counter did not reach 3");
+  });
+  await shot(page, { path: outDir + "/office-pptx-paper-3.png" });
 });
 
 await step("ZIP ink: tree starts collapsed, header counts and text preview", async () => {
@@ -242,18 +263,19 @@ await step("ZIP ink: tree starts collapsed, header counts and text preview", asy
   await page.locator(".zip-text").waitFor({ timeout: 4000 });
   const text = await page.locator(".zip-text").textContent();
   assert(text.includes("Lume review bundle"), "README text missing");
-  await page.screenshot({ path: outDir + "/office-zip-ink-tree.png" });
+  await shot(page, { path: outDir + "/office-zip-ink-tree.png" });
 });
 
 await step("ZIP ink: expand a folder, preview an image and revoke its blob on entry change", async () => {
   await page.locator('.zip-row[data-path="assets"]').click();
-  await page.waitForTimeout(280);
-  assert((await page.locator('.zip-row[data-path="assets"]').getAttribute("aria-expanded")) === "true", "assets did not expand");
+  await until(async () => {
+    assert((await page.locator('.zip-row[data-path="assets"]').getAttribute("aria-expanded")) === "true", "assets did not expand");
+  });
   await page.locator('.zip-row[data-path="assets/cover.png"]').click();
   await page.locator(".zip-image").waitFor({ state: "visible" });
   const blobUrl = await page.locator(".zip-image").getAttribute("src");
   assert(blobUrl && blobUrl.startsWith("blob:"), "image src=" + blobUrl);
-  await page.screenshot({ path: outDir + "/office-zip-ink-image.png" });
+  await shot(page, { path: outDir + "/office-zip-ink-image.png" });
   coverBlobUrl = blobUrl;
   await page.locator('.zip-row[data-path="README.md"]').click();
   await page.locator(".zip-text").waitFor({ timeout: 4000 });
@@ -262,15 +284,17 @@ await step("ZIP ink: expand a folder, preview an image and revoke its blob on en
     coverBlobUrl,
     { timeout: 4000 },
   );
-  await page.screenshot({ path: outDir + "/office-zip-ink-text.png" });
+  await shot(page, { path: outDir + "/office-zip-ink-text.png" });
 });
 
 await step("ZIP ink: filter, folder expansion and keyboard focus", async () => {
   const filter = page.locator(".zip-list input");
   await filter.fill("notes");
-  await page.waitForTimeout(300);
-  const filtered = await page.locator(".zip-row").count();
-  assert(filtered === 1, "filtered rows=" + filtered);
+  let filtered;
+  await until(async () => {
+    filtered = await page.locator(".zip-row").count();
+    assert(filtered === 1, "filtered rows=" + filtered);
+  });
   await page.locator('.zip-row[data-path="docs/notes.md"]').click();
   await page.waitForFunction(
     () => (document.querySelector(".zip-text")?.textContent ?? "").includes("Review notes"),
@@ -278,21 +302,24 @@ await step("ZIP ink: filter, folder expansion and keyboard focus", async () => {
     { timeout: 5000 },
   );
   await filter.fill("");
-  await page.waitForTimeout(300);
+  await frames(page);
   await page.locator('.zip-row[data-path="docs"]').click();
-  await page.waitForTimeout(280);
-  assert((await filter.inputValue()) === "", "folder click should expand, not rewrite the filter");
-  assert((await page.locator('.zip-row[data-path="docs"]').getAttribute("aria-expanded")) === "true", "docs did not expand");
+  await until(async () => {
+    assert((await filter.inputValue()) === "", "folder click should expand, not rewrite the filter");
+    assert((await page.locator('.zip-row[data-path="docs"]').getAttribute("aria-expanded")) === "true", "docs did not expand");
+  });
   await page.locator('.zip-row[data-path="src"]').click();
-  await page.waitForTimeout(280);
+  await page.locator('.zip-row[data-path="src/demo.ts"]').waitFor({ timeout: 4000 });
   await page.locator('.zip-row[data-path="src/demo.ts"]').click();
   await page.locator(".zip-text").waitFor({ timeout: 4000 });
   const before = await page.locator(".zip-row.is-focused").getAttribute("data-path");
   await page.locator(".zip-list__scroll").focus();
   await page.keyboard.press("ArrowUp");
-  await page.waitForTimeout(300);
-  const after = await page.locator(".zip-row.is-focused").getAttribute("data-path");
-  assert(before !== after, "ArrowUp did not move tree focus");
+  let after;
+  await until(async () => {
+    after = await page.locator(".zip-row.is-focused").getAttribute("data-path");
+    assert(before !== after, "ArrowUp did not move tree focus");
+  });
   const stillSelected = await page.locator(".zip-row.is-selected").getAttribute("data-path");
   assert(stillSelected === "src/demo.ts", "file preview changed while focusing a folder: " + stillSelected);
 });
@@ -303,12 +330,12 @@ await step("ZIP paper: text and image previews keep the tree chrome", async () =
   await page.locator(".zip-text").waitFor({ timeout: 4000 });
   const text = await page.locator(".zip-text").textContent();
   assert(text.includes("Lume review bundle"), "paper README text missing");
-  await page.screenshot({ path: outDir + "/office-zip-paper-text.png" });
+  await shot(page, { path: outDir + "/office-zip-paper-text.png" });
   await page.locator('.zip-row[data-path="assets"]').click();
-  await page.waitForTimeout(280);
+  await page.locator('.zip-row[data-path="assets/cover.png"]').waitFor({ timeout: 4000 });
   await page.locator('.zip-row[data-path="assets/cover.png"]').click();
   await page.locator(".zip-image").waitFor({ state: "visible" });
-  await page.screenshot({ path: outDir + "/office-zip-paper-image.png" });
+  await shot(page, { path: outDir + "/office-zip-paper-image.png" });
 });
 
 await step("ZIP encrypted: password-protected archive gets its own state", async () => {
@@ -316,11 +343,11 @@ await step("ZIP encrypted: password-protected archive gets its own state", async
   await page.route("**/demo/bundle.zip", (route) =>
     route.fulfill({ status: 200, contentType: "application/zip", body: markEncrypted(bytes) }),
   );
-  await go("zip", "ink", "zh", 1800);
+  await go("zip", "ink", "zh");
   const title = (await page.locator(".office-state__title").textContent()) ?? "";
   assert(title.includes("密码保护"), "encrypted title=" + title);
   assert((await page.locator(".office-state__actions button").count()) >= 1, "no external action on encrypted state");
-  await page.screenshot({ path: outDir + "/office-zip-encrypted.png" });
+  await shot(page, { path: outDir + "/office-zip-encrypted.png" });
   await page.unroute("**/demo/bundle.zip");
 });
 
@@ -328,12 +355,12 @@ await step("ZIP error: corrupt archive shows error with retry", async () => {
   await page.route("**/demo/bundle.zip", (route) =>
     route.fulfill({ status: 200, contentType: "application/zip", body: Buffer.from("definitely not a zip") }),
   );
-  await go("zip", "ink", "zh", 1800);
+  await go("zip", "ink", "zh");
   const title = (await page.locator(".office-state__title").textContent()) ?? "";
   assert(title.includes("无法打开"), "error title=" + title);
   const actions = await page.locator(".office-state__actions button").count();
   assert(actions >= 2, "expected retry and open actions, got " + actions);
-  await page.screenshot({ path: outDir + "/office-zip-error.png" });
+  await shot(page, { path: outDir + "/office-zip-error.png" });
   await page.unroute("**/demo/bundle.zip");
 });
 
@@ -343,4 +370,4 @@ await step("no console errors during archive scenes", async () => {
 
 console.log("\nSUMMARY " + JSON.stringify({ results, errors: errors.slice(0, 8) }, null, 2));
 await browser.close();
-if (results.some((entry) => !entry.ok)) process.exitCode = 1;
+if (results.some((entry) => !entry.ok) || errors.length > 0) process.exitCode = 1;

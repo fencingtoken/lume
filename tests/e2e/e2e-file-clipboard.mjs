@@ -8,13 +8,13 @@
 // and ink/linen screenshots.
 //
 // Run with the shared dev server: node tests/e2e/e2e-file-clipboard.mjs
-import { chromium } from "playwright";
+import { baseUrl, frames, getBrowser, quiet, shot, until } from "./harness.mjs";
 
-const base = process.env.LUME_URL ?? "http://127.0.0.1:5183";
+const base = baseUrl;
 const results = [];
 const errors = [];
 
-const browser = await chromium.launch();
+const browser = await getBrowser();
 const context = await browser.newContext({
   viewport: { width: 1440, height: 900 },
   deviceScaleFactor: 2,
@@ -34,7 +34,7 @@ async function step(name, fn) {
   } catch (error) {
     results.push({ name, ok: false, error: String(error).split("\n")[0] });
     console.log("FAIL " + name + " :: " + String(error).split("\n")[0]);
-    await page.screenshot({ path: ".screenshots/file-clipboard-fail.png" }).catch(() => undefined);
+    await shot(page, { path: ".screenshots/file-clipboard-fail.png" }).catch(() => undefined);
   }
 }
 
@@ -147,7 +147,7 @@ await step("copy + paste into a folder keeps the name when free", async () => {
   if ((await row("CHANGELOG.md").count()) !== 1) throw new Error("copy removed the source");
   if (!(await toast().innerText()).includes("已粘贴")) throw new Error("missing paste toast");
   if ((await tabCount()) !== before) throw new Error("paste opened a tab");
-  await page.screenshot({ path: ".screenshots/file-clipboard-menu-ink.png" });
+  await shot(page, { path: ".screenshots/file-clipboard-menu-ink.png" });
 });
 
 await step("conflicting paste names become copy 2, 3 with the extension kept", async () => {
@@ -186,7 +186,9 @@ await step("copying a folder is recursive and leaves the source intact", async (
 await step("cut + paste moves a file and remaps its open tab", async () => {
   await waitForNoToast();
   await row("src/main.rs").click();
-  await page.waitForTimeout(300);
+  await until(async () => {
+    if (!(await tabIds()).includes("file:/Users/demo/atlas/src/main.rs")) throw new Error("file tab did not open");
+  }).catch(() => {});
   const before = await tabIds();
   if (!before.includes("file:/Users/demo/atlas/src/main.rs")) {
     throw new Error("file tab did not open: " + before.join(", "));
@@ -235,12 +237,14 @@ await step("Cmd+C and Cmd+V copy the focused row into the focused folder", async
   await waitForNoToast();
   await row("CHANGELOG.md").click();
   await page.keyboard.press("Meta+c");
-  await page.waitForTimeout(250);
-  if (!(await toast().innerText()).includes("已复制")) throw new Error("Cmd+C did not copy the focused row");
+  await until(async () => {
+    if (!(await toast().innerText()).includes("已复制")) throw new Error("Cmd+C did not copy the focused row");
+  });
   await row("docs").click();
   await page.keyboard.press("Meta+v");
-  await page.waitForTimeout(700);
-  if (!(await toast().innerText()).includes("已粘贴")) throw new Error("Cmd+V did not paste");
+  await until(async () => {
+    if (!(await toast().innerText()).includes("已粘贴")) throw new Error("Cmd+V did not paste");
+  });
   await row("docs/CHANGELOG.md").waitFor();
 });
 
@@ -248,11 +252,11 @@ await step("Cmd+X and Cmd+V move the focused row", async () => {
   await waitForNoToast();
   await row("docs/CHANGELOG.md").click();
   await page.keyboard.press("Meta+x");
-  await page.waitForTimeout(250);
-  if (!(await toast().innerText()).includes("已剪切")) throw new Error("Cmd+X did not cut the focused row");
+  await until(async () => {
+    if (!(await toast().innerText()).includes("已剪切")) throw new Error("Cmd+X did not cut the focused row");
+  });
   await row("assets").click();
   await page.keyboard.press("Meta+v");
-  await page.waitForTimeout(800);
   await row("assets/CHANGELOG.md").waitFor();
   await row("docs/CHANGELOG.md").waitFor({ state: "detached" });
 });
@@ -264,18 +268,21 @@ await step("inputs and the editor keep their native clipboard", async () => {
   await input.waitFor();
   await input.fill("read");
   await page.keyboard.press("Meta+c");
+  // Absence check: give a wrongly handled copy time to raise its toast.
   await page.waitForTimeout(450);
   if ((await toast().count()) !== 0) throw new Error("the filter input stole Cmd+C");
   await input.fill("");
   await page.locator('.explorer-actions button[aria-label="筛选文件"]').click();
   // The code viewer owns the keyboard once its editor surface has focus.
   await row("docs/main.rs").click();
-  await page.waitForTimeout(700);
+  await page.locator('.tabbar__tab[aria-selected="true"]', { hasText: "main.rs" }).first().waitFor({ timeout: 6000 }).catch(() => {});
   const editor = page.locator(".cm-content").first();
   await editor.waitFor();
+  await quiet(page, { idleMs: 150 });
   await editor.click();
-  await page.waitForTimeout(200);
+  await frames(page);
   await page.keyboard.press("Meta+c");
+  // Absence check: give a wrongly handled copy time to raise its toast.
   await page.waitForTimeout(450);
   if ((await toast().count()) !== 0) throw new Error("the code editor stole Cmd+C");
 });
@@ -292,7 +299,7 @@ await step("copying a folder into itself is refused, clipboard is kept", async (
   await errorToast().waitFor();
   const message = await errorToast().innerText();
   if (!message.includes("自身")) throw new Error("wrong self-descendant message: " + message);
-  await page.screenshot({ path: ".screenshots/file-clipboard-error.png" });
+  await shot(page, { path: ".screenshots/file-clipboard-error.png" });
   if ((await row("docs/guide/docs").count()) !== 0) throw new Error("a self-descendant copy was created");
   await waitForNoToast();
   await openBackgroundMenu();
@@ -311,12 +318,12 @@ await step("clipboard menu renders in linen with English labels", async () => {
   for (const expected of ["New file", "Copy", "Cut", "Paste", "Duplicate", "Rename…"]) {
     if (!labels.includes(expected)) throw new Error("missing English item " + expected + ": " + labels.join(", "));
   }
-  await page.screenshot({ path: ".screenshots/file-clipboard-linen.png" });
+  await shot(page, { path: ".screenshots/file-clipboard-linen.png" });
   await chooseMenuItem("Copy");
   await openContextMenu("assets");
   await chooseMenuItem("Paste");
   await row("assets/docs").waitFor();
-  await page.screenshot({ path: ".screenshots/file-clipboard-paste-linen.png" });
+  await shot(page, { path: ".screenshots/file-clipboard-paste-linen.png" });
 });
 
 /* ------------------------------------------------------------------ */
@@ -337,7 +344,7 @@ await step("multi-root root header pastes a copied file across roots", async () 
   await chooseMenuItem("粘贴到此处");
   await research.locator('[data-rel="README 副本.md"]').first().waitFor();
   if (!(await toast().innerText()).includes("README 副本.md")) throw new Error("cross-root paste toast is wrong");
-  await page.screenshot({ path: ".screenshots/file-clipboard-multiroot.png" });
+  await shot(page, { path: ".screenshots/file-clipboard-multiroot.png" });
 });
 
 await step("multi-root cut + root paste moves a file to another root", async () => {

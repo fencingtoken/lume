@@ -1,9 +1,9 @@
-import { chromium } from "playwright";
+import { baseUrl, getBrowser, quiet, shot, until } from "./harness.mjs";
 
-const base = process.env.LUME_URL ?? "http://127.0.0.1:5183";
+const base = baseUrl;
 const results = [];
 const errors = [];
-const browser = await chromium.launch();
+const browser = await getBrowser();
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
 page.on("pageerror", (e) => errors.push(String(e)));
 page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
@@ -14,17 +14,19 @@ async function step(name, fn) {
 }
 
 await page.goto(base + "/?scene=docs&theme=ink&lang=en", { waitUntil: "networkidle" });
-await page.waitForTimeout(1800);
+await quiet(page);
 
 await step("settings dialog receives focus and traps Tab", async () => {
   await page.keyboard.press("Meta+,");
   await page.locator(".lm-modal").waitFor({ timeout: 4000 });
-  await page.waitForTimeout(300);
-  const inModal = await page.evaluate(() => {
-    const modal = document.querySelector(".lm-modal");
-    return Boolean(modal && document.activeElement && modal.contains(document.activeElement));
+  // The dialog moves focus into itself after mounting.
+  await until(async () => {
+    const inModal = await page.evaluate(() => {
+      const modal = document.querySelector(".lm-modal");
+      return Boolean(modal && document.activeElement && modal.contains(document.activeElement));
+    });
+    if (!inModal) throw new Error("focus is outside the dialog");
   });
-  if (!inModal) throw new Error("focus is outside the dialog");
   for (let i = 0; i < 12; i += 1) {
     await page.keyboard.press("Tab");
     const stillInside = await page.evaluate(() => {
@@ -41,6 +43,8 @@ await step("ignore textarea accepts a typed comma-separated list", async () => {
   await textarea.fill("");
   await textarea.click();
   await page.keyboard.type("alpha, beta,gamma");
+  // The textarea commits on a debounce; the point is that the commit must not
+  // rewrite what was typed, so the debounce has to elapse here.
   await page.waitForTimeout(800);
   const value = await textarea.inputValue();
   if (value !== "alpha, beta,gamma") throw new Error("value=" + JSON.stringify(value));
@@ -50,6 +54,9 @@ await step("ignore textarea accepts a typed comma-separated list", async () => {
   const reopened = await page.locator("#ignore-patterns").inputValue();
   if (!reopened.includes("beta")) throw new Error("draft not committed: " + JSON.stringify(reopened));
   await page.keyboard.press("Escape");
+  // The closing dialog stays in the DOM for its exit transition; under load
+  // the next step's strict ".lm-modal" lookup would otherwise see both.
+  await page.locator(".lm-modal").waitFor({ state: "detached", timeout: 5000 });
 });
 
 await step("shortcut labels are platform-correct", async () => {
@@ -63,7 +70,12 @@ await step("shortcut labels are platform-correct", async () => {
 
 await step("outline is usable at the 980px minimum window", async () => {
   await page.setViewportSize({ width: 980, height: 620 });
-  await page.waitForTimeout(600);
+  await until(() => checkMinWindow());
+  await shot(page, { path: ".screenshots/e2e-min-window.png" });
+  await page.setViewportSize({ width: 1440, height: 900 });
+});
+
+async function checkMinWindow() {
   const state = await page.evaluate(() => {
     const outline = document.querySelector(".app-outline");
     return {
@@ -74,14 +86,12 @@ await step("outline is usable at the 980px minimum window", async () => {
   });
   if (state.display === "none") throw new Error("outline hidden at 980px");
   if (state.overflowX > 2) throw new Error("horizontal overflow " + state.overflowX);
-  await page.screenshot({ path: ".screenshots/e2e-min-window.png" });
-  await page.setViewportSize({ width: 1440, height: 900 });
-});
+}
 
 await step("sandboxed HTML preview renders its document", async () => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(base + "/?scene=html&theme=ink&lang=zh", { waitUntil: "networkidle" });
-  await page.waitForTimeout(1200);
+  await quiet(page);
   const frame = page.locator("iframe").first();
   await frame.waitFor({ timeout: 5000 });
   const sandbox = await frame.getAttribute("sandbox");
@@ -92,18 +102,19 @@ await step("sandboxed HTML preview renders its document", async () => {
   await contentFrame.locator("h1").waitFor({ timeout: 5000 });
   const title = await contentFrame.locator("h1").innerText();
   if (!/HTML artifacts/i.test(title)) throw new Error("unexpected preview content");
-  await page.screenshot({ path: ".screenshots/e2e-html.png" });
+  await shot(page, { path: ".screenshots/e2e-html.png" });
 });
 
 await step("theme persists across a reload", async () => {
   await page.goto(base + "/", { waitUntil: "networkidle" });
-  await page.waitForTimeout(1800);
+  await quiet(page);
   const theme = await page.evaluate(() => document.documentElement.dataset.theme);
   if (theme !== "paper" && theme !== "ink") throw new Error("theme=" + theme);
   const tabs = await page.locator(".tabbar__tab").count();
   if (tabs === 0) throw new Error("tabs were not restored");
-  await page.screenshot({ path: ".screenshots/e2e-restored.png" });
+  await shot(page, { path: ".screenshots/e2e-restored.png" });
 });
 
 console.log("\nSUMMARY " + JSON.stringify({ results, errors: errors.slice(0, 8) }, null, 2));
 await browser.close();
+if (results.some((result) => !result.ok) || errors.length > 0) process.exitCode = 1;

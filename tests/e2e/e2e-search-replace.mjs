@@ -7,16 +7,16 @@
 // layout and console/page errors.
 //
 // Run with the shared dev server: node tests/e2e/e2e-search-replace.mjs
-import { chromium } from "playwright";
+import { baseUrl, frames, getBrowser, quiet, shot, until } from "./harness.mjs";
 
-const base = process.env.LUME_URL ?? "http://127.0.0.1:5183";
+const base = baseUrl;
 const ATLAS = "/Users/demo/atlas";
 const COMPARE = ATLAS + "/examples/compare-left.txt";
 const MAIN = ATLAS + "/src/main.rs";
 const results = [];
 const errors = [];
 
-const browser = await chromium.launch();
+const browser = await getBrowser();
 let context = null;
 let page = null;
 
@@ -44,24 +44,37 @@ async function open(path, viewport) {
     if (message.type() === "error") errors.push("console: " + message.text());
   });
   await page.goto(base + path, { waitUntil: "networkidle" });
-  await page.waitForTimeout(700);
+  await quiet(page);
 }
 
 async function setQuery(value) {
   const input = page.locator(".search-input input");
   await input.waitFor({ timeout: 8000 });
   await input.fill(value);
-  await page.waitForTimeout(520);
+  await settleSearch();
+}
+
+// SearchPanel debounces every query change by 220 ms and renders nothing
+// during that window, so the debounce itself has to elapse before
+// aria-busy can tell whether the new search finished.
+async function settleSearch() {
+  await page.waitForTimeout(300);
+  await page
+    .waitForFunction(() => document.querySelector(".search-results")?.getAttribute("aria-busy") !== "true", null, {
+      timeout: 9000,
+    })
+    .catch(() => {});
+  await frames(page);
 }
 
 async function setInclude(value) {
   if ((await page.locator(".search-include input").count()) === 0) {
     await page.locator(".search-include-toggle").click();
-    await page.waitForTimeout(150);
+    await page.locator(".search-include input").first().waitFor({ timeout: 5000 });
   }
   const input = page.locator(".search-include input").first();
   await input.fill(value);
-  await page.waitForTimeout(520);
+  await settleSearch();
 }
 
 async function waitHits(expected) {
@@ -82,7 +95,7 @@ async function replaceWith(value) {
   const input = page.locator(".search-replace-input input");
   await input.waitFor({ timeout: 5000 });
   await input.fill(value);
-  await page.waitForTimeout(120);
+  await frames(page);
 }
 
 async function toastText() {
@@ -95,7 +108,7 @@ async function dismissToast() {
   const close = page.locator(".search-toast .lm-icon-btn");
   if ((await close.count()) > 0) {
     await close.first().click();
-    await page.waitForTimeout(150);
+    await page.locator(".search-toast").waitFor({ state: "detached", timeout: 3000 }).catch(() => {});
   }
 }
 
@@ -122,7 +135,7 @@ await step("replace current swaps one match and refreshes results", async () => 
   const count = await page.locator("[data-testid=search-replace-count]").innerText();
   assert(count.includes("Matches: 3"), "count label missing: " + count);
   await replaceWith("browsing");
-  await page.screenshot({ path: ".screenshots/search-replace-ink.png" });
+  await shot(page, { path: ".screenshots/search-replace-ink.png" });
   await replaceCurrent();
   const text = await toastText();
   assert(text.includes("Replaced 1"), "unexpected toast: " + text);
@@ -133,9 +146,9 @@ await step("replace current swaps one match and refreshes results", async () => 
     "active hit was not replaced",
   );
   assert((saved.match(/browsing/g) || []).length === 1, "more than one occurrence was replaced");
-  await page.waitForTimeout(900);
+  await settleSearch();
   // Only the active hit was replaced: the two other lines still match.
-  assert((await page.locator(".search-hit").count()) === 2, "results did not refresh after replace");
+  await until(async () => assert((await page.locator(".search-hit").count()) === 2, "results did not refresh after replace"));
   assert(
     !(await page.locator(".search-replace-current").isDisabled()),
     "Replace button disabled while results remain",
@@ -175,13 +188,14 @@ await step("replace all rewrites every occurrence and restores cleanly", async (
   assert(saved !== null, "file was not written");
   assert((saved.match(/browsing/g) || []).length === 3, "not every occurrence was replaced");
   assert(!/reading/i.test(saved), "remaining occurrences after Replace All");
-  await page.waitForTimeout(900);
-  assert((await page.locator(".search-hit").count()) === 0, "results did not refresh");
+  await until(async () => {
+    assert((await page.locator(".search-hit").count()) === 0, "results did not refresh");
+  });
 
   // The fixture is restored by the mock reset seam; the page re-reads it.
   await page.evaluate(() => window.__lumeMockResetEdits?.());
   await page.reload({ waitUntil: "networkidle" });
-  await page.waitForTimeout(800);
+  await quiet(page);
   await setQuery("reading");
   await setInclude("examples/compare-left.txt");
   await waitHits(3);
@@ -194,7 +208,7 @@ await step("regex replacement expands $1 and $2 groups", async () => {
   await open("/?scene=search&theme=ink&lang=en");
   await setQuery("(Lume) (keeps)");
   await page.locator('.search-toolbar [aria-label="Regex"]').click();
-  await page.waitForTimeout(500);
+  await settleSearch();
   await setInclude("examples/compare-left.txt");
   await waitHits(1);
   await replaceWith("$2 $1");
@@ -215,7 +229,7 @@ await step("case-sensitive replace leaves other casings untouched", async () => 
   await open("/?scene=search&theme=ink&lang=en");
   await setQuery("reading");
   await page.locator('.search-toolbar [aria-label="Case sensitive"]').click();
-  await page.waitForTimeout(500);
+  await settleSearch();
   await setInclude("examples/compare-left.txt");
   await waitHits(1);
   await replaceWith("READING");
@@ -233,8 +247,9 @@ await step("whole-word option narrows results and disables replace", async () =>
   await setInclude("examples/compare-left.txt");
   await waitHits(3);
   await page.locator('.search-toolbar [aria-label="Whole word"]').click();
-  await page.waitForTimeout(600);
-  assert((await page.locator(".search-hit").count()) === 0, "whole word did not narrow results");
+  await until(async () => {
+    assert((await page.locator(".search-hit").count()) === 0, "whole word did not narrow results");
+  });
   assert(
     await page.locator(".search-replace-all").isDisabled(),
     "Replace All stayed enabled with no whole-word results",
@@ -250,12 +265,12 @@ await step("dirty tab is confirmed and skipped by Replace All", async () => {
   await page.locator(".cm-content").first().click();
   await page.keyboard.press("Control+End");
   await page.keyboard.insertText("// e2e-search-replace-dirty");
-  await page.waitForTimeout(450);
-  assert((await page.locator(".tabbar__dirty").count()) === 1, "editing did not mark the tab dirty");
+  await until(async () => {
+    assert((await page.locator(".tabbar__dirty").count()) === 1, "editing did not mark the tab dirty");
+  });
 
   await page.keyboard.press("Meta+Shift+F");
   await page.locator(".search-input input").waitFor({ timeout: 6000 });
-  await page.waitForTimeout(300);
   await setQuery("fn app_info");
   await setInclude("src/main.rs");
   await waitHits(1);
@@ -266,7 +281,7 @@ await step("dirty tab is confirmed and skipped by Replace All", async () => {
   await dialog.waitFor({ timeout: 6000 });
   const dialogText = await dialog.innerText();
   assert(dialogText.includes("main.rs"), "confirmation does not name the dirty file: " + dialogText);
-  await page.screenshot({ path: ".screenshots/search-replace-dirty-confirm.png" });
+  await shot(page, { path: ".screenshots/search-replace-dirty-confirm.png" });
   await dialog.locator(".lm-btn--primary").click();
   const text = await toastText();
   assert(/Skipped/i.test(text), "summary does not report the skip: " + text);
@@ -326,7 +341,7 @@ await step("replace row fits the narrow linen sidebar", async () => {
   const all = page.locator(".search-replace-all");
   const box = await all.boundingBox();
   assert(box !== null && box.x + box.width <= 980, "Replace All is clipped at 980px");
-  await page.screenshot({ path: ".screenshots/search-replace-linen-980.png" });
+  await shot(page, { path: ".screenshots/search-replace-linen-980.png" });
 });
 
 /* ------------------------------------------------------------------ */

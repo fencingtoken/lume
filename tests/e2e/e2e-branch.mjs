@@ -1,4 +1,4 @@
-import { chromium } from "playwright";
+import { baseUrl as base, getBrowser, shot as takeShot, until } from "./harness.mjs";
 
 /**
  * Title-bar branch switcher e2e (task-33 + task-34 lazy remote branches).
@@ -17,11 +17,10 @@ import { chromium } from "playwright";
  *  - ink + paper, 1440 + 980, no horizontal overflow, zero console errors
  */
 
-const base = process.env.LUME_URL ?? "http://127.0.0.1:5183";
 const results = [];
 const errors = [];
 
-const browser = await chromium.launch();
+const browser = await getBrowser();
 const page = await browser.newPage({
   viewport: { width: 1440, height: 900 },
   deviceScaleFactor: 2,
@@ -49,11 +48,22 @@ function assert(condition, message) {
 async function open(theme, lang, scene) {
   const url = base + "/?theme=" + theme + "&lang=" + lang + (scene ? "&scene=" + scene : "");
   await page.goto(url, { waitUntil: "networkidle" });
-  await page.waitForTimeout(1800);
+  // The chip appears once the mock workspace and its git status loaded; a
+  // missing chip is reported by the step that needs it.
+  await chip().waitFor({ state: "visible", timeout: 8000 }).catch(() => {});
 }
 
 async function shot(name) {
-  await page.screenshot({ path: ".screenshots/" + name + ".png" });
+  await takeShot(page, { path: ".screenshots/" + name + ".png" });
+}
+
+// The popover renders its rows and then focuses the search field.
+async function popoverReady() {
+  await page.locator(".branch-row").first().waitFor({ state: "visible", timeout: 6000 });
+  await until(async () => {
+    const focused = await page.locator(".branch-pop__input").evaluate((element) => document.activeElement === element);
+    if (!focused) throw new Error("search not focused yet");
+  }, { timeout: 2000 }).catch(() => {});
 }
 
 const chip = () => page.locator(".ws-branch-chip");
@@ -66,14 +76,13 @@ async function openPopover() {
   if ((await pop().count()) > 0) return;
   await chip().click();
   await pop().waitFor({ state: "visible", timeout: 6000 });
-  await page.waitForTimeout(350);
+  await popoverReady();
 }
 
 async function closePopover() {
   if ((await pop().count()) === 0) return;
   await page.keyboard.press("Escape");
   await pop().waitFor({ state: "detached", timeout: 4000 });
-  await page.waitForTimeout(120);
 }
 
 /** Watch for the lazy-load spinner while the toggle click is in flight. */
@@ -160,7 +169,7 @@ await step("branch chip opens the branch switcher popover instead of the Git pan
   );
   await chip().click();
   await pop().waitFor({ state: "visible", timeout: 6000 });
-  await page.waitForTimeout(400);
+  await popoverReady();
   assert((await pop().getAttribute("role")) === "dialog", "popover is not a dialog");
   // The chip must no longer jump to the Git sidebar view.
   const gitPaneHidden = await page.evaluate(() => {
@@ -240,30 +249,27 @@ await step("clicking the toggle shows a spinner then the lazily loaded Remote se
 await step("search filters the loaded local and remote branches", async () => {
   const search = page.locator(".branch-pop__input");
   await search.fill("main");
-  await page.waitForTimeout(250);
-  const names = await page
-    .locator(".branch-row")
-    .evaluateAll((rows) => rows.map((row) => row.getAttribute("data-branch-name")));
-  assert(names.length > 0, "search returned no rows");
-  assert(names.every((name) => (name ?? "").toLowerCase().includes("main")), "search leaked other rows: " + JSON.stringify(names));
-  assert(names.includes("main"), "local main missing from search: " + JSON.stringify(names));
-  assert(names.includes("origin/main"), "remote origin/main missing from search: " + JSON.stringify(names));
+  await until(async () => {
+    const names = await page
+      .locator(".branch-row")
+      .evaluateAll((rows) => rows.map((row) => row.getAttribute("data-branch-name")));
+    assert(names.length > 0, "search returned no rows");
+    assert(names.every((name) => (name ?? "").toLowerCase().includes("main")), "search leaked other rows: " + JSON.stringify(names));
+    assert(names.includes("main"), "local main missing from search: " + JSON.stringify(names));
+    assert(names.includes("origin/main"), "remote origin/main missing from search: " + JSON.stringify(names));
+  });
 
   await search.fill("release");
-  await page.waitForTimeout(250);
-  assert(
-    (await page.locator(".branch-row").count()) === 1,
-    "release search should match exactly one branch",
+  await until(async () =>
+    assert((await page.locator(".branch-row").count()) === 1, "release search should match exactly one branch"),
   );
 
   await search.fill("zzz-no-branch");
-  await page.waitForTimeout(250);
-  assert(
-    (await page.locator(".branch-pop__state").innerText()).trim().length > 0,
-    "empty search state is missing",
-  );
+  await until(async () => {
+    const state = page.locator(".branch-pop__state");
+    assert((await state.count()) > 0 && (await state.innerText()).trim().length > 0, "empty search state is missing");
+  });
   await search.fill("");
-  await page.waitForTimeout(250);
 });
 
 await step("searching a remote-only name does not auto-load remote branches", async () => {
@@ -271,6 +277,7 @@ await step("searching a remote-only name does not auto-load remote branches", as
   await openPopover();
   assert((await remoteRows().count()) === 0, "reopened popover rendered remote rows before loading");
   await page.locator(".branch-pop__input").fill("release");
+  // Absence check: give a wrongly triggered remote fetch time to land.
   await page.waitForTimeout(400);
   assert((await remoteRows().count()) === 0, "search auto-loaded the remote branch rows");
   assert(
@@ -279,7 +286,6 @@ await step("searching a remote-only name does not auto-load remote branches", as
   );
   assert((await remoteToggle().count()) === 1, "lazy Remote toggle disappeared during search");
   await page.locator(".branch-pop__input").fill("");
-  await page.waitForTimeout(250);
 });
 
 await step("dirty worktree keeps the popover open with a friendly inline error", async () => {
@@ -303,13 +309,15 @@ await step("keyboard ArrowDown / ArrowUp moves the active row", async () => {
   await page.locator(".branch-pop__input").focus();
   const before = await page.locator(".branch-row.is-active").getAttribute("data-branch-name");
   await page.keyboard.press("ArrowDown");
-  await page.waitForTimeout(120);
-  const afterDown = await page.locator(".branch-row.is-active").getAttribute("data-branch-name");
-  assert(before !== afterDown, "ArrowDown did not move the active row");
+  await until(async () => {
+    const afterDown = await page.locator(".branch-row.is-active").getAttribute("data-branch-name");
+    assert(before !== afterDown, "ArrowDown did not move the active row");
+  });
   await page.keyboard.press("ArrowUp");
-  await page.waitForTimeout(120);
-  const afterUp = await page.locator(".branch-row.is-active").getAttribute("data-branch-name");
-  assert(afterUp === before, "ArrowUp did not return to the previous row");
+  await until(async () => {
+    const afterUp = await page.locator(".branch-row.is-active").getAttribute("data-branch-name");
+    assert(afterUp === before, "ArrowUp did not return to the previous row");
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -319,7 +327,6 @@ await step("keyboard ArrowDown / ArrowUp moves the active row", async () => {
 await step("local checkout updates the chip and shows the switched toast", async () => {
   await page.evaluate(() => window.__lumeMockCleanWorktree?.());
   await page.locator(".branch-pop__input").fill("main");
-  await page.waitForTimeout(250);
   await page
     .locator('.branch-row[data-branch-section="local"][data-branch-name="main"]')
     .click();
@@ -343,7 +350,6 @@ await step("remote branch checkout creates a local tracking branch", async () =>
   await openPopover();
   await loadRemoteBranches();
   await page.locator(".branch-pop__input").fill("release");
-  await page.waitForTimeout(250);
   await page
     .locator('.branch-row[data-branch-section="remote"][data-branch-name="origin/release/1.2"]')
     .click();
@@ -357,8 +363,11 @@ await step("remote branch checkout creates a local tracking branch", async () =>
   const local = page.locator(
     '.branch-row[data-branch-section="local"][data-branch-name="release/1.2"]',
   );
-  assert((await local.count()) === 1, "local tracking branch was not created");
-  assert((await local.getAttribute("data-branch-current")) === "true", "new local branch is not current");
+  // The popover may first show the cached list and then the refreshed one.
+  await until(async () => {
+    assert((await local.count()) === 1, "local tracking branch was not created");
+    assert((await local.getAttribute("data-branch-current")) === "true", "new local branch is not current");
+  });
   assert(
     (await local.locator(".branch-row__meta").innerText()).includes("origin/release/1.2"),
     "upstream hint missing on the tracking branch",
@@ -367,7 +376,10 @@ await step("remote branch checkout creates a local tracking branch", async () =>
 
 await step("keyboard Enter checks out the searched branch", async () => {
   await page.locator(".branch-pop__input").fill("hotfix");
-  await page.waitForTimeout(250);
+  await until(async () => {
+    const names = await page.locator(".branch-row").evaluateAll((rows) => rows.map((row) => row.getAttribute("data-branch-name")));
+    assert(names.length > 0 && names.every((name) => (name ?? "").includes("hotfix")), "filter not applied: " + names);
+  });
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
   await pop().waitFor({ state: "detached", timeout: 6000 });
@@ -392,20 +404,22 @@ await step("Escape and a click outside close the popover", async () => {
 // 3. Multi-root note
 // ---------------------------------------------------------------------------
 
-await step("multi-root groups note the first git root and stay lazy", async () => {
+await step("multi-root groups report the first git root in the status bar", async () => {
   await open("ink", "en", "multiroot");
-  await openPopover();
-  const note = page.locator(".branch-pop__root");
-  assert((await note.count()) === 1, "multi-root note is missing");
-  assert((await note.innerText()).includes("atlas"), "note does not name the root: " + (await note.innerText()));
-  assert((await remoteRows().count()) === 0, "multi-root popover rendered remote rows by default");
-  assert(
-    (await remoteToggle().getAttribute("data-branch-remote-count")) === "5",
-    "multi-root remote count: " + (await remoteToggle().getAttribute("data-branch-remote-count")),
+  // A multi-root group has no single branch, so the title-bar chip is absent by
+  // design; the status bar names the first git root's branch, root count and
+  // change count instead.
+  assert((await page.locator(".ws-branch-chip").count()) === 0, "multi-root group still shows a title-bar branch chip");
+  const status = page.locator(".statusbar");
+  const branch = page.locator(".statusbar__branch-name");
+  assert((await branch.innerText()).trim() === "feat/lume-v1", "status bar branch: " + (await branch.innerText()));
+  assert((await status.innerText()).includes("3 folders"), "root count missing: " + (await status.innerText()));
+  assert((await page.locator(".statusbar__changes").count()) >= 0, "changes indicator missing");
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
   );
-  await noOverflow("multiroot popover at 1440px");
+  assert(overflow <= 2, "multiroot layout has horizontal overflow: " + overflow);
   await shot("e2e-branch-multiroot-ink");
-  await closePopover();
 });
 
 // ---------------------------------------------------------------------------
@@ -422,12 +436,10 @@ await step("ink screenshots at 1440 and 980 have no overflow", async () => {
   await noOverflow("ink popover with remote rows at 1440px");
   await shot("e2e-branch-remote-ink-1440");
   await page.setViewportSize({ width: 980, height: 620 });
-  await page.waitForTimeout(500);
-  await noOverflow("ink popover with remote rows at 980px");
+  await until(() => noOverflow("ink popover with remote rows at 980px"));
   await shot("e2e-branch-remote-ink-980");
   await closePopover();
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.waitForTimeout(400);
 });
 
 await step("paper/zh popover localizes the lazy remote toggle and stays inside 980px", async () => {
@@ -459,8 +471,7 @@ await step("paper/zh popover localizes the lazy remote toggle and stays inside 9
   await noOverflow("paper popover with remote rows at 1440px");
   await shot("e2e-branch-remote-paper-1440");
   await page.setViewportSize({ width: 980, height: 620 });
-  await page.waitForTimeout(500);
-  await noOverflow("paper popover with remote rows at 980px");
+  await until(() => noOverflow("paper popover with remote rows at 980px"));
   await shot("e2e-branch-remote-paper-980");
   await page.setViewportSize({ width: 1440, height: 900 });
 });

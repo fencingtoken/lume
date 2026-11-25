@@ -1,14 +1,14 @@
-import { chromium } from "playwright";
+import { animationsDone, baseUrl, frames, getBrowser, quiet, shot, until } from "./harness.mjs";
 import JSZip from "jszip";
 import process from "node:process";
 
-const base = process.env.LUME_URL ?? "http://127.0.0.1:5183";
+const base = baseUrl;
 const outDir = process.env.LUME_SHOTS ?? ".screenshots";
 const results = [];
 const errors = [];
 let activeStep = "boot";
 
-const browser = await chromium.launch();
+const browser = await getBrowser();
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
 const page = await context.newPage();
 page.on("pageerror", (error) => errors.push(String(error)));
@@ -38,9 +38,14 @@ async function step(name, fn) {
   }
 }
 
-async function go(scene, theme, lang, wait = 2400) {
+// Waits for the scene's viewer to report content (or a state card), then
+// for rendering and entrance transitions to settle.
+async function go(scene, theme, lang) {
   await page.goto(base + "/?scene=" + scene + "&theme=" + theme + "&lang=" + lang, { waitUntil: "networkidle" });
-  await page.waitForTimeout(wait);
+  const ready = scene === "pptx" ? ".pptx-counter" : ".zip-row, .office-state__title";
+  await page.locator(ready).first().waitFor({ timeout: 20000 }).catch(() => {});
+  await quiet(page, { idleMs: 200 });
+  await animationsDone(page);
 }
 
 const row = (path) => page.locator('.zip-row[data-path="' + path + '"]');
@@ -78,7 +83,8 @@ async function expand(path) {
   await target.waitFor({ state: "visible" });
   if ((await target.getAttribute("aria-expanded")) === "true") return;
   await target.click();
-  await page.waitForTimeout(240);
+  await until(async () => assert((await target.getAttribute("aria-expanded")) === "true", path + " did not expand")).catch(() => {});
+  await frames(page);
 }
 
 async function collapse(path) {
@@ -86,7 +92,8 @@ async function collapse(path) {
   await target.waitFor({ state: "visible" });
   if ((await target.getAttribute("aria-expanded")) !== "true") return;
   await target.click();
-  await page.waitForTimeout(240);
+  await until(async () => assert((await target.getAttribute("aria-expanded")) !== "true", path + " did not collapse")).catch(() => {});
+  await frames(page);
 }
 
 await step("ink 1440: root-level entries only, folders collapsed, archive header and summary", async () => {
@@ -123,7 +130,7 @@ await step("ink 1440: root-level entries only, folders collapsed, archive header
   const readme = list.find((entry) => entry.path === "README.md");
   assert(readme?.size && /B/.test(readme.size), "file size=" + readme?.size);
   assert(readme?.date && readme.date.length > 0, "file modified time missing");
-  await page.screenshot({ path: outDir + "/zip-tree-ink-1440.png" });
+  await shot(page, { path: outDir + "/zip-tree-ink-1440.png" });
 });
 
 await step("ink 1440: expand nested folders, counts, indentation and chevron rotation", async () => {
@@ -163,7 +170,7 @@ await step("ink 1440: expand nested folders, counts, indentation and chevron rot
   assert(list.some((entry) => entry.path === "src/components/icons/moon.tsx"), "deep src file missing");
   const folderCount = list.filter((entry) => entry.dir && entry.expanded === "true").length;
   assert(folderCount === 6, "expanded folders=" + folderCount);
-  await page.screenshot({ path: outDir + "/zip-tree-ink-1440-expanded.png" });
+  await shot(page, { path: outDir + "/zip-tree-ink-1440-expanded.png" });
 });
 
 await step("ink 1440: collapse hides descendants and keeps chevron state in sync", async () => {
@@ -182,36 +189,46 @@ await step("ink 1440: collapse hides descendants and keeps chevron state in sync
 await step("ink 1440: keyboard expand/collapse and roving focus", async () => {
   await root().focus();
   await page.keyboard.press("Home");
-  await page.waitForTimeout(120);
-  assert((await page.locator(".zip-row.is-focused").getAttribute("data-path")) === "assets", "Home focus");
+  await until(async () => {
+    assert((await page.locator(".zip-row.is-focused").getAttribute("data-path")) === "assets", "Home focus");
+  });
   await page.keyboard.press("ArrowRight");
-  await page.waitForTimeout(220);
-  assert((await row("assets").getAttribute("aria-expanded")) === "true", "ArrowRight did not expand assets");
-  assert((await page.locator(".zip-row.is-focused").getAttribute("data-path")) === "assets", "focus jumped on expand");
+  await until(async () => {
+    assert((await row("assets").getAttribute("aria-expanded")) === "true", "ArrowRight did not expand assets");
+    assert((await page.locator(".zip-row.is-focused").getAttribute("data-path")) === "assets", "focus jumped on expand");
+  });
   await page.keyboard.press("ArrowRight");
-  await page.waitForTimeout(160);
+  await until(async () => assert(
+    (await page.locator(".zip-row.is-focused").getAttribute("data-path")) === "assets/raw",
+    "ArrowRight did not move into first child",
+  ));
   assert(
     (await page.locator(".zip-row.is-focused").getAttribute("data-path")) === "assets/raw",
     "ArrowRight did not move into first child",
   );
   await page.keyboard.press("ArrowLeft");
-  await page.waitForTimeout(160);
-  assert((await page.locator(".zip-row.is-focused").getAttribute("data-path")) === "assets", "ArrowLeft did not focus the parent");
+  await until(async () => {
+    assert((await page.locator(".zip-row.is-focused").getAttribute("data-path")) === "assets", "ArrowLeft did not focus the parent");
+  });
   await page.keyboard.press("ArrowLeft");
-  await page.waitForTimeout(220);
-  assert((await row("assets").getAttribute("aria-expanded")) === "false", "ArrowLeft did not collapse assets");
+  await until(async () => {
+    assert((await row("assets").getAttribute("aria-expanded")) === "false", "ArrowLeft did not collapse assets");
+  });
   await page.keyboard.press("ArrowDown");
-  await page.waitForTimeout(120);
-  assert((await page.locator(".zip-row.is-focused").getAttribute("data-path")) === "data", "ArrowDown focus");
+  await until(async () => {
+    assert((await page.locator(".zip-row.is-focused").getAttribute("data-path")) === "data", "ArrowDown focus");
+  });
   await page.keyboard.press("Enter");
-  await page.waitForTimeout(220);
-  assert((await row("data").getAttribute("aria-expanded")) === "true", "Enter did not expand data");
-  assert((await row("data/checklist.csv").count()) === 1, "data child missing");
+  await until(async () => {
+    assert((await row("data").getAttribute("aria-expanded")) === "true", "Enter did not expand data");
+    assert((await row("data/checklist.csv").count()) === 1, "data child missing");
+  });
   await page.keyboard.press(" ");
-  await page.waitForTimeout(220);
-  assert((await row("data").getAttribute("aria-expanded")) === "false", "Space did not collapse data");
+  await until(async () => {
+    assert((await row("data").getAttribute("aria-expanded")) === "false", "Space did not collapse data");
+  });
   await page.keyboard.press("End");
-  await page.waitForTimeout(120);
+  await until(async () => assert((await page.locator(".zip-row.is-focused").getAttribute("data-path")) === "README.md", "End focus"));
   assert(
     (await page.locator(".zip-row.is-focused").getAttribute("data-path")) === "README.md",
     "End focus",
@@ -225,7 +242,7 @@ await step("ink 1440: expansion is remembered while previewing files and filteri
   assert((await row("docs").getAttribute("aria-expanded")) === "true", "expansion reset after selecting a file");
   const filter = page.locator(".zip-list input");
   await filter.fill("notes");
-  await page.waitForTimeout(220);
+  await until(async () => assert((await rows()).length === 1, "filter not applied"));
   let list = await rows();
   assert(list.length === 1, "filtered rows=" + list.length);
   assert(list[0].path === "docs/notes.md", "filtered path=" + list[0].path);
@@ -237,9 +254,10 @@ await step("ink 1440: expansion is remembered while previewing files and filteri
     { timeout: 5000 },
   );
   await filter.fill("");
-  await page.waitForTimeout(220);
-  assert((await row("docs").getAttribute("aria-expanded")) === "true", "expansion reset after clearing filter");
-  assert((await row("docs/notes.md").count()) === 1, "notes row missing after filter clear");
+  await until(async () => {
+    assert((await row("docs").getAttribute("aria-expanded")) === "true", "expansion reset after clearing filter");
+    assert((await row("docs/notes.md").count()) === 1, "notes row missing after filter clear");
+  });
 });
 
 await step("ink 1440: file preview still works for text and image entries", async () => {
@@ -250,7 +268,7 @@ await step("ink 1440: file preview still works for text and image entries", asyn
   assert(blobUrl && blobUrl.startsWith("blob:"), "image src=" + blobUrl);
   const selected = await page.locator(".zip-row.is-selected").getAttribute("data-path");
   assert(selected === "assets/cover.png", "image selection=" + selected);
-  await page.screenshot({ path: outDir + "/zip-tree-ink-1440-image.png" });
+  await shot(page, { path: outDir + "/zip-tree-ink-1440-image.png" });
 });
 
 await step("ink 1440: junk entries and duplicate folder entries are hidden", async () => {
@@ -278,7 +296,7 @@ await step("paper 1440: folder tree renders on the light theme", async () => {
   assert(meta.includes("9") && meta.includes("10"), "paper meta=" + meta);
   assert((await row("docs/guide/keyboard.md").count()) === 1, "paper nested file missing");
   assert((await page.locator('.zip-list__scroll[role="tree"]').count()) === 1, "paper tree role missing");
-  await page.screenshot({ path: outDir + "/zip-tree-paper-1440.png" });
+  await shot(page, { path: outDir + "/zip-tree-paper-1440.png" });
 });
 
 await step("ink 980: tree keeps indentation, counts and no horizontal overflow", async () => {
@@ -305,7 +323,7 @@ await step("ink 980: tree keeps indentation, counts and no horizontal overflow",
   assert(overflow.bodyWidth <= overflow.viewport + 2, "body overflow " + JSON.stringify(overflow));
   const docs = (await rows()).find((entry) => entry.path === "docs");
   assert(docs?.count === "6", "980 docs count=" + docs?.count);
-  await page.screenshot({ path: outDir + "/zip-tree-ink-980.png" });
+  await shot(page, { path: outDir + "/zip-tree-ink-980.png" });
 });
 
 await step("paper 980: light theme at the narrow breakpoint", async () => {
@@ -320,7 +338,7 @@ await step("paper 980: light theme at the narrow breakpoint", async () => {
     : 0;
   assert(luminance > 200, "paper 980 background=" + background);
   assert((await row("docs/guide/keyboard.md").count()) === 1, "paper 980 nested file missing");
-  await page.screenshot({ path: outDir + "/zip-tree-paper-980.png" });
+  await shot(page, { path: outDir + "/zip-tree-paper-980.png" });
 });
 
 await step("empty archive keeps its empty state", async () => {
@@ -329,7 +347,7 @@ await step("empty archive keeps its empty state", async () => {
   await page.route("**/demo/bundle.zip", (route) =>
     route.fulfill({ status: 200, contentType: "application/zip", body: bytes }),
   );
-  await go("zip", "ink", "zh", 1800);
+  await go("zip", "ink", "zh");
   const title = (await page.locator(".office-state__title").textContent()) ?? "";
   assert(title.includes("空的"), "empty title=" + title);
   assert((await page.locator(".zip-row").count()) === 0, "rows on empty archive");
@@ -348,14 +366,14 @@ await step("large archive: only expanded branches render and the row cap warns",
   await page.route("**/demo/bundle.zip", (route) =>
     route.fulfill({ status: 200, contentType: "application/zip", body: bytes }),
   );
-  await go("zip", "ink", "en", 2200);
+  await go("zip", "ink", "en");
   assert((await page.locator(".zip-row").count()) === 2, "large root rows=" + (await page.locator(".zip-row").count()));
   await expand("deep");
   const count = await page.locator(".zip-row").count();
   assert(count === 1200, "visible row cap=" + count);
   const notice = (await page.locator(".zip-list__foot-notice").textContent()) ?? "";
   assert(notice.includes("1200") && notice.includes("2202"), "cap notice=" + notice);
-  await page.screenshot({ path: outDir + "/zip-tree-large-ink-1440.png" });
+  await shot(page, { path: outDir + "/zip-tree-large-ink-1440.png" });
   await collapse("deep");
   assert((await page.locator(".zip-row").count()) === 2, "large archive did not collapse back");
   await page.unroute("**/demo/bundle.zip");
@@ -367,4 +385,4 @@ await step("no console errors during the ZIP tree suite", async () => {
 
 console.log("\nSUMMARY " + JSON.stringify({ results, errors: errors.slice(0, 8) }, null, 2));
 await browser.close();
-if (results.some((entry) => !entry.ok)) process.exitCode = 1;
+if (results.some((entry) => !entry.ok) || errors.length > 0) process.exitCode = 1;

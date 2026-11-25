@@ -1,13 +1,13 @@
 // Folder → workspace creation flow.
-import { chromium } from "playwright";
+import { baseUrl, getBrowser, quiet, shot, until } from "./harness.mjs";
 
-const base = process.env.LUME_URL ?? "http://127.0.0.1:5183";
+const base = baseUrl;
 const ATLAS = "/Users/demo/atlas";
 const RESEARCH = "/Users/demo/research";
 const SAVE = "/Users/demo/created.code-workspace";
 const results = [];
 const errors = [];
-const browser = await chromium.launch();
+const browser = await getBrowser();
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 page.on("pageerror", (error) => errors.push("pageerror: " + error));
 page.on("console", (message) => {
@@ -47,11 +47,12 @@ await step("open folder as workspace asks for a spec and creates one", async () 
   if (folders !== 1) throw new Error("expected one initial folder, got " + folders);
   await page.evaluate(() => { window.__lumeMockOpen = { ...(window.__lumeMockOpen ?? {}), folder: "/Users/demo/research" }; });
   await page.locator(".workspace-create__add").click();
-  await page.waitForTimeout(250);
-  if ((await page.locator(".workspace-create__folder").count()) !== 2) throw new Error("second folder was not added");
+  await until(async () => {
+    if ((await page.locator(".workspace-create__folder").count()) !== 2) throw new Error("second folder was not added");
+  });
   await page.locator(".workspace-create input").first().fill("Team Workspace");
   await page.locator(".workspace-create__path .lm-btn").click();
-  await page.waitForTimeout(200);
+  await quiet(page, { idleMs: 150 });
   await page.locator(".workspace-create .lm-btn--primary").click();
   await page.locator(".explorer-root").first().waitFor({ timeout: 8000 });
   const roots = await page.locator(".explorer-root").count();
@@ -62,7 +63,7 @@ await step("open folder as workspace asks for a spec and creates one", async () 
   if (title !== "Team Workspace") throw new Error("workspace title: " + title);
   const stored = await page.evaluate((path) => window.__lumeMockOpen?.specFiles?.[path] ?? null, SAVE);
   if (!stored || stored.folders.length !== 2) throw new Error("spec file was not created: " + JSON.stringify(stored));
-  await page.screenshot({ path: ".screenshots/workspace-create-linen.png" });
+  await shot(page, { path: ".screenshots/workspace-create-linen.png" });
 });
 
 await step("cancelling the create dialog leaves no workspace", async () => {
