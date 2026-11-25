@@ -1,6 +1,19 @@
 import { useEffect, useMemo, useRef } from "react";
 import clsx from "clsx";
-import { ListTree } from "lucide-react";
+import {
+  Box,
+  Boxes,
+  Braces,
+  ListOrdered,
+  ListTree,
+  Lock,
+  Package,
+  Plug,
+  SquareFunction,
+  Type,
+  Variable,
+  type LucideIcon,
+} from "lucide-react";
 import { focusedTabIdOf, useAppStore } from "@/store/appStore";
 import { isMarkdownPath } from "@/lib/language";
 import { useT, type TKey } from "@/i18n";
@@ -25,12 +38,26 @@ const SYMBOL_KIND_KEY: Record<CodeSymbolKind, TKey> = {
   function: "code.symbolKind.function",
   method: "code.symbolKind.method",
   class: "code.symbolKind.class",
+  struct: "code.symbolKind.struct",
   interface: "code.symbolKind.interface",
   type: "code.symbolKind.type",
   enum: "code.symbolKind.enum",
   variable: "code.symbolKind.variable",
   constant: "code.symbolKind.constant",
   module: "code.symbolKind.module",
+};
+
+const SYMBOL_KIND_ICON: Record<CodeSymbolKind, LucideIcon> = {
+  function: SquareFunction,
+  method: Braces,
+  class: Box,
+  struct: Boxes,
+  interface: Plug,
+  type: Type,
+  enum: ListOrdered,
+  variable: Variable,
+  constant: Lock,
+  module: Package,
 };
 
 export function OutlinePanel() {
@@ -76,22 +103,29 @@ export function OutlinePanel() {
         ) : (
           <nav className="outline__nav" aria-label={t("code.symbols")}>
             <div className="outline__list">
-              {codeSymbols.map((symbol) => (
-                <button
-                  key={symbol.id}
-                  type="button"
-                  className="outline__item outline__item--symbol"
-                  style={{ paddingLeft: 12 + symbol.depth * 13 }}
-                  title={symbol.name + " · " + t(SYMBOL_KIND_KEY[symbol.kind])}
-                  onClick={() => {
-                    if (activeTab) requestCodeSymbolJump(activeTab.id, symbol.line);
-                  }}
-                >
-                  <span className="outline__marker" aria-hidden="true" />
-                  <span className="outline__symbol-kind">{t(SYMBOL_KIND_KEY[symbol.kind])}</span>
-                  <span className="outline__text">{symbol.name}</span>
-                </button>
-              ))}
+              {codeSymbols.map((symbol) => {
+                const SymbolIcon = SYMBOL_KIND_ICON[symbol.kind];
+                return (
+                  <button
+                    key={symbol.id}
+                    type="button"
+                    className="outline__item outline__item--symbol"
+                    style={{ paddingLeft: 12 + symbol.depth * 13 }}
+                    title={symbol.name + " · " + t(SYMBOL_KIND_KEY[symbol.kind])}
+                    onClick={() => {
+                      if (activeTab) requestCodeSymbolJump(activeTab.id, symbol.line);
+                    }}
+                  >
+                    <SymbolIcon
+                      size={13}
+                      strokeWidth={1.9}
+                      className={"outline__symbol-icon outline__symbol-icon--" + symbol.kind}
+                      aria-hidden="true"
+                    />
+                    <span className="outline__text">{symbol.name}</span>
+                  </button>
+                );
+              })}
             </div>
           </nav>
         )}

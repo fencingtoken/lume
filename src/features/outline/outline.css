@@ -1,3 +1,29 @@
+:root {
+  --outline-sym-function: #2f7d78;
+  --outline-sym-method: #3d72a8;
+  --outline-sym-class: #7b5ea7;
+  --outline-sym-struct: #b26a35;
+  --outline-sym-interface: #3b8c99;
+  --outline-sym-type: #a07a24;
+  --outline-sym-enum: #a85a80;
+  --outline-sym-variable: #4f8560;
+  --outline-sym-constant: #7d6a52;
+  --outline-sym-module: #8a6a45;
+}
+
+:root[data-mode="dark"] {
+  --outline-sym-function: #78c9c1;
+  --outline-sym-method: #82b7e6;
+  --outline-sym-class: #b9a2df;
+  --outline-sym-struct: #dfa36e;
+  --outline-sym-interface: #7dc6d0;
+  --outline-sym-type: #d7b968;
+  --outline-sym-enum: #d998b8;
+  --outline-sym-variable: #8fc79e;
+  --outline-sym-constant: #c4ac8b;
+  --outline-sym-module: #c9a878;
+}
+
 /* ==========================================================================
    Document outline — .outline-*
    Lives in the shell's right panel; must fill its height and scroll on its own.
@@ -106,14 +132,22 @@
   background: var(--accent);
 }
 
-.outline__symbol-kind {
+.outline__symbol-icon {
   flex: 0 0 auto;
-  margin-right: 5px;
-  color: var(--text-3);
-  font-size: 9px;
-  font-variant: small-caps;
-  letter-spacing: 0.02em;
+  margin-top: 1px;
+  color: var(--outline-sym-function);
 }
+
+.outline__symbol-icon--function { color: var(--outline-sym-function); }
+.outline__symbol-icon--method { color: var(--outline-sym-method); }
+.outline__symbol-icon--class { color: var(--outline-sym-class); }
+.outline__symbol-icon--struct { color: var(--outline-sym-struct); }
+.outline__symbol-icon--interface { color: var(--outline-sym-interface); }
+.outline__symbol-icon--type { color: var(--outline-sym-type); }
+.outline__symbol-icon--enum { color: var(--outline-sym-enum); }
+.outline__symbol-icon--variable { color: var(--outline-sym-variable); }
+.outline__symbol-icon--constant { color: var(--outline-sym-constant); }
+.outline__symbol-icon--module { color: var(--outline-sym-module); }
 
 .outline__text {
   min-width: 0;

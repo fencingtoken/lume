@@ -14,6 +14,7 @@ export const en = {
   "code.symbolKind.function": "Function",
   "code.symbolKind.method": "Method",
   "code.symbolKind.class": "Class",
+  "code.symbolKind.struct": "Struct",
   "code.symbolKind.interface": "Interface",
   "code.symbolKind.type": "Type",
   "code.symbolKind.enum": "Enum",

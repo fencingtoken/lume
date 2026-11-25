@@ -25,6 +25,16 @@ const GROUPS: { titleKey: TKey; items: { labelKey: TKey; keys: string }[] }[] = 
     ],
   },
   {
+    titleKey: "shortcut.multicursor",
+    items: [
+      { labelKey: "shortcut.addCursor", keys: "alt+click" },
+      { labelKey: "shortcut.selectNextOccurrence", keys: "mod+d" },
+      { labelKey: "shortcut.splitSelectionLines", keys: "mod+shift+l" },
+      { labelKey: "shortcut.addCursorAbove", keys: "mod+alt+up" },
+      { labelKey: "shortcut.addCursorBelow", keys: "mod+alt+down" },
+    ],
+  },
+  {
     titleKey: "shortcut.view",
     items: [
       { labelKey: "shortcut.sidebar", keys: "mod+b" },

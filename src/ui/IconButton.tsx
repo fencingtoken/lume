@@ -100,7 +100,9 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
         }}
         onFocus={(event) => {
           props.onFocus?.(event);
-          showPortalTip();
+          // A dialog's initial programmatic focus should not pop a tooltip;
+          // only real hover / keyboard navigation does.
+          if (event.relatedTarget) showPortalTip();
         }}
         onBlur={(event) => {
           props.onBlur?.(event);

@@ -65,6 +65,8 @@ interface OpenFileOptions {
   line?: number;
   preview?: boolean;
   workspaceId?: string;
+  /** Read-only source outside the workspace roots (dependency/stdlib). */
+  external?: boolean;
 }
 
 interface AppState {
@@ -2631,6 +2633,7 @@ export const useAppStore = create<AppState>()((set, get) => ({
                 target: { kind: "file", path, relPath, line: options.line ?? (tab.target.kind === "file" ? tab.target.line : undefined) },
                 revealToken: shouldReveal ? tab.revealToken + 1 : tab.revealToken,
                 preview: tab.pinned ? false : (options.preview ?? tab.preview),
+                external: options.external ?? tab.external,
               }
             : tab,
         ),
@@ -2643,7 +2646,8 @@ export const useAppStore = create<AppState>()((set, get) => ({
 
     const target: TabTarget = { kind: "file", path, relPath, line: options.line };
     const preview = Boolean(options.preview);
-    const tab = buildTab(workspace.id, target, false, preview);
+    const built = buildTab(workspace.id, target, false, preview);
+    const tab = options.external ? { ...built, external: true } : built;
 
     set((s) => {
       let tabs = [...s.tabs];
@@ -3466,7 +3470,9 @@ export const useAppStore = create<AppState>()((set, get) => ({
     const drafts = state.hydrated ? collectPersistedDrafts(state) : null;
     const session: PersistedSession = {
       activeWorkspaceId: state.activeWorkspaceId,
-      tabs: state.tabs.map((tab) => ({ workspaceId: tab.workspaceId, target: tab.target, pinned: tab.pinned })),
+      tabs: state.tabs
+        .filter((tab) => !tab.external)
+        .map((tab) => ({ workspaceId: tab.workspaceId, target: tab.target, pinned: tab.pinned })),
       activeTabByWorkspace: state.activeTabByWorkspace,
       expanded: state.expanded,
       reading: state.reading,

@@ -378,6 +378,23 @@ export interface SearchResult {
   filesScanned: number;
 }
 
+/** A Go import resolved by the native module-aware lookup. */
+export interface GoImportResolution {
+  dir: string | null;
+  external: boolean;
+  importPath: string;
+  module: string | null;
+}
+
+/** One declaration found in a resolved Go package directory. */
+export interface GoSymbolHit {
+  path: string;
+  line: number;
+  column: number;
+  preview: string;
+  kind: string;
+}
+
 /** One side of a two-file comparison. */
 export interface CompareFileRef {
   /** Absolute, canonical file path. */
@@ -433,6 +450,8 @@ export interface Tab {
   saveToken?: number;
   /** The file changed on disk while this tab had unsaved edits. */
   externalChange?: boolean;
+  /** A dependency/stdlib file opened read-only in the current workspace. */
+  external?: boolean;
 }
 
 /** Payload of the native `lume://fs-change` event and the browser mock event. */

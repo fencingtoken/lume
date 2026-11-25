@@ -16,6 +16,7 @@ export const zh: Record<keyof typeof en, string> = {
   "code.symbolKind.function": "函数",
   "code.symbolKind.method": "方法",
   "code.symbolKind.class": "类",
+  "code.symbolKind.struct": "结构体",
   "code.symbolKind.interface": "接口",
   "code.symbolKind.type": "类型",
   "code.symbolKind.enum": "枚举",

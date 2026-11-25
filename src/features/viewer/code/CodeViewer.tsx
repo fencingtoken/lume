@@ -39,7 +39,7 @@ import {
 } from "lucide-react";
 import type { FileContent, ViewerProps } from "@/types";
 import { useT } from "@/i18n";
-import { isMac } from "@/lib/platform";
+import { isMac, isTauri } from "@/lib/platform";
 import { api, copyText, openPath, revealPath } from "@/lib/ipc";
 import { rootsOf } from "@/store/appStore";
 import type { SearchHit } from "@/types";
@@ -56,7 +56,12 @@ import { errorMessage, useDraftPersistence, useFileSave } from "./useFileSave";
 import { readClipboard, viewerMenuItems } from "./contextMenu";
 import { jsonFlavorForPath, type JsonFlavor } from "./json/jsonFlavor";
 import { useOutlineStore } from "@/features/viewer/markdown/outlineStore";
-import { declarationPattern, extractCodeSymbols } from "./symbols";
+import {
+  declarationPattern,
+  extractCodeSymbols,
+  findLocalDeclaration,
+  parseGoImports,
+} from "./symbols";
 import { JsonToolbarGroup } from "./json/JsonToolbar";
 import { JsonTree } from "./json/JsonTreeView";
 import { buildJsonTree, type JsonTreeModel } from "./json/jsonTree";
@@ -199,6 +204,13 @@ function restoreReading(view: EditorView, key: string): void {
   scroller.scrollTop = Math.min(saved, max);
 }
 
+interface DefinitionCandidate {
+  path: string;
+  line: number;
+  label: string;
+  external: boolean;
+}
+
 export function CodeViewer({ tab, workspace }: ViewerProps) {
   const t = useT();
   const tRef = useRef(t);
@@ -233,7 +245,7 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
   const [definitionMenu, setDefinitionMenu] = useState<{
     x: number;
     y: number;
-    hits: SearchHit[];
+    hits: DefinitionCandidate[];
   } | null>(null);
   const definitionClickRef = useRef<(event: MouseEvent, view: EditorView) => boolean>(() => false);
 
@@ -254,6 +266,7 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
 
   const editable =
     settings.editableText &&
+    !tab.external &&
     content?.kind === "text" &&
     !content.truncated &&
     content.encoding === "UTF-8" &&
@@ -842,6 +855,37 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
     if (path) void openPath(path);
   }, [path]);
 
+  const openDefinitionCandidate = useCallback(
+    (candidate: DefinitionCandidate) => {
+      if (!candidate.external) {
+        useAppStore.getState().openFile(candidate.path, {
+          line: candidate.line,
+          workspaceId: workspace.id,
+        });
+        return;
+      }
+      // Dependency / standard-library source lives outside the workspace roots.
+      // Grant read access to that one file, then open it as a read-only tab in
+      // the current workspace instead of switching to standalone-file mode.
+      void (async () => {
+        try {
+          await api.grantRead(candidate.path);
+          const state = useAppStore.getState();
+          if (state.activeWorkspaceId) {
+            state.openFile(candidate.path, {
+              line: candidate.line,
+              workspaceId: state.activeWorkspaceId,
+              external: true,
+            });
+          }
+        } catch {
+          setToast(tRef.current("code.definitionNotFound"));
+        }
+      })();
+    },
+    [workspace.id],
+  );
+
   const handleDefinitionClick = useCallback(
     (event: MouseEvent, view: EditorView): boolean => {
       const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
@@ -851,12 +895,61 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
       const name = view.state.sliceDoc(word.from, word.to);
       const localLine = view.state.doc.lineAt(pos).number;
       const text = view.state.doc.toString();
+
+      // A Go qualified symbol (pkg.Symbol) must be resolved through its import
+      // before falling back to a same-name search, otherwise local functions
+      // can shadow the imported package.
+      if (path.endsWith(".go") && isTauri) {
+        const line = view.state.doc.lineAt(word.from);
+        const prefix = view.state.sliceDoc(line.from, word.from);
+        const qualifier = /([A-Za-z_]\w*)\s*\.\s*$/.exec(prefix)?.[1];
+        const importPath = qualifier ? parseGoImports(text).get(qualifier) : undefined;
+        if (importPath) {
+          event.preventDefault();
+          const point = { x: event.clientX, y: event.clientY };
+          void (async () => {
+            try {
+              const resolved = await api.goResolveImport(workspace.path, path, importPath);
+              if (!resolved.dir) {
+                setToast(tRef.current("code.definitionNotFound"));
+                return;
+              }
+              const goHits = await api.goFindSymbols(resolved.dir, name);
+              if (goHits.length === 0) {
+                setToast(tRef.current("code.definitionNotFound"));
+                return;
+              }
+              const candidates: DefinitionCandidate[] = goHits.map((hit) => ({
+                path: hit.path,
+                line: hit.line,
+                label: hit.path.split("/").pop() + " : " + hit.line,
+                external: resolved.external,
+              }));
+              if (candidates.length === 1) {
+                openDefinitionCandidate(candidates[0]);
+              } else {
+                setDefinitionMenu({ ...point, hits: candidates.slice(0, 20) });
+              }
+            } catch {
+              setToast(tRef.current("code.definitionNotFound"));
+            }
+          })();
+          return true;
+        }
+      }
+
       const local = extractCodeSymbols(path, text).filter(
         (symbol) => symbol.name === name && symbol.line !== localLine,
       );
       if (local.length > 0) {
         event.preventDefault();
         jumpToLine(local[0].line);
+        return true;
+      }
+      const localDeclaration = findLocalDeclaration(path, text, name, localLine);
+      if (localDeclaration !== null && localDeclaration !== localLine) {
+        event.preventDefault();
+        jumpToLine(localDeclaration);
         return true;
       }
       const roots = rootsOf(workspace);
@@ -878,7 +971,7 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
           }),
         ),
       ).then((settled) => {
-        const hits: SearchHit[] = [];
+        const candidates: DefinitionCandidate[] = [];
         const seen = new Set<string>();
         for (const result of settled) {
           if (result.status !== "fulfilled") continue;
@@ -886,25 +979,27 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
             const key = hit.path + ":" + hit.line;
             if (seen.has(key)) continue;
             seen.add(key);
-            hits.push(hit);
+            candidates.push({
+              path: hit.path,
+              line: hit.line,
+              label: hit.relPath + " : " + hit.line,
+              external: false,
+            });
           }
         }
-        if (hits.length === 0) {
+        if (candidates.length === 0) {
           setToast(tRef.current("code.definitionNotFound"));
           return;
         }
-        if (hits.length === 1) {
-          useAppStore.getState().openFile(hits[0].path, {
-            line: hits[0].line,
-            workspaceId: workspace.id,
-          });
+        if (candidates.length === 1) {
+          openDefinitionCandidate(candidates[0]);
           return;
         }
-        setDefinitionMenu({ x: event.clientX, y: event.clientY, hits: hits.slice(0, 20) });
+        setDefinitionMenu({ x: event.clientX, y: event.clientY, hits: candidates.slice(0, 20) });
       });
       return true;
     },
-    [jumpToLine, path, workspace],
+    [jumpToLine, openDefinitionCandidate, path, workspace],
   );
   definitionClickRef.current = handleDefinitionClick;
   const copyLinkForLine = useCallback(
@@ -1378,13 +1473,10 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
               onClose={() => setDefinitionMenu(null)}
               items={definitionMenu.hits.map((hit) => ({
                 id: hit.path + ":" + hit.line,
-                label: hit.relPath + " : " + hit.line,
+                label: hit.label,
                 icon: FileText,
                 onSelect: () => {
-                  useAppStore.getState().openFile(hit.path, {
-                    line: hit.line,
-                    workspaceId: workspace.id,
-                  });
+                  openDefinitionCandidate(hit);
                   setDefinitionMenu(null);
                 },
               }))}

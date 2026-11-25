@@ -12,6 +12,8 @@ import type {
   GitDiff,
   GitInfo,
   GitStatusEntry,
+  GoImportResolution,
+  GoSymbolHit,
   PersistedState,
   SearchOptions,
   SearchResult,
@@ -112,6 +114,7 @@ export const api = {
   terminalClose: (id: string) => invoke<void>("terminal_close", { id }),
   listDir: (workspacePath: string, relPath: string, ignore: string[], showIgnored: boolean) =>
     invoke<FileNode[]>("fs_list_dir", { workspacePath, relPath, ignore, showIgnored }),
+  grantRead: (path: string) => invoke<void>("fs_grant_read", { path }),
   readFile: (path: string, maxBytes?: number) =>
     invoke<FileContent>("fs_read_file", { path, maxBytes: maxBytes ?? null }),
   readBinary: (path: string, maxBytes?: number) =>
@@ -155,6 +158,10 @@ export const api = {
   fileIndex: (workspacePath: string, ignore: string[], limit?: number) =>
     invoke<string[]>("fs_file_index", { workspacePath, ignore, limit: limit ?? null }),
   searchText: (options: SearchOptions) => invoke<SearchResult>("search_text", { opts: options }),
+  goResolveImport: (workspacePath: string, filePath: string, importPath: string) =>
+    invoke<GoImportResolution>("go_resolve_import", { workspacePath, filePath, importPath }),
+  goFindSymbols: (dir: string, name: string) =>
+    invoke<GoSymbolHit[]>("go_find_symbols", { dir, name }),
   gitInfo: (workspacePath: string) => invoke<GitInfo | null>("git_info", { workspacePath }),
   gitStatus: (workspacePath: string, ignore: string[]) =>
     invoke<GitStatusEntry[]>("git_status", { workspacePath, ignore }),

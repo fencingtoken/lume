@@ -4,6 +4,7 @@ mod blocking;
 mod file_watcher;
 mod files;
 mod git;
+mod go_nav;
 mod protocol;
 mod scope;
 mod search;
@@ -75,6 +76,18 @@ fn macos_titlebar_double_click(app: tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// Grant read-only access to one dependency/stdlib file outside the workspace.
+/// The scope is narrowed to the canonical file itself; no parent directory.
+#[tauri::command]
+fn fs_grant_read(path: String) -> Result<(), String> {
+    let canonical = std::fs::canonicalize(path.trim()).map_err(|error| error.to_string())?;
+    if !canonical.is_file() {
+        return Err("Not a file".into());
+    }
+    crate::scope::register(&canonical);
+    Ok(())
+}
+
 #[tauri::command]
 fn app_info(app: tauri::AppHandle) -> AppInfo {
     AppInfo {
@@ -140,6 +153,7 @@ pub fn run() {
             terminal::terminal_resize,
             terminal::terminal_close,
             files::fs_list_dir,
+            fs_grant_read,
             files::fs_read_file,
             files::fs_read_binary,
             files::fs_file_index,
@@ -148,6 +162,8 @@ pub fn run() {
             files::fs_create,
             files::fs_rename,
             files::fs_delete_to_trash,
+            go_nav::go_resolve_import,
+            go_nav::go_find_symbols,
             search::search_text,
             git::git_info,
             git::git_status,

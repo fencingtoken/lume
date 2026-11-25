@@ -45,7 +45,7 @@ export function Modal({ open, onClose, title, subtitle, children, footer, size =
           (element) => element.offsetParent !== null,
         )
       : [];
-    const first = bodyFocusables[0] ?? focusables[0] ?? panel;
+    const first = bodyFocusables[0] ?? panel;
     window.setTimeout(() => first?.focus(), 10);
 
     const onKeyDown = (event: KeyboardEvent) => {
