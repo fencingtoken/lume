@@ -6,6 +6,7 @@ import { FileTypeIcon } from "@/ui/FileTypeIcon";
 import { IconButton } from "@/ui/IconButton";
 import { ViewerPane } from "./ViewerPane";
 import "./split.css";
+import { LineIcon } from "@/ui/icon";
 
 interface SplitPaneProps {
   tab: Tab;
@@ -71,13 +72,13 @@ export function SplitPane({
     >
       <header className="split-pane__header" data-focused={active ? "true" : "false"}>
         {kind === "file" ? (
-          <FileTypeIcon name={baseName(tab.target.path)} size={14} className="split-pane__icon" />
+          <FileTypeIcon name={baseName(tab.target.path)} size={15} className="split-pane__icon" />
         ) : kind === "git-diff" ? (
-          <GitCompareArrows size={14} strokeWidth={1.7} className="split-pane__icon" />
+          <LineIcon icon={GitCompareArrows} size={14} className="split-pane__icon" />
         ) : kind === "file-diff" ? (
-          <FileDiff size={14} strokeWidth={1.7} className="split-pane__icon" />
+          <LineIcon icon={FileDiff} size={14} className="split-pane__icon" />
         ) : (
-          <GitCommitHorizontal size={14} strokeWidth={1.7} className="split-pane__icon" />
+          <LineIcon icon={GitCommitHorizontal} size={14} className="split-pane__icon" />
         )}
         <span className="split-pane__title" title={paneTooltip(tab)}>
           {paneLabel(tab, t)}
@@ -95,7 +96,7 @@ export function SplitPane({
             icon={Focus}
             label={t("split.focus")}
             size="sm"
-            iconSize={13}
+            iconSize={14}
             active={active}
             aria-pressed={active}
             tip={false}
@@ -105,7 +106,7 @@ export function SplitPane({
             icon={ArrowLeftRight}
             label={t("split.swap")}
             size="sm"
-            iconSize={13}
+            iconSize={14}
             tip={false}
             onClick={onSwap}
           />
@@ -113,7 +114,7 @@ export function SplitPane({
             icon={X}
             label={t("split.close")}
             size="sm"
-            iconSize={13}
+            iconSize={14}
             tip={false}
             onClick={onClose}
           />

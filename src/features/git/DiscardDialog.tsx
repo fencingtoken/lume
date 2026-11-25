@@ -2,6 +2,7 @@ import { AlertTriangle } from "lucide-react";
 import { useT } from "@/i18n";
 import { Button } from "@/ui/Button";
 import { Modal } from "@/ui/Modal";
+import { LineIcon } from "@/ui/icon";
 
 export interface DiscardRequest {
   workspaceId: string;
@@ -54,7 +55,7 @@ export function DiscardDialog({ request, busy, onCancel, onConfirm }: DiscardDia
       {request ? (
         <div className="git-discard-dialog__body" data-dialog="discard">
           <span className="git-discard-dialog__icon" aria-hidden="true">
-            <AlertTriangle size={18} strokeWidth={1.8} />
+            <LineIcon icon={AlertTriangle} size={20} />
           </span>
           {request.trackedCount > 0 ? (
             <p>

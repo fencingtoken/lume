@@ -1,8 +1,10 @@
 import { memo, useRef } from "react";
-import { Files, GitBranch, Search, Settings2, PanelRight, Sun, Moon } from "lucide-react";
+import { Files, GitBranch, Search, PanelRight } from "lucide-react";
 import { useAppStore } from "@/store/appStore";
 import { useT } from "@/i18n";
 import { IconButton } from "@/ui/IconButton";
+import { ACTION_ICON } from "@/ui/actionIcons";
+import { ICON } from "@/ui/icon";
 import { resolveTheme, THEME_IDS } from "@/lib/theme";
 import { TerminalGlyph } from "@/features/terminal/TerminalGlyph";
 
@@ -28,7 +30,6 @@ export const ActivityRail = memo(function ActivityRail() {
 
   const changes = gitStatus?.length ?? 0;
   const themeId = resolveTheme(theme);
-  const dark = themeId === "ink" || themeId === "slate";
 
   const activate = (view: "files" | "git" | "search") => {
     const now = performance.now();
@@ -48,7 +49,7 @@ export const ActivityRail = memo(function ActivityRail() {
       <div className="activity-rail__group">
         <div className={"activity-rail__item" + (sidebarOpen && sidebarView === "files" ? " is-active" : "")}>
           <IconButton
-            iconSize={20}
+            iconSize={ICON.lg}
             icon={Files}
             label={t("sidebar.files")}
             tipPos="right"
@@ -58,7 +59,7 @@ export const ActivityRail = memo(function ActivityRail() {
         </div>
         <div className={"activity-rail__item" + (sidebarOpen && sidebarView === "git" ? " is-active" : "")}>
           <IconButton
-            iconSize={20}
+            iconSize={ICON.lg}
             icon={GitBranch}
             label={t("sidebar.git")}
             tipPos="right"
@@ -69,7 +70,7 @@ export const ActivityRail = memo(function ActivityRail() {
         </div>
         <div className={"activity-rail__item" + (sidebarOpen && sidebarView === "search" ? " is-active" : "")}>
           <IconButton
-            iconSize={20}
+            iconSize={ICON.lg}
             icon={Search}
             label={t("sidebar.search")}
             tipPos="right"
@@ -81,7 +82,7 @@ export const ActivityRail = memo(function ActivityRail() {
       <div className="activity-rail__group activity-rail__group--bottom">
         <div className="activity-rail__item">
           <IconButton
-            iconSize={22}
+            iconSize={ICON.lg}
             icon={TerminalGlyph}
             label={t("terminal.title")}
             tipPos="right"
@@ -91,7 +92,7 @@ export const ActivityRail = memo(function ActivityRail() {
         </div>
         <div className="activity-rail__item">
           <IconButton
-            iconSize={20}
+            iconSize={ICON.lg}
             icon={PanelRight}
             label={t("cmd.toggleOutline")}
             tipPos="right"
@@ -101,8 +102,8 @@ export const ActivityRail = memo(function ActivityRail() {
         </div>
         <div className="activity-rail__item">
           <IconButton
-            iconSize={20}
-            icon={dark ? Moon : Sun}
+            iconSize={ICON.lg}
+            icon={ACTION_ICON.cycleTheme}
             label={t("theme.next")}
             tipPos="right"
             onClick={() => {
@@ -113,8 +114,8 @@ export const ActivityRail = memo(function ActivityRail() {
         </div>
         <div className="activity-rail__item">
           <IconButton
-            iconSize={20}
-            icon={Settings2}
+            iconSize={ICON.lg}
+            icon={ACTION_ICON.settings}
             label={t("common.settings")}
             tipPos="right"
             onClick={() => setSettingsOpen(true)}

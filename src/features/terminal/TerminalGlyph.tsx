@@ -2,12 +2,13 @@ import { forwardRef } from "react";
 import type { LucideIcon, LucideProps } from "lucide-react";
 
 /**
- * Lume's terminal mark: a soft window outline with a prompt chevron and an
- * underscore. Drawn on the Lucide 24px grid so it sits next to the rail's
- * other stroke icons, but deliberately quieter than Lucide's Terminal glyph.
+ * Lume's terminal mark: a window outline with a prompt chevron and an
+ * underscore. Drawn on Lucide's 24px grid with Lucide's own frame metrics
+ * (3px inset, 2px corner radius, as in PanelRight/AppWindow), so at the same
+ * size and stroke it reads as a sibling of the rail's other icons.
  */
 const Glyph = forwardRef<SVGSVGElement, LucideProps>(function TerminalGlyph(
-  { size = 20, strokeWidth = 1.8, color = "currentColor", className, ...props },
+  { size = 24, strokeWidth = 2, color = "currentColor", className, ...props },
   ref,
 ) {
   return (
@@ -27,9 +28,9 @@ const Glyph = forwardRef<SVGSVGElement, LucideProps>(function TerminalGlyph(
       aria-hidden="true"
       {...props}
     >
-      <rect x="2.2" y="3.4" width="19.6" height="17.2" rx="4.3" />
-      <path d="M6.9 9.3 10 12 6.9 14.7" />
-      <path d="M12.6 15.1h4.6" />
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="m7 9.5 2.5 2.5L7 14.5" />
+      <path d="M12 15h5" />
     </svg>
   );
 });

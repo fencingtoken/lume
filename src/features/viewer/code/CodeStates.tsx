@@ -1,9 +1,11 @@
-import { AlertTriangle, Binary, ExternalLink, FileText, FileWarning, Link2, RefreshCw } from "lucide-react";
+import { AlertTriangle, Binary, ExternalLink, FileText, FileWarning, RefreshCw } from "lucide-react";
 import type { FileContent } from "@/types";
 import { useT } from "@/i18n";
 import { formatBytes } from "@/lib/format";
 import { Button } from "@/ui/Button";
 import { EmptyState } from "@/ui/EmptyState";
+import { LineIcon } from "@/ui/icon";
+import { ACTION_ICON } from "@/ui/actionIcons";
 
 interface CodeErrorStateProps {
   path: string;
@@ -24,12 +26,12 @@ export function CodeErrorState({ path, error, onRetry, onOpenExternal }: CodeErr
         action={
           <div className="code-state__actions">
             <Button size="sm" variant="soft" onClick={onRetry}>
-              <RefreshCw size={13} />
+              <LineIcon icon={RefreshCw} size={14} />
               {t("code.retry")}
             </Button>
             {path ? (
               <Button size="sm" variant="ghost" onClick={onOpenExternal}>
-                <ExternalLink size={13} />
+                <LineIcon icon={ExternalLink} size={14} />
                 {t("code.openExternal")}
               </Button>
             ) : null}
@@ -59,11 +61,11 @@ export function CodeFileState({ content, onOpenExternal, onCopyPath }: CodeFileS
           action={
             <div className="code-state__actions">
               <Button size="sm" variant="soft" onClick={onOpenExternal}>
-                <ExternalLink size={13} />
+                <LineIcon icon={ExternalLink} size={14} />
                 {t("code.openExternal")}
               </Button>
               <Button size="sm" variant="ghost" onClick={onCopyPath}>
-                <Link2 size={13} />
+                <LineIcon icon={ACTION_ICON.copyPath} size={14} />
                 {t("code.copyPath")}
               </Button>
             </div>
@@ -81,7 +83,7 @@ export function CodeFileState({ content, onOpenExternal, onCopyPath }: CodeFileS
           description={t("code.emptyFileDesc")}
           action={
             <Button size="sm" variant="ghost" onClick={onCopyPath}>
-              <Link2 size={13} />
+              <LineIcon icon={ACTION_ICON.copyPath} size={14} />
               {t("code.copyPath")}
             </Button>
           }
@@ -97,7 +99,7 @@ export function CodeFileState({ content, onOpenExternal, onCopyPath }: CodeFileS
         description={t("code.unsupportedDesc")}
         action={
           <Button size="sm" variant="soft" onClick={onOpenExternal}>
-            <ExternalLink size={13} />
+            <LineIcon icon={ExternalLink} size={14} />
             {t("code.openExternal")}
           </Button>
         }

@@ -20,6 +20,8 @@ import { FileTypeIcon } from "@/ui/FileTypeIcon";
 import { MOTION, useReducedMotion } from "@/hooks/useMotion";
 import { runViewTransition } from "@/hooks/viewTransition";
 import "./tabs.css";
+import { LineIcon } from "@/ui/icon";
+import { ACTION_ICON } from "@/ui/actionIcons";
 
 /** Full-path tooltip for a tab; a comparison shows both sides. */
 function tabTooltip(tab: Tab): string {
@@ -162,7 +164,6 @@ export function TabBar() {
       {
         id: "close",
         label: t("tabs.close"),
-        icon: X,
         shortcut: shortcut("mod+w"),
         onSelect: () => requestClose(tab.id),
       },
@@ -206,6 +207,7 @@ export function TabBar() {
       {
         id: "copy-path",
         label: t("tabs.copyPath"),
+        icon: ACTION_ICON.copyPath,
         disabled: !pathTarget,
         onSelect: () => {
           if (pathTarget) void copyText(pathTarget.path);
@@ -214,6 +216,7 @@ export function TabBar() {
       {
         id: "copy-rel",
         label: t("tabs.copyRelativePath"),
+        icon: ACTION_ICON.copyRelativePath,
         disabled: !pathTarget,
         onSelect: () => {
           if (pathTarget) void copyText(pathTarget.relPath);
@@ -222,6 +225,7 @@ export function TabBar() {
       {
         id: "reveal",
         label: t("tabs.reveal"),
+        icon: ACTION_ICON.reveal,
         disabled: !pathTarget,
         onSelect: () => {
           // A tab can outlive its file; revealing a vanished path fails quietly.
@@ -301,11 +305,11 @@ export function TabBar() {
               {tab.target.kind === "file" ? (
                 <FileTypeIcon name={baseName(tab.target.path)} size={15} className="tabbar__icon" />
               ) : tab.target.kind === "git-diff" ? (
-                <GitCompareArrows size={15} strokeWidth={1.7} className="tabbar__icon" />
+                <LineIcon icon={GitCompareArrows} size={16} className="tabbar__icon" />
               ) : tab.target.kind === "file-diff" ? (
-                <FileDiff size={15} strokeWidth={1.7} className="tabbar__icon" />
+                <LineIcon icon={FileDiff} size={16} className="tabbar__icon" />
               ) : (
-                <GitCommitHorizontal size={15} strokeWidth={1.7} className="tabbar__icon" />
+                <LineIcon icon={GitCommitHorizontal} size={16} className="tabbar__icon" />
               )}
               <span className="tabbar__label">
                 {tab.target.kind === "git-diff"
@@ -321,7 +325,7 @@ export function TabBar() {
                   title={t("tabs.splitMarker")}
                   aria-label={t("tabs.splitMarker")}
                 >
-                  <Columns2 size={11} strokeWidth={1.8} aria-hidden="true" />
+                  <LineIcon icon={Columns2} size={12} aria-hidden="true" />
                 </span>
               ) : null}
               {tab.dirty ? (
@@ -342,7 +346,7 @@ export function TabBar() {
                   requestClose(tab.id);
                 }}
               >
-                <X size={12} />
+                <LineIcon icon={X} size={12} />
               </button>
             </div>
           );
@@ -369,7 +373,7 @@ export function TabBar() {
           x={moreMenu.x}
           y={moreMenu.y}
           items={[
-            { id: "close-all", label: t("tabs.closeAll"), icon: X, onSelect: () => closeAllTabs() },
+            { id: "close-all", label: t("tabs.closeAll"), onSelect: () => closeAllTabs() },
             {
               id: "close-others",
               label: t("tabs.closeOthers"),

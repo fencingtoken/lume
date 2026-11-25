@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { LucideIcon } from "lucide-react";
 import clsx from "clsx";
+import { LineIcon } from "@/ui/icon";
 
 export interface MenuItem {
   id: string;
@@ -32,9 +33,35 @@ interface MenuProps {
   minWidth?: number;
   /** Extra class on the menu surface, for feature-specific layouts. */
   className?: string;
+  /** Portal target; defaults to document.body. Pass the fullscreen element so the menu stays visible there. */
+  container?: Element | null;
 }
 
-export function Menu({ x, y, items, onClose, minWidth = 208, className }: MenuProps) {
+/**
+ * Menu groups (runs between separators) show icons on every row or on none,
+ * so labels inside a group never jump. Returns the ids of rows that break it.
+ */
+export function rowsBreakingIconRule(items: MenuEntry[]): string[] {
+  const broken: string[] = [];
+  let group: MenuItem[] = [];
+  const flush = () => {
+    const withIcon = group.filter((item) => item.icon).length;
+    if (withIcon > 0 && withIcon < group.length) broken.push(...group.filter((item) => !item.icon).map((item) => item.id));
+    group = [];
+  };
+  for (const item of items) {
+    if ("separator" in item) flush();
+    else group.push(item);
+  }
+  flush();
+  return broken;
+}
+
+export function Menu({ x, y, items, onClose, minWidth = 208, className, container }: MenuProps) {
+  if (import.meta.env.DEV) {
+    const broken = rowsBreakingIconRule(items);
+    if (broken.length > 0) console.warn("Menu group mixes icon and icon-less rows:", broken.join(", "));
+  }
   const ref = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState({ left: x, top: y });
   const [activeIndex, setActiveIndex] = useState(-1);
@@ -120,7 +147,7 @@ export function Menu({ x, y, items, onClose, minWidth = 208, className }: MenuPr
               onClose();
             }}
           >
-            <span className="lm-menu__icon">{Icon ? <Icon size={14} /> : null}</span>
+            <span className="lm-menu__icon">{Icon ? <LineIcon icon={Icon} size={14} /> : null}</span>
             {item.detail ? (
               <span className="lm-menu__text">
                 <span className="lm-menu__label">{item.label}</span>
@@ -134,6 +161,6 @@ export function Menu({ x, y, items, onClose, minWidth = 208, className }: MenuPr
         );
       })}
     </div>,
-    document.body,
+    container ?? document.body,
   );
 }

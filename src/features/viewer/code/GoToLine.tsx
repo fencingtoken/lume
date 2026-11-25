@@ -4,6 +4,7 @@ import { CornerDownLeft, Hash } from "lucide-react";
 import { useT } from "@/i18n";
 import { IconButton } from "@/ui/IconButton";
 import { TextField } from "@/ui/TextField";
+import { LineIcon } from "@/ui/icon";
 
 interface GoToLineProps {
   totalLines: number;
@@ -45,7 +46,7 @@ export function GoToLine({ totalLines, onJump, onClose }: GoToLineProps) {
         inputMode="numeric"
         autoComplete="off"
         spellCheck={false}
-        icon={<Hash size={13} />}
+        icon={<LineIcon icon={Hash} size={14} />}
         trailing={<span className="code-goto__hint">{t("code.lineHint", { max: totalLines })}</span>}
         onChange={(event) => {
           setValue(event.target.value);

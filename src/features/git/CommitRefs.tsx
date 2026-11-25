@@ -2,6 +2,7 @@ import clsx from "clsx";
 import { Cloud, CloudOff, GitBranch, Tag } from "lucide-react";
 import type { GitCommitRef } from "@/types";
 import { useT } from "@/i18n";
+import { LineIcon } from "@/ui/icon";
 
 interface CommitRefsProps {
   refs?: GitCommitRef[];
@@ -51,7 +52,7 @@ export function CommitRefs({ refs, localOnly, className }: CommitRefsProps) {
             data-ref-kind={reference.kind}
             data-ref-name={reference.name}
           >
-            <Icon size={10} strokeWidth={2} aria-hidden="true" />
+            <LineIcon icon={Icon} size={10} aria-hidden="true" />
             {reference.isHead ? (
               <span className="git-ref__head">{t("git.head")}</span>
             ) : null}
@@ -67,7 +68,7 @@ export function CommitRefs({ refs, localOnly, className }: CommitRefsProps) {
           data-tip-pos="top"
           aria-label={t("git.localOnlyHint")}
         >
-          <CloudOff size={10} strokeWidth={2} aria-hidden="true" />
+          <LineIcon icon={CloudOff} size={10} aria-hidden="true" />
           <span className="git-ref__name">{t("git.localOnly")}</span>
         </span>
       ) : null}

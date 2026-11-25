@@ -14,17 +14,12 @@ import {
   PanelRightClose,
   X,
   FilePlus,
-  FolderOpen,
   FolderTree,
-  RefreshCw,
   Save,
-  Settings2,
-  Palette,
   Languages,
   Keyboard,
   Command,
   SquareStack,
-  Terminal,
 } from "lucide-react";
 import type { TKey } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
@@ -32,6 +27,8 @@ import { THEME_IDS, resolveTheme } from "@/lib/theme";
 import { isMac } from "@/lib/platform";
 import { goBack, goForward } from "@/features/navigation/navigation";
 import type { ThemeId } from "@/types";
+import { ACTION_ICON } from "@/ui/actionIcons";
+import { TerminalGlyph } from "@/features/terminal/TerminalGlyph";
 
 export type CommandGroup = "navigation" | "view" | "workspace" | "appearance" | "help";
 
@@ -129,7 +126,7 @@ export const COMMANDS: CommandDef[] = [
     id: "toggle-terminal",
     group: "view",
     titleKey: "terminal.toggle",
-    icon: Terminal,
+    icon: TerminalGlyph,
     shortcut: "mod+j",
     keywords: "shell console pty",
     run: () => store().toggleTerminal(),
@@ -199,7 +196,7 @@ export const COMMANDS: CommandDef[] = [
     id: "open-folder",
     group: "workspace",
     titleKey: "cmd.openFolder",
-    icon: FolderOpen,
+    icon: ACTION_ICON.chooseFolder,
     shortcut: "mod+o",
     run: () => void store().addWorkspaceInteractive(),
   },
@@ -225,7 +222,7 @@ export const COMMANDS: CommandDef[] = [
     id: "refresh",
     group: "workspace",
     titleKey: "cmd.refresh",
-    icon: RefreshCw,
+    icon: ACTION_ICON.refresh,
     shortcut: "mod+r",
     run: () => store().refreshWorkspace(),
   },
@@ -233,7 +230,7 @@ export const COMMANDS: CommandDef[] = [
     id: "settings",
     group: "appearance",
     titleKey: "cmd.openSettings",
-    icon: Settings2,
+    icon: ACTION_ICON.settings,
     shortcut: "mod+,",
     run: () => store().setSettingsOpen(true),
   },
@@ -241,7 +238,7 @@ export const COMMANDS: CommandDef[] = [
     id: "cycle-theme",
     group: "appearance",
     titleKey: "cmd.themeNext",
-    icon: Palette,
+    icon: ACTION_ICON.cycleTheme,
     keywords: "appearance color dark light",
     run: () => {
       const current = resolveTheme(store().settings.theme);

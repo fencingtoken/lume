@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { FolderPlus, FolderOpen, X } from "lucide-react";
+import { Folder, X } from "lucide-react";
 import { useT } from "@/i18n";
 import { pickFolder, pickSaveFile } from "@/lib/ipc";
 import { baseName, compactHomePath, dirName, normalizeSlashes } from "@/lib/path";
@@ -10,6 +10,8 @@ import { IconButton } from "@/ui/IconButton";
 import { Modal } from "@/ui/Modal";
 import { TextField } from "@/ui/TextField";
 import "./workspace-create.css";
+import { LineIcon } from "@/ui/icon";
+import { ACTION_ICON } from "@/ui/actionIcons";
 
 /** The explicit folder → workspace creation flow. */
 export function WorkspaceCreateDialog() {
@@ -122,7 +124,7 @@ export function WorkspaceCreateDialog() {
       <div className="workspace-create__folders">
         {folders.map((folder) => (
           <div className="workspace-create__folder" key={folder.path}>
-            <FolderOpen size={14} strokeWidth={1.8} aria-hidden="true" />
+            <LineIcon icon={Folder} size={14} aria-hidden="true" />
             <span className="workspace-create__folder-name">{folder.name}</span>
             <span className="workspace-create__folder-path" title={folder.path}>
               {compactHomePath(folder.path)}
@@ -136,7 +138,7 @@ export function WorkspaceCreateDialog() {
           </div>
         ))}
         <button type="button" className="workspace-create__add" onClick={() => void addFolder()}>
-          <FolderPlus size={13} strokeWidth={1.9} aria-hidden="true" />
+          <LineIcon icon={ACTION_ICON.chooseFolder} size={14} aria-hidden="true" />
           {t("workspace.createAddFolder")}
         </button>
       </div>

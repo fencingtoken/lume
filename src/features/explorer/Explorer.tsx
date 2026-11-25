@@ -43,6 +43,8 @@ import { fuzzyRank } from "./fuzzy";
 import { useFileIndex } from "./useFileIndex";
 import { FolderDropOverlay } from "./useFolderDrop";
 import "./explorer.css";
+import { LineIcon } from "@/ui/icon";
+import { ACTION_ICON } from "@/ui/actionIcons";
 
 const RESULT_LIMIT = 300;
 
@@ -354,7 +356,7 @@ export function Explorer() {
           <div className="explorer-filterbar">
             <TextField
               inputSize="sm"
-              icon={<Search size={13} strokeWidth={1.9} />}
+              icon={<LineIcon icon={Search} size={14} />}
               placeholder={t("explorer.filterPlaceholder")}
               value={query}
               autoFocus
@@ -371,7 +373,7 @@ export function Explorer() {
                     aria-label={t("explorer.clearFilter")}
                     onClick={() => setQuery("")}
                   >
-                    <X size={12} strokeWidth={2.1} />
+                    <LineIcon icon={X} size={12} />
                   </button>
                 ) : (
                   <Kbd keys="escape" />
@@ -391,7 +393,7 @@ export function Explorer() {
               description={t("explorer.addFirst")}
               action={
                 <Button variant="soft" size="sm" onClick={addFolder}>
-                  <FolderPlus size={13} strokeWidth={1.8} />
+                  <LineIcon icon={ACTION_ICON.chooseFolder} size={14} />
                   {t("explorer.addFolder")}
                 </Button>
               }
@@ -400,14 +402,14 @@ export function Explorer() {
         ) : workspaceUnavailable ? (
           <div className="explorer-state explorer-state--unavailable">
             <span className="explorer-state__icon">
-              <CircleAlert size={20} strokeWidth={1.6} />
+              <LineIcon icon={CircleAlert} size={20} />
             </span>
             <div className="explorer-state__title">{t("explorer.unavailable")}</div>
             <div className="explorer-state__path">{workspace.entryFile ?? workspace.path}</div>
             <div className="explorer-state__detail">{t("explorer.unavailableDetail")}</div>
             <div className="explorer-state__actions">
               <Button variant="soft" size="sm" onClick={() => removeUnavailableWorkspace(workspace)}>
-                <Trash2 size={13} strokeWidth={1.8} />
+                <LineIcon icon={Trash2} size={14} />
                 {t("workspace.remove")}
               </Button>
             </div>
@@ -419,12 +421,12 @@ export function Explorer() {
                 <FileTypeIcon name={singleFile} size={60} />
               </span>
               <span style={FILE_CARD_BADGE}>
-                <FileText size={9} strokeWidth={2.2} />
+                <LineIcon icon={FileText} size={10} />
                 {t("open.fileKind")}
               </span>
               <div style={FILE_CARD_NAME}>{singleFile.slice(singleFile.lastIndexOf("/") + 1)}</div>
               <div style={FILE_CARD_PARENT} title={workspace.path}>
-                <FolderOpen size={11} strokeWidth={1.9} />
+                <LineIcon icon={FolderOpen} size={12} />
                 <span>{compactHomePath(workspace.path)}</span>
               </div>
               <p style={FILE_CARD_HINT}>{t("open.fileHint")}</p>
@@ -435,7 +437,7 @@ export function Explorer() {
                   style={{ width: "100%" }}
                   onClick={() => openFile(singleFile, { workspaceId: workspace.id })}
                 >
-                  <FileText size={13} strokeWidth={1.8} />
+                  <LineIcon icon={ACTION_ICON.openFile} size={14} />
                   {t("open.openFile")}
                 </Button>
                 <Button
@@ -444,7 +446,7 @@ export function Explorer() {
                   style={{ width: "100%" }}
                   onClick={() => void revealPath(singleFile).catch(() => undefined)}
                 >
-                  <FolderOpen size={13} strokeWidth={1.8} />
+                  <LineIcon icon={ACTION_ICON.reveal} size={14} />
                   {t("workspace.reveal")}
                 </Button>
                 <Button
@@ -453,7 +455,7 @@ export function Explorer() {
                   style={{ width: "100%" }}
                   onClick={() => void addWorkspace(workspace.path)}
                 >
-                  <FolderPlus size={13} strokeWidth={1.8} />
+                  <LineIcon icon={ACTION_ICON.chooseFolder} size={14} />
                   {t("open.parentFolder")}
                 </Button>
               </div>

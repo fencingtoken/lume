@@ -13,6 +13,7 @@ import { XlsxSheetBar } from "./XlsxSheetBar";
 import { useWorkbook } from "./useWorkbook";
 import "../shared/office.css";
 import "./xlsx.css";
+import { LineIcon } from "@/ui/icon";
 
 /** Above this size the workbook warning is worth the extra chrome. */
 const LARGE_FILE_BYTES = 6 * 1024 * 1024;
@@ -69,17 +70,17 @@ export function XlsxViewer({ tab }: ViewerProps) {
     body = (
       <div className="office-state" role="alert">
         <div className="office-state__icon" aria-hidden="true">
-          <FileWarning size={20} strokeWidth={1.7} />
+          <LineIcon icon={FileWarning} size={20} />
         </div>
         <div className="office-state__title">{errorTitle}</div>
         <div className="office-state__detail">{errorMessage}</div>
         <div className="office-state__actions">
           <Button size="sm" variant="soft" onClick={retry}>
-            <RefreshCw size={13} />
+            <LineIcon icon={RefreshCw} size={14} />
             {t("common.retry")}
           </Button>
           <Button size="sm" variant="ghost" onClick={openDefaultApp}>
-            <ExternalLink size={13} />
+            <LineIcon icon={ExternalLink} size={14} />
             {t("office.xlsx.openExternal")}
           </Button>
         </div>
@@ -96,7 +97,7 @@ export function XlsxViewer({ tab }: ViewerProps) {
     body = activeSheet.isEmpty ? (
       <div className="office-state" role="status">
         <div className="office-state__icon" aria-hidden="true">
-          <Table2 size={20} strokeWidth={1.7} />
+          <LineIcon icon={Table2} size={20} />
         </div>
         <div className="office-state__title">{t("office.xlsx.empty")}</div>
       </div>
@@ -111,7 +112,7 @@ export function XlsxViewer({ tab }: ViewerProps) {
     <div className="office-root xlsx-root">
       <div className="office-toolbar xlsx-toolbar" role="toolbar" aria-label={t("office.xlsx.title")}>
         <div className="office-toolbar__title">
-          <FileSpreadsheet size={14} className="xlsx-toolbar__icon" aria-hidden="true" />
+          <LineIcon icon={FileSpreadsheet} size={14} className="xlsx-toolbar__icon" aria-hidden="true" />
           <span className="office-toolbar__name" title={tab.title}>
             {tab.title}
           </span>
@@ -135,14 +136,14 @@ export function XlsxViewer({ tab }: ViewerProps) {
         <div className="xlsx-notices">
           {largeFile && fileSize !== null ? (
             <div className="xlsx-notice" role="status">
-              <FileWarning size={13} aria-hidden="true" />
+              <LineIcon icon={FileWarning} size={14} aria-hidden="true" />
               <span className="xlsx-notice__title">{t("office.xlsx.large")}</span>
               <span className="xlsx-notice__detail">{t("office.xlsx.largeDesc", { size: (fileSize / (1024 * 1024)).toFixed(1) + " MB" })}</span>
             </div>
           ) : null}
           {activeSheet?.truncatedRows || activeSheet?.truncatedCols ? (
             <div className="xlsx-notice" role="status">
-              <Table2 size={13} aria-hidden="true" />
+              <LineIcon icon={Table2} size={14} aria-hidden="true" />
               <span>{t("office.xlsx.truncated", { n: activeSheet.renderedRows })}</span>
               {activeSheet.truncatedCols ? (
                 <span className="xlsx-notice__detail">

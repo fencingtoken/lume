@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
-import { ChevronDown, Eraser, FolderGit2, FolderOpen, Plus, RotateCw, X } from "lucide-react";
+import { ChevronDown, Eraser, Folder, FolderGit2, Plus, X } from "lucide-react";
 import { useT, type TFn } from "@/i18n";
 import { isTauri, nativeDialogTitle } from "@/lib/platform";
 import { dirName } from "@/lib/path";
@@ -13,6 +13,8 @@ import { TerminalGlyph } from "./TerminalGlyph";
 import "./terminal.css";
 import { TerminalSessionView } from "./TerminalSessionView";
 import type { TerminalSessionHandle, TerminalSessionMeta } from "./types";
+import { LineIcon } from "@/ui/icon";
+import { ACTION_ICON } from "@/ui/actionIcons";
 
 interface PanelState {
   sessions: TerminalSessionMeta[];
@@ -135,14 +137,14 @@ export const TerminalPanel = memo(function TerminalPanel({ visible = true }: { v
     ...roots.map((root) => ({
       id: "terminal-cwd-" + root.id,
       label: root.name,
-      icon: root.isGit ? FolderGit2 : FolderOpen,
+      icon: root.isGit ? FolderGit2 : Folder,
       onSelect: () => addSession(root.path),
     })),
     { id: "terminal-cwd-sep", separator: true as const },
     {
       id: "terminal-cwd-choose",
       label: t("terminal.chooseFolder"),
-      icon: FolderOpen,
+      icon: ACTION_ICON.chooseFolder,
       onSelect: () => void chooseFolder(),
     },
   ];
@@ -185,7 +187,7 @@ export const TerminalPanel = memo(function TerminalPanel({ visible = true }: { v
       >
         <header className="terminal-toolbar">
           <div className="terminal-toolbar__title">
-            <TerminalGlyph size={15} strokeWidth={1.7} />
+            <LineIcon icon={TerminalGlyph} size={16} />
             <span>{t("terminal.title")}</span>
           </div>
           <div className="terminal-toolbar__actions">
@@ -203,7 +205,7 @@ export const TerminalPanel = memo(function TerminalPanel({ visible = true }: { v
         <div className="terminal-stage terminal-stage--centered">
           <div className="terminal-desktop-only">
             <span className="terminal-desktop-only__icon">
-              <TerminalGlyph size={26} strokeWidth={1.5} />
+              <LineIcon icon={TerminalGlyph} size={24} />
             </span>
             <div className="terminal-desktop-only__title">{t("terminal.desktopOnly")}</div>
             <p className="terminal-desktop-only__hint">{t("terminal.desktopOnlyHint")}</p>
@@ -243,7 +245,7 @@ export const TerminalPanel = memo(function TerminalPanel({ visible = true }: { v
                   title={t("terminal.closeHint")}
                   onClick={() => closeSession(session.key)}
                 >
-                  <X size={11} strokeWidth={2} aria-hidden="true" />
+                  <LineIcon icon={X} size={12} aria-hidden="true" />
                 </button>
               </div>
             );
@@ -264,7 +266,7 @@ export const TerminalPanel = memo(function TerminalPanel({ visible = true }: { v
         <IconButton
           size="sm"
           iconSize={14}
-          icon={FolderOpen}
+          icon={ACTION_ICON.chooseFolder}
           label={t("terminal.chooseFolder")}
           tip={t("terminal.chooseFolder")}
           className="terminal-new-tab"
@@ -282,7 +284,7 @@ export const TerminalPanel = memo(function TerminalPanel({ visible = true }: { v
           <IconButton
             size="sm"
             iconSize={14}
-            icon={RotateCw}
+            icon={ACTION_ICON.restart}
             label={t("terminal.restart")}
             tip={t("terminal.restart")}
             disabled={!active || active.status === "loading"}
@@ -313,12 +315,12 @@ export const TerminalPanel = memo(function TerminalPanel({ visible = true }: { v
         <div className="terminal-stage terminal-stage--centered">
           <div className="terminal-empty">
             <span className="terminal-empty__icon">
-              <TerminalGlyph size={26} strokeWidth={1.5} />
+              <LineIcon icon={TerminalGlyph} size={24} />
             </span>
             <div className="terminal-empty__title">{t("terminal.empty")}</div>
             <p className="terminal-empty__hint">{t("terminal.emptyHint")}</p>
             <Button variant="soft" size="sm" onClick={() => addSession()}>
-              <Plus size={13} strokeWidth={2} aria-hidden="true" />
+              <LineIcon icon={Plus} size={14} aria-hidden="true" />
               {t("terminal.newTab")}
             </Button>
           </div>

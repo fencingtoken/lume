@@ -6,6 +6,7 @@ import { useT } from "@/i18n";
 import { FileTypeIcon } from "@/ui/FileTypeIcon";
 import { fileDir, STATUS_LABEL_KEY, STATUS_LETTER } from "./diffModel";
 import { buildGitTree, filesInNode, type GitTreeDir, type GitTreeFile, type GitTreeNode } from "./gitTree";
+import { LineIcon } from "@/ui/icon";
 
 export type GitRowAction = "stage" | "unstage" | "discard";
 
@@ -62,7 +63,7 @@ function ActionButton({
       disabled={busy}
       onClick={onTrigger}
     >
-      <Icon size={12.5} strokeWidth={2} aria-hidden="true" />
+      <LineIcon icon={Icon} size={12} aria-hidden="true" />
     </button>
   );
 }
@@ -180,7 +181,7 @@ export function ChangesSection({
         }}
         onContextMenu={(event) => onContextMenu(event, entry)}
       >
-        <FileTypeIcon name={name} size={17} className="git-row__icon" />
+        <FileTypeIcon name={name} size={18} className="git-row__icon" />
         <span className="git-row__name">{name}</span>
         <span
           className={"git-status-badge git-status-badge--" + entry.status}
@@ -222,13 +223,13 @@ export function ChangesSection({
             onClick={() => onToggleDir(key)}
             style={{ paddingLeft: 4 + depth * 14 } as CSSProperties}
           >
-            <ChevronRight
+            <LineIcon
+              icon={ChevronRight}
               size={12}
-              strokeWidth={2.2}
               className={clsx("git-tree__chevron", open && "is-open")}
               aria-hidden="true"
             />
-            <FileTypeIcon name={node.name} isDir expanded={open} size={17} />
+            <FileTypeIcon name={node.name} isDir expanded={open} size={18} />
             <span className="git-tree__dir-name">{node.name}</span>
             <span className="git-tree__count" aria-hidden="true">
               {node.count}
@@ -293,7 +294,7 @@ export function ChangesSection({
               onSectionUnstage();
             }}
           >
-            <Minus size={11} strokeWidth={2.2} aria-hidden="true" />
+            <LineIcon icon={Minus} size={12} aria-hidden="true" />
             {t("git.unstageAll")}
           </button>
         ) : null}
@@ -310,7 +311,7 @@ export function ChangesSection({
               onSectionStage();
             }}
           >
-            <Plus size={11} strokeWidth={2.2} aria-hidden="true" />
+            <LineIcon icon={Plus} size={12} aria-hidden="true" />
             {t("git.stageAll")}
           </button>
         ) : null}

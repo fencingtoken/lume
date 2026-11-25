@@ -19,11 +19,9 @@ import {
   FilePlus2,
   FolderGit2,
   FolderOpen,
-  FolderPlus,
   ListCollapse,
   ListTree,
   MoreHorizontal,
-  RefreshCw,
   Trash2,
   X,
 } from "lucide-react";
@@ -42,6 +40,8 @@ import { FileOpToast } from "../file-ops/FileOpToast";
 import { FolderDropOverlay } from "./useFolderDrop";
 import { useFileOps } from "../file-ops/useFileOps";
 import "./explorer.css";
+import { LineIcon } from "@/ui/icon";
+import { ACTION_ICON } from "@/ui/actionIcons";
 
 interface MultiRootExplorerProps {
   workspace: Workspace;
@@ -213,7 +213,7 @@ export function MultiRootExplorer({ workspace }: MultiRootExplorerProps) {
     {
       id: "add-folder",
       label: t("workspace.addRoot"),
-      icon: FolderPlus,
+      icon: ACTION_ICON.chooseFolder,
       onSelect: addRoot,
     },
     {
@@ -225,7 +225,7 @@ export function MultiRootExplorer({ workspace }: MultiRootExplorerProps) {
     {
       id: "reload-spec",
       label: t("workspace.reloadSpec"),
-      icon: RefreshCw,
+      icon: ACTION_ICON.refresh,
       disabled: !workspace.specPath,
       onSelect: reloadSpec,
     },
@@ -233,7 +233,7 @@ export function MultiRootExplorer({ workspace }: MultiRootExplorerProps) {
     {
       id: "reveal-spec",
       label: t("workspace.revealSpec"),
-      icon: FolderOpen,
+      icon: ACTION_ICON.reveal,
       disabled: !workspace.specPath,
       onSelect: () => {
         if (workspace.specPath) void revealPath(workspace.specPath).catch(() => undefined);
@@ -255,13 +255,13 @@ export function MultiRootExplorer({ workspace }: MultiRootExplorerProps) {
         {
           id: "add-folder",
           label: t("workspace.addRoot"),
-          icon: FolderPlus,
+          icon: ACTION_ICON.chooseFolder,
           onSelect: addRoot,
         },
         {
           id: "reload-spec",
           label: t("workspace.reloadSpec"),
-          icon: RefreshCw,
+          icon: ACTION_ICON.refresh,
           disabled: !workspace.specPath,
           onSelect: reloadSpec,
         },
@@ -269,7 +269,7 @@ export function MultiRootExplorer({ workspace }: MultiRootExplorerProps) {
         {
           id: "reveal-root",
           label: t("workspace.reveal"),
-          icon: FolderOpen,
+          icon: ACTION_ICON.reveal,
           onSelect: () => void revealPath(rootMenuRoot.path).catch(() => undefined),
         },
         { id: "root-sep-2", separator: true },
@@ -334,7 +334,7 @@ export function MultiRootExplorer({ workspace }: MultiRootExplorerProps) {
             <IconButton
               size="sm"
               tipPos="right"
-              icon={FolderPlus}
+              icon={ACTION_ICON.chooseFolder}
               label={t("workspace.addRoot")}
               onClick={addRoot}
             />
@@ -352,7 +352,7 @@ export function MultiRootExplorer({ workspace }: MultiRootExplorerProps) {
           </div>
         </div>
         <div className="explorer-multiroot__meta" title={workspace.specPath ?? workspace.path}>
-          <FolderGit2 size={11} strokeWidth={1.8} aria-hidden="true" />
+          <LineIcon icon={FolderGit2} size={12} aria-hidden="true" />
           <span className="explorer-multiroot__name">{workspace.name}</span>
           <span className="explorer-multiroot__count" data-root-count={roots.length}>
             {t("workspace.foldersCount", { count: roots.length })}
@@ -366,9 +366,9 @@ export function MultiRootExplorer({ workspace }: MultiRootExplorerProps) {
             data-fold-all-roots="true"
             onClick={toggleAllRoots}
           >
-            <ChevronsUp
-              size={11}
-              strokeWidth={2}
+            <LineIcon
+              icon={ChevronsUp}
+              size={12}
               className={allRootsCollapsed ? "is-flipped" : undefined}
               aria-hidden="true"
             />
@@ -379,7 +379,7 @@ export function MultiRootExplorer({ workspace }: MultiRootExplorerProps) {
 
       {manageError ? (
         <div className="explorer-manage-error" role="alert" data-workspace-error>
-          <CircleAlert size={12.5} strokeWidth={2} aria-hidden="true" />
+          <LineIcon icon={CircleAlert} size={12} aria-hidden="true" />
           <span className="explorer-manage-error__text">{manageError.message}</span>
           <button
             type="button"
@@ -387,7 +387,7 @@ export function MultiRootExplorer({ workspace }: MultiRootExplorerProps) {
             aria-label={t("common.close")}
             onClick={dismissWorkspaceManage}
           >
-            <X size={12} strokeWidth={2.1} />
+            <LineIcon icon={X} size={12} />
           </button>
         </div>
       ) : null}
@@ -397,24 +397,24 @@ export function MultiRootExplorer({ workspace }: MultiRootExplorerProps) {
           <div className="explorer-body__center">
             <div className="explorer-state explorer-state--unavailable" role="alert">
               <span className="explorer-state__icon">
-                <CircleAlert size={20} strokeWidth={1.6} />
+                <LineIcon icon={CircleAlert} size={20} />
               </span>
               <div className="explorer-state__title">{t("explorer.unavailable")}</div>
               <div className="explorer-state__path">{workspace.specPath ?? workspace.path}</div>
               <div className="explorer-state__detail">{t("explorer.unavailableDetail")}</div>
               <div className="explorer-state__actions">
                 <Button variant="soft" size="sm" onClick={addRoot}>
-                  <FolderPlus size={13} strokeWidth={1.8} />
+                  <LineIcon icon={ACTION_ICON.chooseFolder} size={14} />
                   {t("workspace.addRoot")}
                 </Button>
                 {workspace.specPath ? (
                   <Button variant="ghost" size="sm" onClick={reloadSpec}>
-                    <RefreshCw size={13} strokeWidth={1.8} />
+                    <LineIcon icon={ACTION_ICON.refresh} size={14} />
                     {t("workspace.reloadSpec")}
                   </Button>
                 ) : null}
                 <Button variant="ghost" size="sm" onClick={remove}>
-                  <Trash2 size={13} strokeWidth={1.8} />
+                  <LineIcon icon={Trash2} size={14} />
                   {t("workspace.remove")}
                 </Button>
               </div>
@@ -424,7 +424,7 @@ export function MultiRootExplorer({ workspace }: MultiRootExplorerProps) {
           <div className="explorer-multiroot">
             {unavailableCount > 0 ? (
               <div className="explorer-root-warning" role="status">
-                <CircleAlert size={12} strokeWidth={1.9} />
+                <LineIcon icon={CircleAlert} size={12} />
                 <span>{t("workspace.someRootsUnavailable", { count: unavailableCount })}</span>
               </div>
             ) : null}
@@ -460,16 +460,16 @@ export function MultiRootExplorer({ workspace }: MultiRootExplorerProps) {
                     >
                       <span className={clsx("explorer-root__chevron", !collapsed && "is-open")}>
                         {collapsed ? (
-                          <ChevronRight size={12} strokeWidth={2.1} />
+                          <LineIcon icon={ChevronRight} size={12} />
                         ) : (
-                          <ChevronDown size={12} strokeWidth={2.1} />
+                          <LineIcon icon={ChevronDown} size={12} />
                         )}
                       </span>
                       <span className="explorer-root__icon" aria-hidden="true">
                         {root.isGit ? (
-                          <FolderGit2 size={14} strokeWidth={1.7} />
+                          <LineIcon icon={FolderGit2} size={14} />
                         ) : (
-                          <FolderOpen size={14} strokeWidth={1.7} />
+                          <LineIcon icon={FolderOpen} size={14} />
                         )}
                       </span>
                       <span className="explorer-root__name">{root.name}</span>
@@ -483,7 +483,7 @@ export function MultiRootExplorer({ workspace }: MultiRootExplorerProps) {
                       ) : null}
                       {!available ? (
                         <span className="explorer-root__unavailable">
-                          <CircleAlert size={9.5} strokeWidth={2} />
+                          <LineIcon icon={CircleAlert} size={10} />
                           {t("workspace.rootUnavailable")}
                         </span>
                       ) : null}
@@ -541,7 +541,7 @@ export function MultiRootExplorer({ workspace }: MultiRootExplorerProps) {
           aria-live="polite"
           data-workspace-notice={manageToast.kind}
         >
-          <Check size={12} strokeWidth={2.2} aria-hidden="true" />
+          <LineIcon icon={Check} size={12} aria-hidden="true" />
           <span className="explorer-toast__text">{manageMessage(manageToast, t)}</span>
         </div>
       ) : null}
@@ -561,7 +561,7 @@ export function MultiRootExplorer({ workspace }: MultiRootExplorerProps) {
               {
                 id: "new-folder",
                 label: t("file.newFolder"),
-                icon: FolderPlus,
+                icon: ACTION_ICON.newFolder,
                 onSelect: () => fileOps.createAt(null, "dir"),
               },
             ] as MenuEntry[]

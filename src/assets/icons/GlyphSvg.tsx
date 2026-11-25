@@ -55,8 +55,19 @@ function renderMark(mark: GlyphMark, key: string) {
     ? { fill: "none", stroke: "currentColor", strokeWidth: mark.weight, strokeLinecap: "round" as const, strokeLinejoin: "round" as const }
     : { fill: "currentColor" };
   if (mark.text) {
+    const x = mark.x ?? 8;
     return (
-      <text key={key} className="file-icon__type" x={mark.x ?? 8} y={mark.y ?? 11} textAnchor="middle" fontSize={mark.size ?? 9.4} letterSpacing={(mark.tracking ?? -0.02) + "em"} fill="currentColor">
+      <text
+        key={key}
+        className={"file-icon__type" + (mark.squeeze ? " file-icon__type--condensed" : "")}
+        x={x}
+        y={mark.y ?? 11}
+        textAnchor="middle"
+        fontSize={mark.size ?? 9.4}
+        letterSpacing={(mark.tracking ?? -0.02) + "em"}
+        transform={mark.squeeze ? "translate(" + x + " 0) scale(" + mark.squeeze + " 1) translate(" + -x + " 0)" : undefined}
+        fill="currentColor"
+      >
         {mark.text}
       </text>
     );

@@ -40,6 +40,7 @@ import {
 } from "./tree";
 import "../shared/office.css";
 import "./zip.css";
+import { LineIcon } from "@/ui/icon";
 
 const TEXT_PREVIEW_LIMIT = 512 * 1024;
 const IMAGE_PREVIEW_LIMIT = 24 * 1024 * 1024;
@@ -539,7 +540,7 @@ export function ZipViewer({ tab }: ViewerProps) {
     <div className="office-root zip-root" data-archive={path}>
       <div className="office-toolbar">
         <div className="office-toolbar__title">
-          <FileArchive size={14} className="office-toolbar__icon" aria-hidden="true" />
+          <LineIcon icon={FileArchive} size={14} className="office-toolbar__icon" aria-hidden="true" />
           <span className="office-toolbar__name" title={tab.title}>
             {tab.title}
           </span>
@@ -570,12 +571,12 @@ export function ZipViewer({ tab }: ViewerProps) {
           ) : status === "encrypted" ? (
             <>
               <div className="office-state__icon">
-                <Lock size={20} strokeWidth={1.6} />
+                <LineIcon icon={Lock} size={20} />
               </div>
               <div className="office-state__title">{t("office.zip.encrypted")}</div>
               <div className="office-state__actions">
                 <Button size="sm" variant="ghost" onClick={openExternal}>
-                  <ExternalLink size={13} />
+                  <LineIcon icon={ExternalLink} size={14} />
                   {t("office.zip.openExternal")}
                 </Button>
               </div>
@@ -583,17 +584,17 @@ export function ZipViewer({ tab }: ViewerProps) {
           ) : (
             <>
               <div className="office-state__icon">
-                <FileWarning size={20} strokeWidth={1.6} />
+                <LineIcon icon={FileWarning} size={20} />
               </div>
               <div className="office-state__title">{t("office.zip.error")}</div>
               {displayError ? <div className="office-state__detail">{displayError}</div> : null}
               <div className="office-state__actions">
                 <Button size="sm" variant="soft" onClick={retry}>
-                  <RefreshCw size={13} />
+                  <LineIcon icon={RefreshCw} size={14} />
                   {t("common.retry")}
                 </Button>
                 <Button size="sm" variant="ghost" onClick={openExternal}>
-                  <ExternalLink size={13} />
+                  <LineIcon icon={ExternalLink} size={14} />
                   {t("office.zip.openExternal")}
                 </Button>
               </div>
@@ -603,12 +604,12 @@ export function ZipViewer({ tab }: ViewerProps) {
       ) : isEmpty ? (
         <div className="zip-state">
           <div className="office-state__icon">
-            <FileArchive size={20} strokeWidth={1.6} />
+            <LineIcon icon={FileArchive} size={20} />
           </div>
           <div className="office-state__title">{t("office.zip.empty")}</div>
           <div className="office-state__actions">
             <Button size="sm" variant="ghost" onClick={openExternal}>
-              <ExternalLink size={13} />
+              <LineIcon icon={ExternalLink} size={14} />
               {t("office.zip.openExternal")}
             </Button>
           </div>
@@ -619,7 +620,7 @@ export function ZipViewer({ tab }: ViewerProps) {
             <div className="zip-list__head">
               <TextField
                 inputSize="sm"
-                icon={<Search size={13} />}
+                icon={<LineIcon icon={Search} size={14} />}
                 value={filter}
                 placeholder={t("office.zip.search")}
                 aria-label={t("office.zip.search")}
@@ -644,7 +645,7 @@ export function ZipViewer({ tab }: ViewerProps) {
                       aria-label={t("common.close")}
                       onClick={clearFilter}
                     >
-                      <X size={12} />
+                      <LineIcon icon={X} size={12} />
                     </button>
                   ) : null
                 }
@@ -710,13 +711,13 @@ export function ZipViewer({ tab }: ViewerProps) {
                     }}
                   >
                     <span className={clsx("zip-chevron", isOpen && "is-open")} aria-hidden="true">
-                      {isDir ? <ChevronRight size={12} strokeWidth={2.2} /> : null}
+                      {isDir ? <LineIcon icon={ChevronRight} size={12} /> : null}
                     </span>
                     <FileTypeIcon
                       name={node.name}
                       isDir={isDir}
                       expanded={isOpen}
-                      size={15}
+                      size={18}
                       className="zip-row__icon"
                     />
                     <span className="zip-row__name">{label}</span>

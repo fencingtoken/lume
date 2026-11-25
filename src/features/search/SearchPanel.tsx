@@ -36,6 +36,7 @@ import { Spinner } from "@/ui/Spinner";
 import { TextField } from "@/ui/TextField";
 import { useSearchReplace } from "./useSearchReplace";
 import "./search.css";
+import { LineIcon } from "@/ui/icon";
 
 const SEARCH_DEBOUNCE_MS = 220;
 const MAX_RESULTS = 200;
@@ -491,7 +492,7 @@ export function SearchPanel() {
     body = (
       <div className="search-intro">
         <span className="search-intro__icon">
-          <Search size={19} strokeWidth={1.6} />
+          <LineIcon icon={Search} size={20} />
         </span>
         <p className="search-intro__title">{t("search.hint")}</p>
         <p className="search-intro__desc">{t("search.noQueryHint")}</p>
@@ -551,7 +552,7 @@ export function SearchPanel() {
         </div>
         {result.truncated ? (
           <div className="search-notice" role="status">
-            <AlertTriangle size={12} strokeWidth={1.8} />
+            <LineIcon icon={AlertTriangle} size={12} />
             <span>{t("search.truncated", { n: result.hits.length })}</span>
           </div>
         ) : null}
@@ -569,7 +570,7 @@ export function SearchPanel() {
                   onClick={() => toggleCollapsed(group.key)}
                 >
                   <span className="search-chevron">
-                    {isCollapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
+                    {isCollapsed ? <LineIcon icon={ChevronRight} size={12} /> : <LineIcon icon={ChevronDown} size={12} />}
                   </span>
                   <FileTypeIcon
                     name={baseName(group.relPath)}
@@ -628,7 +629,7 @@ export function SearchPanel() {
         <TextField
           ref={inputRef}
           className="search-input"
-          icon={<Search size={14} />}
+          icon={<LineIcon icon={Search} size={14} />}
           placeholder={t("search.placeholder")}
           aria-label={t("search.placeholder")}
           value={query}
@@ -698,7 +699,7 @@ export function SearchPanel() {
               ref={replaceInputRef}
               inputSize="sm"
               className="search-replace-input"
-              icon={<Replace size={13} />}
+              icon={<LineIcon icon={Replace} size={14} />}
               placeholder={t("search.replacePlaceholder")}
               aria-label={t("search.replacePlaceholder")}
               value={replaceText}
@@ -757,7 +758,7 @@ export function SearchPanel() {
             <TextField
               inputSize="sm"
               className="search-include"
-              icon={<FolderSearch size={13} />}
+              icon={<LineIcon icon={FolderSearch} size={14} />}
               placeholder={t("search.includePlaceholder")}
               aria-label={t("search.include")}
               value={include}
@@ -782,7 +783,7 @@ export function SearchPanel() {
             <TextField
               inputSize="sm"
               className="search-include search-exclude"
-              icon={<Ban size={13} />}
+              icon={<LineIcon icon={Ban} size={14} />}
               placeholder={t("search.excludePlaceholder")}
               aria-label={t("search.exclude")}
               value={exclude}
@@ -808,7 +809,7 @@ export function SearchPanel() {
         ) : null}
         {workspace ? (
           <div className="search-scope" title={roots.map((root) => root.path).join(" | ") || workspace.path}>
-            <FolderSearch size={11} strokeWidth={1.8} />
+            <LineIcon icon={FolderSearch} size={12} />
             <span className="search-scope-name">
               {isGroup
                 ? t("search.scopeAllRoots", { count: roots.length })
@@ -861,9 +862,9 @@ export function SearchPanel() {
           aria-live="polite"
         >
           {replaceToast.kind === "success" ? (
-            <Check size={13} strokeWidth={2.2} aria-hidden="true" />
+            <LineIcon icon={Check} size={14} aria-hidden="true" />
           ) : (
-            <CircleAlert size={13} strokeWidth={2.1} aria-hidden="true" />
+            <LineIcon icon={CircleAlert} size={14} aria-hidden="true" />
           )}
           <div className="search-toast__body">
             <span className="search-toast__message">{replaceToast.message}</span>
@@ -897,7 +898,7 @@ export function SearchPanel() {
         <ul className="search-confirm__list">
           {(replaceConfirm?.dirty ?? []).slice(0, 6).map((file) => (
             <li key={file.path} title={file.path}>
-              <FileTypeIcon name={file.name} size={13} />
+              <FileTypeIcon name={file.name} size={15} />
               <span>{file.name}</span>
             </li>
           ))}

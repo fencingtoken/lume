@@ -46,6 +46,7 @@ import { useCodeContextMenu } from "./hooks/useCodeContextMenu";
 import { restoreReading, useReadingPersistence } from "./hooks/useReadingPosition";
 import { useEditorCompartmentSync } from "./hooks/useEditorCompartmentSync";
 import "./code.css";
+import { LineIcon } from "@/ui/icon";
 
 type LoadStatus = "loading" | "ready" | "error";
 
@@ -552,13 +553,13 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
               title={t("code.copyLineLink")}
             >
               <span>{t("code.line", { n: anchor.line })}</span>
-              <Link2 size={11} />
+              <LineIcon icon={Link2} size={12} />
             </button>
           ) : null}
 
           {toast ? (
             <div className="code-toast" role="status">
-              <Check size={13} />
+              <LineIcon icon={Check} size={14} />
               <span>{toast}</span>
             </div>
           ) : null}

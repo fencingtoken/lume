@@ -1,6 +1,7 @@
 import { ExternalLink, FileText, Maximize2, Minus, Plus } from "lucide-react";
 import { useT } from "@/i18n";
 import { IconButton } from "@/ui/IconButton";
+import { LineIcon } from "@/ui/icon";
 
 interface DocxToolbarProps {
   title: string;
@@ -39,7 +40,7 @@ export function DocxToolbar({
   return (
     <div className="office-toolbar docx-toolbar" role="toolbar" aria-label={t("office.docx.title")}>
       <div className="office-toolbar__title">
-        <FileText size={14} className="docx-toolbar__icon" aria-hidden="true" />
+        <LineIcon icon={FileText} size={14} className="docx-toolbar__icon" aria-hidden="true" />
         <span className="office-toolbar__name" title={title}>
           {title}
         </span>

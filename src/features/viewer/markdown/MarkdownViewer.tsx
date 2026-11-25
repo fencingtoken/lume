@@ -20,7 +20,6 @@ import {
   Link2,
   ListTree,
   RefreshCw,
-  RotateCw,
   Save,
   WrapText,
   X,
@@ -64,6 +63,8 @@ import {
 import { matchAnchor } from "./slug";
 import { useMarkdownDom } from "./useMarkdownDom";
 import "./markdown.css";
+import { LineIcon } from "@/ui/icon";
+import { ACTION_ICON } from "@/ui/actionIcons";
 
 type Mode = "rendered" | "source" | "edit";
 
@@ -955,7 +956,7 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
               </span>
             ) : save.phase === "saved" ? (
               <span className="code-save-state is-saved" role="status">
-                <Check size={11} />
+                <LineIcon icon={Check} size={12} />
                 {t("edit.saved")}
               </span>
             ) : null}
@@ -1042,7 +1043,7 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
         description={load.message}
         action={
           <Button variant="soft" size="sm" onClick={() => setReloadToken((value) => value + 1)}>
-            <RotateCw size={13} />
+            <LineIcon icon={ACTION_ICON.refresh} size={14} />
             {t("common.retry")}
           </Button>
         }
@@ -1080,13 +1081,13 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
     <>
       {save.conflict ? (
         <div className="md-banner is-conflict" role="alert">
-          <AlertTriangle size={14} />
+          <LineIcon icon={AlertTriangle} size={14} />
           <div className="md-banner__text">
             <strong>{t("edit.saveConflict")}</strong>
             <span>{save.error ?? t("edit.conflictDesc")}</span>
           </div>
           <Button size="sm" variant="soft" onClick={() => void save.reload()}>
-            <RefreshCw size={13} />
+            <LineIcon icon={RefreshCw} size={14} />
             {t("edit.reload")}
           </Button>
           <Button size="sm" variant="ghost" onClick={() => void save.save(true)}>
@@ -1102,7 +1103,7 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
         </div>
       ) : save.phase === "error" ? (
         <div className="md-banner is-error" role="alert">
-          <AlertTriangle size={14} />
+          <LineIcon icon={AlertTriangle} size={14} />
           <div className="md-banner__text">
             <strong>{t("edit.saveFailed")}</strong>
             <span>{save.error}</span>
@@ -1114,7 +1115,7 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
         </div>
       ) : editable && tab.externalChange && tab.dirty ? (
         <div className="md-banner is-stale" role="status">
-          <RefreshCw size={14} />
+          <LineIcon icon={RefreshCw} size={14} />
           <div className="md-banner__text">
             <strong>{t("edit.externalChanged")}</strong>
             <span>{t("edit.externalChangedDesc")}</span>
@@ -1148,7 +1149,7 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
           {saveNotice}
           {truncated ? (
             <div className="md-notice">
-              <AlertTriangle size={14} />
+              <LineIcon icon={AlertTriangle} size={14} />
               <span>{t("markdown.truncated")}</span>
             </div>
           ) : null}
@@ -1196,12 +1197,12 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
               </span>
             ) : save.phase === "saved" ? (
               <span className="code-save-state is-saved" role="status">
-                <Check size={11} />
+                <LineIcon icon={Check} size={12} />
                 {t("edit.saved")}
               </span>
             ) : null}
             <Button size="sm" variant="soft" disabled={!tab.dirty} onClick={() => void save.save()}>
-              <Save size={13} />
+              <LineIcon icon={Save} size={14} />
               {t("edit.save")}
             </Button>
           </>

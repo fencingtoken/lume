@@ -20,6 +20,7 @@ import { EmptyState } from "@/ui/EmptyState";
 import { Kbd } from "@/ui/Kbd";
 import { Spinner } from "@/ui/Spinner";
 import "./search.css";
+import { LineIcon } from "@/ui/icon";
 
 const FILE_INDEX_LIMIT = 20_000;
 const MAX_VISIBLE_RESULTS = 50;
@@ -584,7 +585,7 @@ export function QuickOpen() {
         onMouseDown={(event) => event.stopPropagation()}
       >
         <div className="quickopen-field">
-          <Search className="quickopen-field-icon" size={17} strokeWidth={1.8} />
+          <LineIcon icon={Search} size={16} className="quickopen-field-icon" />
           <input
             ref={inputRef}
             className="quickopen-input"

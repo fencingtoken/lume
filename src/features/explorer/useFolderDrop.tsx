@@ -5,6 +5,7 @@ import { api } from "@/lib/ipc";
 import { isTauri } from "@/lib/platform";
 import { translate, useT } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
+import { LineIcon } from "@/ui/icon";
 
 interface DropState {
   active: boolean;
@@ -168,7 +169,7 @@ export function FolderDropOverlay() {
       <div className="explorer-drop" aria-hidden="true">
         <div className="explorer-drop__frame">
           <span className="explorer-drop__icon">
-            <FolderInput size={26} strokeWidth={1.5} />
+            <LineIcon icon={FolderInput} size={24} />
           </span>
           <div className="explorer-drop__title">{t("explorer.dropTitle")}</div>
           <div className="explorer-drop__hint">{t("explorer.dropHint")}</div>
@@ -176,7 +177,7 @@ export function FolderDropOverlay() {
       </div>
     ) : (
       <div className="explorer-drop-toast" role="status">
-        <TriangleAlert size={14} strokeWidth={1.8} />
+        <LineIcon icon={TriangleAlert} size={14} />
         <span>{error}</span>
       </div>
     ),

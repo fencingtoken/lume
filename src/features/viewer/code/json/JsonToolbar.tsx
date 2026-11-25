@@ -3,6 +3,7 @@ import { useT } from "@/i18n";
 import { IconButton } from "@/ui/IconButton";
 import type { JsonFlavor } from "./jsonFlavor";
 import type { JsonValidation } from "./jsonUtils";
+import { LineIcon } from "@/ui/icon";
 
 interface JsonStatusProps {
   validation: JsonValidation;
@@ -25,7 +26,7 @@ export function JsonStatus({ validation, flavor, onValidate, onJumpToError }: Js
         data-tip={hint}
         onClick={onValidate}
       >
-        <ShieldCheck size={11} aria-hidden="true" />
+        <LineIcon icon={ShieldCheck} size={12} aria-hidden="true" />
         <span>{t("code.json.valid")}</span>
       </button>
     );
@@ -43,7 +44,7 @@ export function JsonStatus({ validation, flavor, onValidate, onJumpToError }: Js
         data-tip={hint}
         onClick={onJumpToError}
       >
-        <ShieldAlert size={11} aria-hidden="true" />
+        <LineIcon icon={ShieldAlert} size={12} aria-hidden="true" />
         <span>{where}</span>
       </button>
     );

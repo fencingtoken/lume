@@ -3,6 +3,7 @@ import { Check, CircleAlert, Trash2 } from "lucide-react";
 import { useT } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import type { TKey } from "@/i18n";
+import { LineIcon } from "@/ui/icon";
 
 const MESSAGE_KEY: Record<string, TKey> = {
   created: "file.created",
@@ -35,7 +36,7 @@ export function FileOpToast() {
   if (notice.kind === "error") {
     return (
       <div className="explorer-toast explorer-toast--fileop is-error" role="alert">
-        <CircleAlert size={12} strokeWidth={2.1} aria-hidden="true" />
+        <LineIcon icon={CircleAlert} size={12} aria-hidden="true" />
         <span className="explorer-toast__text">{notice.message ?? t("common.error")}</span>
       </div>
     );
@@ -44,9 +45,9 @@ export function FileOpToast() {
   return (
     <div className="explorer-toast explorer-toast--fileop" role="status">
       {trashed ? (
-        <Trash2 size={12} strokeWidth={2.1} aria-hidden="true" />
+        <LineIcon icon={Trash2} size={12} aria-hidden="true" />
       ) : (
-        <Check size={12} strokeWidth={2.2} aria-hidden="true" />
+        <LineIcon icon={Check} size={12} aria-hidden="true" />
       )}
       {t(MESSAGE_KEY[notice.kind] ?? "file.created", { name: notice.name })}
     </div>

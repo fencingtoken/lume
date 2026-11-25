@@ -24,6 +24,7 @@ import {
   type JsonTreeRow,
 } from "./jsonTree";
 import "./json.css";
+import { LineIcon } from "@/ui/icon";
 
 const TYPE_LABEL_KEYS: Record<JsonNodeType, TKey> = {
   object: "code.json.typeObject",
@@ -176,7 +177,7 @@ export function JsonTree({ model, flavor, onNotify }: JsonTreeProps) {
           className={clsx("code-json-node__twist", row.expanded && "is-open")}
           aria-hidden="true"
         >
-          {row.expandable ? <ChevronRight size={12} /> : null}
+          {row.expandable ? <LineIcon icon={ChevronRight} size={12} /> : null}
         </span>
         <span className="code-json-node__key">{node.keyLabel}</span>
         <span className={clsx("code-json-node__type", "is-" + node.type)}>{typeLabel}</span>
@@ -192,7 +193,7 @@ export function JsonTree({ model, flavor, onNotify }: JsonTreeProps) {
           <IconButton
             icon={Link2}
             size="sm"
-            iconSize={11}
+            iconSize={12}
             portalTip
             label={t("code.json.copyPath")}
             tip={t("code.json.copyPath")}
@@ -201,7 +202,7 @@ export function JsonTree({ model, flavor, onNotify }: JsonTreeProps) {
           <IconButton
             icon={Copy}
             size="sm"
-            iconSize={11}
+            iconSize={12}
             portalTip
             label={t("code.json.copyValue")}
             tip={t("code.json.copyValue")}
@@ -221,7 +222,7 @@ export function JsonTree({ model, flavor, onNotify }: JsonTreeProps) {
           value={query}
           placeholder={t("code.json.searchPlaceholder")}
           aria-label={t("code.json.searchLabel")}
-          icon={<Search size={12} />}
+          icon={<LineIcon icon={Search} size={12} />}
           spellCheck={false}
           autoComplete="off"
           onChange={(event) => setQuery(event.target.value)}

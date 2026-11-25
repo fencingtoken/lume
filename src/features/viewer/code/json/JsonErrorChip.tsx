@@ -1,6 +1,7 @@
 import { ShieldAlert } from "lucide-react";
 import { useT } from "@/i18n";
 import type { JsonValidation } from "./jsonUtils";
+import { LineIcon } from "@/ui/icon";
 
 type JsonError = Extract<JsonValidation, { status: "invalid" }>["error"];
 
@@ -15,7 +16,7 @@ export function JsonErrorChip({ error, onJump }: { error: JsonError; onJump: () 
       aria-label={t("code.json.invalidHint")}
       onClick={onJump}
     >
-      <ShieldAlert size={13} aria-hidden="true" />
+      <LineIcon icon={ShieldAlert} size={14} aria-hidden="true" />
       <span className="code-json-error__where">
         {t("code.json.lineColumn", {
           line: error.line,

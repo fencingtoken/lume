@@ -13,10 +13,8 @@ import {
   ChevronDown,
   CircleAlert,
   FolderGit2,
-  FolderPlus,
   FolderTree,
   GitBranch,
-  RefreshCw,
   Trash2,
 } from "lucide-react";
 import type { Workspace } from "@/types";
@@ -26,6 +24,8 @@ import { compactHomePath } from "@/lib/path";
 import { rootsOf, useAppStore } from "@/store/appStore";
 import { Kbd } from "@/ui/Kbd";
 import "../explorer/explorer.css";
+import { LineIcon } from "@/ui/icon";
+import { ACTION_ICON } from "@/ui/actionIcons";
 
 interface WorkspaceSwitcherProps {
   compact?: boolean;
@@ -252,7 +252,7 @@ export function WorkspaceSwitcher({ compact }: WorkspaceSwitcherProps) {
         onClick={toggle}
       >
         <span className="ws-switcher__avatar">
-          {current ? initialOf(current) : <FolderGit2 size={13} strokeWidth={1.7} />}
+          {current ? initialOf(current) : <LineIcon icon={FolderGit2} size={14} />}
         </span>
         {compact ? null : (
           <span className="ws-switcher__text">
@@ -261,12 +261,12 @@ export function WorkspaceSwitcher({ compact }: WorkspaceSwitcherProps) {
             </span>
             {currentUnavailable ? (
               <span className="ws-switcher__unavailable" title={t("explorer.unavailable")}>
-                <CircleAlert size={9.5} strokeWidth={2} />
+                <LineIcon icon={CircleAlert} size={10} />
               </span>
             ) : null}
           </span>
         )}
-        <ChevronDown size={12} strokeWidth={2} className="ws-switcher__chevron" />
+        <LineIcon icon={ChevronDown} size={12} className="ws-switcher__chevron" />
       </button>
 
       {open
@@ -338,7 +338,7 @@ export function WorkspaceSwitcher({ compact }: WorkspaceSwitcherProps) {
                               className="ws-switcher-item__unavailable"
                               title={t("explorer.unavailable")}
                             >
-                              <CircleAlert size={9.5} strokeWidth={2} />
+                              <LineIcon icon={CircleAlert} size={10} />
                               {t("explorer.unavailableShort")}
                             </span>
                           ) : workspace.kind === "workspace" ? (
@@ -346,12 +346,12 @@ export function WorkspaceSwitcher({ compact }: WorkspaceSwitcherProps) {
                               className="ws-switcher-item__folders"
                               data-root-count={rootsOf(workspace).length}
                             >
-                              <FolderTree size={10} strokeWidth={2} />
+                              <LineIcon icon={FolderTree} size={10} />
                               {t("workspace.foldersCount", { count: rootsOf(workspace).length })}
                             </span>
                           ) : workspace.isGit && workspace.gitBranch ? (
                             <span className="ws-switcher-item__branch" title={t("explorer.branch")}>
-                              <GitBranch size={10} strokeWidth={2} />
+                              <LineIcon icon={GitBranch} size={10} />
                               <span className="ws-switcher-item__branch-name">
                                 {workspace.gitBranch}
                               </span>
@@ -360,9 +360,9 @@ export function WorkspaceSwitcher({ compact }: WorkspaceSwitcherProps) {
                             <span className="ws-switcher-item__nogit">{t("workspace.noGit")}</span>
                           )}
                           {isCurrent ? (
-                            <Check
-                              size={13}
-                              strokeWidth={2.1}
+                            <LineIcon
+                              icon={Check}
+                              size={14}
                               className="ws-switcher-item__check"
                             />
                           ) : null}
@@ -378,7 +378,7 @@ export function WorkspaceSwitcher({ compact }: WorkspaceSwitcherProps) {
                             requestRemove(workspace);
                           }}
                         >
-                          <Trash2 size={12.5} strokeWidth={1.9} />
+                          <LineIcon icon={Trash2} size={12} />
                         </button>
                       </div>
                     );
@@ -400,7 +400,7 @@ export function WorkspaceSwitcher({ compact }: WorkspaceSwitcherProps) {
                       title={t("workspace.addRootHint")}
                       onClick={addFolderToCurrent}
                     >
-                      <FolderPlus size={14} strokeWidth={1.8} />
+                      <LineIcon icon={ACTION_ICON.chooseFolder} size={14} />
                       <span className="ws-switcher-action__label">
                         {t("workspace.addRoot")}
                       </span>
@@ -413,7 +413,7 @@ export function WorkspaceSwitcher({ compact }: WorkspaceSwitcherProps) {
                       disabled={!current.specPath}
                       onClick={reloadCurrentSpec}
                     >
-                      <RefreshCw size={14} strokeWidth={1.8} />
+                      <LineIcon icon={ACTION_ICON.refresh} size={14} />
                       <span className="ws-switcher-action__label">
                         {t("workspace.reloadSpec")}
                       </span>
@@ -428,7 +428,7 @@ export function WorkspaceSwitcher({ compact }: WorkspaceSwitcherProps) {
                 className="ws-switcher-add"
                 onClick={openFolder}
               >
-                <FolderPlus size={14} strokeWidth={1.8} />
+                <LineIcon icon={ACTION_ICON.chooseFolder} size={14} />
                 <span className="ws-switcher-add__label">{t("workspaceSwitcher.add")}</span>
               </button>
               <div className="ws-switcher-pop__hint">

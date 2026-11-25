@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { FileWarning } from "lucide-react";
 import clsx from "clsx";
 import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from "pdfjs-dist";
+import { LineIcon } from "@/ui/icon";
 
 interface PageSize {
   width: number;
@@ -218,7 +219,7 @@ export function PdfPage({
       ) : null}
       {failed ? (
         <div className="pdf-page__failed" role="img" aria-label={errorLabel}>
-          <FileWarning size={18} strokeWidth={1.7} />
+          <LineIcon icon={FileWarning} size={20} />
         </div>
       ) : null}
     </div>

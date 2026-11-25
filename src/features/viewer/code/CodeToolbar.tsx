@@ -5,6 +5,7 @@ import { IconButton } from "@/ui/IconButton";
 import { JsonToolbarGroup } from "./json/JsonToolbar";
 import type { JsonTools } from "./hooks/useJsonTools";
 import type { SavePhase } from "./useFileSave";
+import { LineIcon } from "@/ui/icon";
 
 interface CodeToolbarProps {
   editable: boolean;
@@ -64,7 +65,7 @@ export function CodeToolbar({
             </span>
           ) : savePhase === "saved" ? (
             <span className="code-save-state is-saved" role="status">
-              <Check size={11} />
+              <LineIcon icon={Check} size={12} />
               {t("edit.saved")}
             </span>
           ) : null}

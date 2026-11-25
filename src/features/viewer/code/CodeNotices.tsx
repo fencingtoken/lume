@@ -6,6 +6,7 @@ import { useAppStore } from "@/store/appStore";
 import { Button } from "@/ui/Button";
 import { IconButton } from "@/ui/IconButton";
 import type { FileSave } from "./useFileSave";
+import { LineIcon } from "@/ui/icon";
 
 interface CodeNoticesProps {
   tab: ViewerProps["tab"];
@@ -23,7 +24,7 @@ export function CodeNotices({ tab, status, content, editable, save, onOpenExtern
     <>
       {status === "ready" && content?.truncated ? (
         <div className="code-notice">
-          <FileWarning size={15} className="code-notice__icon" />
+          <LineIcon icon={FileWarning} size={16} className="code-notice__icon" />
           <div className="code-notice__text">
             <span className="code-notice__title">{t("code.largeFile")}</span>
             <span className="code-notice__desc">
@@ -34,7 +35,7 @@ export function CodeNotices({ tab, status, content, editable, save, onOpenExtern
             </span>
           </div>
           <Button size="sm" variant="ghost" onClick={onOpenExternal}>
-            <ExternalLink size={13} />
+            <LineIcon icon={ExternalLink} size={14} />
             {t("code.openExternal")}
           </Button>
         </div>
@@ -42,14 +43,14 @@ export function CodeNotices({ tab, status, content, editable, save, onOpenExtern
 
       {save.conflict ? (
         <div className="code-banner is-conflict" role="alert">
-          <AlertTriangle size={15} className="code-banner__icon" />
+          <LineIcon icon={AlertTriangle} size={16} className="code-banner__icon" />
           <div className="code-banner__text">
             <span className="code-banner__title">{t("edit.saveConflict")}</span>
             <span className="code-banner__desc">{save.error ?? t("edit.conflictDesc")}</span>
           </div>
           <div className="code-banner__actions">
             <Button size="sm" variant="soft" onClick={() => void save.reload()}>
-              <RefreshCw size={13} />
+              <LineIcon icon={RefreshCw} size={14} />
               {t("edit.reload")}
             </Button>
             <Button size="sm" variant="ghost" onClick={() => void save.save(true)}>
@@ -66,7 +67,7 @@ export function CodeNotices({ tab, status, content, editable, save, onOpenExtern
         </div>
       ) : save.phase === "error" ? (
         <div className="code-banner is-error" role="alert">
-          <AlertTriangle size={15} className="code-banner__icon" />
+          <LineIcon icon={AlertTriangle} size={16} className="code-banner__icon" />
           <div className="code-banner__text">
             <span className="code-banner__title">{t("edit.saveFailed")}</span>
             <span className="code-banner__desc">{save.error}</span>
@@ -86,7 +87,7 @@ export function CodeNotices({ tab, status, content, editable, save, onOpenExtern
         </div>
       ) : editable && tab.externalChange && tab.dirty ? (
         <div className="code-banner is-stale" role="status">
-          <RefreshCw size={15} className="code-banner__icon" />
+          <LineIcon icon={RefreshCw} size={16} className="code-banner__icon" />
           <div className="code-banner__text">
             <span className="code-banner__title">{t("edit.externalChanged")}</span>
             <span className="code-banner__desc">{t("edit.externalChangedDesc")}</span>
@@ -108,7 +109,7 @@ export function CodeNotices({ tab, status, content, editable, save, onOpenExtern
 
       {status === "ready" && content?.kind === "text" && !editable && content.encoding !== "UTF-8" ? (
         <div className="code-banner is-info" role="note">
-          <FileWarning size={15} className="code-banner__icon" />
+          <LineIcon icon={FileWarning} size={16} className="code-banner__icon" />
           <div className="code-banner__text">
             <span className="code-banner__desc">{t("edit.readOnlyEncoding")}</span>
           </div>

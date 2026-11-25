@@ -34,6 +34,7 @@ import {
   type DiffMode,
 } from "./diffModel";
 import "./git.css";
+import { LineIcon } from "@/ui/icon";
 
 const EMPTY_PATHS: string[] = [];
 
@@ -209,8 +210,8 @@ export function DiffViewer({ tab, workspace }: ViewerProps) {
               onClick={() => openCommit(commitId, { workspaceId: workspace.id, rootPath })}
               title={t("git.commit") + " " + commitId.slice(0, 7)}
             >
-              <ArrowLeft size={12} strokeWidth={2} aria-hidden="true" />
-              <GitCommitHorizontal size={12} strokeWidth={2} aria-hidden="true" />
+              <LineIcon icon={ArrowLeft} size={12} aria-hidden="true" />
+              <LineIcon icon={GitCommitHorizontal} size={12} aria-hidden="true" />
               <span className="diff-commit-chip__hash">{commitId.slice(0, 7)}</span>
             </button>
           ) : null}
@@ -268,7 +269,7 @@ export function DiffViewer({ tab, workspace }: ViewerProps) {
           </div>
         ) : error ? (
           <div className="diff-state diff-state--error">
-            <CircleAlert size={20} />
+            <LineIcon icon={CircleAlert} size={20} />
             <div className="diff-state__title">{t("git.diffLoadError")}</div>
             <p className="diff-state__detail">{error}</p>
             <button type="button" className="lm-btn lm-btn--soft lm-btn--sm" onClick={() => setReload((value) => value + 1)}>

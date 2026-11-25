@@ -26,6 +26,7 @@ import { useLanguage, useT } from "@/i18n";
 import type { GitBranch as GitBranchInfo, GitBranches } from "@/types";
 import { rootsOf, useAppStore } from "@/store/appStore";
 import { Kbd } from "@/ui/Kbd";
+import { LineIcon } from "@/ui/icon";
 
 /**
  * Title-bar branch switcher. The chip is the existing `.ws-branch-chip` button;
@@ -439,21 +440,21 @@ export function BranchSwitcher() {
         title={displayBranch + " · " + t("branch.switch")}
         onClick={toggle}
       >
-        <GitBranch size={12} strokeWidth={1.9} />
+        <LineIcon icon={GitBranch} size={12} />
         <span className="ws-branch-chip__name">{displayBranch}</span>
         {ahead > 0 ? (
           <span className="ws-branch-chip__count" title={t("git.ahead", { n: ahead })}>
-            <ArrowUp size={9} />
+            <LineIcon icon={ArrowUp} size={10} />
             {ahead}
           </span>
         ) : null}
         {behind > 0 ? (
           <span className="ws-branch-chip__count" title={t("git.behind", { n: behind })}>
-            <ArrowDown size={9} />
+            <LineIcon icon={ArrowDown} size={10} />
             {behind}
           </span>
         ) : null}
-        <ChevronDown size={10} strokeWidth={2} className="ws-branch-chip__chevron" />
+        <LineIcon icon={ChevronDown} size={10} className="ws-branch-chip__chevron" />
       </button>
 
       {open
@@ -471,7 +472,7 @@ export function BranchSwitcher() {
               }}
             >
               <div className={clsx("branch-pop__search", loading && "is-loading")}>
-                <Search size={13} strokeWidth={2} />
+                <LineIcon icon={Search} size={14} />
                 <input
                   ref={searchRef}
                   className="branch-pop__input"
@@ -493,13 +494,13 @@ export function BranchSwitcher() {
                   autoComplete="off"
                 />
                 {loading ? (
-                  <LoaderCircle size={13} className="branch-pop__spinner" aria-hidden />
+                  <LineIcon icon={LoaderCircle} size={14} className="branch-pop__spinner" aria-hidden />
                 ) : null}
               </div>
 
               {multiRoot && primaryRoot ? (
                 <div className="branch-pop__root" title={primaryRoot.path}>
-                  <FolderGit2 size={10.5} strokeWidth={2} />
+                  <LineIcon icon={FolderGit2} size={10} />
                   <span>{t("branch.rootHint", { root: primaryRoot.name })}</span>
                 </div>
               ) : null}
@@ -513,7 +514,7 @@ export function BranchSwitcher() {
               >
                 {loadError ? (
                   <div className="branch-pop__state branch-pop__state--error" role="alert">
-                    <TriangleAlert size={14} />
+                    <LineIcon icon={TriangleAlert} size={14} />
                     <span>{t("branch.loadFailed")}</span>
                     <button
                       type="button"
@@ -578,9 +579,9 @@ export function BranchSwitcher() {
                             >
                               <span className="branch-row__icon" aria-hidden>
                                 {branch.isRemote ? (
-                                  <Cloud size={12.5} strokeWidth={1.8} />
+                                  <LineIcon icon={Cloud} size={12} />
                                 ) : (
-                                  <GitBranch size={12.5} strokeWidth={1.9} />
+                                  <LineIcon icon={GitBranch} size={12} />
                                 )}
                               </span>
                               <span className="branch-row__text">
@@ -605,22 +606,22 @@ export function BranchSwitcher() {
                               <span className="branch-row__counts" aria-hidden>
                                 {branch.ahead > 0 ? (
                                   <span className="branch-row__count">
-                                    <ArrowUp size={9} />
+                                    <LineIcon icon={ArrowUp} size={10} />
                                     {branch.ahead}
                                   </span>
                                 ) : null}
                                 {branch.behind > 0 ? (
                                   <span className="branch-row__count">
-                                    <ArrowDown size={9} />
+                                    <LineIcon icon={ArrowDown} size={10} />
                                     {branch.behind}
                                   </span>
                                 ) : null}
                               </span>
                               <span className="branch-row__check" aria-hidden>
                                 {busyBranch === branch.name ? (
-                                  <LoaderCircle size={12} className="branch-pop__spinner" />
+                                  <LineIcon icon={LoaderCircle} size={12} className="branch-pop__spinner" />
                                 ) : branch.isCurrent ? (
-                                  <Check size={13} strokeWidth={2.2} />
+                                  <LineIcon icon={Check} size={14} />
                                 ) : null}
                               </span>
                             </button>
@@ -645,9 +646,9 @@ export function BranchSwitcher() {
                     onClick={() => void load(true)}
                   >
                     {remoteLoading ? (
-                      <LoaderCircle size={13} className="branch-pop__spinner" aria-hidden />
+                      <LineIcon icon={LoaderCircle} size={14} className="branch-pop__spinner" aria-hidden />
                     ) : (
-                      <Cloud size={13} strokeWidth={1.8} aria-hidden />
+                      <LineIcon icon={Cloud} size={14} aria-hidden />
                     )}
                     <span className="branch-pop__remote-label">
                       {t("branch.remoteBranches", { n: data?.remoteCount ?? 0 })}
@@ -655,7 +656,7 @@ export function BranchSwitcher() {
                   </button>
                   {remoteError ? (
                     <div className="branch-pop__error" role="alert" data-branch-remote-error>
-                      <TriangleAlert size={12} />
+                      <LineIcon icon={TriangleAlert} size={12} />
                       <span>{t("branch.loadFailed")}</span>
                     </div>
                   ) : null}
@@ -664,7 +665,7 @@ export function BranchSwitcher() {
 
               {checkoutError ? (
                 <div className="branch-pop__error" role="alert" data-branch-error>
-                  <TriangleAlert size={12} />
+                  <LineIcon icon={TriangleAlert} size={12} />
                   <span>{checkoutError}</span>
                 </div>
               ) : null}
@@ -692,7 +693,7 @@ export function BranchSwitcher() {
       {toast
         ? createPortal(
             <div className="branch-toast" role="status" data-branch-toast>
-              <Check size={13} strokeWidth={2.2} />
+              <LineIcon icon={Check} size={14} />
               <span>{toast}</span>
             </div>,
             document.body,

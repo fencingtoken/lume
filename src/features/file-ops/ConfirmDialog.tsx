@@ -3,6 +3,7 @@ import { CircleAlert } from "lucide-react";
 import { useT } from "@/i18n";
 import { Button } from "@/ui/Button";
 import { Modal } from "@/ui/Modal";
+import { LineIcon } from "@/ui/icon";
 
 interface ConfirmDialogProps {
   open: boolean;
@@ -75,13 +76,13 @@ export function ConfirmDialog({
       {description ? <div className="explorer-dialog__desc">{description}</div> : null}
       {warning ? (
         <div className="explorer-dialog__warning" role="note">
-          <CircleAlert size={13} strokeWidth={2} aria-hidden="true" />
+          <LineIcon icon={CircleAlert} size={14} aria-hidden="true" />
           <span>{warning}</span>
         </div>
       ) : null}
       {error ? (
         <p className="explorer-dialog__error" role="alert">
-          <CircleAlert size={12.5} strokeWidth={2} aria-hidden="true" />
+          <LineIcon icon={CircleAlert} size={12} aria-hidden="true" />
           <span>{error}</span>
         </p>
       ) : null}

@@ -1,9 +1,11 @@
 import clsx from "clsx";
+import type { LucideIcon } from "lucide-react";
+import { LineIcon } from "@/ui/icon";
 
 export interface SegmentedOption<T extends string> {
   value: T;
   label: React.ReactNode;
-  icon?: React.ComponentType<{ size?: number }>;
+  icon?: LucideIcon;
 }
 
 interface SegmentedProps<T extends string> {
@@ -29,7 +31,7 @@ export function Segmented<T extends string>({ value, options, onChange, size = "
             className={clsx("lm-segmented__item", active && "is-active")}
             onClick={() => onChange(option.value)}
           >
-            {Icon ? <Icon size={13} /> : null}
+            {Icon ? <LineIcon icon={Icon} size={14} /> : null}
             <span>{option.label}</span>
           </button>
         );

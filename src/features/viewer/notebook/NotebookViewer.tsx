@@ -18,7 +18,6 @@ import {
   Copy,
   FileCode2,
   FileWarning,
-  RotateCw,
 } from "lucide-react";
 import katex from "katex";
 import type { FileContent, ViewerProps } from "@/types";
@@ -40,6 +39,8 @@ import { HtmlOutput } from "./HtmlOutput";
 import { latexBody, svgDataUrl } from "./outputs";
 import "@/features/viewer/markdown/markdown.css";
 import "./notebook.css";
+import { LineIcon } from "@/ui/icon";
+import { ACTION_ICON } from "@/ui/actionIcons";
 
 /**
  * Read-only .ipynb viewer: markdown cells reuse the document renderer, code
@@ -161,7 +162,7 @@ function CollapsibleText({
           className="nb-out__toggle"
           onClick={() => setExpanded((value) => !value)}
         >
-          {expanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+          {expanded ? <LineIcon icon={ChevronUp} size={12} /> : <LineIcon icon={ChevronDown} size={12} />}
           <span>
             {expanded
               ? t("notebook.lessLines")
@@ -198,7 +199,7 @@ const NotebookOutputView = memo(function NotebookOutputView({ output }: { output
     return (
       <div className="nb-out nb-out--error">
         <div className="nb-out__type nb-out__type--error">
-          <AlertCircle size={12} />
+          <LineIcon icon={AlertCircle} size={12} />
           <span>{output.ename ?? t("notebook.errorOutput")}</span>
           {output.evalue ? <code className="nb-out__evalue">{output.evalue}</code> : null}
         </div>
@@ -325,7 +326,7 @@ function MarkdownCellView({
           data-tip-pos="top"
           onClick={() => setRaw((value) => !value)}
         >
-          <Code2 size={13} />
+          <LineIcon icon={Code2} size={14} />
         </button>
         {raw ? (
           <pre className="nb-cell__raw">
@@ -375,8 +376,8 @@ function CodeCellView({
               data-copy-code="1"
               aria-label={t("markdown.copyCode")}
             >
-              <Copy size={13} className="nb-copy__icon" />
-              <Check size={13} className="nb-copy__icon nb-copy__icon--check" />
+              <LineIcon icon={Copy} size={14} className="nb-copy__icon" />
+              <LineIcon icon={Check} size={14} className="nb-copy__icon nb-copy__icon--check" />
             </button>
           </div>
           <pre className="nb-code__pre">
@@ -533,7 +534,7 @@ export function NotebookViewer({ tab, workspace }: ViewerProps) {
   const toolbar = (
     <div className="nb-toolbar">
       <span className="nb-toolbar__kind">
-        <FileCode2 size={13} />
+        <LineIcon icon={FileCode2} size={14} />
         <span>{t("notebook.title")}</span>
       </span>
       <span className="nb-toolbar__title" title={filePath}>
@@ -580,7 +581,7 @@ export function NotebookViewer({ tab, workspace }: ViewerProps) {
         description={load.message}
         action={
           <Button variant="soft" size="sm" onClick={() => setReloadToken((value) => value + 1)}>
-            <RotateCw size={13} />
+            <LineIcon icon={ACTION_ICON.refresh} size={14} />
             {t("common.retry")}
           </Button>
         }
@@ -613,7 +614,7 @@ export function NotebookViewer({ tab, workspace }: ViewerProps) {
         description={parsed.message}
         action={
           <Button variant="soft" size="sm" onClick={() => setReloadToken((value) => value + 1)}>
-            <RotateCw size={13} />
+            <LineIcon icon={ACTION_ICON.refresh} size={14} />
             {t("common.retry")}
           </Button>
         }

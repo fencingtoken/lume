@@ -7,6 +7,7 @@ import { useT } from "@/i18n";
 import { Kbd } from "@/ui/Kbd";
 import { MOTION, usePresence } from "@/hooks/useMotion";
 import { commandsFor, COMMAND_GROUPS } from "./paletteModel";
+import { LineIcon } from "@/ui/icon";
 
 export function CommandPalette() {
   const t = useT();
@@ -78,7 +79,7 @@ export function CommandPalette() {
         onMouseDown={(event) => event.stopPropagation()}
       >
         <div className="palette__search">
-          <Search size={16} className="palette__search-icon" />
+          <LineIcon icon={Search} size={16} className="palette__search-icon" />
           <input
             ref={inputRef}
             className="palette__input"
@@ -121,7 +122,7 @@ export function CommandPalette() {
                       onMouseMove={() => setActiveIndex(index)}
                       onClick={() => run(index)}
                     >
-                      <Icon size={14.5} className="palette__item-icon" />
+                      <LineIcon icon={Icon} size={14} className="palette__item-icon" />
                       <span className="palette__item-label">{command.label}</span>
                       {command.shortcutLabel ? <span className="palette__item-shortcut">{command.shortcutLabel}</span> : null}
                     </button>

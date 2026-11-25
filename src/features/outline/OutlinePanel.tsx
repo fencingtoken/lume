@@ -1,20 +1,6 @@
 import { useEffect, useMemo, useRef } from "react";
 import clsx from "clsx";
-import {
-  Box,
-  Boxes,
-  Braces,
-  ListOrdered,
-  ListTree,
-  Lock,
-  Package,
-  Plug,
-  SquareFunction,
-  Tag,
-  Type,
-  Variable,
-  type LucideIcon,
-} from "lucide-react";
+import { ListTree } from "lucide-react";
 import { focusedTabIdOf, useAppStore } from "@/store/appStore";
 import { isMarkdownPath } from "@/lib/language";
 import { useT, type TKey } from "@/i18n";
@@ -28,7 +14,9 @@ import {
   isCodeSymbolPath,
   type CodeSymbolKind,
 } from "@/features/codeintel/symbols";
+import { SYMBOL_KIND_ICON } from "@/features/viewer/code/definitionKinds";
 import "./outline.css";
+import { LineIcon } from "@/ui/icon";
 
 function cssEscape(value: string): string {
   if (typeof CSS !== "undefined" && typeof CSS.escape === "function") return CSS.escape(value);
@@ -47,20 +35,6 @@ const SYMBOL_KIND_KEY: Record<CodeSymbolKind, TKey> = {
   constant: "code.symbolKind.constant",
   field: "code.symbolKind.field",
   module: "code.symbolKind.module",
-};
-
-const SYMBOL_KIND_ICON: Record<CodeSymbolKind, LucideIcon> = {
-  function: SquareFunction,
-  method: Braces,
-  class: Box,
-  struct: Boxes,
-  interface: Plug,
-  type: Type,
-  enum: ListOrdered,
-  variable: Variable,
-  constant: Lock,
-  field: Tag,
-  module: Package,
 };
 
 export function OutlinePanel() {
@@ -120,9 +94,9 @@ export function OutlinePanel() {
                       if (activeTab) requestCodeSymbolJump(activeTab.id, symbol.line);
                     }}
                   >
-                    <SymbolIcon
-                      size={13}
-                      strokeWidth={1.9}
+                    <LineIcon
+                      icon={SymbolIcon}
+                      size={14}
                       className={"outline__symbol-icon outline__symbol-icon--" + symbol.kind}
                       aria-hidden="true"
                     />

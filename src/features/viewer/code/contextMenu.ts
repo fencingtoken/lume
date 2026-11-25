@@ -1,12 +1,5 @@
 import {
-  ClipboardPaste,
-  Copy,
-  ExternalLink,
-  FileText,
-  FolderOpen,
   Hash,
-  Link2,
-  Scissors,
   Search,
   TextSearch,
   TextSelect,
@@ -14,6 +7,7 @@ import {
 import type { MenuEntry } from "@/ui/Menu";
 import type { TKey } from "@/i18n";
 import { shortcut } from "@/lib/platform";
+import { ACTION_ICON } from "@/ui/actionIcons";
 
 type TFn = (key: TKey, params?: Record<string, string | number>) => string;
 
@@ -51,7 +45,7 @@ export function viewerMenuItems(t: TFn, actions: ViewerMenuActions): MenuEntry[]
     {
       id: "copy",
       label: t("viewer.copy"),
-      icon: Copy,
+      icon: ACTION_ICON.copy,
       shortcut: shortcut("mod+c"),
       disabled: !hasSelection,
       onSelect: actions.copy,
@@ -61,7 +55,7 @@ export function viewerMenuItems(t: TFn, actions: ViewerMenuActions): MenuEntry[]
     items.push({
       id: "cut",
       label: t("viewer.cut"),
-      icon: Scissors,
+      icon: ACTION_ICON.cut,
       shortcut: shortcut("mod+x"),
       disabled: !hasSelection,
       onSelect: () => actions.cut?.(),
@@ -69,7 +63,7 @@ export function viewerMenuItems(t: TFn, actions: ViewerMenuActions): MenuEntry[]
     items.push({
       id: "paste",
       label: t("viewer.paste"),
-      icon: ClipboardPaste,
+      icon: ACTION_ICON.paste,
       shortcut: shortcut("mod+v"),
       onSelect: () => actions.paste?.(),
     });
@@ -116,26 +110,26 @@ export function viewerMenuItems(t: TFn, actions: ViewerMenuActions): MenuEntry[]
     {
       id: "copy-path",
       label: t("viewer.copyPath"),
-      icon: Link2,
+      icon: ACTION_ICON.copyPath,
       onSelect: actions.copyPath,
     },
     {
       id: "copy-relative",
       label: t("viewer.copyRelativePath"),
-      icon: FileText,
+      icon: ACTION_ICON.copyRelativePath,
       onSelect: actions.copyRelativePath,
     },
     { id: "sep-file", separator: true },
     {
       id: "reveal",
       label: t("viewer.reveal"),
-      icon: FolderOpen,
+      icon: ACTION_ICON.reveal,
       onSelect: actions.reveal,
     },
     {
       id: "open-external",
       label: t("viewer.openExternal"),
-      icon: ExternalLink,
+      icon: ACTION_ICON.openExternal,
       onSelect: actions.openExternal,
     },
   );

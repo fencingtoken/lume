@@ -22,6 +22,7 @@ import { DiffSurface, type DiffNavState, type DiffSurfaceHandle } from "./DiffSu
 import { countLineStats, fileDir, readDiffMode, writeDiffMode, type DiffMode } from "./diffModel";
 import "./git.css";
 import "./file-compare.css";
+import { LineIcon } from "@/ui/icon";
 
 type LoadState =
   | { status: "loading" }
@@ -227,7 +228,7 @@ export function FileCompareViewer({ tab }: ViewerProps) {
           </div>
         ) : readError ? (
           <div className="diff-state diff-state--error">
-            <CircleAlert size={20} />
+            <LineIcon icon={CircleAlert} size={20} />
             <div className="diff-state__title">{t("compare.loadError")}</div>
             <p className="diff-state__detail">
               {t("compare.loadErrorDesc", { name: readError.name, message: readError.message })}

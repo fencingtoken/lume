@@ -1,13 +1,15 @@
 import { memo, useRef, type MouseEvent as ReactMouseEvent } from "react";
-import { Search, RefreshCw, Settings2, PanelLeft, Sun, Moon } from "lucide-react";
+import { Search, PanelLeft } from "lucide-react";
 import { useAppStore } from "@/store/appStore";
 import { useT } from "@/i18n";
 import { IconButton } from "@/ui/IconButton";
 import { Kbd } from "@/ui/Kbd";
+import { ACTION_ICON } from "@/ui/actionIcons";
 import { WorkspaceSwitcher } from "@/features/workspace/WorkspaceSwitcher";
 import { BranchSwitcher } from "@/features/git/BranchSwitcher";
 import { isMac, isTauri } from "@/lib/platform";
 import { resolveTheme, THEME_IDS } from "@/lib/theme";
+import { LineIcon } from "@/ui/icon";
 
 export const TitleBar = memo(function TitleBar() {
   const t = useT();
@@ -97,22 +99,22 @@ export const TitleBar = memo(function TitleBar() {
           onClick={() => setQuickOpenOpen(true)}
           aria-label={t("titlebar.quickOpen")}
         >
-          <Search size={14} strokeWidth={1.9} />
+          <LineIcon icon={Search} size={14} />
           <span className="titlebar__search-text">{t("titlebar.quickOpen")}</span>
           <Kbd keys="mod+p" />
         </button>
       </div>
       <div className="titlebar__right">
-        <IconButton icon={RefreshCw} label={t("common.refresh")} onClick={() => refreshWorkspace()} />
+        <IconButton icon={ACTION_ICON.refresh} label={t("common.refresh")} onClick={() => refreshWorkspace()} />
         <IconButton
-          icon={themeLabel === "ink" || themeLabel === "slate" ? Moon : Sun}
+          icon={ACTION_ICON.cycleTheme}
           label={t("theme.next")}
           onClick={() => {
             const current = THEME_IDS.indexOf(themeLabel);
             updateSettings({ theme: THEME_IDS[(current + 1) % THEME_IDS.length] });
           }}
         />
-        <IconButton icon={Settings2} label={t("common.settings")} onClick={() => setSettingsOpen(true)} />
+        <IconButton icon={ACTION_ICON.settings} label={t("common.settings")} onClick={() => setSettingsOpen(true)} />
         <IconButton
           icon={PanelLeft}
           label={t("sidebar.toggle")}

@@ -14,17 +14,12 @@
     var(--bg);
 }
 
+/* The Logo is already the app-icon tile; no card behind it. The drop shadow
+   is the Dock icon's contact shadow, so the tile sits on Paper/Linen too. */
 .empty-viewer__mark {
   display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 92px;
-  height: 92px;
   margin-bottom: 4px;
-  border-radius: 26px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  box-shadow: var(--shadow-2);
+  filter: drop-shadow(0 4px 10px rgb(0 0 0 / 0.16));
 }
 
 .empty-viewer__title {

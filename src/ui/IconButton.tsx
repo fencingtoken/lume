@@ -8,6 +8,7 @@ import {
 import { createPortal } from "react-dom";
 import type { LucideIcon } from "lucide-react";
 import clsx from "clsx";
+import { ICON, iconStroke, type IconPx } from "./icon";
 
 export interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   icon: LucideIcon;
@@ -17,9 +18,10 @@ export interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement>
   tipPos?: "top" | "right";
   /** Render the tooltip in a body portal so scroll containers cannot clip it. */
   portalTip?: boolean;
+  /** sm renders a 14px glyph, md a 16px glyph (see ./icon for the ladder). */
   size?: "sm" | "md";
-  /** Optional glyph size override, in px. */
-  iconSize?: number;
+  /** Glyph size override; must be a ladder step. The rail uses 20. */
+  iconSize?: IconPx;
   active?: boolean;
   variant?: "ghost" | "soft" | "danger";
 }
@@ -52,6 +54,7 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
   useImperativeHandle(ref, () => buttonRef.current as HTMLButtonElement);
 
   const tipText = tip === false ? null : tip ?? label;
+  const glyphSize: IconPx = iconSize ?? (size === "sm" ? ICON.sm : ICON.md);
 
   const showPortalTip = () => {
     if (!portalTip || !tipText || props.disabled) return;
@@ -113,7 +116,7 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
           hidePortalTip();
         }}
       >
-        <Icon size={iconSize ?? (size === "sm" ? 14 : 15.5)} strokeWidth={1.8} />
+        <Icon size={glyphSize} strokeWidth={iconStroke(glyphSize)} />
       </button>
       {portalTipState && tipText
         ? createPortal(

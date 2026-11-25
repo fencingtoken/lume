@@ -1,11 +1,13 @@
 import { memo, useMemo } from "react";
-import { GitBranch, Lock, Pencil, Settings2, Languages, ArrowUp, ArrowDown } from "lucide-react";
+import { GitBranch, Lock, Pencil, Languages, ArrowUp, ArrowDown } from "lucide-react";
+import { ACTION_ICON } from "@/ui/actionIcons";
 import type { Tab, Workspace } from "@/types";
 import { rootsOf, useAppStore } from "@/store/appStore";
 import { useT } from "@/i18n";
 import { languageLabelForPath, viewerKindForPath } from "@/lib/language";
 import { compactHomePath } from "@/lib/path";
 import { APP_VERSION } from "@/lib/defaults";
+import { LineIcon } from "@/ui/icon";
 
 export const StatusBar = memo(function StatusBar({
   workspace,
@@ -47,13 +49,13 @@ export const StatusBar = memo(function StatusBar({
       <div className="statusbar__left">
         {editableTab ? (
           <span className="statusbar__readonly statusbar__editable">
-            <Pencil size={10.5} strokeWidth={2} />
+            <LineIcon icon={Pencil} size={12} />
             {t("status.editable")}
             {activeTab?.dirty ? <span className="statusbar__unsaved">{t("status.unsaved")}</span> : null}
           </span>
         ) : (
           <span className="statusbar__readonly">
-            <Lock size={10.5} strokeWidth={2} />
+            <LineIcon icon={Lock} size={12} />
             {t("status.readOnly")}
           </span>
         )}
@@ -64,17 +66,17 @@ export const StatusBar = memo(function StatusBar({
             onClick={() => setSidebarView("git")}
             title={workspace?.specPath ?? workspace?.path}
           >
-            <GitBranch size={11.5} />
+            <LineIcon icon={GitBranch} size={12} />
             <span className="statusbar__branch-name">{git?.branch ?? workspace?.gitBranch ?? "—"}</span>
             {git && git.ahead > 0 ? (
               <span className="statusbar__ahead">
-                <ArrowUp size={9} />
+                <LineIcon icon={ArrowUp} size={10} />
                 {git.ahead}
               </span>
             ) : null}
             {git && git.behind > 0 ? (
               <span className="statusbar__behind">
-                <ArrowDown size={9} />
+                <LineIcon icon={ArrowDown} size={10} />
                 {git.behind}
               </span>
             ) : null}
@@ -100,7 +102,7 @@ export const StatusBar = memo(function StatusBar({
           className="statusbar__item statusbar__button"
           onClick={() => updateSettings({ language: language === "zh" ? "en" : "zh" })}
         >
-          <Languages size={11.5} />
+          <LineIcon icon={Languages} size={12} />
           {language === "zh" ? "中文" : "EN"}
         </button>
         <button
@@ -109,7 +111,7 @@ export const StatusBar = memo(function StatusBar({
           onClick={() => setSettingsOpen(true)}
           aria-label={t("common.settings")}
         >
-          <Settings2 size={12} />
+          <LineIcon icon={ACTION_ICON.settings} size={12} />
         </button>
       </div>
     </footer>

@@ -4,6 +4,7 @@ import { Check, CircleAlert, GitCommitHorizontal, Minus, Plus } from "lucide-rea
 import { useT } from "@/i18n";
 import { Button } from "@/ui/Button";
 import { Spinner } from "@/ui/Spinner";
+import { LineIcon } from "@/ui/icon";
 
 export interface CommitRootOption {
   path: string;
@@ -64,14 +65,14 @@ export function CommitComposer({
     >
       <div className="git-commit-box__head">
         <span className="git-commit-box__title">
-          <GitCommitHorizontal size={13} strokeWidth={1.9} aria-hidden="true" />
+          <LineIcon icon={GitCommitHorizontal} size={14} aria-hidden="true" />
           {t("git.commitTitle")}
         </span>
         <span
           className={clsx("git-commit-box__count", stagedCount > 0 && "has-staged")}
           data-staged-count={stagedCount}
         >
-          <Check size={11} strokeWidth={2.4} aria-hidden="true" />
+          <LineIcon icon={Check} size={12} aria-hidden="true" />
           {t("git.commitStaged", { n: stagedCount })}
         </span>
         <button
@@ -82,7 +83,7 @@ export function CommitComposer({
           aria-expanded={!collapsed}
           onClick={() => setCollapsed((value) => !value)}
         >
-          {collapsed ? <Plus size={12} strokeWidth={2} /> : <Minus size={12} strokeWidth={2} />}
+          {collapsed ? <LineIcon icon={Plus} size={12} /> : <LineIcon icon={Minus} size={12} />}
         </button>
       </div>
       {collapsed ? null : multiRoot ? (
@@ -119,7 +120,7 @@ export function CommitComposer({
       )}
       {collapsed ? null : error ? (
         <div className="git-commit-box__error" role="alert">
-          <CircleAlert size={12.5} aria-hidden="true" />
+          <LineIcon icon={CircleAlert} size={12} aria-hidden="true" />
           <span>{error}</span>
         </div>
       ) : null}

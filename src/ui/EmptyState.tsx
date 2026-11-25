@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
+import { LineIcon } from "@/ui/icon";
 
 interface EmptyStateProps {
   icon?: LucideIcon;
@@ -14,7 +15,7 @@ export function EmptyState({ icon: Icon, title, description, action, compact }: 
     <div className={compact ? "lm-empty lm-empty--compact" : "lm-empty"}>
       {Icon ? (
         <span className="lm-empty__icon">
-          <Icon size={compact ? 18 : 22} strokeWidth={1.6} />
+          <LineIcon icon={Icon} size={compact ? 20 : 24} />
         </span>
       ) : null}
       <div className="lm-empty__title">{title}</div>

@@ -5,8 +5,6 @@ import {
   BookOpen,
   CircleAlert,
   FolderGit2,
-  FolderInput,
-  FolderPlus,
   FolderTree,
   GitBranch,
   GitCompare,
@@ -25,6 +23,8 @@ import { Kbd } from "@/ui/Kbd";
 import { Spinner } from "@/ui/Spinner";
 import { FolderDropOverlay } from "../explorer/useFolderDrop";
 import "../explorer/explorer.css";
+import { LineIcon } from "@/ui/icon";
+import { ACTION_ICON } from "@/ui/actionIcons";
 
 const SHORTCUTS = [
   { keys: "mod+p", labelKey: "shortcut.quickOpen" },
@@ -92,11 +92,11 @@ export function Welcome() {
 
         <div className="welcome-actions">
           <Button variant="primary" onClick={() => void openFolder()} disabled={opening}>
-            {opening ? <Spinner size={13} /> : <FolderPlus size={14.5} strokeWidth={1.9} />}
+            {opening ? <Spinner size={13} /> : <LineIcon icon={ACTION_ICON.chooseFolder} size={14} />}
             {t("welcome.openFolder")}
           </Button>
           <span className="welcome-drop-hint">
-            <FolderInput size={13} strokeWidth={1.8} />
+            <LineIcon icon={ACTION_ICON.chooseFolder} size={14} />
             {t("welcome.dropHint")}
           </span>
         </div>
@@ -132,7 +132,7 @@ export function Welcome() {
                     <span className="welcome-recent-item__meta">
                       {workspace.kind === "workspace" ? (
                         <span className="welcome-recent-item__folders">
-                          <FolderTree size={10} strokeWidth={2} />
+                          <LineIcon icon={FolderTree} size={10} />
                           {t("workspace.foldersCount", { count: rootsOf(workspace).length })}
                         </span>
                       ) : null}
@@ -141,12 +141,12 @@ export function Welcome() {
                           className="welcome-recent-item__unavailable"
                           title={t("explorer.unavailable")}
                         >
-                          <CircleAlert size={10} strokeWidth={2} />
+                          <LineIcon icon={CircleAlert} size={10} />
                           {t("explorer.unavailableShort")}
                         </span>
                       ) : workspace.isGit && workspace.gitBranch ? (
                         <span className="welcome-recent-item__branch" title={t("explorer.branch")}>
-                          <GitBranch size={10} strokeWidth={2} />
+                          <LineIcon icon={GitBranch} size={10} />
                           <span className="welcome-recent-item__branch-name">
                             {workspace.gitBranch}
                           </span>
@@ -157,9 +157,9 @@ export function Welcome() {
                           when: formatTime(workspace.lastOpenedAt, language),
                         })}
                       </span>
-                      <ArrowUpRight
+                      <LineIcon
+                        icon={ArrowUpRight}
                         size={14}
-                        strokeWidth={1.9}
                         className="welcome-recent-item__arrow"
                       />
                     </span>
@@ -169,7 +169,7 @@ export function Welcome() {
             </div>
           ) : (
             <div className="welcome-recent-empty">
-              <FolderGit2 size={15} strokeWidth={1.7} />
+              <LineIcon icon={FolderGit2} size={16} />
               <span>{t("welcome.emptyRecent")}</span>
             </div>
           )}
@@ -177,22 +177,22 @@ export function Welcome() {
 
         <div className="welcome-pills">
           <span className="welcome-pill">
-            <BookOpen size={13} strokeWidth={1.8} />
+            <LineIcon icon={BookOpen} size={14} />
             {t("welcome.pillDocs")}
           </span>
           <span className="welcome-pill">
-            <GitCompare size={13} strokeWidth={1.8} />
+            <LineIcon icon={GitCompare} size={14} />
             {t("welcome.pillGit")}
           </span>
           <span className="welcome-pill">
-            <ShieldCheck size={13} strokeWidth={1.8} />
+            <LineIcon icon={ShieldCheck} size={14} />
             {t("welcome.pillReview")}
           </span>
         </div>
 
         <div className="welcome-shortcuts">
           <span className="welcome-shortcuts__title">
-            <Keyboard size={13} strokeWidth={1.8} />
+            <LineIcon icon={Keyboard} size={14} />
             {t("welcome.shortcuts")}
           </span>
           <span className="welcome-shortcuts__items">

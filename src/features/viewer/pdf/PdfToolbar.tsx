@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, ExternalLink, FileText, Maximize2, Minus, Plus, Scan } from "lucide-react";
 import { useT } from "@/i18n";
 import { IconButton } from "@/ui/IconButton";
+import { LineIcon } from "@/ui/icon";
 
 interface PdfToolbarProps {
   title: string;
@@ -61,7 +62,7 @@ export function PdfToolbar({
   return (
     <div className="office-toolbar pdf-toolbar" role="toolbar" aria-label={t("office.pdf.title")}>
       <div className="office-toolbar__title">
-        <FileText size={14} className="pdf-toolbar__icon" aria-hidden="true" />
+        <LineIcon icon={FileText} size={14} className="pdf-toolbar__icon" aria-hidden="true" />
         <span className="office-toolbar__name" title={title}>
           {title}
         </span>

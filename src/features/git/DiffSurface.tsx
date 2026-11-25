@@ -15,6 +15,7 @@ import { useT } from "@/i18n";
 import { Spinner } from "@/ui/Spinner";
 import { CircleAlert } from "lucide-react";
 import { clampCodeSize, type DiffMode } from "./diffModel";
+import { LineIcon } from "@/ui/icon";
 
 const CODE_FONT_STACKS: Record<string, string> = {
   jetbrains: '"JetBrains Mono Variable", "SF Mono", ui-monospace, Menlo, Consolas, monospace',
@@ -506,7 +507,7 @@ export const DiffSurface = forwardRef<DiffSurfaceHandle, DiffSurfaceProps>(funct
       ) : null}
       {status === "error" ? (
         <div className="diff-surface__state diff-surface__state--error">
-          <CircleAlert size={17} />
+          <LineIcon icon={CircleAlert} size={16} />
           <span>{error ?? t("git.diffLoadError")}</span>
         </div>
       ) : null}

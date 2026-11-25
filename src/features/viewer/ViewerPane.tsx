@@ -7,6 +7,7 @@ import { Button } from "@/ui/Button";
 import { EmptyState } from "@/ui/EmptyState";
 import { CodeViewer } from "./code/CodeViewer";
 import { createModuleLoader, whenIdle, type ModuleLoader } from "./shared/lazyModule";
+import { LineIcon } from "@/ui/icon";
 
 type Viewer = ComponentType<ViewerProps>;
 
@@ -111,7 +112,7 @@ function LazyViewer({ loader, ...props }: LazyViewerProps) {
             setAttempt((value) => value + 1);
           }}
         >
-          <RefreshCw size={13} />
+          <LineIcon icon={RefreshCw} size={14} />
           {t("common.retry")}
         </Button>
       }

@@ -4,6 +4,7 @@ import { useT } from "@/i18n";
 import { Button } from "@/ui/Button";
 import { Modal } from "@/ui/Modal";
 import { TextField } from "@/ui/TextField";
+import { LineIcon } from "@/ui/icon";
 
 interface PromptDialogProps {
   open: boolean;
@@ -137,7 +138,7 @@ export function PromptDialog({
         ) : null}
         {error ? (
           <p className="explorer-dialog__error" id={formId + "-error"} role="alert">
-            <CircleAlert size={12.5} strokeWidth={2} aria-hidden="true" />
+            <LineIcon icon={CircleAlert} size={12} aria-hidden="true" />
             <span>{error}</span>
           </p>
         ) : null}

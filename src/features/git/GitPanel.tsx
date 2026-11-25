@@ -10,12 +10,8 @@ import {
   ChevronsDown,
   ChevronsUp,
   CircleCheck,
-  Copy,
-  ExternalLink,
   FileDiff,
   FileDigit,
-  FileText,
-  FolderOpen,
   GitBranch,
   GitCommitHorizontal,
   Hash,
@@ -48,6 +44,8 @@ import { CommitComposer, type CommitRootOption } from "./CommitComposer";
 import { DiscardDialog, type DiscardRequest } from "./DiscardDialog";
 import type { GitTreeFile } from "./gitTree";
 import "./git.css";
+import { LineIcon } from "@/ui/icon";
+import { ACTION_ICON } from "@/ui/actionIcons";
 
 type PanelTab = "changes" | "history";
 type ChangesView = "tree" | "flat";
@@ -519,33 +517,33 @@ export function GitPanel() {
         {
           id: "file",
           label: t("git.openFile"),
-          icon: FileText,
+          icon: ACTION_ICON.openFile,
           onSelect: () => openFile(menu.entry.path, { workspaceId: workspace?.id }),
         },
         {
           id: "reveal",
           label: t("git.revealFile"),
-          icon: FolderOpen,
+          icon: ACTION_ICON.reveal,
           onSelect: () => void revealPath(menu.entry.path),
         },
         { id: "sep", separator: true },
         {
           id: "copy",
           label: t("git.copyRelativePath"),
-          icon: Copy,
+          icon: ACTION_ICON.copyRelativePath,
           onSelect: () => void copyText(menu.entry.relPath),
         },
         {
           id: "copy-absolute",
           label: t("git.copyAbsolutePath"),
-          icon: Copy,
+          icon: ACTION_ICON.copyPath,
           onSelect: () => void copyText(menu.entry.path),
         },
         { id: "sep-open", separator: true },
         {
           id: "open-original",
           label: t("git.openOriginalFile"),
-          icon: ExternalLink,
+          icon: ACTION_ICON.openFile,
           // View the working-tree file inside Lume; the row click opens the diff.
           onSelect: () => openFile(menu.entry.path, { workspaceId: workspace?.id }),
         },
@@ -744,11 +742,11 @@ export function GitPanel() {
                 }}
               >
                 {collapsed ? (
-                  <ChevronRight size={11} strokeWidth={2} aria-hidden="true" />
+                  <LineIcon icon={ChevronRight} size={12} aria-hidden="true" />
                 ) : (
-                  <ChevronDown size={11} strokeWidth={2} aria-hidden="true" />
+                  <LineIcon icon={ChevronDown} size={12} aria-hidden="true" />
                 )}
-                <GitBranch size={11} strokeWidth={1.9} aria-hidden="true" />
+                <LineIcon icon={GitBranch} size={12} aria-hidden="true" />
                 <span className="git-root-name" title={root.path}>
                   {root.name}
                 </span>
@@ -811,7 +809,7 @@ export function GitPanel() {
       return (
         <div className="git-error">
           <span className="git-error__icon">
-            <CircleAlert size={19} strokeWidth={1.7} />
+            <LineIcon icon={CircleAlert} size={20} />
           </span>
           <div className="git-clean__title">{t("git.error")}</div>
           <p className="git-clean__hint">{compactHomePath(workspace.path)}</p>
@@ -825,7 +823,7 @@ export function GitPanel() {
       return (
         <div className="git-clean">
           <span className="git-clean__icon">
-            <CircleCheck size={20} strokeWidth={1.7} />
+            <LineIcon icon={CircleCheck} size={20} />
           </span>
           <div className="git-clean__title">{t("git.clean")}</div>
           <p className="git-clean__hint">{t("git.cleanHint")}</p>
@@ -860,7 +858,7 @@ export function GitPanel() {
                 title={root.path}
                 onClick={() => setHistoryRootPath(root.path)}
               >
-                <GitBranch size={10} strokeWidth={2} aria-hidden="true" />
+                <LineIcon icon={GitBranch} size={10} aria-hidden="true" />
                 <span className="git-root-chip__name">{root.name}</span>
               </button>
             ))}
@@ -869,7 +867,7 @@ export function GitPanel() {
         <TextField
           className="git-history__filter"
           inputSize="sm"
-          icon={<Search size={13} />}
+          icon={<LineIcon icon={Search} size={14} />}
           placeholder={t("git.filterPlaceholder")}
           value={filter}
           onChange={(event) => setFilter(event.target.value)}
@@ -877,7 +875,7 @@ export function GitPanel() {
         />
         {historyError ? (
           <div className="git-history__error">
-            <CircleAlert size={16} />
+            <LineIcon icon={CircleAlert} size={16} />
             <span>{t("git.error")}</span>
             <p>{historyError}</p>
             <button type="button" className="lm-btn lm-btn--soft lm-btn--sm" onClick={() => setHistoryNonce((value) => value + 1)}>
@@ -943,7 +941,7 @@ export function GitPanel() {
                   onClick={(event) => openCommitMenuAtButton(event, commit)}
                   onContextMenu={(event) => openCommitMenu(event, commit)}
                 >
-                  <MoreHorizontal size={13} strokeWidth={2} aria-hidden="true" />
+                  <LineIcon icon={MoreHorizontal} size={14} aria-hidden="true" />
                 </button>
               </div>
             );
@@ -976,7 +974,7 @@ export function GitPanel() {
           <div className="git-head__repo">
             {isMulti ? null : (
               <>
-                <GitBranch size={12} strokeWidth={1.8} aria-hidden="true" />
+                <LineIcon icon={GitBranch} size={12} aria-hidden="true" />
                 <span className="git-head__branch">{branchLabel}</span>
               </>
             )}
@@ -990,13 +988,13 @@ export function GitPanel() {
             ) : null}
             {isRepo && info && info.ahead > 0 ? (
               <span className="git-pill git-pill--ahead" title={t("git.ahead", { n: info.ahead })}>
-                <ArrowUp size={10} strokeWidth={2.2} aria-hidden="true" />
+                <LineIcon icon={ArrowUp} size={10} aria-hidden="true" />
                 {info.ahead}
               </span>
             ) : null}
             {isRepo && info && info.behind > 0 ? (
               <span className="git-pill git-pill--behind" title={t("git.behind", { n: info.behind })}>
-                <ArrowDown size={10} strokeWidth={2.2} aria-hidden="true" />
+                <LineIcon icon={ArrowDown} size={10} aria-hidden="true" />
                 {info.behind}
               </span>
             ) : null}
@@ -1046,7 +1044,7 @@ export function GitPanel() {
               title={t("git.viewTree")}
               onClick={() => setChangesView("tree")}
             >
-              <ListTree size={13} strokeWidth={1.9} aria-hidden="true" />
+              <LineIcon icon={ListTree} size={14} aria-hidden="true" />
             </button>
             <button
               type="button"
@@ -1057,7 +1055,7 @@ export function GitPanel() {
               title={t("git.viewFlat")}
               onClick={() => setChangesView("flat")}
             >
-              <List size={13} strokeWidth={1.9} aria-hidden="true" />
+              <LineIcon icon={List} size={14} aria-hidden="true" />
             </button>
           </div>
           {changesView === "tree" ? (
@@ -1071,9 +1069,9 @@ export function GitPanel() {
               onClick={toggleAllChanges}
             >
               {allChangesCollapsed ? (
-                <ChevronsDown size={13} strokeWidth={1.9} aria-hidden="true" />
+                <LineIcon icon={ChevronsDown} size={14} aria-hidden="true" />
               ) : (
-                <ChevronsUp size={13} strokeWidth={1.9} aria-hidden="true" />
+                <LineIcon icon={ChevronsUp} size={14} aria-hidden="true" />
               )}
             </button>
           ) : null}
@@ -1132,7 +1130,7 @@ export function GitPanel() {
           role={toast.tone === "error" ? "alert" : "status"}
           aria-live="polite"
         >
-          {toast.tone === "error" ? <CircleAlert size={14} /> : <Check size={14} />}
+          {toast.tone === "error" ? <LineIcon icon={CircleAlert} size={14} /> : <LineIcon icon={Check} size={14} />}
           <span>{toast.message}</span>
         </div>
       ) : null}

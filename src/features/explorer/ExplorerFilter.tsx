@@ -5,9 +5,10 @@ import { Button } from "@/ui/Button";
 import { Kbd } from "@/ui/Kbd";
 import { EmptyState } from "@/ui/EmptyState";
 import { Spinner } from "@/ui/Spinner";
-import { fileIconFor } from "@/ui/fileIcons";
+import { FileTypeIcon } from "@/ui/FileTypeIcon";
 import { highlightSegments, type FuzzyResult } from "./fuzzy";
 import type { FileIndexStatus } from "./useFileIndex";
+import { LineIcon } from "@/ui/icon";
 
 interface ExplorerFilterProps {
   status: FileIndexStatus;
@@ -77,7 +78,7 @@ export function ExplorerFilter(props: ExplorerFilterProps) {
     return (
       <div className="explorer-index-error" role="alert">
         <span className="explorer-index-error__icon">
-          <TriangleAlert size={18} strokeWidth={1.6} />
+          <LineIcon icon={TriangleAlert} size={20} />
         </span>
         <div className="explorer-index-error__title">{t("explorer.indexError")}</div>
         {props.error ? <div className="explorer-index-error__detail">{props.error}</div> : null}
@@ -96,8 +97,6 @@ export function ExplorerFilter(props: ExplorerFilterProps) {
     <div className="explorer-flat" role="listbox" aria-label={t("explorer.filter")} ref={listRef}>
       {props.results.map((result, index) => {
         const { dir, name, dirIndices, nameIndices } = splitPath(result.path, result.match.indices);
-        const icon = fileIconFor(name, false, false);
-        const Icon = icon.Icon;
         return (
           <div
             key={result.path}
@@ -110,8 +109,8 @@ export function ExplorerFilter(props: ExplorerFilterProps) {
             onClick={() => props.onSelect(result.path, true)}
             onDoubleClick={() => props.onSelect(result.path, false)}
           >
-            <span className={"explorer-ic explorer-ic--" + icon.tone + " explorer-flat-row__icon"}>
-              <Icon size={13.5} strokeWidth={1.7} />
+            <span className="explorer-ic explorer-flat-row__icon">
+              <FileTypeIcon name={name} size={18} />
             </span>
             <span className="explorer-flat-row__path">
               {dir ? (

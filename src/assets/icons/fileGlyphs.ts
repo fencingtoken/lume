@@ -6,7 +6,8 @@
  * - Languages and data formats are compact letter monograms (TS, KT, SQL, …):
  *   no container, set in the UI face at weight 750, cap height ≤ 7.1 units for
  *   one or two letters inside a 13-unit letter box; three-letter words are
- *   tracked tighter into a 15-unit box (cap height 5.4–6.1 units).
+ *   tracked tighter and condensed to 86 % (weight 800) into a 15.5-unit box,
+ *   cap height 6.5–6.7 units.
  * - Everything else is an outline pictogram: two stroke weights only
  *   (W1 = 1.35 for outlines and identity marks, W2 = 1.0 for secondary
  *   detail), one corner radius (R = 1.5), round caps and joins; fills only
@@ -53,6 +54,8 @@ export interface GlyphMark {
   y?: number;
   /** Monogram tracking in ems (default -0.02). */
   tracking?: number;
+  /** Monogram horizontal scale around x = 8 (three-letter words only). */
+  squeeze?: number;
   weight?: number;
 }
 
@@ -78,14 +81,19 @@ const CAP = 0.71;
 
 /** Largest monogram size (cap height 7.1 units). */
 const MONO_MAX = 10;
-/** Largest three-letter size (cap height 6.1 units), so ZIG matches PHP and SQL. */
-const MONO_MAX_WIDE = 8.6;
-/** Monogram letter box width in grid units: 13 for one or two letters, 15 for three. */
+/** Largest three-letter size (cap height 6.7 units). */
+const MONO_MAX_WIDE = 9.4;
+/** Monogram letter box width in grid units: 13 for one or two letters, 15.5 for three. */
 const MONO_BOX = 13;
-const MONO_BOX_WIDE = 15;
-/** Three-letter words are tracked tighter so their caps stay ≥ 5.9 units tall. */
+const MONO_BOX_WIDE = 15.5;
+/**
+ * Three-letter words are tracked tighter and condensed to 86 % (set one weight
+ * heavier to keep stem width), so their caps stay ≥ 6.5 units — ≥ 6px at the
+ * 15px tab size instead of 5.3px.
+ */
 const TRACK = -0.02;
 const TRACK_WIDE = -0.05;
+const SQUEEZE_WIDE = 0.86;
 
 /**
  * A monogram whose caps are centred on the grid. `em` is the measured ink
@@ -95,9 +103,10 @@ const TRACK_WIDE = -0.05;
 const mono = (text: string, em: number): GlyphMark => {
   const wide = text.length >= 3;
   const tracking = wide ? TRACK_WIDE : TRACK;
-  const inkEm = em + (tracking - TRACK) * (text.length - 1);
+  const squeeze = wide ? SQUEEZE_WIDE : 1;
+  const inkEm = (em + (tracking - TRACK) * (text.length - 1)) * squeeze;
   const size = +Math.min(wide ? MONO_MAX_WIDE : MONO_MAX, (wide ? MONO_BOX_WIDE : MONO_BOX) / inkEm).toFixed(2);
-  return { text, size, tracking, x: 8, y: +(8 + (size * CAP) / 2).toFixed(2) };
+  return { text, size, tracking, squeeze: wide ? squeeze : undefined, x: 8, y: +(8 + (size * CAP) / 2).toFixed(2) };
 };
 const line = (d: string, weight = W1): GlyphMark => ({ d, weight });
 const ring = (cx: number, cy: number, r: number, weight = W1): GlyphMark => ({ circle: { cx, cy, r }, weight });

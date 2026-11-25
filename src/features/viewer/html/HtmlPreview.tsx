@@ -18,6 +18,7 @@ import { Segmented } from "@/ui/Segmented";
 import { Spinner } from "@/ui/Spinner";
 import { CodeViewer } from "../code/CodeViewer";
 import "./html.css";
+import { LineIcon } from "@/ui/icon";
 
 const PREVIEW_TIMEOUT = 6000;
 // The read only decides "blank or not"; the frame loads the page itself, so a
@@ -133,7 +134,7 @@ export function HtmlPreview(props: ViewerProps) {
 
   const openBrowserAction = (
     <Button size="sm" variant="soft" onClick={openInBrowser}>
-      <ExternalLink size={13} />
+      <LineIcon icon={ExternalLink} size={14} />
       {t("code.html.openExternal")}
     </Button>
   );
@@ -152,7 +153,7 @@ export function HtmlPreview(props: ViewerProps) {
         />
         <div className="html-bar__right">
           <span className="html-bar__hint" title={t("code.html.localHint")}>
-            <ShieldCheck size={13} />
+            <LineIcon icon={ShieldCheck} size={14} />
             {t("code.html.sandbox")}
           </span>
           {mode === "preview" ? (
@@ -230,7 +231,7 @@ export function HtmlPreview(props: ViewerProps) {
                 action={
                   <div className="html-overlay__actions">
                     <Button size="sm" variant="soft" onClick={retryRead}>
-                      <RefreshCw size={13} />
+                      <LineIcon icon={RefreshCw} size={14} />
                       {t("code.retry")}
                     </Button>
                     {openBrowserAction}
@@ -249,7 +250,7 @@ export function HtmlPreview(props: ViewerProps) {
                 action={
                   <div className="html-overlay__actions">
                     <Button size="sm" variant="soft" onClick={reloadFrame}>
-                      <RefreshCw size={13} />
+                      <LineIcon icon={RefreshCw} size={14} />
                       {t("code.html.reload")}
                     </Button>
                     {openBrowserAction}

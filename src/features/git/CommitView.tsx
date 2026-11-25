@@ -38,6 +38,7 @@ import {
   type DiffMode,
 } from "./diffModel";
 import "./git.css";
+import { LineIcon } from "@/ui/icon";
 
 function normalizeTime(value: number): number {
   return value > 0 && value < 1_000_000_000_000 ? value * 1000 : value;
@@ -216,7 +217,7 @@ export function CommitView({ tab, workspace }: ViewerProps) {
     return (
       <div className="commit-root">
         <div className="diff-state diff-state--error">
-          <CircleAlert size={20} />
+          <LineIcon icon={CircleAlert} size={20} />
           <div className="diff-state__title">{t("git.commitLoadError")}</div>
           {error ? <p className="diff-state__detail">{error}</p> : null}
           <button
@@ -294,20 +295,20 @@ export function CommitView({ tab, workspace }: ViewerProps) {
               </span>
             </div>
             <div className="commit-meta__row commit-meta__row--muted">
-              <Calendar size={13} strokeWidth={1.8} aria-hidden="true" />
+              <LineIcon icon={Calendar} size={14} aria-hidden="true" />
               <span title={new Date(normalizeTime(commit.time)).toISOString()}>
                 {formatDateTime(normalizeTime(commit.time), language)}
               </span>
               <span className="commit-meta__relative">{formatTime(normalizeTime(commit.time), language)}</span>
             </div>
             <div className="commit-meta__row commit-meta__row--muted">
-              <GitCommitHorizontal size={13} strokeWidth={1.8} aria-hidden="true" />
+              <LineIcon icon={GitCommitHorizontal} size={14} aria-hidden="true" />
               <span className="commit-meta__parents">
                 {commit.parents.length ? commit.parents.map((parent) => parent.slice(0, 7)).join(" · ") : "—"}
               </span>
             </div>
             <div className="commit-meta__hash">
-              <Hash size={13} strokeWidth={1.8} aria-hidden="true" />
+              <LineIcon icon={Hash} size={14} aria-hidden="true" />
               <code className="commit-meta__sha" title={commit.id}>
                 {commit.id}
               </code>
@@ -346,7 +347,7 @@ export function CommitView({ tab, workspace }: ViewerProps) {
                       </span>
                       <span className="commit-file__stats">
                         {file.binary ? (
-                          <Binary size={12} strokeWidth={1.9} aria-label={t("git.binary")} />
+                          <LineIcon icon={Binary} size={12} aria-label={t("git.binary")} />
                         ) : (
                           <>
                             {file.additions > 0 ? (
@@ -443,7 +444,7 @@ export function CommitView({ tab, workspace }: ViewerProps) {
                   </div>
                 ) : diffError ? (
                   <div className="diff-state diff-state--error">
-                    <CircleAlert size={18} />
+                    <LineIcon icon={CircleAlert} size={20} />
                     <div className="diff-state__title">{t("git.diffLoadError")}</div>
                     <p className="diff-state__detail">{diffError}</p>
                     <button
@@ -482,7 +483,7 @@ export function CommitView({ tab, workspace }: ViewerProps) {
           role={toast.tone === "error" ? "alert" : "status"}
           aria-live="polite"
         >
-          {toast.tone === "error" ? <CircleAlert size={14} /> : <Check size={14} />}
+          {toast.tone === "error" ? <LineIcon icon={CircleAlert} size={14} /> : <LineIcon icon={Check} size={14} />}
           <span>{toast.message}</span>
         </div>
       ) : null}

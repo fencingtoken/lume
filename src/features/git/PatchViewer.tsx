@@ -15,6 +15,7 @@ import { Spinner } from "@/ui/Spinner";
 import { fileBase, fileDir } from "./diffModel";
 import { parsePatch, type PatchFile, type PatchHunk } from "./patchModel";
 import "./git.css";
+import { LineIcon } from "@/ui/icon";
 
 const MAX_RENDERED_LINES = 3000;
 const MAX_RAW_CHARS = 600_000;
@@ -126,7 +127,7 @@ export function PatchViewer({ tab }: ViewerProps) {
     <div className="patch-root">
       <header className="patch-head">
         <span className="patch-head__icon" aria-hidden="true">
-          <FileDiff size={16} strokeWidth={1.8} />
+          <LineIcon icon={FileDiff} size={16} />
         </span>
         <div className="patch-head__names">
           <span className="patch-head__name">{fileBase(relPath)}</span>
@@ -154,7 +155,7 @@ export function PatchViewer({ tab }: ViewerProps) {
           </div>
         ) : error ? (
           <div className="diff-state diff-state--error">
-            <CircleAlert size={20} />
+            <LineIcon icon={CircleAlert} size={20} />
             <div className="diff-state__title">{t("common.error")}</div>
             <p className="diff-state__detail">{error}</p>
             <button
@@ -174,7 +175,7 @@ export function PatchViewer({ tab }: ViewerProps) {
           </div>
         ) : !parsed.looksValid ? (
           <div className="patch-parse-error">
-            <CircleAlert size={20} />
+            <LineIcon icon={CircleAlert} size={20} />
             <div className="diff-state__title">{t("git.patch.parseError")}</div>
             <p className="diff-state__detail">{t("git.patch.parseErrorDesc")}</p>
             <button type="button" className="lm-btn lm-btn--soft lm-btn--sm" onClick={() => setMode("raw")}>
@@ -201,7 +202,7 @@ export function PatchViewer({ tab }: ViewerProps) {
                     {patchFile.status === "renamed" && patchFile.oldPath ? (
                       <>
                         <span className="patch-file__old">{patchFile.oldPath}</span>
-                        <ArrowRight size={11} strokeWidth={1.9} aria-hidden="true" />
+                        <LineIcon icon={ArrowRight} size={12} aria-hidden="true" />
                         <span className="patch-file__path">{patchFile.displayPath}</span>
                       </>
                     ) : (
@@ -211,7 +212,7 @@ export function PatchViewer({ tab }: ViewerProps) {
                   <span className="patch-file__stats">
                     {patchFile.binary ? (
                       <span className="patch-file__binary">
-                        <Binary size={12} strokeWidth={1.9} aria-hidden="true" />
+                        <LineIcon icon={Binary} size={12} aria-hidden="true" />
                         {t("git.binary")}
                       </span>
                     ) : (
