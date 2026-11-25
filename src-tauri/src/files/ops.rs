@@ -21,22 +21,97 @@ fn validate_entry_name(name: &str) -> Result<(), String> {
     if name.len() > 255 {
         return Err("名称过长".into());
     }
-    if name == ".git" {
+    // Case-insensitive like the macOS default volume, where ".GIT" is ".git".
+    if name.eq_ignore_ascii_case(".git") {
         return Err("不能对 .git 目录执行此操作".into());
     }
     Ok(())
 }
 
-/// True when any component of `path` is `.git`. Lume never writes Git metadata.
+/// True when any component of `path` is `.git` (in any letter case, see
+/// validate_entry_name). Lume never writes Git metadata.
 fn path_has_git_component(path: &Path) -> bool {
     path.components()
-        .any(|component| component.as_os_str() == ".git")
+        .any(|component| component.as_os_str().eq_ignore_ascii_case(".git"))
+}
+
+/// An existing entry addressed by the renderer, with a final symlink left
+/// unresolved. Renaming or deleting a link must act on the link itself, as
+/// Finder does; canonicalising the whole path moved or trashed the link's
+/// target instead, and refused links whose target is outside the workspaces.
+struct Entry {
+    path: PathBuf,
+    is_link: bool,
+}
+
+fn locate_entry(raw: &str) -> Result<Entry, String> {
+    let access = |e: std::io::Error| format!("无法访问该文件或文件夹（{e}）");
+    let requested = Path::new(raw);
+    let parent = requested
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty());
+    if let (Some(parent), Some(name)) = (parent, requested.file_name()) {
+        let candidate = fs::canonicalize(parent).map_err(access)?.join(name);
+        let metadata = fs::symlink_metadata(&candidate).map_err(access)?;
+        if metadata.file_type().is_symlink() {
+            return Ok(Entry {
+                path: candidate,
+                is_link: true,
+            });
+        }
+    }
+    // Not a link: the canonical path also carries the on-disk letter case.
+    let path = fs::canonicalize(requested).map_err(access)?;
+    Ok(Entry {
+        path,
+        is_link: false,
+    })
+}
+
+/// Scope gate for an entry that is about to change. A link is checked by the
+/// folder that holds it (its target may point anywhere); anything else by its
+/// canonical path. Read grants never allow file operations.
+fn require_entry_scope(entry: &Entry) -> Result<(), String> {
+    match entry.path.parent() {
+        Some(parent) if entry.is_link => crate::scope::require_workspace(parent),
+        _ => crate::scope::require_workspace(&entry.path),
+    }
+}
+
+/// True when the existing `target` is `source` under another letter case, so
+/// the rename only changes the case of the name. On a case-insensitive volume
+/// (the macOS default) both names resolve to the same entry.
+fn is_case_only_rename(source: &Path, target: &Path, existing: &fs::Metadata) -> bool {
+    let same_name = match (source.file_name(), target.file_name()) {
+        (Some(left), Some(right)) => {
+            left.to_string_lossy().to_lowercase() == right.to_string_lossy().to_lowercase()
+        }
+        _ => false,
+    };
+    same_name
+        && source.parent() == target.parent()
+        && fs::symlink_metadata(source)
+            .map(|metadata| same_inode(&metadata, existing))
+            .unwrap_or(false)
+}
+
+#[cfg(unix)]
+fn same_inode(left: &fs::Metadata, right: &fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    left.dev() == right.dev() && left.ino() == right.ino()
+}
+
+#[cfg(not(unix))]
+fn same_inode(_left: &fs::Metadata, _right: &fs::Metadata) -> bool {
+    false
 }
 
 /// Workspace-relative, forward-slash path for a node that already exists.
-/// Falls back to the file name when the owning root cannot be resolved.
+/// Falls back to the file name when the owning root cannot be resolved. The
+/// root is found through the parent: resolving the entry itself would follow a
+/// symlink to wherever it points.
 fn workspace_rel_path(path: &Path) -> String {
-    if let Some(root) = crate::scope::root_for(path) {
+    if let Some(root) = path.parent().and_then(crate::scope::root_for) {
         if let Ok(rel) = path.strip_prefix(&root) {
             return rel.to_string_lossy().replace('\\', "/");
         }
@@ -101,7 +176,7 @@ pub(crate) fn fs_create_sync(path: String, kind: String) -> Result<FileNode, Str
     if !parent.is_dir() {
         return Err("父路径不是文件夹".into());
     }
-    crate::scope::require(&parent)?;
+    crate::scope::require_workspace(&parent)?;
     if path_has_git_component(&parent) {
         return Err("不能修改 .git 中的内容".into());
     }
@@ -138,10 +213,10 @@ pub(crate) fn fs_rename_sync(path: String, new_path: String) -> Result<FileNode,
     if source_raw.is_empty() {
         return Err("需要提供源路径".into());
     }
-    let source =
-        fs::canonicalize(source_raw).map_err(|e| format!("无法访问该文件或文件夹（{e}）"))?;
-    crate::scope::require(&source)?;
-    if crate::scope::is_root(&source) {
+    let entry = locate_entry(source_raw)?;
+    require_entry_scope(&entry)?;
+    let source = entry.path;
+    if !entry.is_link && crate::scope::is_root(&source) {
         return Err("不能重命名或移动工作区根目录".into());
     }
     if path_has_git_component(&source) {
@@ -170,7 +245,7 @@ pub(crate) fn fs_rename_sync(path: String, new_path: String) -> Result<FileNode,
     if !destination_parent.is_dir() {
         return Err("目标路径不是文件夹".into());
     }
-    crate::scope::require(&destination_parent)?;
+    crate::scope::require_workspace(&destination_parent)?;
     if path_has_git_component(&destination_parent) {
         return Err("不能修改 .git 中的内容".into());
     }
@@ -178,10 +253,12 @@ pub(crate) fn fs_rename_sync(path: String, new_path: String) -> Result<FileNode,
     if target == source {
         return node_for(&source);
     }
-    if fs::symlink_metadata(&target).is_ok() {
-        return Err("目标位置已存在同名文件或文件夹".into());
+    if let Ok(existing) = fs::symlink_metadata(&target) {
+        if !is_case_only_rename(&source, &target, &existing) {
+            return Err("目标位置已存在同名文件或文件夹".into());
+        }
     }
-    if source.is_dir() && target.starts_with(&source) {
+    if !entry.is_link && source.is_dir() && target.starts_with(&source) {
         return Err("不能把文件夹移动到它自身内部".into());
     }
     if let Err(error) = fs::rename(&source, &target) {
@@ -191,8 +268,12 @@ pub(crate) fn fs_rename_sync(path: String, new_path: String) -> Result<FileNode,
         if !cross_volume {
             return Err(format!("无法移动文件（{error}）"));
         }
-        if source.is_file() {
-            fs::copy(&source, &target).map_err(|e| format!("无法复制文件（{e}）"))?;
+        if entry.is_link || source.is_file() {
+            // copy_entry recreates a link as a link and keeps file permissions.
+            copy_entry(&source, &target)?;
+            if fs::symlink_metadata(&target).is_err() {
+                return Err(format!("无法移动文件（{error}）"));
+            }
             fs::remove_file(&source).map_err(|e| format!("无法删除源文件（{e}）"))?;
         } else {
             return Err("暂不支持跨磁盘移动文件夹，请先在访达中移动".into());
@@ -231,7 +312,7 @@ fn copy_entry(source: &Path, target: &Path) -> Result<(), String> {
         for entry in entries.flatten() {
             let name = entry.file_name();
             // Never copy nested Git metadata; Lume does not write .git contents.
-            if name == ".git" {
+            if name.eq_ignore_ascii_case(".git") {
                 continue;
             }
             copy_entry(&entry.path(), &target.join(&name))?;
@@ -274,7 +355,7 @@ pub(crate) fn fs_copy_sync(
     }
     let source =
         fs::canonicalize(source_raw).map_err(|e| format!("无法访问该文件或文件夹（{e}）"))?;
-    crate::scope::require(&source)?;
+    crate::scope::require_workspace(&source)?;
     if crate::scope::is_root(&source) {
         return Err("不能复制工作区根目录".into());
     }
@@ -295,7 +376,7 @@ pub(crate) fn fs_copy_sync(
     if !destination_dir.is_dir() {
         return Err("目标路径不是文件夹".into());
     }
-    crate::scope::require(&destination_dir)?;
+    crate::scope::require_workspace(&destination_dir)?;
     if path_has_git_component(&destination_dir) {
         return Err("不能修改 .git 中的内容".into());
     }
@@ -345,15 +426,16 @@ pub(crate) fn fs_delete_to_trash_sync(path: String) -> Result<(), String> {
     if raw.is_empty() {
         return Err("需要提供路径".into());
     }
-    let target = fs::canonicalize(raw).map_err(|e| format!("无法访问该文件或文件夹（{e}）"))?;
-    crate::scope::require(&target)?;
-    if crate::scope::is_root(&target) {
+    let entry = locate_entry(raw)?;
+    require_entry_scope(&entry)?;
+    if !entry.is_link && crate::scope::is_root(&entry.path) {
         return Err("不能删除工作区根目录".into());
     }
-    if path_has_git_component(&target) {
+    if path_has_git_component(&entry.path) {
         return Err("不能删除 .git 中的内容".into());
     }
-    trash::delete(&target).map_err(|e| format!("无法移入废纸篓（{e}）"))?;
+    // trash resolves only the parent folder, so a link is trashed as a link.
+    trash::delete(&entry.path).map_err(|e| format!("无法移入废纸篓（{e}）"))?;
     Ok(())
 }
 
@@ -368,6 +450,139 @@ mod tests {
     };
 
     use super::super::test_support::{path_str, temp_dir};
+
+    /// A folder that is deliberately not registered as a workspace.
+    fn outside_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "lume-fsx-{name}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn rename_moves_a_symlink_itself_not_its_target() {
+        use std::os::unix::fs::symlink;
+        let root = temp_dir("rename-link");
+        let outside = outside_dir("rename-link-outside");
+        fs::write(root.join("target.md"), "target").unwrap();
+        fs::write(outside.join("far.md"), "far").unwrap();
+        symlink("target.md", root.join("link.md")).unwrap();
+        symlink(outside.join("far.md"), root.join("far-link.md")).unwrap();
+        symlink(&root, root.join("self")).unwrap();
+
+        let renamed = fs_rename(
+            path_str(&root.join("link.md")),
+            path_str(&root.join("renamed.md")),
+        )
+        .unwrap();
+        assert!(renamed.is_symlink);
+        assert_eq!(renamed.rel_path, "renamed.md");
+        assert!(fs::symlink_metadata(root.join("link.md")).is_err());
+        assert_eq!(
+            fs::read_to_string(root.join("renamed.md")).unwrap(),
+            "target"
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("target.md")).unwrap(),
+            "target"
+        );
+
+        // The link lives in the workspace even though its target does not.
+        let far = fs_rename(
+            path_str(&root.join("far-link.md")),
+            path_str(&root.join("far.md")),
+        )
+        .unwrap();
+        assert_eq!(far.rel_path, "far.md");
+        assert_eq!(fs::read_to_string(outside.join("far.md")).unwrap(), "far");
+
+        // A link to the workspace root is not the root itself.
+        fs_rename(path_str(&root.join("self")), path_str(&root.join("me"))).unwrap();
+        assert!(fs::symlink_metadata(root.join("me"))
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn renames_that_only_change_letter_case_are_allowed() {
+        let root = temp_dir("rename-case");
+        fs::write(root.join("readme.md"), "hello").unwrap();
+        let renamed = fs_rename(
+            path_str(&root.join("readme.md")),
+            path_str(&root.join("README.md")),
+        )
+        .unwrap();
+        assert_eq!(renamed.name, "README.md");
+        assert_eq!(renamed.rel_path, "README.md");
+        let names: Vec<String> = fs::read_dir(&root)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().to_string())
+            .collect();
+        assert_eq!(names, vec!["README.md".to_string()]);
+        assert_eq!(fs::read_to_string(root.join("README.md")).unwrap(), "hello");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn git_checks_ignore_letter_case() {
+        let root = temp_dir("git-case");
+        fs::create_dir_all(root.join(".git")).unwrap();
+        fs::write(root.join(".git/HEAD"), "ref").unwrap();
+        assert!(validate_entry_name(".GIT").is_err());
+        assert!(validate_entry_name(".Git").is_err());
+        assert!(path_has_git_component(Path::new("/ws/.GIT/config")));
+        // On the default case-insensitive macOS volume ".GIT" is the .git folder.
+        assert!(fs_delete_to_trash(path_str(&root.join(".GIT"))).is_err());
+        assert!(fs_rename(
+            path_str(&root.join(".GIT/HEAD")),
+            path_str(&root.join("HEAD"))
+        )
+        .is_err());
+        assert!(root.join(".git/HEAD").is_file());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn read_grants_do_not_allow_file_operations() {
+        let root = temp_dir("ops-grant");
+        let outside = outside_dir("ops-grant-outside");
+        let granted = outside.join("print.go");
+        fs::write(&granted, "package fmt").unwrap();
+        crate::scope::grant_read(&granted);
+
+        assert!(fs_copy(path_str(&granted), path_str(&root), None).is_err());
+        assert!(fs_rename(path_str(&granted), path_str(&root.join("print.go"))).is_err());
+        assert!(fs_delete_to_trash(path_str(&granted)).is_err());
+        assert!(granted.is_file());
+        assert!(!root.join("print.go").exists());
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn hard_links_are_not_mistaken_for_case_renames() {
+        let root = temp_dir("rename-hardlink");
+        fs::write(root.join("a.md"), "x").unwrap();
+        fs::hard_link(root.join("a.md"), root.join("b.md")).unwrap();
+        let error =
+            fs_rename(path_str(&root.join("a.md")), path_str(&root.join("b.md"))).unwrap_err();
+        assert!(error.contains("已存在"), "unexpected error: {error}");
+        assert!(root.join("a.md").is_file());
+        let _ = fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn creates_files_and_folders_inside_scope() {

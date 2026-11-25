@@ -1,4 +1,5 @@
 import {
+  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -6,6 +7,7 @@ import {
   useState,
   type CSSProperties,
   type KeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
 } from "react";
 import clsx from "clsx";
 import {
@@ -30,8 +32,8 @@ import {
   TriangleAlert,
   X,
 } from "lucide-react";
-import type { FileNode, GitStatusEntry, Workspace } from "@/types";
-import { useT } from "@/i18n";
+import type { FileNode, GitFileStatus, GitStatusEntry, Language, Workspace } from "@/types";
+import { translate, useT } from "@/i18n";
 import { api, copyText, revealPath } from "@/lib/ipc";
 import { baseName, dirName } from "@/lib/path";
 import { isModPressed, isTauri, shortcut } from "@/lib/platform";
@@ -48,7 +50,14 @@ import {
   GIT_STATUS_KEY,
   sortFileNodes,
 } from "./gitStatus";
-import { requestExplorerFocus, takeExplorerFocus } from "./focus";
+import { takeExplorerFocus } from "./focus";
+import {
+  createListingOrder,
+  createPendingRefresh,
+  notePendingChange,
+  sameListing,
+  takePendingRefresh,
+} from "./treeRefresh";
 import type { FileOpParent, FileOpTarget } from "../file-ops/useFileOps";
 
 const EMPTY_PATHS: string[] = [];
@@ -156,6 +165,155 @@ function skeletonWidth(depth: number): string {
   return 34 + ((depth * 9 + 17) % 26) + "%";
 }
 
+function nodeKey(node: FileNode): string {
+  return "n:" + node.relPath;
+}
+
+/** Row callbacks; one stable object per tree so memoised rows never re-render for them. */
+interface NodeRowHandlers {
+  mouseDown: () => void;
+  click: (node: FileNode) => void;
+  doubleClick: (node: FileNode) => void;
+  contextMenu: (event: ReactMouseEvent<HTMLDivElement>, node: FileNode) => void;
+}
+
+interface NodeRowProps {
+  node: FileNode;
+  index: number;
+  depth: number;
+  revealIndex: number;
+  /** Chevron and folder glyph state (flips before a collapse animation ends). */
+  open: boolean;
+  loading: boolean;
+  reveal: boolean;
+  collapse: boolean;
+  leaving: boolean;
+  selected: boolean;
+  compareSelected: boolean;
+  focused: boolean;
+  fileStatus: GitFileStatus | null;
+  /** Folder summary dot, only shown when the row has no file badge. */
+  dirStatus: GitFileStatus | null;
+  dirCount: number;
+  language: Language;
+  handlers: NodeRowHandlers;
+}
+
+/**
+ * One file or folder row. Every prop is a primitive or a stable reference, so a
+ * tab switch, a git refresh or a silent listing refresh re-renders only the
+ * rows whose state changed instead of every row of a large tree.
+ */
+const NodeRow = memo(function NodeRow({
+  node,
+  index,
+  depth,
+  revealIndex,
+  open,
+  loading,
+  reveal,
+  collapse,
+  leaving,
+  selected,
+  compareSelected,
+  focused,
+  fileStatus,
+  dirStatus,
+  dirCount,
+  language,
+  handlers,
+}: NodeRowProps) {
+  const isDir = node.kind === "dir";
+  return (
+    <div
+      id={"explorer-row-" + index}
+      data-index={index}
+      data-rel={node.relPath}
+      role="treeitem"
+      aria-level={depth + 1}
+      aria-expanded={isDir ? open : undefined}
+      aria-selected={selected}
+      title={node.name}
+      className={clsx(
+        "explorer-row",
+        isDir && "is-dir",
+        selected && "is-active",
+        compareSelected && "is-compare-selected",
+        focused && "is-focused",
+        node.hidden && "is-hidden-file",
+        reveal && "is-revealing",
+        collapse && "is-collapsing",
+        leaving && "is-leaving",
+      )}
+      style={{ "--reveal-index": revealIndex } as CSSProperties}
+      onMouseDown={handlers.mouseDown}
+      onClick={() => handlers.click(node)}
+      onDoubleClick={() => handlers.doubleClick(node)}
+      onContextMenu={(event) => handlers.contextMenu(event, node)}
+    >
+      {depth > 0 ? (
+        <span className="explorer-guides" aria-hidden="true">
+          {Array.from({ length: depth }, (_, guide) => (
+            <span key={guide} className="explorer-guide" />
+          ))}
+        </span>
+      ) : null}
+      <span className={clsx("explorer-row__chevron", open && "is-open")}>
+        {isDir ? <ChevronRight size={12} strokeWidth={2.1} /> : null}
+      </span>
+      {isDir ? (
+        <span className={clsx("explorer-ic", "explorer-ic--dir", open && "is-open")}>
+          <span className="explorer-ic__glyph explorer-ic__glyph--closed" aria-hidden="true">
+            <FileTypeIcon name={node.name} isDir expanded={false} size={18} />
+          </span>
+          <span className="explorer-ic__glyph explorer-ic__glyph--open" aria-hidden="true">
+            <FileTypeIcon name={node.name} isDir expanded size={18} />
+          </span>
+        </span>
+      ) : (
+        <span className="explorer-ic">
+          <FileTypeIcon name={node.name} isDir={false} size={18} />
+        </span>
+      )}
+      <span className="explorer-name">{node.name}</span>
+      {loading ? <span className="explorer-row__loading" aria-hidden="true" /> : null}
+      {node.isSymlink ? (
+        <span className="explorer-symlink" title={translate(language, "explorer.symlink")}>
+          <Link2 size={10.5} strokeWidth={2} />
+        </span>
+      ) : null}
+      {compareSelected ? (
+        <span
+          className="explorer-compare-mark"
+          role="img"
+          aria-label={translate(language, "compare.selected")}
+          title={translate(language, "compare.selected")}
+        >
+          <GitCompareArrows size={11} strokeWidth={1.9} />
+        </span>
+      ) : null}
+      {fileStatus ? (
+        <span
+          className={clsx("explorer-badge", GIT_STATUS_CLASS[fileStatus])}
+          role="img"
+          aria-label={translate(language, GIT_STATUS_KEY[fileStatus])}
+          title={translate(language, GIT_STATUS_KEY[fileStatus])}
+        >
+          {GIT_STATUS_BADGE[fileStatus]}
+        </span>
+      ) : null}
+      {dirStatus ? (
+        <span
+          className={clsx("explorer-dot", GIT_STATUS_CLASS[dirStatus])}
+          role="img"
+          aria-label={translate(language, "explorer.changeCount", { count: dirCount })}
+          title={translate(language, "explorer.changeCount", { count: dirCount })}
+        />
+      ) : null}
+    </div>
+  );
+});
+
 export function ExplorerTree({
   workspace,
   onAddFolder,
@@ -192,9 +350,7 @@ export function ExplorerTree({
   const showIgnored = useAppStore((state) => state.settings.showIgnored);
   const storedEntries = useAppStore((state) => state.gitStatus[workspace.id]);
   const gitEntries = gitEntriesOverride ?? storedEntries;
-  // Bumped by the store whenever this workspace (or any root of the group)
-  // changed on disk.
-  const fsRevision = useAppStore((state) => state.fsRevision[workspace.id]) ?? 0;
+  const language = useAppStore((state) => state.settings.language);
   const activePath = useAppStore((state) => {
     const tab = state.tabs.find((item) => item.id === state.activeTabId);
     // Paths are absolute, so the active row can be matched without a root check.
@@ -205,6 +361,7 @@ export function ExplorerTree({
     () => [...ignorePatterns, ...workspace.ignore],
     [ignorePatterns, workspace.ignore],
   );
+  const ignoreKey = ignore.join("\u0000");
   const expandedSet = useMemo(() => new Set(expandedPaths), [expandedPaths]);
   const statusIndex = useMemo(() => buildGitStatusIndex(gitEntries), [gitEntries]);
 
@@ -212,8 +369,10 @@ export function ExplorerTree({
   // Latest listings without making the silent-refresh effect depend on `dirs`.
   const dirsRef = useRef(dirs);
   dirsRef.current = dirs;
-  const fsRefreshTimer = useRef<number | null>(null);
-  const [focusedIndex, setFocusedIndex] = useState(-1);
+  const [listingOrder] = useState(createListingOrder);
+  // Focus follows the row, not its position: a silent refresh that inserts
+  // rows above must not retarget Enter / ⌘C / ⌘X to a different file.
+  const [focusedKey, setFocusedKey] = useState<string | null>(null);
   const [keyboardFocus, setKeyboardFocus] = useState(false);
   // `node === null` is the tree background / root area: its menu only offers Paste.
   const [menu, setMenu] = useState<{ x: number; y: number; node: FileNode | null } | null>(null);
@@ -258,27 +417,54 @@ export function ExplorerTree({
     };
   }, []);
 
+  /**
+   * Store fresh listings in one update. A listing equal to the one on screen
+   * keeps its identity, so a refresh that found nothing new re-renders nothing.
+   * `onlyExisting` drops folders that left the cache meanwhile (a retry), whose
+   * own load replaces them.
+   */
+  const commitListings = useCallback(
+    (updates: { rel: string; nodes: FileNode[] }[], onlyExisting: boolean) => {
+      if (updates.length === 0) return;
+      setDirs((previous) => {
+        let next: Record<string, DirEntry> | null = null;
+        for (const { rel, nodes } of updates) {
+          const current = previous[rel];
+          if (onlyExisting && !current) continue;
+          if (current?.status === "ready" && sameListing(current.nodes, nodes)) continue;
+          next ??= { ...previous };
+          next[rel] = { status: "ready", nodes };
+        }
+        return next ?? previous;
+      });
+      for (const { rel } of updates) {
+        if (pendingReveals.current.delete(rel)) {
+          // Let the real rows commit first, then start their single entrance.
+          window.setTimeout(() => markRevealingRef.current(rel), 0);
+        }
+      }
+    },
+    [],
+  );
+
   const loadDir = useCallback(
     (rel: string) => {
       const gen = generation.current;
+      const ticket = listingOrder.next();
       setDirs((previous) => (previous[rel] ? previous : { ...previous, [rel]: { status: "loading" } }));
       api
         .listDir(treePath, rel, ignore, showIgnored)
         .then((nodes) => {
-          if (generation.current !== gen) return;
-          setDirs((previous) => ({ ...previous, [rel]: { status: "ready", nodes: sortFileNodes(nodes) } }));
-          if (pendingReveals.current.delete(rel)) {
-            // Let the real rows commit first, then start their single entrance.
-            window.setTimeout(() => markRevealingRef.current(rel), 0);
-          }
+          if (generation.current !== gen || !listingOrder.accept(rel, ticket)) return;
+          commitListings([{ rel, nodes: sortFileNodes(nodes) }], false);
         })
         .catch((error: unknown) => {
-          if (generation.current !== gen) return;
+          if (generation.current !== gen || !listingOrder.accept(rel, ticket)) return;
           const message = error instanceof Error ? error.message : String(error);
           setDirs((previous) => ({ ...previous, [rel]: { status: "error", message } }));
         });
     },
-    [treePath, ignore, showIgnored],
+    [commitListings, listingOrder, treePath, ignore, showIgnored],
   );
 
   useEffect(() => {
@@ -322,46 +508,75 @@ export function ExplorerTree({
   }, [dirs, expandedPaths, expandAllToken, setExpanded, stateKey]);
 
   /**
-   * Re-read one already-loaded directory in place. Unlike `loadDir` this never
-   * flips the entry to "loading", so external changes swap rows without a
+   * Re-read already-loaded directories in place. Unlike `loadDir` this never
+   * flips an entry to "loading", so external changes swap rows without a
    * skeleton flash, and a directory that vanished keeps its last rows until the
-   * user re-opens it.
+   * user re-opens it. All answers land in one update.
    */
-  const refreshDir = useCallback(
-    (rel: string) => {
+  const refreshDirs = useCallback(
+    (rels: readonly string[]) => {
+      if (rels.length === 0) return;
       const gen = generation.current;
-      api
-        .listDir(treePath, rel, ignore, showIgnored)
-        .then((nodes) => {
+      const reads = rels.map((rel) => {
+        const ticket = listingOrder.next();
+        return api.listDir(treePath, rel, ignore, showIgnored).then(
+          (nodes) => ({ rel, ticket, nodes }),
+          () => null,
+        );
+      });
+      void Promise.all(reads)
+        .then((results) => {
           if (generation.current !== gen) return;
-          setDirs((previous) =>
-            previous[rel]
-              ? { ...previous, [rel]: { status: "ready", nodes: sortFileNodes(nodes) } }
-              : previous,
-          );
+          const updates: { rel: string; nodes: FileNode[] }[] = [];
+          for (const result of results) {
+            if (!result || !listingOrder.accept(result.rel, result.ticket)) continue;
+            updates.push({ rel: result.rel, nodes: sortFileNodes(result.nodes) });
+          }
+          commitListings(updates, true);
         })
         .catch(() => undefined);
     },
-    [treePath, ignore, showIgnored],
+    [commitListings, listingOrder, treePath, ignore, showIgnored],
   );
+  const refreshDirsRef = useRef(refreshDirs);
+  refreshDirsRef.current = refreshDirs;
 
-  // Silent refresh on external changes: refetch every directory that is already
-  // on screen (root + expanded), keeping expansion, focus and scroll untouched.
-  // A short debounce coalesces bursts (a `git checkout` emits many batches).
+  // Silent refresh on external changes, keeping expansion, focus and scroll
+  // untouched. The store records the paths of each watcher batch; only the
+  // loaded folders those paths can affect are re-read (all of them when a
+  // batch cannot be narrowed down). A short debounce coalesces bursts (a `git
+  // checkout` emits many batches). Listening to the store directly means a
+  // batch does not re-render the tree by itself, and a tree that mounts after
+  // a change does not re-read what it has just loaded.
+  const workspaceId = workspace.id;
   useEffect(() => {
-    if (fsRevision === 0) return;
-    if (fsRefreshTimer.current !== null) window.clearTimeout(fsRefreshTimer.current);
-    fsRefreshTimer.current = window.setTimeout(() => {
-      fsRefreshTimer.current = null;
-      for (const rel of Object.keys(dirsRef.current)) refreshDir(rel);
-    }, 120);
+    const pending = createPendingRefresh();
+    let timer: number | null = null;
+    const unsubscribe = useAppStore.subscribe((state, previous) => {
+      if (state.fsRevision[workspaceId] === previous.fsRevision[workspaceId]) return;
+      const paths = state.fsChangedPaths[workspaceId];
+      // A revision bump without a new path list carries no detail.
+      notePendingChange(pending, paths !== previous.fsChangedPaths[workspaceId] ? paths : undefined);
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        timer = null;
+        refreshDirsRef.current(takePendingRefresh(pending, Object.keys(dirsRef.current)));
+      }, 120);
+    });
     return () => {
-      if (fsRefreshTimer.current !== null) {
-        window.clearTimeout(fsRefreshTimer.current);
-        fsRefreshTimer.current = null;
-      }
+      unsubscribe();
+      if (timer !== null) window.clearTimeout(timer);
     };
-  }, [fsRevision, refreshDir]);
+  }, [workspaceId]);
+
+  // New ignore rules (Settings, a reloaded workspace file) change what every
+  // loaded folder lists, and the tree is not remounted for them.
+  const listedIgnoreKey = useRef(ignoreKey);
+  useEffect(() => {
+    if (listedIgnoreKey.current === ignoreKey) return;
+    listedIgnoreKey.current = ignoreKey;
+    refreshDirs(Object.keys(dirsRef.current));
+  }, [ignoreKey, refreshDirs]);
 
   const retry = useCallback((rel: string) => {
     setDirs((previous) => {
@@ -392,7 +607,7 @@ export function ExplorerTree({
       }
       for (let index = 0; index < entry.nodes.length; index += 1) {
         const node = entry.nodes[index];
-        output.push({ type: "node", key: "n:" + node.relPath, node, depth, index });
+        output.push({ type: "node", key: nodeKey(node), node, depth, index });
         if (node.kind === "dir" && expandedSet.has(node.relPath)) visit(node.relPath, depth + 1);
       }
     };
@@ -400,31 +615,53 @@ export function ExplorerTree({
     return output;
   }, [dirs, expandedSet]);
 
+  const rowsRef = useRef(rows);
+  rowsRef.current = rows;
+  const rowIndexByKey = useMemo(() => {
+    const map = new Map<string, number>();
+    for (let index = 0; index < rows.length; index += 1) map.set(rows[index].key, index);
+    return map;
+  }, [rows]);
+  // Index the focused row had when it was last on screen.
+  const lastFocusedIndex = useRef(-1);
+  const resolvedIndex = focusedKey === null ? -1 : rowIndexByKey.get(focusedKey);
+  // A focused row that left the tree (deleted, or its folder collapsed) hands
+  // focus to whatever row now sits at its position, clamped to the last row.
+  const focusedIndex = resolvedIndex ?? Math.min(lastFocusedIndex.current, rows.length - 1);
+  const setFocusedIndex = useCallback((index: number) => {
+    setFocusedKey(rowsRef.current[index]?.key ?? null);
+  }, []);
+
+  useEffect(() => {
+    if (resolvedIndex === undefined) {
+      setFocusedKey(rows[focusedIndex]?.key ?? null);
+      return;
+    }
+    if (resolvedIndex >= 0) lastFocusedIndex.current = resolvedIndex;
+  }, [focusedIndex, resolvedIndex, rows]);
+
   // A file operation asks for its new row to be focused once this tree has it.
   // The request expires so a keyboard user is never yanked to a stale row.
   useEffect(() => {
-    const target = takeExplorerFocus(treePath);
+    const target = takeExplorerFocus((path) =>
+      rows.some((row) => row.type === "node" && row.node.path === path),
+    );
     if (!target) return;
-    const index = rows.findIndex((row) => row.type === "node" && row.node.path === target);
-    if (index < 0) {
-      requestExplorerFocus(target);
-      return;
-    }
-    setFocusedIndex(index);
+    const row = rows.find((item) => item.type === "node" && item.node.path === target);
+    if (!row) return;
+    setFocusedKey(row.key);
     setKeyboardFocus(true);
-  }, [rows, treePath]);
+  }, [rows]);
 
-  useEffect(() => {
-    setFocusedIndex((current) => (current >= rows.length ? rows.length - 1 : current));
-  }, [rows.length]);
-
+  // Follow focus moves only. Rows shifting under a focused row (a silent
+  // refresh above it) must not scroll the tree.
   useEffect(() => {
     if (focusedIndex < 0) return;
     const element = containerRef.current?.querySelector<HTMLElement>(
       '[data-index="' + focusedIndex + '"]',
     );
     element?.scrollIntoView({ block: "nearest" });
-  }, [focusedIndex, rows.length]);
+  }, [focusedKey]);
 
   const commitCollapse = useCallback(
     (path: string) => {
@@ -661,6 +898,35 @@ export function ExplorerTree({
     copiedTimer.current = window.setTimeout(() => setCopied(false), 1500);
   }, []);
 
+  // Rows call through a ref so the handler object never changes identity.
+  const activateRef = useRef(activate);
+  activateRef.current = activate;
+  const rowHandlers = useMemo<NodeRowHandlers>(
+    () => ({
+      // preventScroll: focusing a long tree otherwise scrolls it into view
+      // between mousedown and contextmenu, which makes a right-click open
+      // the menu for a neighbouring row.
+      mouseDown: () => containerRef.current?.focus({ preventScroll: true }),
+      click: (node) => {
+        setFocusedKey(nodeKey(node));
+        activateRef.current(node, false);
+      },
+      doubleClick: (node) => {
+        // Folders toggle on single click. Handling dblclick as
+        // "ensure expanded" made a quick second click cancel the
+        // collapse and replay the reveal — perceived as a refresh flash.
+        if (node.kind !== "dir") activateRef.current(node, true);
+      },
+      contextMenu: (event, node) => {
+        event.preventDefault();
+        event.stopPropagation();
+        setFocusedKey(nodeKey(node));
+        setMenu({ x: event.clientX, y: event.clientY, node });
+      },
+    }),
+    [],
+  );
+
   /** Where a paste should land for the focused row: folder itself, or a file's parent. */
   const pasteDirFor = (current: Row | null): string => {
     if (!current || current.type !== "node") return treePath;
@@ -892,7 +1158,8 @@ export function ExplorerTree({
       label: t("explorer.reveal"),
       icon: FolderSearch,
       disabled: !isTauri,
-      onSelect: () => void revealPath(node.path),
+      // A row whose file vanished since the last refresh fails quietly.
+      onSelect: () => void revealPath(node.path).catch(() => undefined),
     });
     items.push({
       id: "copy-path",
@@ -1082,120 +1349,30 @@ export function ExplorerTree({
           const node = row.node;
           const isDir = node.kind === "dir";
           const expanded = isDir && expandedSet.has(node.relPath);
-          // Chevron and folder glyph flip immediately; only children animate out.
-          const open = expanded && !collapsing.has(node.relPath);
-          const reveal = row.index < REVEAL_ANIMATION_LIMIT && directChildOfAny(node.relPath, revealing);
-          const collapse = insideAny(node.relPath, collapsing);
           const fileStatus = statusIndex.files.get(node.relPath);
-          const dirStatus = statusIndex.dirs.get(node.relPath);
-          const selected = node.path === activePath;
-          const compareSelected = !isDir && compareSelection?.path === node.path;
+          const dirStatus = fileStatus ? undefined : statusIndex.dirs.get(node.relPath);
           return (
-            <div
+            <NodeRow
               key={row.key}
-              id={"explorer-row-" + index}
-              data-index={index}
-              data-rel={node.relPath}
-              role="treeitem"
-              aria-level={row.depth + 1}
-              aria-expanded={isDir ? open : undefined}
-              aria-selected={selected}
-              title={node.name}
-              className={clsx(
-                "explorer-row",
-                isDir && "is-dir",
-                selected && "is-active",
-                compareSelected && "is-compare-selected",
-                index === focusedIndex && "is-focused",
-                node.hidden && "is-hidden-file",
-                reveal && "is-revealing",
-                collapse && "is-collapsing",
-                leavingRows.has(row.key) && "is-leaving",
-              )}
-              style={revealStyle}
-              // preventScroll: focusing a long tree otherwise scrolls it into view
-              // between mousedown and contextmenu, which makes a right-click open
-              // the menu for a neighbouring row.
-              onMouseDown={() => containerRef.current?.focus({ preventScroll: true })}
-              onClick={() => {
-                setFocusedIndex(index);
-                activate(node, false);
-              }}
-              onDoubleClick={() => {
-                // Folders toggle on single click. Handling dblclick as
-                // "ensure expanded" made a quick second click cancel the
-                // collapse and replay the reveal — perceived as a refresh flash.
-                if (!isDir) activate(node, true);
-              }}
-              onContextMenu={(event) => {
-                event.preventDefault();
-                event.stopPropagation();
-                setFocusedIndex(index);
-                setMenu({ x: event.clientX, y: event.clientY, node });
-              }}
-            >
-              {row.depth > 0 ? (
-                <span className="explorer-guides" aria-hidden="true">
-                  {Array.from({ length: row.depth }, (_, guide) => (
-                    <span key={guide} className="explorer-guide" />
-                  ))}
-                </span>
-              ) : null}
-              <span className={clsx("explorer-row__chevron", open && "is-open")}>
-                {isDir ? <ChevronRight size={12} strokeWidth={2.1} /> : null}
-              </span>
-              {isDir ? (
-                <span className={clsx("explorer-ic", "explorer-ic--dir", open && "is-open")}>
-                  <span className="explorer-ic__glyph explorer-ic__glyph--closed" aria-hidden="true">
-                    <FileTypeIcon name={node.name} isDir expanded={false} size={18} />
-                  </span>
-                  <span className="explorer-ic__glyph explorer-ic__glyph--open" aria-hidden="true">
-                    <FileTypeIcon name={node.name} isDir expanded size={18} />
-                  </span>
-                </span>
-              ) : (
-                <span className="explorer-ic">
-                  <FileTypeIcon name={node.name} isDir={false} size={18} />
-                </span>
-              )}
-              <span className="explorer-name">{node.name}</span>
-              {isDir && expanded && dirs[node.relPath]?.status === "loading" ? (
-                <span className="explorer-row__loading" aria-hidden="true" />
-              ) : null}
-              {node.isSymlink ? (
-                <span className="explorer-symlink" title={t("explorer.symlink")}>
-                  <Link2 size={10.5} strokeWidth={2} />
-                </span>
-              ) : null}
-              {compareSelected ? (
-                <span
-                  className="explorer-compare-mark"
-                  role="img"
-                  aria-label={t("compare.selected")}
-                  title={t("compare.selected")}
-                >
-                  <GitCompareArrows size={11} strokeWidth={1.9} />
-                </span>
-              ) : null}
-              {fileStatus ? (
-                <span
-                  className={clsx("explorer-badge", GIT_STATUS_CLASS[fileStatus.status])}
-                  role="img"
-                  aria-label={t(GIT_STATUS_KEY[fileStatus.status])}
-                  title={t(GIT_STATUS_KEY[fileStatus.status])}
-                >
-                  {GIT_STATUS_BADGE[fileStatus.status]}
-                </span>
-              ) : null}
-              {!fileStatus && dirStatus ? (
-                <span
-                  className={clsx("explorer-dot", GIT_STATUS_CLASS[dirStatus.status])}
-                  role="img"
-                  aria-label={t("explorer.changeCount", { count: dirStatus.count })}
-                  title={t("explorer.changeCount", { count: dirStatus.count })}
-                />
-              ) : null}
-            </div>
+              node={node}
+              index={index}
+              depth={row.depth}
+              revealIndex={revealIndex}
+              // Chevron and folder glyph flip immediately; only children animate out.
+              open={expanded && !collapsing.has(node.relPath)}
+              loading={expanded && dirs[node.relPath]?.status === "loading"}
+              reveal={row.index < REVEAL_ANIMATION_LIMIT && directChildOfAny(node.relPath, revealing)}
+              collapse={insideAny(node.relPath, collapsing)}
+              leaving={leavingRows.has(row.key)}
+              selected={node.path === activePath}
+              compareSelected={!isDir && compareSelection?.path === node.path}
+              focused={index === focusedIndex}
+              fileStatus={fileStatus?.status ?? null}
+              dirStatus={dirStatus?.status ?? null}
+              dirCount={dirStatus?.count ?? 0}
+              language={language}
+              handlers={rowHandlers}
+            />
           );
         })}
       </div>

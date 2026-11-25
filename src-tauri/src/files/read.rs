@@ -1,17 +1,35 @@
 //! Scoped directory listings and file reads.
 
 use globset::{Glob, GlobSet, GlobSetBuilder};
-use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::encoding::{classify, detect_eol};
+use super::encoding::{classify, detect_eol, read_prefix};
+use super::ignore_rules;
 use super::{BinaryFile, FileContent, FileNode};
 
 const FULL_READ_LIMIT: u64 = 2 * 1024 * 1024;
 const PARTIAL_READ: usize = 512 * 1024;
 
-fn build_globs(patterns: &[String]) -> GlobSet {
+/// Decodes file bytes without their BOM. A truncated read may end inside a
+/// multi-byte character; decoding it as an unfinished stream drops that
+/// fragment instead of ending the preview with U+FFFD.
+fn decode_text(encoding: &'static encoding_rs::Encoding, bytes: &[u8], truncated: bool) -> String {
+    if !truncated {
+        return encoding.decode_with_bom_removal(bytes).0.into_owned();
+    }
+    let mut decoder = encoding.new_decoder_with_bom_removal();
+    let capacity = decoder
+        .max_utf8_buffer_length(bytes.len())
+        .unwrap_or(bytes.len());
+    let mut text = String::with_capacity(capacity);
+    let _ = decoder.decode_to_string(bytes, &mut text, false);
+    text
+}
+
+/// Shared with the file watcher, so a change is dropped exactly when the tree
+/// would hide the path it touches.
+pub(crate) fn build_globs(patterns: &[String]) -> GlobSet {
     let mut builder = GlobSetBuilder::new();
     for pattern in patterns {
         let p = pattern.trim();
@@ -34,34 +52,18 @@ fn build_globs(patterns: &[String]) -> GlobSet {
         .unwrap_or_else(|_| GlobSetBuilder::new().build().unwrap())
 }
 
-fn build_gitignore(root: &Path) -> Option<Gitignore> {
-    let mut builder = GitignoreBuilder::new(root);
-    let candidate = root.join(".gitignore");
-    if candidate.is_file() {
-        builder.add(candidate);
-    }
-    builder.build().ok()
-}
-
+/// `rel` is workspace-relative on purpose: matched against an absolute path,
+/// the `**/build/**` glob of a "build" pattern also matches every ancestor, so
+/// a workspace that lives in ~/build/app would list and index nothing.
+/// The git rules come from the listed folder's chain (see `ignore_rules`); its
+/// ancestors are listed, so only the entry itself needs to be tested.
 fn is_ignored(
-    path: &Path,
-    root: &Path,
+    rel: &str,
     globs: &GlobSet,
-    gitignore: &Option<Gitignore>,
+    rules: &(ignore_rules::Outer, ignore_rules::Chain),
     is_dir: bool,
 ) -> bool {
-    if globs.is_match(path) {
-        return true;
-    }
-    if let Some(ga) = gitignore {
-        if let Ok(rel) = path.strip_prefix(root) {
-            let matched = ga.matched_path_or_any_parents(rel, is_dir);
-            if matched.is_ignore() {
-                return true;
-            }
-        }
-    }
-    false
+    globs.is_match(rel) || ignore_rules::hidden(&rules.0, &rules.1, rel, is_dir)
 }
 #[tauri::command]
 pub async fn fs_list_dir(
@@ -95,7 +97,15 @@ pub(crate) fn fs_list_dir_sync(
     }
 
     let globs = build_globs(&ignore);
-    let gitignore = build_gitignore(&root);
+    let rules = if show_ignored {
+        Default::default()
+    } else {
+        let folder = target.strip_prefix(&root).unwrap_or(Path::new(""));
+        (
+            ignore_rules::outer_rules(&root),
+            ignore_rules::chain_for(&root, &folder.to_string_lossy().replace('\\', "/")),
+        )
+    };
 
     let mut nodes: Vec<FileNode> = Vec::new();
     let entries = fs::read_dir(&target).map_err(|e| format!("无法读取目录（{e}）"))?;
@@ -112,16 +122,18 @@ pub(crate) fn fs_list_dir_sync(
         if name == ".DS_Store" && !show_ignored {
             continue;
         }
-        if !show_ignored && is_ignored(&path, &root, &globs, &gitignore, is_dir) {
+        // `target` is canonical and inside `root`, so its entries always strip.
+        let Ok(relative) = path.strip_prefix(&root) else {
+            continue;
+        };
+        let rel = relative.to_string_lossy().replace('\\', "/");
+        if !show_ignored && is_ignored(&rel, &globs, &rules, is_dir) {
             continue;
         }
-        // Follow symlinked directories only for metadata, never recurse automatically.
+        // DirEntry::metadata does not traverse symlinks, so a link reports its
+        // own size and is never recursed into.
         let metadata = entry.metadata().ok();
         let size = metadata.as_ref().map(|m| m.len()).unwrap_or(0);
-        let rel = path
-            .strip_prefix(&root)
-            .map(|p| p.to_string_lossy().replace('\\', "/"))
-            .unwrap_or_else(|_| name.clone());
         nodes.push(FileNode {
             name: name.clone(),
             path: path.to_string_lossy().to_string(),
@@ -133,13 +145,9 @@ pub(crate) fn fs_list_dir_sync(
         });
     }
 
-    nodes.sort_by(|a, b| {
-        let a_dir = a.kind == "dir";
-        let b_dir = b.kind == "dir";
-        b_dir
-            .cmp(&a_dir)
-            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-    });
+    // Folders first, then case-insensitive names. The key is computed once per
+    // entry instead of lowercasing both names in every comparison.
+    nodes.sort_by_cached_key(|node| (node.kind != "dir", node.name.to_lowercase()));
     Ok(nodes)
 }
 #[tauri::command]
@@ -163,7 +171,14 @@ pub(crate) fn fs_read_binary_sync(
     if size > limit {
         return Err(format!("文件过大（{size} bytes），无法在内存中预览"));
     }
-    let bytes = fs::read(&canonical).map_err(|e| format!("无法读取文件（{e}）"))?;
+    // One byte past the limit detects a file that grew after its size was read.
+    let bytes = read_prefix(&canonical, limit.saturating_add(1))?;
+    if bytes.len() as u64 > limit {
+        return Err(format!(
+            "文件过大（{} bytes），无法在内存中预览",
+            bytes.len()
+        ));
+    }
     let name = canonical
         .file_name()
         .map(|s| s.to_string_lossy().to_string())
@@ -208,26 +223,21 @@ pub(crate) fn fs_read_file_sync(
         .unwrap_or(0);
 
     let limit = max_bytes.unwrap_or(FULL_READ_LIMIT).max(64 * 1024);
-    let truncated = size > limit;
-    let bytes = if truncated {
-        let handle = fs::File::open(&canonical).map_err(|e| format!("无法打开文件（{e}）"))?;
-        use std::io::Read;
-        let mut buf = vec![0u8; PARTIAL_READ.min(limit as usize)];
-        let mut reader = std::io::BufReader::new(handle);
-        reader
-            .read_exact(&mut buf)
-            .or_else(|e| {
-                if e.kind() == std::io::ErrorKind::UnexpectedEof {
-                    Ok(())
-                } else {
-                    Err(e)
-                }
-            })
-            .map_err(|e| format!("无法读取文件（{e}）"))?;
-        buf
+    let partial = PARTIAL_READ.min(limit as usize);
+    // Reads are bounded by the bytes actually read, not by the earlier size: a
+    // file that shrank must not keep zero padding (read as binary), and one that
+    // grew past the limit must be reported truncated, because the editor only
+    // lets complete files be saved.
+    let budget = if size > limit {
+        partial as u64
     } else {
-        fs::read(&canonical).map_err(|e| format!("无法读取文件（{e}）"))?
+        limit.saturating_add(1)
     };
+    let mut bytes = read_prefix(&canonical, budget)?;
+    let truncated = size > limit || bytes.len() as u64 > limit;
+    if truncated {
+        bytes.truncate(partial);
+    }
 
     let kind = classify(&name, &bytes);
     let mut encoding = "UTF-8".to_string();
@@ -240,8 +250,7 @@ pub(crate) fn fs_read_file_sync(
         detector.feed(&bytes, !truncated);
         let enc = detector.guess(None, true);
         encoding = enc.name().to_string();
-        let (decoded, _) = enc.decode_with_bom_removal(&bytes);
-        let text = decoded.to_string();
+        let text = decode_text(enc, &bytes, truncated);
         lines = text.lines().count() as u32;
         eol = detect_eol(&text);
         content = Some(text);
@@ -283,11 +292,9 @@ pub(crate) fn fs_file_index_sync(
 
     let mut out: Vec<String> = Vec::new();
     let prune_globs = globs.clone();
-    let walker = ignore::WalkBuilder::new(&root)
-        .hidden(false)
-        .git_ignore(true)
-        .git_global(false)
-        .git_exclude(true)
+    let prune_root = root.clone();
+    let outer = ignore_rules::OuterFilter::new(&root);
+    let walker = ignore_rules::git_walk(&root)
         .follow_links(false)
         .max_depth(Some(48))
         .filter_entry(move |entry| {
@@ -295,6 +302,9 @@ pub(crate) fn fs_file_index_sync(
                 return true;
             }
             let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
+            if outer.hides(entry.path(), is_dir) {
+                return false;
+            }
             if !is_dir {
                 return true;
             }
@@ -302,7 +312,12 @@ pub(crate) fn fs_file_index_sync(
             if name == ".git" || name == ".hg" || name == ".svn" {
                 return false;
             }
-            !prune_globs.is_match(entry.path())
+            // Workspace-relative, like the explorer (see is_ignored).
+            let relative = entry
+                .path()
+                .strip_prefix(&prune_root)
+                .unwrap_or(entry.path());
+            !prune_globs.is_match(relative)
         })
         .build();
 
@@ -318,13 +333,14 @@ pub(crate) fn fs_file_index_sync(
         if is_dir {
             continue;
         }
-        if globs.is_match(path) {
-            continue;
-        }
-        let rel = match path.strip_prefix(&root) {
-            Ok(rel) => rel.to_string_lossy().replace('\\', "/"),
+        let relative = match path.strip_prefix(&root) {
+            Ok(relative) => relative,
             Err(_) => continue,
         };
+        if globs.is_match(relative) {
+            continue;
+        }
+        let rel = relative.to_string_lossy().replace('\\', "/");
         if rel.is_empty() || rel.starts_with(".git/") {
             continue;
         }
@@ -338,7 +354,7 @@ pub(crate) fn fs_file_index_sync(
 mod tests {
     use super::*;
 
-    use super::super::test_support::temp_dir;
+    use super::super::test_support::{path_str, temp_dir};
     use std::io::Write;
 
     #[test]
@@ -371,6 +387,67 @@ mod tests {
         )
         .unwrap();
         assert!(ignored_visible.iter().any(|node| node.name == "ignored"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    fn names(root: &Path, rel: &str) -> Vec<String> {
+        fs_list_dir_sync(path_str(root), rel.to_string(), Vec::new(), false)
+            .unwrap()
+            .into_iter()
+            .map(|node| node.name)
+            .collect()
+    }
+
+    #[test]
+    fn listing_honours_nested_gitignore_and_info_exclude() {
+        let root = temp_dir("git-rules");
+        fs::create_dir_all(root.join("pkg/gen")).unwrap();
+        fs::create_dir_all(root.join(".git/info")).unwrap();
+        fs::write(root.join(".gitignore"), "*.log\n").unwrap();
+        fs::write(root.join("pkg/.gitignore"), "gen/\n!keep.log\n").unwrap();
+        fs::write(root.join(".git/info/exclude"), "scratch.md\n").unwrap();
+        for file in [
+            "a.log",
+            "scratch.md",
+            "main.go",
+            "pkg/b.log",
+            "pkg/keep.log",
+            "pkg/x.go",
+        ] {
+            fs::write(root.join(file), "x").unwrap();
+        }
+        let top = names(&root, "");
+        assert!(top.contains(&"main.go".to_string()));
+        assert!(!top.contains(&"a.log".to_string()), "{top:?}");
+        assert!(
+            !top.contains(&"scratch.md".to_string()),
+            "exclude applies: {top:?}"
+        );
+        let pkg = names(&root, "pkg");
+        // The nested file hides gen/, the root one *.log; the deeper negation wins.
+        assert!(!pkg.contains(&"gen".to_string()), "{pkg:?}");
+        assert!(!pkg.contains(&"b.log".to_string()), "{pkg:?}");
+        assert!(pkg.contains(&"keep.log".to_string()), "{pkg:?}");
+        assert!(pkg.contains(&"x.go".to_string()));
+        // A nested rule does not apply above its folder.
+        fs::write(root.join("gen"), "x").unwrap();
+        assert!(names(&root, "").contains(&"gen".to_string()));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn edited_rules_apply_to_the_next_listing() {
+        let root = temp_dir("git-rules-edit");
+        fs::create_dir_all(root.join("pkg/build")).unwrap();
+        fs::write(root.join("pkg/.gitignore"), "build/\n").unwrap();
+        assert!(!names(&root, "pkg").contains(&"build".to_string()));
+        // Same length, possibly the same mtime: the explicit invalidation that
+        // the watcher performs makes the next listing parse the file again.
+        fs::write(root.join("pkg/.gitignore"), "other/\n").unwrap();
+        ignore_rules::invalidate(&root.join("pkg/.gitignore"));
+        assert!(names(&root, "pkg").contains(&"build".to_string()));
+        fs::remove_file(root.join("pkg/.gitignore")).unwrap();
+        assert!(names(&root, "pkg").contains(&"build".to_string()));
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -415,6 +492,49 @@ mod tests {
         assert!(content.size > 2 * 1024 * 1024);
         assert!(content.content.as_ref().map(|text| text.len()).unwrap_or(0) <= 512 * 1024);
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn truncated_utf8_text_does_not_end_in_a_replacement_character() {
+        let root = temp_dir("cut");
+        let path = root.join("wide.txt");
+        // 3-byte characters: 512 KiB is not a multiple of 3, so the cut lands
+        // inside a character.
+        fs::write(&path, "你".repeat(1_000_000)).unwrap();
+        let content = fs_read_file_sync(path.to_string_lossy().to_string(), None).unwrap();
+        assert!(content.truncated);
+        assert_eq!(content.encoding, "UTF-8");
+        let text = content.content.unwrap();
+        assert!(!text.is_empty());
+        assert!(text.chars().all(|character| character == '你'));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn ignore_patterns_match_workspace_relative_paths_only() {
+        // A workspace that lives below a folder named like an ignore pattern
+        // (~/build/app) must still list and index its own files.
+        let parent = temp_dir("ancestor");
+        let root = parent.join("build/app");
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(root.join("src/main.rs"), "fn main() {}").unwrap();
+        fs::create_dir_all(root.join("build")).unwrap();
+        fs::write(root.join("build/out.o"), "x").unwrap();
+        let workspace = root.to_string_lossy().to_string();
+        let ignore = vec!["build".to_string(), "*.log".to_string()];
+        fs::write(root.join("src/debug.log"), "x").unwrap();
+
+        let nodes =
+            fs_list_dir_sync(workspace.clone(), String::new(), ignore.clone(), false).unwrap();
+        let names: Vec<&str> = nodes.iter().map(|node| node.name.as_str()).collect();
+        assert_eq!(names, vec!["src"]);
+        let src = fs_list_dir_sync(workspace.clone(), "src".into(), ignore.clone(), false).unwrap();
+        let names: Vec<&str> = src.iter().map(|node| node.name.as_str()).collect();
+        assert_eq!(names, vec!["main.rs"]);
+
+        let files = fs_file_index_sync(workspace, ignore, None).unwrap();
+        assert_eq!(files, vec!["src/main.rs".to_string()]);
+        let _ = fs::remove_dir_all(&parent);
     }
 
     #[test]
@@ -475,6 +595,73 @@ mod tests {
         assert!(files.contains(&"src/main.rs".to_string()));
         assert!(!files.iter().any(|path| path.starts_with("node_modules/")));
         assert!(!files.iter().any(|path| path.starts_with(".git/")));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    fn index(root: &Path) -> Vec<String> {
+        fs_file_index_sync(path_str(root), Vec::new(), None).unwrap()
+    }
+
+    #[test]
+    fn a_workspace_inside_a_repository_reads_the_rules_from_its_top() {
+        let repo = temp_dir("outer-repo");
+        git2::Repository::init(&repo).unwrap();
+        fs::create_dir_all(repo.join(".git/info")).unwrap();
+        fs::write(repo.join(".gitignore"), "app/secret.txt\n*.log\n").unwrap();
+        fs::write(repo.join(".git/info/exclude"), "scratch.md\n").unwrap();
+        let root = repo.join("app");
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(root.join("src/.gitignore"), "!keep.log\n").unwrap();
+        for file in [
+            "secret.txt",
+            "a.log",
+            "scratch.md",
+            "main.go",
+            "src/b.log",
+            "src/keep.log",
+            "src/x.go",
+        ] {
+            fs::write(root.join(file), "x").unwrap();
+        }
+        crate::scope::register(&root);
+
+        let top = names(&root, "");
+        assert!(top.contains(&"main.go".to_string()) && top.contains(&"src".to_string()));
+        for hidden in ["secret.txt", "a.log", "scratch.md"] {
+            assert!(!top.contains(&hidden.to_string()), "{hidden}: {top:?}");
+        }
+        let src = names(&root, "src");
+        assert!(!src.contains(&"b.log".to_string()), "{src:?}");
+        assert!(
+            src.contains(&"keep.log".to_string()),
+            "nested negation wins: {src:?}"
+        );
+
+        let files = index(&root);
+        for shown in ["main.go", "src/x.go", "src/keep.log"] {
+            assert!(files.contains(&shown.to_string()), "{shown}: {files:?}");
+        }
+        for hidden in ["secret.txt", "a.log", "scratch.md", "src/b.log"] {
+            assert!(!files.contains(&hidden.to_string()), "{hidden}: {files:?}");
+        }
+        let _ = fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn a_folder_outside_any_repository_applies_its_gitignore_files() {
+        let root = temp_dir("plain-rules");
+        fs::create_dir_all(root.join("sub/gen")).unwrap();
+        fs::write(root.join(".gitignore"), "out.txt\n").unwrap();
+        fs::write(root.join("sub/.gitignore"), "gen/\n").unwrap();
+        for file in ["out.txt", "keep.txt", "sub/a.go", "sub/gen/b.go"] {
+            fs::write(root.join(file), "x").unwrap();
+        }
+        assert!(!names(&root, "").contains(&"out.txt".to_string()));
+        assert!(!names(&root, "sub").contains(&"gen".to_string()));
+        let files = index(&root);
+        assert!(files.contains(&"keep.txt".to_string()) && files.contains(&"sub/a.go".to_string()));
+        assert!(!files.contains(&"out.txt".to_string()), "{files:?}");
+        assert!(!files.contains(&"sub/gen/b.go".to_string()), "{files:?}");
         let _ = fs::remove_dir_all(&root);
     }
 }

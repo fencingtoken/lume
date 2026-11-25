@@ -37,8 +37,14 @@ pub struct WorkspaceSpecInfo {
     pub name: Option<String>,
 }
 
+/// Runs off the main thread: resolving the folder and opening its repository
+/// can stall on a slow or network volume, and launch reopens every workspace.
 #[tauri::command]
-pub fn workspace_open(path: String) -> Result<WorkspaceInfo, String> {
+pub async fn workspace_open(path: String) -> Result<WorkspaceInfo, String> {
+    crate::blocking::run(move || workspace_open_sync(&path)).await
+}
+
+fn workspace_open_sync(path: &str) -> Result<WorkspaceInfo, String> {
     let canonical =
         std::fs::canonicalize(path.trim()).map_err(|e| format!("无法访问该路径（{e}）"))?;
     if !canonical.is_dir() {
@@ -58,16 +64,7 @@ pub fn workspace_open(path: String) -> Result<WorkspaceInfo, String> {
     if let Ok(repo) = git2::Repository::discover(&canonical) {
         is_git = true;
         git_root = repo.workdir().map(|p| p.to_string_lossy().to_string());
-        branch = repo
-            .head()
-            .ok()
-            .and_then(|head| head.shorthand().map(|s| s.to_string()))
-            .filter(|s| !s.is_empty());
-        if branch.is_none() {
-            if let Ok(head) = repo.head() {
-                branch = head.target().map(|oid| oid.to_string()[..8].to_string());
-            }
-        }
+        branch = head_label(&repo);
     }
 
     Ok(WorkspaceInfo {
@@ -80,11 +77,37 @@ pub fn workspace_open(path: String) -> Result<WorkspaceInfo, String> {
     })
 }
 
+/// HEAD as git_info labels it, so the branch shown right after opening does
+/// not change on the first git refresh: the branch name, the short commit id
+/// of a detached HEAD (whose shorthand is just "HEAD"), or the branch an
+/// unborn HEAD points at in a repository without commits.
+fn head_label(repo: &git2::Repository) -> Option<String> {
+    let label = match repo.head() {
+        Ok(head) if head.is_branch() => head.shorthand().map(str::to_string),
+        Ok(head) => head
+            .target()
+            .map(|oid| oid.to_string().chars().take(7).collect()),
+        Err(_) => repo.find_reference("HEAD").ok().and_then(|head| {
+            head.symbolic_target().map(|target| {
+                target
+                    .strip_prefix("refs/heads/")
+                    .unwrap_or(target)
+                    .to_string()
+            })
+        }),
+    };
+    label.filter(|label| !label.is_empty())
+}
+
+/// Stays synchronous: the renderer fires close without awaiting it, and a
+/// close that ran after a quick reopen of the same folder would drop the new
+/// scope.
 #[tauri::command]
 pub fn workspace_close(path: String) -> Result<(), String> {
-    let canonical =
-        std::fs::canonicalize(path.trim()).map_err(|e| format!("无法访问该路径（{e}）"))?;
-    crate::scope::unregister(&canonical);
+    // A folder that was deleted, renamed or unmounted no longer canonicalises,
+    // but its root must still leave the scope; unregister falls back to the
+    // path the renderer stored (the canonical path workspace_open returned).
+    crate::scope::unregister(Path::new(path.trim()));
     Ok(())
 }
 
@@ -949,6 +972,68 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    fn commit_file(repo: &git2::Repository, name: &str) -> git2::Oid {
+        let workdir = repo.workdir().unwrap().to_path_buf();
+        std::fs::write(workdir.join(name), "lume\n").unwrap();
+        let mut index = repo.index().unwrap();
+        index.add_path(Path::new(name)).unwrap();
+        index.write().unwrap();
+        let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+        let signature = git2::Signature::now("Lume", "lume@example.com").unwrap();
+        let parents: Vec<git2::Commit> = repo
+            .head()
+            .ok()
+            .and_then(|head| head.peel_to_commit().ok())
+            .into_iter()
+            .collect();
+        let parents: Vec<&git2::Commit> = parents.iter().collect();
+        repo.commit(Some("HEAD"), &signature, &signature, "add", &tree, &parents)
+            .unwrap()
+    }
+
+    #[test]
+    fn branch_label_matches_git_info_for_unborn_and_detached_heads() {
+        let root = unique_dir("branch");
+        let mut options = git2::RepositoryInitOptions::new();
+        options.initial_head("main");
+        let repo = git2::Repository::init_opts(&root, &options).unwrap();
+        let path = root.to_string_lossy().to_string();
+
+        let unborn = workspace_open_sync(&path).unwrap();
+        assert!(unborn.is_git);
+        assert_eq!(unborn.git_branch.as_deref(), Some("main"));
+
+        let oid = commit_file(&repo, "a.md");
+        assert_eq!(
+            workspace_open_sync(&path).unwrap().git_branch.as_deref(),
+            Some("main")
+        );
+
+        repo.set_head_detached(oid).unwrap();
+        let detached = workspace_open_sync(&path).unwrap();
+        let short: String = oid.to_string().chars().take(7).collect();
+        assert_eq!(detached.git_branch, Some(short));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn closing_a_vanished_folder_still_removes_its_scope() {
+        let root = unique_dir("vanished");
+        let folder = root.join("docs");
+        std::fs::create_dir_all(&folder).unwrap();
+        let info = workspace_open_sync(&folder.to_string_lossy()).unwrap();
+        std::fs::remove_dir_all(&folder).unwrap();
+
+        workspace_close(info.path.clone()).unwrap();
+
+        // Recreated at the same path, the folder must not be readable again.
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("note.md"), "secret").unwrap();
+        assert!(!crate::scope::is_allowed(&folder.join("note.md")));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

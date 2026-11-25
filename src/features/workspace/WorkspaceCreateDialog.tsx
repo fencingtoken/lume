@@ -34,8 +34,17 @@ export function WorkspaceCreateDialog() {
     setError(null);
   }, [draft]);
 
+  const pickFailed = (failure: unknown) =>
+    setError(failure instanceof Error ? failure.message : String(failure));
+
   const addFolder = async () => {
-    const picked = await pickFolder(nativeDialogTitle("添加文件夹到工作区", "Add Folder to Workspace"));
+    let picked: string | null;
+    try {
+      picked = await pickFolder(nativeDialogTitle("添加文件夹到工作区", "Add Folder to Workspace"));
+    } catch (failure) {
+      pickFailed(failure);
+      return;
+    }
     if (!picked) return;
     const path = normalizeSlashes(picked);
     if (folders.some((folder) => folder.path === path)) return;
@@ -53,7 +62,13 @@ export function WorkspaceCreateDialog() {
   };
 
   const choosePath = async () => {
-    const picked = await pickSaveFile(nativeDialogTitle("保存工作区文件", "Save Workspace File"), savePath);
+    let picked: string | null;
+    try {
+      picked = await pickSaveFile(nativeDialogTitle("保存工作区文件", "Save Workspace File"), savePath);
+    } catch (failure) {
+      pickFailed(failure);
+      return;
+    }
     if (!picked) return;
     setSavePath(picked);
     setCustomPath(true);

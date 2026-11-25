@@ -77,6 +77,7 @@ export function SearchPanel() {
   const ignorePatterns = useAppStore((state) => state.settings.ignorePatterns);
   const refreshToken = useAppStore((state) => state.refreshToken);
   const searchFocusToken = useAppStore((state) => state.searchFocusToken);
+  const searchRequest = useAppStore((state) => state.searchRequest);
 
   const [query, setQuery] = useState("");
   const [replaceText, setReplaceText] = useState("");
@@ -107,6 +108,22 @@ export function SearchPanel() {
     () => [...ignorePatterns, ...(workspace?.ignore ?? [])],
     [ignorePatterns, workspace?.ignore],
   );
+
+  // A programmatic request (Find All References) replaces the query and its
+  // options, and runs even when the same text is already showing. The user's
+  // exclude filter stays as it was.
+  useEffect(() => {
+    if (!searchRequest) return;
+    setQuery(searchRequest.query);
+    setCaseSensitive(searchRequest.caseSensitive);
+    setWholeWord(searchRequest.wholeWord);
+    setRegex(searchRequest.regex);
+    setInclude(searchRequest.include);
+    if (searchRequest.include) setIncludeOpen(true);
+    setCollapsed(new Set());
+    setRetryToken((token) => token + 1);
+    useAppStore.getState().consumeSearchRequest(searchRequest.token);
+  }, [searchRequest]);
 
   // Focus the field whenever the lead opens the search view (or re-triggers it).
   useEffect(() => {

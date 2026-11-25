@@ -1,10 +1,11 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Workspace } from "@/types";
-import { useT, type TFn } from "@/i18n";
+import { useT } from "@/i18n";
 import { baseName, dirName, relativePath } from "@/lib/path";
 import { rootPathForFile, rootsOf, useAppStore } from "@/store/appStore";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { PromptDialog } from "./PromptDialog";
+import { destinationParts, localizedError, validateDestination, validateName } from "./validate";
 import { requestExplorerFocus } from "../explorer/focus";
 
 export interface FileOpTarget {
@@ -32,39 +33,6 @@ function isSameOrInside(path: string, base: string): boolean {
   return path === base || path.startsWith(base + "/");
 }
 
-function localizedError(t: TFn, error: unknown): string {
-  const message = error instanceof Error ? error.message : String(error);
-  if (message === "EMPTY_NAME") return t("file.invalidName");
-  if (message.includes("已存在")) return t("file.exists");
-  if (message.includes(".git")) return t("file.reserved");
-  if (message.includes("根目录")) return t("file.rootProtected");
-  if (message.includes("outside")) return t("file.outsideScope");
-  if (message.includes("自身")) return t("file.moveIntoSelf");
-  if (message.includes("目标文件夹不存在")) return t("file.notFolder");
-  return message;
-}
-
-function validateName(t: TFn, value: string): string | null {
-  const name = value.trim();
-  if (!name || name === "." || name === ".." || /[\\/]/.test(name) || name.includes("\0")) {
-    return t("file.invalidName");
-  }
-  if (name.length > 255) return t("file.invalidName");
-  if (name === ".git") return t("file.reserved");
-  return null;
-}
-
-function validateDestination(t: TFn, value: string): string | null {
-  const raw = value.trim();
-  if (raw === "" || raw === "." || raw === "./") return null;
-  if (raw.startsWith("/") || /^[A-Za-z]:[\\/]/.test(raw)) return t("file.invalidDest");
-  const parts = raw.replace(/\\/g, "/").split("/").filter(Boolean);
-  if (parts.some((part) => part === ".." || part === "." || part === ".git")) {
-    return t("file.invalidDest");
-  }
-  return null;
-}
-
 interface UseFileOpsOptions {
   /** Null while no workspace is open; every action becomes a no-op. */
   workspace: Workspace | null;
@@ -83,6 +51,15 @@ export function useFileOps({ workspace, openCreatedFile }: UseFileOpsOptions) {
   const { createFile, createFolder, renamePath, movePath, deletePath } = useAppStore.getState();
   const [prompt, setPrompt] = useState<PromptState | null>(null);
   const [confirm, setConfirm] = useState<{ target: FileOpTarget } | null>(null);
+
+  // A dialog holds paths of the workspace it was opened for. A switch while
+  // it is up (a menu command, a dropped folder) must not submit those paths
+  // against the next workspace or bring the dialog back on return.
+  const workspaceId = workspace?.id ?? null;
+  useEffect(() => {
+    setPrompt(null);
+    setConfirm(null);
+  }, [workspaceId]);
 
   const rootFor = useCallback(
     (path: string) => (workspace ? rootPathForFile(workspace, path) : ""),
@@ -186,12 +163,11 @@ export function useFileOps({ workspace, openCreatedFile }: UseFileOpsOptions) {
   const submitMove = async (value: string) => {
     if (!workspace || !prompt || prompt.mode !== "move" || !prompt.target) return;
     const rootPath = rootFor(prompt.target.path);
-    const raw = value.trim();
-    const parts =
-      raw === "" || raw === "." || raw === "./"
-        ? []
-        : raw.replace(/\\/g, "/").split("/").filter(Boolean);
+    const parts = destinationParts(value);
     const destination = parts.length > 0 ? rootPath + "/" + parts.join("/") : rootPath;
+    // Like an unchanged rename: the entry already lives there, so there is
+    // nothing to move (and no "renamed" notice for a no-op).
+    if (destination === dirName(prompt.target.path)) return;
     if (
       prompt.target.kind === "dir" &&
       (destination === prompt.target.path || destination.startsWith(prompt.target.path + "/"))

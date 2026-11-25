@@ -5,6 +5,7 @@
 //! command registration surface; the implementation is split by behaviour.
 
 mod encoding;
+pub(crate) mod ignore_rules;
 mod ops;
 mod read;
 mod types;
@@ -24,6 +25,7 @@ pub use read::{
     __tauri_command_name_fs_read_binary, __tauri_command_name_fs_read_file,
 };
 pub use read::{fs_file_index, fs_list_dir, fs_read_binary, fs_read_file};
+pub(crate) use read::build_globs;
 pub use types::{BinaryFile, FileContent, FileNode, WriteResult};
 pub use write::fs_write;
 pub use write::{__cmd__fs_write, __tauri_command_name_fs_write};

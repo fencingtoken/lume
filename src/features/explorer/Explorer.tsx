@@ -237,12 +237,17 @@ export function Explorer() {
     setExpanded(workspace.id, []);
   }, [setExpanded, workspace]);
 
+  // The file index lists workspace-relative paths; tabs and reads need the
+  // absolute path (a relative one resolved against the app's working directory).
+  const workspacePath = workspace?.path ?? null;
   const selectResult = useCallback(
-    (path: string, preview: boolean) => {
+    (relPath: string, preview: boolean) => {
+      if (!workspacePath) return;
+      const path = workspacePath.replace(/\/+$/, "") + "/" + relPath;
       if (preview) openFile(path, { preview: true });
       else openFile(path);
     },
-    [openFile],
+    [openFile, workspacePath],
   );
 
   const onFilterKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -272,7 +277,7 @@ export function Explorer() {
       event.preventDefault();
       event.stopPropagation();
       const result = results[Math.max(0, selectedIndex)] ?? results[0];
-      if (result) openFile(result.path);
+      if (result) selectResult(result.path, false);
     }
   };
 
@@ -437,7 +442,7 @@ export function Explorer() {
                   variant="ghost"
                   size="sm"
                   style={{ width: "100%" }}
-                  onClick={() => void revealPath(singleFile)}
+                  onClick={() => void revealPath(singleFile).catch(() => undefined)}
                 >
                   <FolderOpen size={13} strokeWidth={1.8} />
                   {t("workspace.reveal")}

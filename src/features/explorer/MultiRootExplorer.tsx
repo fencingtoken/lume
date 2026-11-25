@@ -236,7 +236,7 @@ export function MultiRootExplorer({ workspace }: MultiRootExplorerProps) {
       icon: FolderOpen,
       disabled: !workspace.specPath,
       onSelect: () => {
-        if (workspace.specPath) void revealPath(workspace.specPath);
+        if (workspace.specPath) void revealPath(workspace.specPath).catch(() => undefined);
       },
     },
     { id: "group-sep-2", separator: true },
@@ -270,7 +270,7 @@ export function MultiRootExplorer({ workspace }: MultiRootExplorerProps) {
           id: "reveal-root",
           label: t("workspace.reveal"),
           icon: FolderOpen,
-          onSelect: () => void revealPath(rootMenuRoot.path),
+          onSelect: () => void revealPath(rootMenuRoot.path).catch(() => undefined),
         },
         { id: "root-sep-2", separator: true },
         {
