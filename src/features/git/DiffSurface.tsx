@@ -357,7 +357,7 @@ export const DiffSurface = forwardRef<DiffSurfaceHandle, DiffSurfaceProps>(funct
           "&.cm-focused": { outline: "none" },
           ".cm-scroller": {
             fontFamily: "var(--git-code-font, var(--font-mono))",
-            fontSize: "var(--git-code-size, 12.75px)",
+            fontSize: "var(--git-code-size, var(--fs-code))",
             lineHeight: "1.55",
           },
           ".cm-content": {
@@ -373,7 +373,7 @@ export const DiffSurface = forwardRef<DiffSurfaceHandle, DiffSurfaceProps>(funct
           },
           ".cm-lineNumbers .cm-gutterElement": {
             padding: "0 9px 0 12px",
-            fontSize: "11.5px",
+            fontSize: "var(--fs-11)",
           },
           ".cm-activeLine": { backgroundColor: "transparent" },
           ".cm-activeLineGutter": { backgroundColor: "transparent" },

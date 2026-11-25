@@ -36,7 +36,7 @@
   padding: 0 8px 0 10px;
   border-radius: var(--radius-sm);
   color: var(--text-2);
-  font-size: 13.5px;
+  font-size: var(--fs-13);
   line-height: 30px;
   cursor: default;
   -webkit-user-select: none;
@@ -181,7 +181,12 @@
   color: var(--text);
 }
 
-.explorer-row.is-hidden-file .explorer-name,
+/* Hidden files read quieter through colour, not opacity, so the name keeps
+   secondary-text contrast; the icon may fade further. */
+.explorer-row.is-hidden-file .explorer-name {
+  color: var(--text-3);
+}
+
 .explorer-row.is-hidden-file .explorer-ic {
   opacity: 0.58;
 }
@@ -316,7 +321,7 @@
   background: var(--surface-3);
   color: var(--text-2);
   font-family: var(--font-ui);
-  font-size: 9.5px;
+  font-size: var(--fs-10);
   font-weight: 760;
   font-variant-numeric: tabular-nums;
   line-height: 1;
@@ -400,13 +405,13 @@
 
 .explorer-row--error {
   color: var(--git-deleted);
-  font-size: 12.5px;
+  font-size: var(--fs-13);
   gap: 7px;
 }
 
 .explorer-row--empty {
   color: var(--text-3);
-  font-size: 12.5px;
+  font-size: var(--fs-13);
   font-style: italic;
 }
 
@@ -423,7 +428,7 @@
   padding: 0 4px;
   border-radius: var(--radius-xs);
   color: var(--accent);
-  font-size: 10.5px;
+  font-size: var(--fs-12);
   line-height: 18px;
   transition: background 120ms var(--ease);
 }

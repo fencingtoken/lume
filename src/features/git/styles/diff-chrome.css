@@ -34,7 +34,7 @@
 }
 
 .diff-head__name {
-  font-size: 12.8px;
+  font-size: var(--fs-13);
   font-weight: 600;
   color: var(--text);
   white-space: nowrap;
@@ -47,12 +47,12 @@
   white-space: nowrap;
   color: var(--text-3);
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: var(--fs-12);
 }
 
 .diff-head__status,
 .commit-diff__status {
-  font-size: 10.8px;
+  font-size: var(--fs-11);
   color: var(--text-3);
   white-space: nowrap;
 }
@@ -69,7 +69,7 @@
   background: var(--surface);
   color: var(--text-3);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--fs-10);
   font-weight: 600;
 }
 
@@ -109,7 +109,7 @@
   align-items: center;
   gap: 7px;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--fs-11);
   white-space: nowrap;
 }
 
@@ -151,7 +151,7 @@
   padding: 0 3px;
   color: var(--text-3);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--fs-11);
   font-variant-numeric: tabular-nums;
   text-align: center;
   white-space: nowrap;
@@ -184,7 +184,7 @@
   background: var(--surface);
   color: var(--text-2);
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: var(--fs-11);
 }
 
 .diff-commit-chip:hover {
@@ -211,7 +211,7 @@
   height: 100%;
   padding: 40px 24px;
   color: var(--text-3);
-  font-size: 12px;
+  font-size: var(--fs-12);
   text-align: center;
 }
 
@@ -224,7 +224,7 @@
 }
 
 .diff-state__title {
-  font-size: 12.5px;
+  font-size: var(--fs-17);
   font-weight: 600;
   color: var(--text);
 }
@@ -234,7 +234,7 @@
   margin: 0;
   color: var(--text-3);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--fs-12);
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
@@ -251,7 +251,7 @@
   background: var(--surface-2);
   color: var(--text-3);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--fs-11);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

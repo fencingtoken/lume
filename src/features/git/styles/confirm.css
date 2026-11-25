@@ -9,7 +9,7 @@
   gap: 6px 10px;
   align-items: start;
   color: var(--text-2);
-  font-size: 12px;
+  font-size: var(--fs-13);
   line-height: 1.6;
 }
 

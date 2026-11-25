@@ -32,9 +32,9 @@
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  font-size: 11.5px;
+  font-size: var(--fs-11);
   font-weight: 600;
-  letter-spacing: 0.1em;
+  letter-spacing: var(--tracking-label);
   text-transform: uppercase;
   color: var(--text-3);
 }
@@ -55,7 +55,7 @@
   border-radius: 999px;
   background: var(--surface-2);
   color: var(--text-3);
-  font-size: 11.5px;
+  font-size: var(--fs-11);
   line-height: 16px;
   font-variant-numeric: tabular-nums;
 }
@@ -106,7 +106,7 @@
 }
 
 .explorer-filterbar .lm-textfield__input {
-  font-size: 12px;
+  font-size: var(--fs-13);
 }
 
 .explorer-filter-clear {

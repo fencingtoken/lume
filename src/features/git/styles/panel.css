@@ -21,7 +21,7 @@
 }
 
 .git-head__title {
-  font-size: 12.5px;
+  font-size: var(--fs-15);
   font-weight: 600;
   letter-spacing: 0.01em;
   color: var(--text);
@@ -34,7 +34,7 @@
   margin-top: 4px;
   min-width: 0;
   color: var(--text-3);
-  font-size: 11px;
+  font-size: var(--fs-11);
 }
 
 .git-head__branch {
@@ -58,7 +58,7 @@
   padding: 0 4px;
   border-radius: 4px;
   font-family: var(--font-mono);
-  font-size: 9.5px;
+  font-size: var(--fs-10);
   line-height: 1;
 }
 
@@ -78,7 +78,7 @@
   border: 1px solid var(--border);
   border-radius: 999px;
   color: var(--text-3);
-  font-size: 9px;
+  font-size: var(--fs-11);
   line-height: 14px;
   white-space: nowrap;
 }
@@ -129,7 +129,7 @@
   white-space: nowrap;
   text-overflow: ellipsis;
   color: var(--text);
-  font-size: 11px;
+  font-size: var(--fs-13);
   font-weight: 620;
 }
 
@@ -140,7 +140,7 @@
   white-space: nowrap;
   text-overflow: ellipsis;
   color: var(--text-3);
-  font-size: 9.5px;
+  font-size: var(--fs-11);
 }
 
 .git-root-count {
@@ -150,7 +150,7 @@
   border-radius: 999px;
   background: var(--surface-3);
   color: var(--text-2);
-  font-size: 9.5px;
+  font-size: var(--fs-10);
   line-height: 15px;
   font-variant-numeric: tabular-nums;
 }
@@ -162,7 +162,7 @@
 .git-root-empty {
   padding: 7px 10px;
   color: var(--text-3);
-  font-size: 10.5px;
+  font-size: var(--fs-12);
 }
 
 .git-root-selector {
@@ -183,7 +183,7 @@
   background: transparent;
   color: var(--text-3);
   font: inherit;
-  font-size: 10.5px;
+  font-size: var(--fs-11);
   cursor: pointer;
   transition: color 120ms var(--ease), background 120ms var(--ease), border-color 120ms var(--ease);
 }
@@ -236,7 +236,7 @@
   background: var(--surface-3);
   color: var(--text-2);
   font-family: var(--font-mono);
-  font-size: 9.5px;
+  font-size: var(--fs-10);
   font-weight: 500;
 }
 
@@ -254,7 +254,7 @@
   gap: 8px;
   padding: 34px 12px;
   color: var(--text-3);
-  font-size: 11.5px;
+  font-size: var(--fs-12);
 }
 
 .git-clean {
@@ -280,14 +280,14 @@
 }
 
 .git-clean__title {
-  font-size: 12.5px;
+  font-size: var(--fs-17);
   font-weight: 600;
   color: var(--text);
 }
 
 .git-clean__hint {
   max-width: 216px;
-  font-size: 11.5px;
+  font-size: var(--fs-12);
   line-height: 1.5;
   color: var(--text-3);
 }
@@ -355,9 +355,9 @@
 }
 
 .git-group__label {
-  font-size: 10.5px;
+  font-size: var(--fs-11);
   font-weight: 550;
-  letter-spacing: 0.045em;
+  letter-spacing: var(--tracking-label);
   text-transform: uppercase;
   color: var(--text-3);
 }
@@ -370,7 +370,7 @@
   padding: 1px 5px;
   border-radius: var(--radius-sm);
   color: var(--text-3);
-  font-size: 10px;
+  font-size: var(--fs-11);
   line-height: 16px;
   white-space: nowrap;
   transition:
@@ -395,7 +395,7 @@
   margin-left: auto;
   color: var(--text-3);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--fs-11);
 }
 
 .git-group__rows {
@@ -439,7 +439,7 @@
   border-radius: 4px;
   background: var(--surface);
   font-family: var(--font-mono);
-  font-size: 9.5px;
+  font-size: var(--fs-10);
   font-weight: 600;
   line-height: 1;
   color: var(--text-3);
@@ -496,7 +496,7 @@
   background: var(--surface-3);
   color: var(--text-2);
   font-family: var(--font-ui);
-  font-size: 10.5px;
+  font-size: var(--fs-10);
   font-weight: 750;
   box-shadow: inset 0 0 0 1.5px currentColor;
 }
@@ -550,7 +550,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12.2px;
+  font-size: var(--fs-13);
   color: var(--text);
 }
 
@@ -561,7 +561,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text-3);
-  font-size: 10.6px;
+  font-size: var(--fs-12);
   text-align: right;
   direction: rtl;
 }
@@ -581,7 +581,7 @@
   padding: 0 12px;
   border-top: 1px solid var(--border);
   color: var(--text-3);
-  font-size: 10px;
+  font-size: var(--fs-11);
   overflow: hidden;
 }
 
@@ -599,6 +599,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--font-mono);
-  font-size: 9.5px;
+  font-size: var(--fs-11);
 }
 

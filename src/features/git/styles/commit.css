@@ -25,7 +25,7 @@
 }
 
 .commit-head__summary {
-  font-size: 15.5px;
+  font-size: var(--fs-15);
   font-weight: 600;
   line-height: 1.3;
   letter-spacing: -0.01em;
@@ -51,7 +51,7 @@
 
 .commit-head__count {
   color: var(--text-3);
-  font-size: 11.2px;
+  font-size: var(--fs-11);
 }
 
 .commit-head__refs {
@@ -62,7 +62,7 @@
 .commit-head__refs .git-ref {
   max-width: 220px;
   height: 18px;
-  font-size: 10.4px;
+  font-size: var(--fs-10);
 }
 
 .commit-head__body {
@@ -72,7 +72,7 @@
   overflow: auto;
   color: var(--text-2);
   font-family: var(--font-ui);
-  font-size: 12.3px;
+  font-size: var(--fs-13);
   line-height: 1.6;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -107,12 +107,12 @@
   gap: 9px;
   min-width: 0;
   color: var(--text-2);
-  font-size: 11.8px;
+  font-size: var(--fs-12);
 }
 
 .commit-meta__row--muted {
   color: var(--text-3);
-  font-size: 11.2px;
+  font-size: var(--fs-11);
 }
 
 .commit-avatar {
@@ -125,7 +125,7 @@
   border-radius: 7px;
   background: var(--accent-soft);
   color: var(--accent);
-  font-size: 12px;
+  font-size: var(--fs-12);
   font-weight: 600;
 }
 
@@ -138,7 +138,7 @@
 
 .commit-meta__author {
   color: var(--text);
-  font-size: 12px;
+  font-size: var(--fs-12);
   font-weight: 550;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -147,7 +147,7 @@
 
 .commit-meta__email {
   color: var(--text-3);
-  font-size: 10.6px;
+  font-size: var(--fs-11);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -155,13 +155,13 @@
 
 .commit-meta__relative {
   margin-left: auto;
-  font-size: 10.3px;
+  font-size: var(--fs-11);
   color: var(--text-3);
 }
 
 .commit-meta__parents {
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: var(--fs-11);
 }
 
 .commit-meta__hash {
@@ -177,7 +177,7 @@
   min-width: 0;
   color: var(--text-2);
   font-family: var(--font-mono);
-  font-size: 9.8px;
+  font-size: var(--fs-11);
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
@@ -199,15 +199,15 @@
   padding: 9px 8px 6px;
   background: var(--bg-elev);
   color: var(--text-3);
-  font-size: 10.5px;
+  font-size: var(--fs-11);
   font-weight: 550;
-  letter-spacing: 0.04em;
+  letter-spacing: var(--tracking-label);
   text-transform: uppercase;
 }
 
 .commit-files__count {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--fs-11);
   letter-spacing: 0;
 }
 
@@ -256,7 +256,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text);
-  font-size: 12.1px;
+  font-size: var(--fs-13);
 }
 
 .commit-file__dir {
@@ -266,7 +266,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text-3);
-  font-size: 10.3px;
+  font-size: var(--fs-12);
   text-align: right;
   direction: rtl;
 }
@@ -278,7 +278,7 @@
   flex: 0 0 auto;
   color: var(--text-3);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--fs-11);
 }
 
 .commit-diff {
@@ -308,7 +308,7 @@
 
 .commit-diff__name {
   color: var(--text);
-  font-size: 12.5px;
+  font-size: var(--fs-13);
   font-weight: 600;
   white-space: nowrap;
 }
@@ -320,7 +320,7 @@
   white-space: nowrap;
   color: var(--text-3);
   font-family: var(--font-mono);
-  font-size: 10.3px;
+  font-size: var(--fs-12);
 }
 
 .commit-diff__actions {

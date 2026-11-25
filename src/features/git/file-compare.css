@@ -39,7 +39,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
+  font-size: var(--fs-13);
   font-weight: 580;
 }
 
@@ -50,7 +50,7 @@
   white-space: nowrap;
   color: var(--text-3);
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: var(--fs-12);
 }
 
 .file-compare__swap {
