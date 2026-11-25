@@ -6,6 +6,7 @@ mod files;
 mod git;
 mod go_nav;
 mod protocol;
+mod py_nav;
 mod scope;
 mod search;
 mod terminal;
@@ -164,6 +165,8 @@ pub fn run() {
             files::fs_delete_to_trash,
             go_nav::go_resolve_import,
             go_nav::go_find_symbols,
+            py_nav::py_resolve_import,
+            py_nav::py_find_symbols,
             search::search_text,
             git::git_info,
             git::git_status,

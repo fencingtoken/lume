@@ -62,6 +62,7 @@ import {
   findLocalDeclaration,
   parseGoImportEntries,
   parseGoImports,
+  parsePythonImports,
 } from "./symbols";
 import { JsonToolbarGroup } from "./json/JsonToolbar";
 import { JsonTree } from "./json/JsonTreeView";
@@ -980,6 +981,54 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
         }
       }
 
+      // Python: resolve the imported module first, then search its def/class
+      // declarations. Local modules stay in the workspace; site-packages
+      // sources open in a read-only external tab.
+      if (path.endsWith(".py") && isTauri) {
+        const pythonImports = parsePythonImports(text);
+        const prefix = view.state.sliceDoc(view.state.doc.lineAt(word.from).from, word.from);
+        const qualifier = /([A-Za-z_]\w*)\s*\.\s*$/.exec(prefix)?.[1];
+        const target = pythonImports.symbols.get(name) ??
+          (qualifier ? pythonImports.qualifiers.get(qualifier) : undefined);
+        if (target) {
+          event.preventDefault();
+          const point = { x: event.clientX, y: event.clientY };
+          void (async () => {
+            try {
+              const resolved = await api.pyResolveImport(
+                workspace.path,
+                path,
+                target.module,
+                target.level,
+              );
+              const root = resolved.path ?? resolved.dir;
+              if (!root) {
+                setToast(tRef.current("code.definitionNotFound"));
+                return;
+              }
+              const pyHits = await api.pyFindSymbols(
+                root,
+                target.importedName ?? name,
+              );
+              if (pyHits.length === 0) {
+                setToast(tRef.current("code.definitionNotFound"));
+                return;
+              }
+              const candidates: DefinitionCandidate[] = pyHits.map((hit) => ({
+                path: hit.path,
+                line: hit.line,
+                label: hit.path.split("/").pop() + " : " + hit.line,
+                external: resolved.external,
+              }));
+              if (candidates.length === 1) openDefinitionCandidate(candidates[0]);
+              else setDefinitionMenu({ ...point, hits: candidates.slice(0, 20) });
+            } catch {
+              setToast(tRef.current("code.definitionNotFound"));
+            }
+          })();
+          return true;
+        }
+      }
       const local = extractCodeSymbols(path, text).filter(
         (symbol) => symbol.name === name && symbol.line !== localLine,
       );

@@ -14,6 +14,8 @@ import type {
   GitStatusEntry,
   GoImportResolution,
   GoSymbolHit,
+  PyImportResolution,
+  PySymbolHit,
   PersistedState,
   SearchOptions,
   SearchResult,
@@ -162,6 +164,15 @@ export const api = {
     invoke<GoImportResolution>("go_resolve_import", { workspacePath, filePath, importPath }),
   goFindSymbols: (dir: string, name: string) =>
     invoke<GoSymbolHit[]>("go_find_symbols", { dir, name }),
+  pyResolveImport: (workspacePath: string, filePath: string, module: string, level: number) =>
+    invoke<PyImportResolution>("py_resolve_import", {
+      workspacePath,
+      filePath,
+      module,
+      level,
+    }),
+  pyFindSymbols: (path: string, name: string) =>
+    invoke<PySymbolHit[]>("py_find_symbols", { path, name }),
   gitInfo: (workspacePath: string) => invoke<GitInfo | null>("git_info", { workspacePath }),
   gitStatus: (workspacePath: string, ignore: string[]) =>
     invoke<GitStatusEntry[]>("git_status", { workspacePath, ignore }),

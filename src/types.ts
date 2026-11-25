@@ -388,6 +388,23 @@ export interface GoImportResolution {
   packageName?: string | null;
 }
 
+/** A Python import resolved by the native module lookup. */
+export interface PyImportResolution {
+  path: string | null;
+  dir: string | null;
+  external: boolean;
+  module: string;
+}
+
+/** One Python declaration found in a module/package. */
+export interface PySymbolHit {
+  path: string;
+  line: number;
+  column: number;
+  preview: string;
+  kind: string;
+}
+
 /** One declaration found in a resolved Go package directory. */
 export interface GoSymbolHit {
   path: string;

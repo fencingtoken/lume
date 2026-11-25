@@ -337,6 +337,52 @@ export interface GoImportEntry {
   path: string;
 }
 
+
+export interface PythonImportTarget {
+  module: string;
+  level: number;
+  /** Original imported name when the code uses an alias. */
+  importedName?: string;
+}
+
+export interface PythonImports {
+  qualifiers: Map<string, PythonImportTarget>;
+  symbols: Map<string, PythonImportTarget>;
+}
+
+/** Parse Python import/from-import statements into alias tables. */
+export function parsePythonImports(text: string): PythonImports {
+  const qualifiers = new Map<string, PythonImportTarget>();
+  const symbols = new Map<string, PythonImportTarget>();
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.replace(/#.*$/, "").trim();
+    if (!line) continue;
+    const from = /^from\s+(\.*)([A-Za-z_][\w.]*)?\s+import\s+(.+)$/.exec(line);
+    if (from) {
+      const level = from[1].length;
+      const module = from[2] ?? "";
+      for (const part of from[3].split(",")) {
+        const match = /^([A-Za-z_]\w*)(?:\s+as\s+([A-Za-z_]\w*))?$/.exec(part.trim());
+        if (!match) continue;
+        const importedName = match[1];
+        const localName = match[2] ?? importedName;
+        if (!module) continue;
+        symbols.set(localName, { module, level, importedName });
+      }
+      continue;
+    }
+    const plain = /^import\s+(.+)$/.exec(line);
+    if (!plain) continue;
+    for (const part of plain[1].split(",")) {
+      const match = /^([A-Za-z_][\w.]*)(?:\s+as\s+([A-Za-z_]\w*))?$/.exec(part.trim());
+      if (!match) continue;
+      const module = match[1];
+      const localName = match[2] ?? module.split(".")[0];
+      qualifiers.set(localName, { module, level: 0 });
+    }
+  }
+  return { qualifiers, symbols };
+}
 /** Parse Go imports while preserving whether the alias was explicit. */
 export function parseGoImportEntries(text: string): GoImportEntry[] {
   const entries: GoImportEntry[] = [];
