@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { extractCodeSymbols } from "./symbols";
-import type { CodeSymbol } from "./symbols";
+import { extractCodeSymbols } from "@/features/codeintel/symbols";
+import type { CodeSymbol } from "@/features/codeintel/symbols";
 
 /** One line per symbol: indentation by depth, kind, name and detail. */
 function outline(text: string, path = "main.go"): string[] {

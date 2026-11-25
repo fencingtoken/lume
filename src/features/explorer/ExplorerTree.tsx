@@ -50,7 +50,7 @@ import {
   GIT_STATUS_KEY,
   sortFileNodes,
 } from "./gitStatus";
-import { takeExplorerFocus } from "./focus";
+import { takeExplorerFocus } from "@/lib/explorerFocus";
 import {
   createListingOrder,
   createPendingRefresh,

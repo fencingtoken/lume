@@ -57,21 +57,21 @@ import { FindPanel } from "./FindPanel";
 import { errorMessage, useDraftPersistence, useFileSave } from "./useFileSave";
 import { readClipboard, viewerMenuItems } from "./contextMenu";
 import { definitionKindIcon } from "./definitionKinds";
-import { providerFor, type DefinitionLocation } from "./definitionProvider";
-import { symbolCardExtension } from "./goHover";
+import { providerFor, type DefinitionLocation } from "@/features/codeintel/provider/definitionProvider";
+import { symbolCardExtension } from "@/features/codeintel/doc/hoverCard";
 import {
   lineTextAt,
   offsetToCodePointColumn,
   resolveColumnOffset,
-} from "./jumpTarget";
-import { goBack, goForward, recordJumpOrigin, registerCodeNavigator } from "./navigation";
+} from "@/features/codeintel/jumpTarget";
+import { goBack, goForward, recordJumpOrigin, registerCodeNavigator } from "@/features/navigation/navigation";
 import { jsonFlavorForPath, type JsonFlavor } from "./json/jsonFlavor";
 import { useOutlineStore } from "@/features/viewer/markdown/outlineStore";
 import {
   declarationPattern,
   extractCodeSymbols,
   findLocalDeclaration,
-} from "./symbols";
+} from "@/features/codeintel/symbols";
 import { JsonToolbarGroup } from "./json/JsonToolbar";
 import { JsonTree } from "./json/JsonTreeView";
 import { buildJsonTree, type JsonTreeModel } from "./json/jsonTree";

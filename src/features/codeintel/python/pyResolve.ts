@@ -11,7 +11,7 @@
 // literals. When the receiver of an attribute cannot be typed, the resolver
 // falls back to name-only candidates flagged as approximate.
 import type { PyImportResolution, PyNameResolution, PySymbolHit } from "@/types";
-import type { DefinitionLocation, DefinitionResult, HoverInfo } from "./definitionProvider";
+import type { DefinitionLocation, DefinitionResult, HoverInfo } from "../provider/definitionProvider";
 import {
   analyzePy,
   enclosingPyClass,

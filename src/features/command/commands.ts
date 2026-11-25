@@ -30,7 +30,7 @@ import type { TKey } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { THEME_IDS, resolveTheme } from "@/lib/theme";
 import { isMac } from "@/lib/platform";
-import { goBack, goForward } from "@/features/viewer/code/navigation";
+import { goBack, goForward } from "@/features/navigation/navigation";
 import type { ThemeId } from "@/types";
 
 export type CommandGroup = "navigation" | "view" | "workspace" | "appearance" | "help";

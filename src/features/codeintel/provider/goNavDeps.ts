@@ -1,24 +1,30 @@
 import { api } from "@/lib/ipc";
 import { rootPathForFile, rootsOf } from "@/store/appStore";
 import type { Workspace } from "@/types";
-import type { PyNavDeps } from "./pyResolve";
+import type { GoNavDeps } from "../go/goResolve";
 
 /**
- * Native lookups for the Python resolver, bound to the roots of one
- * workspace. Every lookup degrades to "no result" instead of rejecting: a
- * failed call (or a command missing from an older build) must never break
- * the click.
+ * Native lookups for the Go resolver, bound to the roots of one workspace.
+ * The Rust side may predate some commands, so every lookup degrades to "no
+ * result" instead of rejecting: a failed call must never break the click.
  */
-export function pyNavDeps(getWorkspace: () => Workspace): PyNavDeps {
+export function goNavDeps(getWorkspace: () => Workspace): GoNavDeps {
   const rootFor = (file: string) => rootPathForFile(getWorkspace(), file);
   return {
-    resolveImport: (module, level, fromFile) =>
+    resolveImport: (importPath, fromFile) =>
       api
-        .pyResolveImport(rootFor(fromFile), fromFile, module, level)
-        .catch(() => ({ path: null, dir: null, external: false, module })),
-    findSymbols: (path, name, options) => api.pyFindSymbols(path, name, options).catch(() => []),
-    resolveName: (name, fromFile) =>
-      api.pyResolveName(rootFor(fromFile), fromFile, name).catch(() => ({ module: null, symbols: [] })),
+        .goResolveImport(rootFor(fromFile), fromFile, importPath)
+        .catch(() => ({ dir: null, external: false, importPath, module: null })),
+    resolveQualifier: (qualifier, fromFile) =>
+      api.goResolveQualifier(rootFor(fromFile), fromFile, qualifier).catch(() => null),
+    findSymbols: (dir, name, options) =>
+      api
+        .goFindSymbols(dir, name, options.includeMethods, {
+          owner: options.owner,
+          includeTests: options.includeTests,
+        })
+        .catch(() => []),
+    packageEntry: (dir) => api.goPackageEntry(dir).catch(() => null),
     searchWorkspace: async (pattern) => {
       const workspace = getWorkspace();
       const settled = await Promise.allSettled(
@@ -31,7 +37,7 @@ export function pyNavDeps(getWorkspace: () => Workspace): PyNavDeps {
               regex: true,
               caseSensitive: true,
               wholeWord: false,
-              include: "*.py,*.pyi",
+              include: "*.go",
               exclude: null,
               ignore: workspace.ignore ?? [],
               maxResults: 20,

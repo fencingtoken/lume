@@ -27,7 +27,7 @@ import {
 import {
   isCodeSymbolPath,
   type CodeSymbolKind,
-} from "@/features/viewer/code/symbols";
+} from "@/features/codeintel/symbols";
 import "./outline.css";
 
 function cssEscape(value: string): string {

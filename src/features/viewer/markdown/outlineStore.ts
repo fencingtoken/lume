@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { CodeSymbol } from "@/features/viewer/code/symbols";
+import type { CodeSymbol } from "@/features/codeintel/symbols";
 import type { Heading } from "./markdown";
 
 /**

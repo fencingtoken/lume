@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { useAppStore } from "@/store/appStore";
 import { isMac, isModPressed } from "@/lib/platform";
 import { resolveTheme, THEME_IDS } from "@/lib/theme";
-import { goBack, goForward } from "@/features/viewer/code/navigation";
+import { goBack, goForward } from "@/features/navigation/navigation";
 
 const isTypingTarget = (target: EventTarget | null): boolean => {
   if (!(target instanceof HTMLElement)) return false;

@@ -6,7 +6,7 @@ import { rootPathForFile, rootsOf, useAppStore } from "@/store/appStore";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { PromptDialog } from "./PromptDialog";
 import { destinationParts, localizedError, validateDestination, validateName } from "./validate";
-import { requestExplorerFocus } from "../explorer/focus";
+import { requestExplorerFocus } from "@/lib/explorerFocus";
 
 export interface FileOpTarget {
   path: string;

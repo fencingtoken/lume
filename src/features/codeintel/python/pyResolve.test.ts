@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { PyImportResolution, PyNameResolution, PySymbolHit } from "@/types";
-import type { DefinitionResult } from "./definitionProvider";
+import type { DefinitionResult } from "../provider/definitionProvider";
 import { createPyResolver } from "./pyResolve";
 import type { PyNavDeps } from "./pyResolve";
 

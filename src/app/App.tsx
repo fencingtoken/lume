@@ -23,7 +23,7 @@ import { TerminalPanel } from "@/features/terminal/TerminalPanel";
 import { Logo } from "@/ui/Logo";
 import type { FsChangeEvent } from "@/types";
 import { isMarkdownPath } from "@/lib/language";
-import { isCodeSymbolPath } from "@/features/viewer/code/symbols";
+import { isCodeSymbolPath } from "@/features/codeintel/symbols";
 import { isTauri } from "@/lib/platform";
 import { translate, useT } from "@/i18n";
 import { api } from "@/lib/ipc";

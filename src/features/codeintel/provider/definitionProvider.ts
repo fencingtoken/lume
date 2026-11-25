@@ -1,9 +1,9 @@
 import { isTauri } from "@/lib/platform";
 import type { Workspace } from "@/types";
 import { goNavDeps } from "./goNavDeps";
-import { createGoResolver } from "./goResolve";
+import { createGoResolver } from "../go/goResolve";
 import { pyNavDeps } from "./pyNavDeps";
-import { createPyResolver } from "./pyResolve";
+import { createPyResolver } from "../python/pyResolve";
 
 /**
  * Language-neutral seam between the code viewer and a static definition

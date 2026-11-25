@@ -49,7 +49,7 @@ import {
   normalizePersistedDrafts,
   tabDraftKey,
 } from "@/lib/drafts";
-import { requestExplorerFocus } from "@/features/explorer/focus";
+import { requestExplorerFocus } from "@/lib/explorerFocus";
 import { isRestorableTarget, keepsScheduledWrite, stableGitInfo, stableGitStatus } from "@/store/storeHelpers";
 
 export interface WorkspaceCreateFolder {

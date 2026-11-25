@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { requestExplorerFocus, takeExplorerFocus } from "./focus";
+import { requestExplorerFocus, takeExplorerFocus } from "./explorerFocus";
 
 const rows = (...paths: string[]) => (path: string) => paths.includes(path);
 
