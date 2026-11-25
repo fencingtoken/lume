@@ -9,6 +9,21 @@
   --radius-lg: 13px;
   --radius-xl: 18px;
 
+  /* ---------- type scale ----------
+     10 badges/kbd only (never readable content) · 11 meta, status bar,
+     uppercase section labels · 12 secondary UI (paths, hints, counts) ·
+     13 rows, menus, tabs, settings rows · 15 panel titles · 17/22 modal
+     and empty-state headings. Whole pixels only. --fs-code follows the
+     code font size setting where a viewer sets --code-font-size. */
+  --fs-10: 10px;
+  --fs-11: 11px;
+  --fs-12: 12px;
+  --fs-13: 13px;
+  --fs-15: 15px;
+  --fs-17: 17px;
+  --fs-22: 22px;
+  --tracking-label: 0.06em;
+
   --titlebar-h: 46px;
   --statusbar-h: 26px;
   --rail-w: 62px;
@@ -66,8 +81,9 @@
   --surface-2: #1b1f27;
   --surface-3: #232833;
   --text: #e9e4db;
-  --text-2: #a29c92;
-  --text-3: #6f6a62;
+  /* >= 4.5:1 on every surface up to --surface-3 (was #a29c92 / #6f6a62). */
+  --text-2: #b0aaa1;
+  --text-3: #959087;
   --border: #23262e;
   --border-strong: #333844;
   --accent: #e3a267;
@@ -123,8 +139,9 @@
   --surface-2: #1b1f27;
   --surface-3: #232833;
   --text: #e9e4db;
-  --text-2: #a29c92;
-  --text-3: #6f6a62;
+  /* >= 4.5:1 on every surface up to --surface-3 (was #a29c92 / #6f6a62). */
+  --text-2: #b0aaa1;
+  --text-3: #959087;
   --border: #23262e;
   --border-strong: #333844;
   --accent: #e3a267;
@@ -167,8 +184,9 @@
   --surface-2: #18202b;
   --surface-3: #202a37;
   --text: #e3e9f0;
-  --text-2: #99a6b5;
-  --text-3: #697785;
+  /* >= 4.5:1 on every surface up to --surface-3 (was #99a6b5 / #697785). */
+  --text-2: #a2aebc;
+  --text-3: #87939f;
   --border: #1e2833;
   --border-strong: #2d3a48;
   --accent: #6aa6e0;
@@ -220,8 +238,10 @@
   --surface-2: #f2ece1;
   --surface-3: #eae2d4;
   --text: #2b2621;
-  --text-2: #6d655a;
-  --text-3: #9b9285;
+  /* Secondary text meets 4.5:1 on every surface up to --surface-3; --text-2 moves down one step so
+     the two greys stay distinct. Was #6d655a / #9b9285 (2.6:1). */
+  --text-2: #5c544b;
+  --text-3: #6a635a;
   --border: #e5dccd;
   --border-strong: #d6c9b6;
   --accent: #b0632c;
@@ -277,8 +297,10 @@
   --surface-2: #eceff2;
   --surface-3: #e2e6eb;
   --text: #1e252b;
-  --text-2: #5c6873;
-  --text-3: #8c97a3;
+  /* Secondary text meets 4.5:1 on every surface up to --surface-3; --text-2 moves down one step so
+     the two greys stay distinct. Was #5c6873 / #8c97a3 (2.6:1). */
+  --text-2: #4d5862;
+  --text-3: #5d6670;
   --border: #e1e6eb;
   --border-strong: #cdd5dd;
   --accent: #2f7d78;
@@ -336,6 +358,14 @@
 :root {
   --ui-scale: 1;
   --doc-scale: 1;
+}
+
+/* A custom property that references another is resolved where it is
+   declared, so --fs-code is re-declared on every element whose inline style
+   sets --code-font-size (CodeViewer, MarkdownViewer). */
+:root,
+[style*="--code-font-size"] {
+  --fs-code: var(--code-font-size, 13px);
 }
 
 /* RGB triples for materials (alpha compositing without color-mix, for older WebKit). */

@@ -21,7 +21,7 @@
   height: 100%;
   padding: 24px;
   color: var(--text-3);
-  font-size: 12px;
+  font-size: var(--fs-12);
 }
 
 .boot-screen {
@@ -37,13 +37,13 @@
 
 .boot-screen__name {
   font-family: var(--font-serif);
-  font-size: 24px;
+  font-size: var(--fs-22);
   letter-spacing: 0.01em;
   color: var(--text);
 }
 
 .boot-screen__hint {
-  font-size: 12px;
+  font-size: var(--fs-12);
   color: var(--text-3);
   animation: lm-fade-in 800ms var(--ease) infinite alternate;
 }
@@ -51,7 +51,7 @@
 .boot-screen__error {
   max-width: 460px;
   text-align: center;
-  font-size: 12px;
+  font-size: var(--fs-12);
   color: var(--git-deleted);
 }
 

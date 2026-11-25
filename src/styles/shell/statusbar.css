@@ -78,7 +78,7 @@
   backdrop-filter: var(--material-blur);
   -webkit-backdrop-filter: var(--material-blur);
   color: var(--text-3);
-  font-size: 11px;
+  font-size: var(--fs-11);
   -webkit-user-select: none;
   user-select: none;
   z-index: 20;
@@ -112,7 +112,7 @@
   background: var(--surface);
   box-shadow: var(--shadow-3);
   color: var(--text);
-  font-size: 12px;
+  font-size: var(--fs-12);
   animation: lm-pop-in 260ms var(--ease-spring) both;
 }
 
@@ -200,7 +200,7 @@
   border-radius: 999px;
   background: var(--accent-soft);
   color: var(--accent);
-  font-size: 9.5px;
+  font-size: var(--fs-10);
   font-weight: 600;
 }
 
@@ -210,7 +210,7 @@
   align-items: center;
   gap: 1px;
   color: var(--text-3);
-  font-size: 9.5px;
+  font-size: var(--fs-10);
 }
 
 .statusbar__path {
@@ -222,6 +222,5 @@
 
 .statusbar__muted {
   color: var(--text-3);
-  opacity: 0.7;
 }
 

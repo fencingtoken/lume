@@ -13,7 +13,7 @@ body,
 
 body {
   font-family: var(--font-ui);
-  font-size: 13px;
+  font-size: var(--fs-13);
   line-height: 1.45;
   letter-spacing: -0.008em;
   background: var(--bg);
@@ -122,7 +122,7 @@ kbd {
   border-radius: var(--radius-xs);
   background: var(--surface-2);
   color: var(--text-2);
-  font-size: 10.5px;
+  font-size: var(--fs-10);
   line-height: 1;
   font-weight: 500;
   white-space: nowrap;
@@ -147,7 +147,7 @@ kbd {
   box-shadow: var(--shadow-2);
   backdrop-filter: var(--material-blur);
   -webkit-backdrop-filter: var(--material-blur);
-  font-size: 11px;
+  font-size: var(--fs-11);
   line-height: 1.35;
   letter-spacing: -0.005em;
   white-space: nowrap;
@@ -193,7 +193,7 @@ kbd {
   box-shadow: var(--shadow-2);
   backdrop-filter: var(--material-blur);
   -webkit-backdrop-filter: var(--material-blur);
-  font-size: 11px;
+  font-size: var(--fs-11);
   line-height: 1.35;
   letter-spacing: -0.005em;
   white-space: nowrap;

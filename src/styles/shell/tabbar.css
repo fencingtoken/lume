@@ -73,7 +73,7 @@
   border-radius: 7px;
   border: 1px solid transparent;
   color: var(--text-2);
-  font-size: 12px;
+  font-size: var(--fs-13);
   line-height: 1;
   animation: lm-tab-in var(--motion-base) var(--motion-ease-spring) both;
   transition:

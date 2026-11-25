@@ -54,9 +54,9 @@
 
 .outline__title {
   font-family: var(--font-ui);
-  font-size: 10.5px;
+  font-size: var(--fs-11);
   font-weight: 620;
-  letter-spacing: 0.09em;
+  letter-spacing: var(--tracking-label);
   text-transform: uppercase;
   color: var(--text-3);
 }
@@ -72,7 +72,7 @@
   background: var(--surface-2);
   color: var(--text-3);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--fs-10);
   line-height: 1;
 }
 
@@ -103,7 +103,7 @@
   background: transparent;
   color: var(--text-2);
   font-family: var(--font-ui);
-  font-size: 12px;
+  font-size: var(--fs-13);
   line-height: 1.45;
   text-align: left;
   transition: color 120ms var(--ease), background 120ms var(--ease);
@@ -176,7 +176,7 @@
   text-overflow: ellipsis;
   color: var(--text-3);
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: var(--fs-12);
 }
 
 .outline__item:focus-visible {

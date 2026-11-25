@@ -61,7 +61,7 @@
   padding: 0 10px;
   border-radius: 7px;
   color: var(--text-2);
-  font-size: 13.5px;
+  font-size: var(--fs-13);
   font-weight: 500;
   text-align: left;
   transition:
@@ -123,7 +123,7 @@
 }
 
 .settings-search .settings-search__field .lm-textfield__input {
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 
 .settings-search .settings-search__field .lm-textfield__icon {
@@ -167,9 +167,9 @@
 }
 
 .settings-section__head h3 {
-  font-size: 11.5px;
+  font-size: var(--fs-11);
   font-weight: 600;
-  letter-spacing: 0.085em;
+  letter-spacing: var(--tracking-label);
   text-transform: uppercase;
   color: var(--text-3);
 }
@@ -210,14 +210,14 @@
 }
 
 .settings-row__label {
-  font-size: 13.5px;
+  font-size: var(--fs-13);
   line-height: 1.35;
   color: var(--text);
 }
 
 .settings-row__hint {
   max-width: 52ch;
-  font-size: 12px;
+  font-size: var(--fs-12);
   line-height: 1.5;
   color: var(--text-3);
 }
@@ -347,7 +347,7 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  font-size: 13.5px;
+  font-size: var(--fs-13);
   font-weight: 550;
   color: var(--text);
 }
@@ -359,7 +359,7 @@
 .theme-card__desc {
   display: -webkit-box;
   overflow: hidden;
-  font-size: 12px;
+  font-size: var(--fs-12);
   line-height: 1.35;
   color: var(--text-3);
   -webkit-box-orient: vertical;
@@ -409,14 +409,14 @@
 .settings-stepper__value {
   min-width: 40px;
   text-align: center;
-  font-size: 13px;
+  font-size: var(--fs-13);
   font-variant-numeric: tabular-nums;
   color: var(--text);
 }
 
 .settings-stepper__suffix {
   margin-left: 1px;
-  font-size: 9.5px;
+  font-size: var(--fs-11);
   color: var(--text-3);
 }
 
@@ -499,7 +499,7 @@
 .settings-slider__value {
   min-width: 44px;
   text-align: right;
-  font-size: 12.5px;
+  font-size: var(--fs-12);
   font-variant-numeric: tabular-nums;
   color: var(--text-2);
 }
@@ -515,7 +515,7 @@
   background: var(--bg-elev);
   color: var(--text);
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: var(--fs-12);
   line-height: 1.6;
   resize: vertical;
 }
@@ -536,7 +536,7 @@
   border-radius: var(--radius-md);
   background: rgb(var(--bg-rgb) / 0.35);
   color: var(--text-2);
-  font-size: 12px;
+  font-size: var(--fs-12);
   line-height: 1.5;
 }
 
@@ -581,25 +581,25 @@
   background: var(--accent-soft);
   color: var(--accent);
   font-family: var(--font-serif);
-  font-size: 24px;
+  font-size: var(--fs-22);
   line-height: 1;
 }
 
 .settings-about__name {
   font-family: var(--font-serif);
-  font-size: 20px;
+  font-size: var(--fs-17);
   color: var(--text);
 }
 
 .settings-about__meta {
   margin-top: 2px;
-  font-size: 12px;
+  font-size: var(--fs-12);
   color: var(--text-3);
 }
 
 .settings-about__tagline {
   margin-top: 6px;
-  font-size: 12.5px;
+  font-size: var(--fs-13);
   line-height: 1.5;
   color: var(--text-2);
 }
@@ -627,7 +627,7 @@
   gap: 10px;
   min-height: 300px;
   color: var(--text-3);
-  font-size: 13px;
+  font-size: var(--fs-13);
   text-align: center;
 }
 
@@ -669,6 +669,36 @@
   }
 }
 
+/* Short windows (e.g. 1280x800 at 150% interface zoom = 533 CSS px tall):
+   give the modal the window height minus a small margin and trim the fixed
+   chrome, so the header and search stay visible and the first section
+   (theme, language, interface zoom) fits without scrolling. */
+@media (max-height: 600px) {
+  .lm-modal.settings-modal {
+    height: calc(100vh - 32px);
+  }
+
+  .settings-modal .lm-modal__header {
+    padding: 10px 14px 8px 20px;
+  }
+
+  .settings-search {
+    padding: 6px 20px;
+  }
+
+  .settings-search .settings-search__field {
+    height: 30px;
+  }
+
+  .settings-scroll {
+    padding-top: 10px;
+  }
+
+  .theme-card__preview {
+    height: 50px;
+  }
+}
+
 @media (max-width: 760px) {
   .theme-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -694,9 +724,9 @@
 
 .shortcuts__title {
   margin: 0 0 7px;
-  font-size: 11.5px;
+  font-size: var(--fs-11);
   font-weight: 600;
-  letter-spacing: 0.09em;
+  letter-spacing: var(--tracking-label);
   text-transform: uppercase;
   color: var(--text-3);
 }
@@ -709,7 +739,7 @@
   height: 32px;
   padding: 0 2px;
   border-bottom: 1px solid var(--border);
-  font-size: 13px;
+  font-size: var(--fs-13);
   color: var(--text-2);
 }
 
