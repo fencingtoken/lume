@@ -60,6 +60,7 @@ import {
   declarationPattern,
   extractCodeSymbols,
   findLocalDeclaration,
+  parseGoImportEntries,
   parseGoImports,
 } from "./symbols";
 import { JsonToolbarGroup } from "./json/JsonToolbar";
@@ -903,7 +904,48 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
         const line = view.state.doc.lineAt(word.from);
         const prefix = view.state.sliceDoc(line.from, word.from);
         const qualifier = /([A-Za-z_]\w*)\s*\.\s*$/.exec(prefix)?.[1];
+        const entries = qualifier ? parseGoImportEntries(text) : [];
         const importPath = qualifier ? parseGoImports(text).get(qualifier) : undefined;
+        if (qualifier && !importPath) {
+          // Common Go packages do not match their import path basename
+          // (github.com/redis/go-redis/v9 exposes package redis). Ask the
+          // resolver for the real package clause and retry.
+          const unaliased = entries.filter((entry) => !entry.alias);
+          if (unaliased.length > 0) {
+            event.preventDefault();
+            const point = { x: event.clientX, y: event.clientY };
+            void (async () => {
+              try {
+                const resolved = await Promise.all(
+                  unaliased.map((entry) =>
+                    api.goResolveImport(workspace.path, path, entry.path),
+                  ),
+                );
+                const match = resolved.find((item) => item.packageName === qualifier);
+                if (!match?.dir) {
+                  setToast(tRef.current("code.definitionNotFound"));
+                  return;
+                }
+                const goHits = await api.goFindSymbols(match.dir, name);
+                if (goHits.length === 0) {
+                  setToast(tRef.current("code.definitionNotFound"));
+                  return;
+                }
+                const candidates: DefinitionCandidate[] = goHits.map((hit) => ({
+                  path: hit.path,
+                  line: hit.line,
+                  label: hit.path.split("/").pop() + " : " + hit.line,
+                  external: match.external,
+                }));
+                if (candidates.length === 1) openDefinitionCandidate(candidates[0]);
+                else setDefinitionMenu({ ...point, hits: candidates.slice(0, 20) });
+              } catch {
+                setToast(tRef.current("code.definitionNotFound"));
+              }
+            })();
+            return true;
+          }
+        }
         if (importPath) {
           event.preventDefault();
           const point = { x: event.clientX, y: event.clientY };

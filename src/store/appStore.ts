@@ -3468,12 +3468,19 @@ export const useAppStore = create<AppState>()((set, get) => ({
     // session as opaque JSON, so no Rust schema change is needed and the browser
     // mock persists them in localStorage for free.
     const drafts = state.hydrated ? collectPersistedDrafts(state) : null;
+    const persistedTabs = state.tabs.filter((tab) => !tab.external);
+    const persistedIds = new Set(persistedTabs.map((tab) => tab.id));
+    const persistedActiveTabs = Object.fromEntries(
+      Object.entries(state.activeTabByWorkspace).filter(([, tabId]) => persistedIds.has(tabId)),
+    );
     const session: PersistedSession = {
       activeWorkspaceId: state.activeWorkspaceId,
-      tabs: state.tabs
-        .filter((tab) => !tab.external)
-        .map((tab) => ({ workspaceId: tab.workspaceId, target: tab.target, pinned: tab.pinned })),
-      activeTabByWorkspace: state.activeTabByWorkspace,
+      tabs: persistedTabs.map((tab) => ({
+        workspaceId: tab.workspaceId,
+        target: tab.target,
+        pinned: tab.pinned,
+      })),
+      activeTabByWorkspace: persistedActiveTabs,
       expanded: state.expanded,
       reading: state.reading,
       sidebarView: state.sidebarView,

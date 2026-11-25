@@ -384,6 +384,8 @@ export interface GoImportResolution {
   external: boolean;
   importPath: string;
   module: string | null;
+  /** Actual package clause name, when the package source is available. */
+  packageName?: string | null;
 }
 
 /** One declaration found in a resolved Go package directory. */

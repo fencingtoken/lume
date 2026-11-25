@@ -188,7 +188,7 @@ function extractGoSymbols(text: string): CodeSymbol[] {
         continue;
       }
       if (block === "type") {
-        const match = /^([A-Za-z_]\w*)\s+(.*)$/.exec(trimmed);
+        const match = /^([A-Za-z_]\w*)\s*(?:\[[^\]]*\])?\s+(.*)$/.exec(trimmed);
         if (!match) continue;
         const rest = match[2];
         const kind: CodeSymbolKind = rest.startsWith("struct")
@@ -222,17 +222,17 @@ function extractGoSymbols(text: string): CodeSymbol[] {
       block = /^const/.test(trimmed) ? "const" : /^var/.test(trimmed) ? "var" : "type";
       continue;
     }
-    const fn = /^func\s+(?:\([^)]*\)\s*)?([A-Za-z_]\w*)\s*\(/.exec(line);
+    const fn = /^func\s+(?:\([^)]*\)\s*)?([A-Za-z_]\w*)\s*(?:\[[^\]]*\])?\s*\(/.exec(line);
     if (fn) {
       push(fn[1], /^func\s+\(/.test(line) ? "method" : "function", line, index);
       continue;
     }
-    const typeDecl = /^type\s+([A-Za-z_]\w*)\s+(struct|interface)\b/.exec(line);
+    const typeDecl = /^type\s+([A-Za-z_]\w*)\s*(?:\[[^\]]*\])?\s+(struct|interface)\b/.exec(line);
     if (typeDecl) {
       push(typeDecl[1], typeDecl[2] === "struct" ? "struct" : "interface", line, index);
       continue;
     }
-    const typeAlias = /^type\s+([A-Za-z_]\w*)\b/.exec(line);
+    const typeAlias = /^type\s+([A-Za-z_]\w*)\s*(?:\[[^\]]*\])?\b/.exec(line);
     if (typeAlias) {
       push(typeAlias[1], "type", line, index);
       continue;
@@ -331,14 +331,19 @@ export function findLocalDeclaration(
   }
   return null;
 }
-/** Parse Go import aliases from source text (single imports and blocks). */
-export function parseGoImports(text: string): Map<string, string> {
-  const imports = new Map<string, string>();
+export interface GoImportEntry {
+  /** Explicit alias, if the source used one. */
+  alias?: string;
+  path: string;
+}
+
+/** Parse Go imports while preserving whether the alias was explicit. */
+export function parseGoImportEntries(text: string): GoImportEntry[] {
+  const entries: GoImportEntry[] = [];
   const add = (alias: string | undefined, path: string) => {
-    if (!path) return;
-    const name = alias && alias !== "_" && alias !== "." ? alias : path.split("/").pop() || path;
-    if (name === "_" || name === ".") return;
-    imports.set(name, path);
+    if (!path || alias === "_" || alias === "." || path === "_" || path === ".") return;
+    if (entries.some((entry) => entry.path === path && entry.alias === alias)) return;
+    entries.push({ alias, path });
   };
   for (const match of text.matchAll(/import\s*\(([\s\S]*?)\)/g)) {
     for (const line of match[1].split("\n")) {
@@ -348,6 +353,17 @@ export function parseGoImports(text: string): Map<string, string> {
   }
   for (const match of text.matchAll(/^\s*import\s+(?:([A-Za-z_]\w*|_|\.)\s+)?"([^"]+)"/gm)) {
     add(match[1], match[2]);
+  }
+  return entries;
+}
+
+/** Alias -> import path, with the package basename as the default alias. */
+export function parseGoImports(text: string): Map<string, string> {
+  const imports = new Map<string, string>();
+  for (const entry of parseGoImportEntries(text)) {
+    const name = entry.alias ?? entry.path.split("/").pop() ?? entry.path;
+    if (name === "_" || name === ".") continue;
+    imports.set(name, entry.path);
   }
   return imports;
 }

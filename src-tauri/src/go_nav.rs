@@ -44,6 +44,8 @@ pub struct GoImportResolution {
     /// Local go.mod module for local packages, the matched required module for
     /// external packages, and None for the standard library.
     pub module: Option<String>,
+    /// Actual package clause name (not necessarily the import path basename).
+    pub package_name: Option<String>,
 }
 
 /// One declaration line found inside a Go package directory.
@@ -77,6 +79,32 @@ pub async fn go_resolve_import(
 #[tauri::command]
 pub async fn go_find_symbols(dir: String, name: String) -> Result<Vec<GoSymbolHit>, String> {
     crate::blocking::run(move || find_symbols_sync(&dir, &name)).await
+}
+
+fn read_package_name(dir: &Path) -> Option<String> {
+    let mut files: Vec<PathBuf> = fs::read_dir(dir)
+        .ok()?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("go"))
+        .filter(|path| !path.to_string_lossy().ends_with("_test.go"))
+        .collect();
+    files.sort();
+    for file in files {
+        let Ok(text) = fs::read_to_string(file) else {
+            continue;
+        };
+        for line in text.lines() {
+            let line = line.trim();
+            if let Some(rest) = line.strip_prefix("package ") {
+                let name = rest.split_whitespace().next().unwrap_or("");
+                if !name.is_empty() {
+                    return Some(name.to_string());
+                }
+            }
+        }
+    }
+    None
 }
 
 // ---------------------------------------------------------------------------
@@ -121,11 +149,13 @@ fn resolve_import_with_env(
     if let (Some(root), Some(module)) = (module_root.as_ref(), local_module.as_ref()) {
         if let Some(suffix) = import_suffix(import_path, module) {
             let dir = package_path(root, suffix);
+            let package_name = dir.is_dir().then(|| read_package_name(&dir)).flatten();
             return Ok(GoImportResolution {
                 dir: dir.is_dir().then(|| display_path(&dir)),
                 external: false,
                 import_path: import_path.to_string(),
                 module: Some(module.clone()),
+                package_name,
             });
         }
     }
@@ -136,11 +166,15 @@ fn resolve_import_with_env(
             let candidate = root.join("src").join(import_path);
             candidate.is_dir().then(|| display_path(&candidate))
         });
+        let package_name = dir
+            .as_deref()
+            .and_then(|path| read_package_name(Path::new(path)));
         return Ok(GoImportResolution {
             dir,
             external: true,
             import_path: import_path.to_string(),
             module: None,
+            package_name,
         });
     }
 
@@ -159,11 +193,15 @@ fn resolve_import_with_env(
         let candidate = package_path(&root, suffix);
         candidate.is_dir().then(|| display_path(&candidate))
     });
+    let package_name = dir
+        .as_deref()
+        .and_then(|path| read_package_name(Path::new(path)));
     Ok(GoImportResolution {
         dir,
         external: true,
         import_path: import_path.to_string(),
         module: matched.map(|requirement| requirement.module.clone()),
+        package_name,
     })
 }
 
@@ -668,6 +706,11 @@ mod tests {
         let root = temp_dir("local");
         fs::write(root.join("go.mod"), "module example.com/app\n").unwrap();
         fs::create_dir_all(root.join("internal/cfg")).unwrap();
+        fs::write(
+            root.join("internal/cfg/cfg.go"),
+            "package cfg\nfunc Load() {}\n",
+        )
+        .unwrap();
         fs::write(root.join("main.go"), "package main\n").unwrap();
         let result = resolve_import_with_env(
             &root.to_string_lossy(),
@@ -681,6 +724,7 @@ mod tests {
             result.dir.as_deref(),
             Some(root.join("internal/cfg").to_string_lossy().as_ref())
         );
+        assert_eq!(result.package_name.as_deref(), Some("cfg"));
     }
 
     #[test]
