@@ -34,6 +34,10 @@ export interface AppSettings {
   editableText: boolean;
   /** Initial Markdown view mode for a newly opened tab. */
   markdownDefaultMode: "preview" | "edit";
+  /** Interface zoom in percent; one of UI_ZOOM_LEVELS (80–150). */
+  uiZoom: number;
+  /** Terminal font size in px (11–20). */
+  terminalFontSize: number;
 }
 
 /**

@@ -117,6 +117,9 @@ pub fn run() {
                     | "shortcuts"
                     | "undo"
                     | "redo"
+                    | "zoom-in"
+                    | "zoom-out"
+                    | "zoom-reset"
             ) {
                 let _ = app.emit("lume://menu", id);
             }

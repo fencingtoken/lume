@@ -5,6 +5,7 @@ import { useT } from "@/i18n";
 import { fileUrl, openPath } from "@/lib/ipc";
 import { isTauri } from "@/lib/platform";
 import { formatBytes } from "@/lib/format";
+import { isZoomKey } from "@/lib/uiZoom";
 import { Button } from "@/ui/Button";
 import { Spinner } from "@/ui/Spinner";
 import { useBinaryFile } from "../shared/useBinaryFile";
@@ -14,6 +15,7 @@ import { PdfToolbar } from "./PdfToolbar";
 import { usePdfDocument } from "./usePdfDocument";
 import "../shared/office.css";
 import "./pdf.css";
+import { LineIcon } from "@/ui/icon";
 
 type ZoomMode = "fit" | "actual" | "custom";
 
@@ -62,7 +64,7 @@ function PasswordPrompt({ incorrect, fileName, onSubmit }: PasswordPromptProps) 
       }}
     >
       <div className="office-state__icon" aria-hidden="true">
-        <Lock size={20} strokeWidth={1.7} />
+        <LineIcon icon={Lock} size={20} />
       </div>
       <div className="office-state__title">{t("office.pdf.password")}</div>
       <div className="office-state__detail">{fileName}</div>
@@ -239,7 +241,9 @@ export function PdfViewer({ tab }: ViewerProps) {
   }, [scale, currentPage]);
 
   function onStageKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
-    if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.defaultPrevented || event.altKey) return;
+    // ⌘= / ⌘- / ⌘0 zoom the page while it has focus, not the interface.
+    if ((event.metaKey || event.ctrlKey) && !isZoomKey(event.key)) return;
     const target = event.target as HTMLElement;
     if (target !== event.currentTarget && target.closest("input, textarea, button, a, [contenteditable='true']")) return;
     if (!ready) return;
@@ -291,17 +295,17 @@ export function PdfViewer({ tab }: ViewerProps) {
     stageBody = (
       <div className="office-state" role="alert">
         <div className="office-state__icon" aria-hidden="true">
-          <FileWarning size={20} strokeWidth={1.7} />
+          <LineIcon icon={FileWarning} size={20} />
         </div>
         <div className="office-state__title">{t("office.pdf.error")}</div>
         <div className="office-state__detail">{errorMessage}</div>
         <div className="office-state__actions">
           <Button size="sm" variant="soft" onClick={retry}>
-            <RefreshCw size={13} />
+            <LineIcon icon={RefreshCw} size={14} />
             {t("common.retry")}
           </Button>
           <Button size="sm" variant="ghost" onClick={openDefaultApp}>
-            <ExternalLink size={13} />
+            <LineIcon icon={ExternalLink} size={14} />
             {t("office.pdf.openExternal")}
           </Button>
         </div>

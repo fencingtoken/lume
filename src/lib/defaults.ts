@@ -51,6 +51,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoRefresh: true,
   editableText: true,
   markdownDefaultMode: "preview",
+  uiZoom: 100,
+  terminalFontSize: 13,
 };
 
 export const DEFAULT_SESSION = {

@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { useAppStore } from "@/store/appStore";
 import { isTauri } from "@/lib/platform";
+import { zoomInterface } from "@/app/hooks/useUiZoom";
 
 /** Routes native macOS menu commands (and the browser mock's) to the store. */
 export function useNativeMenu(): void {
@@ -51,6 +52,16 @@ export function useNativeMenu(): void {
           break;
         case "shortcuts":
           state.setShortcutsOpen(true);
+          break;
+        // Menu clicks always zoom the interface, whatever has focus.
+        case "zoom-in":
+          zoomInterface("in");
+          break;
+        case "zoom-out":
+          zoomInterface("out");
+          break;
+        case "zoom-reset":
+          zoomInterface("reset");
           break;
         default:
           break;

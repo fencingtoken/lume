@@ -3,6 +3,8 @@ import { useAppStore } from "@/store/appStore";
 import { isMac, isModPressed } from "@/lib/platform";
 import { resolveTheme, THEME_IDS } from "@/lib/theme";
 import { goBack, goForward } from "@/features/navigation/navigation";
+import { zoomKeyAction } from "@/lib/uiZoom";
+import { zoomInterface } from "@/app/hooks/useUiZoom";
 
 const isTypingTarget = (target: EventTarget | null): boolean => {
   if (!(target instanceof HTMLElement)) return false;
@@ -79,6 +81,16 @@ export function useGlobalShortcuts(): void {
       }
 
       if (!mod) return;
+
+      // ⌘= / ⌘⇧= / ⌘- / ⌘0: interface zoom. A focused viewer with its own zoom
+      // (image, PDF, Word, PowerPoint) handles these keys first and calls
+      // preventDefault, which the defaultPrevented check above honours.
+      const zoom = zoomKeyAction(event);
+      if (zoom) {
+        event.preventDefault();
+        zoomInterface(zoom);
+        return;
+      }
 
       // ⌘⌥O: Open Workspace File… (a .code-workspace spec). Alt is checked
       // before Shift so ⌘⇧O (Open File…) never matches this branch.

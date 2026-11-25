@@ -422,6 +422,13 @@
 
 /* ---------- material transparency slider ---------- */
 
+.settings-zoom {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
 .settings-slider {
   display: flex;
   align-items: center;

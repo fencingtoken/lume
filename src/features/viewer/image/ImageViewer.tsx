@@ -14,11 +14,13 @@ import {
 import type { ViewerProps } from "@/types";
 import { useT } from "@/i18n";
 import { fileUrl, openPath } from "@/lib/ipc";
+import { isZoomKey } from "@/lib/uiZoom";
 import { Button } from "@/ui/Button";
 import { EmptyState } from "@/ui/EmptyState";
 import { IconButton } from "@/ui/IconButton";
 import { Spinner } from "@/ui/Spinner";
 import "./image.css";
+import { LineIcon } from "@/ui/icon";
 
 const MIN_SCALE = 0.1;
 const MAX_SCALE = 8;
@@ -233,7 +235,7 @@ export function ImageViewer({ tab }: ViewerProps) {
     <div className="image-root">
       <div className="image-bar">
         <div className="image-bar__title">
-          <ImageIcon size={14} className="image-bar__icon" />
+          <LineIcon icon={ImageIcon} size={14} className="image-bar__icon" />
           <span className="image-bar__name" title={tab.title}>
             {tab.title}
           </span>
@@ -304,7 +306,12 @@ export function ImageViewer({ tab }: ViewerProps) {
         onPointerUp={endDrag}
         onPointerCancel={endDrag}
         onKeyDown={(event) => {
-          if (status !== "ready") return;
+          // The focused stage owns the zoom keys even while the image loads,
+          // so ⌘= never falls through to the interface zoom by timing.
+          if (status !== "ready") {
+            if (!event.altKey && isZoomKey(event.key)) event.preventDefault();
+            return;
+          }
           if (event.key === "+" || event.key === "=") {
             event.preventDefault();
             zoomAt(effectiveScaleRef.current * 1.25, 0, 0);
@@ -366,11 +373,11 @@ export function ImageViewer({ tab }: ViewerProps) {
                         setRetry((value) => value + 1);
                       }}
                     >
-                      <RefreshCw size={13} />
+                      <LineIcon icon={RefreshCw} size={14} />
                       {t("code.retry")}
                     </Button>
                     <Button size="sm" variant="ghost" onClick={openDefaultApp}>
-                      <ExternalLink size={13} />
+                      <LineIcon icon={ExternalLink} size={14} />
                       {t("code.openExternal")}
                     </Button>
                   </div>

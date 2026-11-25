@@ -167,6 +167,27 @@ pub fn build(app: &AppHandle, lang: &str) -> tauri::Result<Menu<Wry>> {
             "CmdOrCtrl+Shift+U",
         )?)
         .separator()
+        // Interface zoom. ⌘⇧= also zooms in, handled by the renderer; a viewer
+        // with its own zoom (image, PDF, Office) consumes these keys first.
+        .item(&custom(
+            app,
+            "zoom-reset",
+            text(lang, "实际大小", "Actual Size"),
+            "CmdOrCtrl+0",
+        )?)
+        .item(&custom(
+            app,
+            "zoom-in",
+            text(lang, "放大", "Zoom In"),
+            "CmdOrCtrl+=",
+        )?)
+        .item(&custom(
+            app,
+            "zoom-out",
+            text(lang, "缩小", "Zoom Out"),
+            "CmdOrCtrl+-",
+        )?)
+        .separator()
         .item(&PredefinedMenuItem::fullscreen(
             app,
             Some(if zh {

@@ -5,6 +5,7 @@ import type { UnlistenFn } from "@tauri-apps/api/event";
 import { RotateCw, TriangleAlert } from "lucide-react";
 import type { TerminalInfo } from "@/types";
 import { useT } from "@/i18n";
+import { useAppStore } from "@/store/appStore";
 import { api, openExternal } from "@/lib/ipc";
 import { isTauri, platform } from "@/lib/platform";
 import { Button } from "@/ui/Button";
@@ -20,6 +21,7 @@ import {
 import type { TerminalExitPayload, TerminalOutputPayload } from "./theme";
 import type { TerminalSessionHandle, TerminalSessionMeta } from "./types";
 import "@xterm/xterm/css/xterm.css";
+import { LineIcon } from "@/ui/icon";
 
 type TerminalStatus = "loading" | "running" | "exited" | "error";
 
@@ -62,6 +64,7 @@ export function TerminalSessionView({
   const mountedRef = useRef(true);
   const generationRef = useRef(0);
 
+  const fontSize = useAppStore((state) => state.settings.terminalFontSize);
   const [status, setStatus] = useState<TerminalStatus>("loading");
   const [info, setInfo] = useState<TerminalInfo | null>(null);
   const [exitCode, setExitCode] = useState<number | null>(null);
@@ -242,7 +245,7 @@ export function TerminalSessionView({
           cursorBlink: true,
           cursorStyle: "bar",
           fontFamily: MONO_STACK,
-          fontSize: 12.5,
+          fontSize: useAppStore.getState().settings.terminalFontSize,
           fontWeight: "400",
           fontWeightBold: "600",
           lineHeight: 1.32,
@@ -371,6 +374,26 @@ export function TerminalSessionView({
     return () => registerHandle(sessionKey, null);
   }, [sessionKey, registerHandle, startSession]);
 
+  // Terminal font size setting: re-measure the cell grid and tell the PTY.
+  // Hidden sessions refit when they become visible (effect below).
+  useEffect(() => {
+    const term = termRef.current;
+    if (!term || term.options.fontSize === fontSize) return;
+    term.options.fontSize = fontSize;
+    if (!visibleRef.current) return;
+    try {
+      fitRef.current?.fit();
+    } catch {
+      return;
+    }
+    const id = sessionRef.current;
+    if (!id || term.cols < 2 || term.rows < 2) return;
+    const last = lastSizeRef.current;
+    if (last.cols === term.cols && last.rows === term.rows) return;
+    lastSizeRef.current = { cols: term.cols, rows: term.rows };
+    void api.terminalResize(id, term.cols, term.rows).catch(() => undefined);
+  }, [fontSize]);
+
   // A tab becoming active (or the drawer reopening) needs a fresh fit + focus
   // because xterm measured zero while it was display:none.
   useEffect(() => {
@@ -420,7 +443,7 @@ export function TerminalSessionView({
         ) : null}
         {status === "error" ? (
           <div className="terminal-overlay terminal-overlay--error" role="alert">
-            <TriangleAlert size={18} strokeWidth={1.7} aria-hidden="true" />
+            <LineIcon icon={TriangleAlert} size={20} aria-hidden="true" />
             <div className="terminal-overlay__title">{t("terminal.error")}</div>
             {error ? <div className="terminal-overlay__detail">{error}</div> : null}
             <Button variant="soft" size="sm" onClick={() => void startSession({ reset: true })}>

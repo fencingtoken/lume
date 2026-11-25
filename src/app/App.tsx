@@ -9,6 +9,8 @@ import { useNoticeTimers, useWorkspaceErrorTimer } from "@/app/hooks/useToastTim
 import { useShellChrome } from "@/app/hooks/useShellChrome";
 import { useSidebarResize, useTerminalResize } from "@/app/hooks/usePanelResize";
 import { useNativeMenu } from "@/app/hooks/useNativeMenu";
+import { useUiZoomSync } from "@/app/hooks/useUiZoom";
+import { ZoomIndicator } from "@/app/layout/ZoomIndicator";
 import { useWindowCloseGuard } from "@/app/hooks/useWindowCloseGuard";
 import { useSplitResize } from "@/app/hooks/useSplitResize";
 import { useThemeCrossfade } from "@/app/hooks/useThemeCrossfade";
@@ -76,6 +78,7 @@ export default function App() {
   const dismissDraftNotice = useAppStore((state) => state.dismissDraftNotice);
 
   useThemeSync();
+  useUiZoomSync(hydrated);
   useGlobalShortcuts();
 
   // Effects below keep the registration order they had when this file held
@@ -268,6 +271,7 @@ export default function App() {
         draftNotice={draftNotice}
         dismissDraftNotice={dismissDraftNotice}
       />
+      <ZoomIndicator />
     </div>
   );
 }

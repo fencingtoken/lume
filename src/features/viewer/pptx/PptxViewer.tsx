@@ -13,6 +13,7 @@ import {
 import type { ViewerProps } from "@/types";
 import { useT } from "@/i18n";
 import { openPath } from "@/lib/ipc";
+import { isZoomKey } from "@/lib/uiZoom";
 import { Button } from "@/ui/Button";
 import { EmptyState } from "@/ui/EmptyState";
 import { IconButton } from "@/ui/IconButton";
@@ -22,6 +23,7 @@ import { useBinaryFile } from "../shared/useBinaryFile";
 import { wholeArrayBuffer } from "../shared/utils";
 import "../shared/office.css";
 import "./pptx.css";
+import { LineIcon } from "@/ui/icon";
 
 /** Fixed virtual canvas. The deck is rendered once at this size, then scaled with CSS. */
 const SLIDE_W = 1280;
@@ -222,7 +224,10 @@ export function PptxViewer({ tab }: ViewerProps) {
   }, [fileFailed, reloadFile]);
 
   const onStageKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (!ready || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (!ready || event.altKey) return;
+    // ⌘= / ⌘- / ⌘0 zoom the slide while it has focus (not the interface);
+    // other ⌘ combinations stay with the app shortcuts.
+    if ((event.metaKey || event.ctrlKey) && !isZoomKey(event.key)) return;
     if (event.key === "ArrowLeft" || event.key === "PageUp") {
       event.preventDefault();
       goTo(indexRef.current - 1);
@@ -251,7 +256,7 @@ export function PptxViewer({ tab }: ViewerProps) {
   const showLoading = !errorText && (file.status === "loading" || !ready);
   const openAction = (
     <Button size="sm" variant="ghost" onClick={openExternal}>
-      <ExternalLink size={13} />
+      <LineIcon icon={ExternalLink} size={14} />
       {t("office.pptx.openExternal")}
     </Button>
   );
@@ -260,7 +265,7 @@ export function PptxViewer({ tab }: ViewerProps) {
     <div className="office-root pptx-root">
       <div className="office-toolbar">
         <div className="office-toolbar__title">
-          <Presentation size={14} className="office-toolbar__icon" aria-hidden="true" />
+          <LineIcon icon={Presentation} size={14} className="office-toolbar__icon" aria-hidden="true" />
           <span className="office-toolbar__name" title={tab.title}>
             {tab.title}
           </span>
@@ -373,7 +378,7 @@ export function PptxViewer({ tab }: ViewerProps) {
               action={
                 <div className="pptx-error-actions">
                   <Button size="sm" variant="soft" onClick={retry}>
-                    <RefreshCw size={13} />
+                    <LineIcon icon={RefreshCw} size={14} />
                     {t("common.retry")}
                   </Button>
                   {openAction}

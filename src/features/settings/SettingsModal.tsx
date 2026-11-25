@@ -21,7 +21,6 @@ import {
   SearchX,
   Shield,
   ShieldCheck,
-  SquareTerminal,
   SunMoon,
   X,
   type LucideIcon,
@@ -40,6 +39,9 @@ import { useReducedMotion } from "@/hooks/useMotion";
 import { THEMES } from "@/lib/theme";
 import type { CodeFontId, DocWidth, Language, ThemePreference } from "@/types";
 import { APP_VERSION } from "@/lib/defaults";
+import { UI_ZOOM_DEFAULT, UI_ZOOM_LEVELS } from "@/lib/uiZoom";
+import { LineIcon } from "@/ui/icon";
+import { TerminalGlyph } from "@/features/terminal/TerminalGlyph";
 
 type SectionId = "appearance" | "reading" | "code" | "terminal" | "privacy" | "about";
 
@@ -111,7 +113,7 @@ function Stepper({
         onClick={() => onChange(Math.max(min, value - step))}
         aria-label={t("settings.decrease")}
       >
-        <Minus size={12} />
+        <LineIcon icon={Minus} size={12} />
       </button>
       <span className="settings-stepper__value" aria-live="polite">
         {value}
@@ -124,7 +126,7 @@ function Stepper({
         onClick={() => onChange(Math.min(max, value + step))}
         aria-label={t("settings.increase")}
       >
-        <Plus size={12} />
+        <LineIcon icon={Plus} size={12} />
       </button>
     </div>
   );
@@ -226,7 +228,7 @@ export const SettingsModal = memo(function SettingsModal() {
                   </span>
                   <span className="theme-card__name">
                     {t("settings.theme.system")}
-                    {settings.theme === "system" ? <Check size={12} className="theme-card__check" /> : null}
+                    {settings.theme === "system" ? <LineIcon icon={Check} size={12} className="theme-card__check" /> : null}
                   </span>
                   <span className="theme-card__desc">{t("settings.theme.systemHint")}</span>
                 </button>
@@ -253,7 +255,7 @@ export const SettingsModal = memo(function SettingsModal() {
                     </span>
                     <span className="theme-card__name">
                       {t(theme.labelKey)}
-                      {settings.theme === theme.id ? <Check size={12} className="theme-card__check" /> : null}
+                      {settings.theme === theme.id ? <LineIcon icon={Check} size={12} className="theme-card__check" /> : null}
                     </span>
                     <span className="theme-card__desc">{t(theme.descKey)}</span>
                   </button>
@@ -277,6 +279,31 @@ export const SettingsModal = memo(function SettingsModal() {
                 ]}
               />
             </Row>
+          ),
+        },
+        {
+          key: "ui-zoom",
+          label: t("settings.uiZoom"),
+          hint: t("settings.uiZoom.desc"),
+          keywords: ["zoom", "scale", "size", "缩放", "放大", "缩小"],
+          content: (
+            <Block label={t("settings.uiZoom")} hint={t("settings.uiZoom.desc")}>
+              <div className="settings-zoom" data-ui-zoom-control>
+                <Segmented<string>
+                  size="sm"
+                  value={String(settings.uiZoom)}
+                  onChange={(value) => updateSettings({ uiZoom: Number(value) })}
+                  options={UI_ZOOM_LEVELS.map((level) => ({ value: String(level), label: level + "%" }))}
+                />
+                <IconButton
+                  icon={RotateCcw}
+                  size="sm"
+                  label={t("settings.uiZoom.reset")}
+                  disabled={settings.uiZoom === UI_ZOOM_DEFAULT}
+                  onClick={() => updateSettings({ uiZoom: UI_ZOOM_DEFAULT })}
+                />
+              </div>
+            </Block>
           ),
         },
         {
@@ -498,7 +525,7 @@ export const SettingsModal = memo(function SettingsModal() {
     {
       id: "terminal",
       title: t("settings.nav.terminal"),
-      icon: SquareTerminal,
+      icon: TerminalGlyph,
       rows: [
         {
           key: "terminal-height",
@@ -522,6 +549,24 @@ export const SettingsModal = memo(function SettingsModal() {
                 />
               </div>
             </div>
+          ),
+        },
+        {
+          key: "terminal-font-size",
+          label: t("settings.terminalFontSize"),
+          keywords: ["font", "size", "字号", "字体"],
+          content: (
+            <Row label={t("settings.terminalFontSize")}>
+              <Stepper
+                label={t("settings.terminalFontSize")}
+                value={settings.terminalFontSize}
+                min={11}
+                max={20}
+                step={1}
+                suffix="px"
+                onChange={(terminalFontSize) => updateSettings({ terminalFontSize })}
+              />
+            </Row>
           ),
         },
       ],
@@ -602,7 +647,7 @@ export const SettingsModal = memo(function SettingsModal() {
           keywords: [t("app.tagline")],
           content: (
             <div className="settings-note" role="note">
-              <ShieldCheck size={14} aria-hidden="true" />
+              <LineIcon icon={ShieldCheck} size={14} aria-hidden="true" />
               <span>
                 <strong>{t("status.readOnly")}</strong> · {t("app.tagline")}
               </span>
@@ -645,7 +690,7 @@ export const SettingsModal = memo(function SettingsModal() {
                     })();
                   }}
                 >
-                  <RotateCcw size={13} />
+                  <LineIcon icon={RotateCcw} size={14} />
                   {t("settings.reset")}
                 </Button>
               </div>
@@ -776,7 +821,7 @@ export const SettingsModal = memo(function SettingsModal() {
                   onKeyDown={(event) => onNavKeyDown(event, section.id)}
                 >
                   <span className="settings-nav__icon">
-                    <Icon size={16} strokeWidth={1.8} aria-hidden="true" />
+                    <LineIcon icon={Icon} size={16} aria-hidden="true" />
                   </span>
                   <span className="settings-nav__label">{section.title}</span>
                 </button>
@@ -796,7 +841,7 @@ export const SettingsModal = memo(function SettingsModal() {
               aria-label={t("settings.search")}
               spellCheck={false}
               autoComplete="off"
-              icon={<Search size={14} aria-hidden="true" />}
+              icon={<LineIcon icon={Search} size={14} aria-hidden="true" />}
               trailing={
                 hasQuery ? (
                   <IconButton
@@ -817,7 +862,7 @@ export const SettingsModal = memo(function SettingsModal() {
             {hasQuery && matchingSections.length === 0 ? (
               <div className="settings-empty" role="status">
                 <span className="settings-empty__icon">
-                  <SearchX size={20} aria-hidden="true" />
+                  <LineIcon icon={SearchX} size={20} aria-hidden="true" />
                 </span>
                 <span>{t("settings.noResults")}</span>
               </div>
@@ -835,7 +880,7 @@ export const SettingsModal = memo(function SettingsModal() {
                     style={{ "--settings-section-index": Math.min(index, 5) } as CSSProperties}
                   >
                     <div className="settings-section__head">
-                      <Icon size={13} strokeWidth={2} aria-hidden="true" />
+                      <LineIcon icon={Icon} size={14} aria-hidden="true" />
                       <h3 id={"settings-heading-" + section.id}>{section.title}</h3>
                     </div>
                     <div className="settings-section__body">
