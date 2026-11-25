@@ -500,6 +500,12 @@ await step("audio stays usable at 980x620 without horizontal overflow", async ()
   try {
     await openScene(smallPage, "scene=audio&theme=ink&lang=zh");
     await waitState(smallPage, "ready");
+    // Under parallel load the pane can still be settling when the player
+    // reports ready; wait until the compact flag matches the measured width.
+    await smallPage.waitForFunction(() => {
+      const root = document.querySelector(".media-audio");
+      return Boolean(root) && (root.getAttribute("data-compact") === "true") === (root.clientWidth < 560);
+    }, null, { timeout: 3000 });
     const layout = await smallPage.evaluate(() => {
       const rect = (selector) => document.querySelector(selector)?.getBoundingClientRect();
       const art = rect(".media-audio__art");
