@@ -99,6 +99,41 @@
   white-space: pre;
 }
 
+/* One block per source line (codeLines.ts): numbers and hanging indents. */
+.md-code__line {
+  display: block;
+  position: relative;
+}
+
+.md-viewer[data-code-lines="true"] .md-code--multiline .md-code__line {
+  padding-left: calc(var(--md-code-digits, 1) * 1ch + 1.6em);
+}
+
+.md-viewer[data-code-lines="true"] .md-code--multiline .md-code__line::before {
+  content: counter(md-code-line);
+  counter-increment: md-code-line;
+  position: absolute;
+  left: 0;
+  width: calc(var(--md-code-digits, 1) * 1ch);
+  text-align: right;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  -webkit-user-select: none;
+  pointer-events: none;
+}
+
+.md-code__pre code {
+  counter-reset: md-code-line;
+}
+
+/* The toolbar wrap toggle covers code blocks as well as tables. */
+.md-viewer[data-table-wrap="true"] .md-code__pre code {
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* Tables ------------------------------------------------------------------ */
 
 .md-table-wrap {

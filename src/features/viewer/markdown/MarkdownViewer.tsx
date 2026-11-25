@@ -1015,6 +1015,7 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
       data-mode={mode}
       data-doc-width={settings.docWidth}
       data-table-wrap={settings.docTableWrap ? "true" : "false"}
+      data-code-lines={settings.lineNumbers ? "true" : "false"}
     >
       <div className="md-progress" aria-hidden="true">
         {progressBar}

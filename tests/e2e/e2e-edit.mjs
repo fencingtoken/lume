@@ -453,20 +453,28 @@ await step("source/edit pane fills the viewer at 980px with horizontal scrolling
   await shot(narrow, { path: ".screenshots/edit-source-980-ink.png" });
 });
 
-await step("wide code blocks and tables scroll instead of clipping at 980px", async () => {
+await step("wide code blocks wrap or scroll with the wrap toggle, never clip, at 980px", async () => {
   await narrow.keyboard.press("Control+End");
   await narrow.keyboard.insertText("\n\n```text\n" + "wide_code_token_".repeat(24) + "\n```\n");
   await narrow.locator(".tabbar__dirty").first().waitFor({ timeout: 5000 }).catch(() => {});
   await saveWithShortcut(narrow);
   await narrow.locator(".md-toolbar .lm-segmented__item", { hasText: "预览" }).click();
-  // The preview lays out the new fence and mermaid asynchronously.
-  await until(() => checkWideMetrics(), { timeout: 8000 });
-  // Bring the wide fence into view so the screenshot shows the horizontal scroll.
+  // The preview lays out the new fence and mermaid asynchronously. Wrapping
+  // is on by default, so the long line breaks inside the block.
+  await until(() => checkWideMetrics(true), { timeout: 8000 });
+  await narrow.locator(".md-content .md-code", { hasText: "wide_code_token_" }).scrollIntoViewIfNeeded();
+  await shot(narrow, { path: ".screenshots/edit-wide-wrap-980-ink.png" });
+  // The toolbar wrap toggle switches code blocks (and tables) to horizontal scroll.
+  const wrapToggle = narrow.locator(".md-toolbar button[aria-label='长内容自动换行']");
+  await wrapToggle.click();
+  await until(() => checkWideMetrics(false), { timeout: 5000 });
   await narrow.locator(".md-content .md-code", { hasText: "wide_code_token_" }).scrollIntoViewIfNeeded();
   await shot(narrow, { path: ".screenshots/edit-wide-980-ink.png" });
+  await wrapToggle.click();
+  await until(() => checkWideMetrics(true), { timeout: 5000 });
 });
 
-async function checkWideMetrics() {
+async function checkWideMetrics(wrapped) {
   const metrics = await narrow.evaluate(() => {
     const codes = Array.from(document.querySelectorAll(".md-content .md-code"));
     const code = codes.find((item) => (item.textContent ?? "").includes("wide_code_token_")) ?? codes[codes.length - 1];
@@ -475,14 +483,20 @@ async function checkWideMetrics() {
     const prose = document.querySelector(".md-content > p");
     const mermaid = document.querySelector(".md-content .md-mermaid");
     return {
-      pre: pre ? { client: pre.clientWidth, scroll: pre.scrollWidth } : null,
+      pre: pre ? { client: pre.clientWidth, scroll: pre.scrollWidth, height: pre.clientHeight } : null,
       codeWidth: code ? Math.round(code.getBoundingClientRect().width) : 0,
       proseWidth: prose ? Math.round(prose.getBoundingClientRect().width) : 0,
       docWidth: docs ? Math.round(docs.getBoundingClientRect().width) : 0,
       mermaidWidth: mermaid ? Math.round(mermaid.getBoundingClientRect().width) : 0,
     };
   });
-  if (!metrics.pre || metrics.pre.scroll <= metrics.pre.client + 40) {
+  if (!metrics.pre) throw new Error("wide code block missing");
+  if (wrapped) {
+    // Wrapped: nothing overflows and the 384-character token spans several rows.
+    if (metrics.pre.scroll > metrics.pre.client + 1 || metrics.pre.height < 80) {
+      throw new Error("wide code block did not wrap: " + JSON.stringify(metrics.pre));
+    }
+  } else if (metrics.pre.scroll <= metrics.pre.client + 40) {
     throw new Error("wide code block is clipped instead of scrolling: " + JSON.stringify(metrics.pre));
   }
   if (!(metrics.codeWidth >= metrics.docWidth - 100)) {

@@ -15,6 +15,7 @@ import type { Language } from "@/types";
 import { countWords } from "@/lib/format";
 import { fileUrl } from "@/lib/ipc";
 import { githubAlerts } from "./alerts";
+import { splitHighlightedLines } from "./codeLines";
 import { highlightCode, languageLabelFor } from "./highlight";
 import { svgIcon } from "./icons";
 import { classifyHref, resolveImageSource } from "./paths";
@@ -107,11 +108,16 @@ function codeBlockMarkup(
   line?: string,
 ): string {
   const label = languageLabelFor(lang);
-  const highlighted = highlightCode(content, lang);
+  const { html: highlighted, lines } = splitHighlightedLines(highlightCode(content, lang));
   const copyLabel = t(language, "markdown.copyCode");
   const copiedLabel = t(language, "markdown.copied");
   return (
-    '<div class="md-code" data-code-block="1"' +
+    '<div class="md-code' +
+    // Single-line snippets read better without a lone "1".
+    (lines > 1 ? " md-code--multiline" : "") +
+    '" data-code-block="1" style="--md-code-digits:' +
+    String(lines).length +
+    '"' +
     (line ? ' data-source-line="' + line + '"' : "") +
     ">" +
     '<div class="md-code__head">' +
