@@ -3,9 +3,11 @@ import { useAppStore } from "@/store/appStore";
 
 /**
  * Motion constants shared by the few places that need to delay an unmount or
- * mount a surface in a second frame. CSS owns the actual curves and durations
- * (see --motion-* in tokens.css); these values only mirror the exit windows so
- * JS choreography and CSS never disagree. Keep in sync with docs/MOTION.md.
+ * mount a surface in a second frame. CSS owns the curves and durations (see
+ * --motion-* in tokens.css); these values mirror them so JS choreography and
+ * CSS never disagree. The one JS-driven animation, the file-tree FLIP slide,
+ * takes its duration from `treeSlide` and its curve from the CSS token.
+ * Keep in sync with docs/MOTION.md.
  */
 export const MOTION = {
   /** press / hover feedback */
@@ -14,10 +16,20 @@ export const MOTION = {
   base: 180,
   /** drawers, palette, larger reveals */
   slow: 280,
-  /** folder collapse: children fade before unmount */
-  treeCollapse: 190,
-  /** tree reveal window (longest stagger + animation) */
-  treeReveal: 360,
+  /** file tree: rows below a toggled folder slide (FLIP), --motion-tree-slide */
+  treeSlide: 160,
+  /** file tree: one entering row, --motion-tree-enter */
+  treeEnter: 110,
+  /** file tree: entrance stagger step (top-down), --motion-tree-enter-step */
+  treeEnterStep: 6,
+  /** file tree: one leaving row, --motion-tree-leave */
+  treeLeave: 96,
+  /** file tree: exit stagger step (bottom-up), --motion-tree-leave-step */
+  treeLeaveStep: 8,
+  /** file tree: is-revealing lifetime = max(slide, enter + step x cap) */
+  treeReveal: 160,
+  /** file tree: leaving copies lifetime = max(slide, leave + step x cap) */
+  treeCollapse: 160,
   /** tab close: width + opacity before the store removes the tab */
   tabExit: 120,
   /** terminal drawer exit */

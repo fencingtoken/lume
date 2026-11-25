@@ -48,6 +48,9 @@ code; the legacy `--ease*`/`--speed*` names are aliases kept for existing CSS.
 | `--motion-stagger-step` | `12ms` | list stagger per item |
 | `--motion-stagger-cap` | `8` | stagger index cap (used in CSS `min()`) |
 | `--motion-stagger-max` | `96ms` | documented total = step × cap |
+| `--motion-tree-slide` | `160ms` | tree: rows below a toggled folder (FLIP) |
+| `--motion-tree-enter` / `-enter-step` | `110ms` / `6ms` | tree: one entering row / top-down stagger |
+| `--motion-tree-leave` / `-leave-step` | `96ms` / `8ms` | tree: one leaving row / bottom-up stagger |
 
 Legacy aliases: `--ease` → standard, `--ease-out` → emphasized,
 `--ease-spring` → spring, `--ease-apple` → emphasized, `--speed` → base,
@@ -59,8 +62,10 @@ JS mirrors only the timing windows that decide when to mount/unmount, in
 | Constant | Value | Purpose |
 | --- | --- | --- |
 | `MOTION.fast / base / slow` | 120 / 180 / 280 | documentation mirror |
-| `MOTION.treeCollapse` | 120 | keep collapsed children mounted for the fade |
-| `MOTION.treeReveal` | 360 | window in which revealed rows carry the stagger class |
+| `MOTION.treeSlide` | 160 | WAAPI duration of the tree FLIP slide |
+| `MOTION.treeEnter / treeEnterStep / treeLeave / treeLeaveStep` | 110 / 6 / 96 / 8 | mirror the `--motion-tree-*` tokens |
+| `MOTION.treeReveal` | 160 | lifetime of `is-revealing` = max(slide, enter + step × cap) |
+| `MOTION.treeCollapse` | 160 | lifetime of the leaving copies = max(slide, leave + step × cap) |
 | `MOTION.tabExit` | 120 | width/fade beat before `closeTab` |
 | `MOTION.terminalExit` | 180 | drawer exit before unmount |
 | `MOTION.outlineExit` | 200 | outline exit before unmount |
@@ -72,48 +77,70 @@ JS mirrors only the timing windows that decide when to mount/unmount, in
 ### File tree — the flagship
 
 Files: [ExplorerTree.tsx](../src/features/explorer/ExplorerTree.tsx),
-[explorer.css](../src/features/explorer/explorer.css).
+[tree.css](../src/features/explorer/styles/tree.css), tokens `--motion-tree-*` in
+[tokens.css](../src/styles/tokens.css), mirrored by `MOTION.tree*`.
 
-**Expand.** `toggle()` opens the store path immediately and marks the folder in
-a transient `revealing` set for 360ms. Revealed rows mount with
-`animation: explorer-reveal 180ms emphasized` plus
-`animation-delay: min(index, 8) × 12ms`:
+Every toggle is **one store change**: `toggle()` adds or removes the folder from
+`expanded` at once, so `rows`, focus and keyboard navigation never wait for
+motion. The motion around that commit has three parts, each with opacity and
+transform only:
 
-```css
-@keyframes explorer-reveal {
-  from { opacity: 0; transform: translateY(3px) scale(0.995); }
-  to   { opacity: 1; transform: none; }
-}
-```
+1. **Slide (both directions).** Before the commit, `captureSlide()` records the
+   on-screen tops of the rows the toggle will move: the folder, the on-screen
+   rows above it (a collapse near the end can clamp `scrollTop`) and one
+   viewport of rows after its subtree. A layout effect then plays a FLIP:
+   one WAAPI `translateY(old − new) → 0` per row, `--motion-tree-slide`
+   (160ms) on the emphasized curve. Both ends are clamped to the viewport, so a
+   row returning from 39,000px below (collapsing a 1,300-file folder) enters at
+   the bottom edge. Tops are measured with any running slide, so reversing a
+   toggle continues from what is on screen.
+2. **Expand: entrance, top-down.** The folder goes into the `revealing` map with
+   the number of rows that will land on screen below it. Those rows, at any
+   depth, run `explorer-reveal` (opacity 0→1, `translateY(5px) scale(0.997)`
+   → none, `--motion-tree-enter` 110ms) with
+   `delay = min(offset, 8) × --motion-tree-enter-step` (6ms), following the
+   edge that slides down. Rows past the viewport mount still. The class is
+   cleared after `MOTION.treeReveal` (160ms).
+3. **Collapse: exit, bottom-up.** The same commit adds *leaving copies* of the
+   on-screen descendants (`ghosts` map) in a zero-height `.explorer-ghosts`
+   layer right under the folder. They fade with `explorer-row-leave` (opacity
+   1→0, `translateY(-4px)`, `--motion-tree-leave` 96ms, standard curve) and
+   `delay = min(slot from the bottom, 8) × --motion-tree-leave-step` (8ms).
+   Bottom-up because the rows below slide up over the copies and paint on top:
+   the lowest copy is reached first, so it starts fading first; the fast-start
+   standard curve keeps a copy mostly gone before it is covered. After
+   `MOTION.treeCollapse` (160ms) one commit drops the copies. No per-row
+   timers or state. Copies are skipped when the folder's rows are off screen or
+   when removing them clamps `scrollTop` (the layer would hold the old scroll
+   height and jump at the end); the slide alone carries those cases.
 
-- Only **direct children** of the revealed folder animate; deeper previously
-  expanded levels mount without animation.
-- At most the first **80** rows of a level animate; a 5,000-file directory never
-  schedules thousands of animations. Stagger itself caps at 8 steps (≤96ms).
-- The folder chevron rotates 0→90° with the spring curve (180ms) and the closed/
-  open folder glyphs crossfade (120ms) the moment the state flips.
+- Clicking the folder again (or ArrowRight) mid-collapse is an
+  ordinary expand: the copies go, the rows re-enter, the slide reverses from
+  where it is.
+- The chevron rotates 0→90° (spring, 180ms) and the folder glyphs crossfade
+  (120ms) the moment the state flips.
+- Reduced motion: no copies, no slide, no `revealing` entry; one instant commit.
+- Animation count per toggle is bounded by the viewport (about 40 rows at
+  1440×1300), whatever the folder size.
 
-**Collapse.** The store is *not* updated eagerly. `startCollapse()` marks the
-folder in a `collapsing` set, children keep rendering with
-`explorer-collapse 120ms exit` (opacity 1→0, translateY 2px, scale 0.997,
-`pointer-events: none`), and after 120ms the timer removes the path from the
-store. Clicking the folder again during the fade cancels the collapse and
-re-reveals the children (the chevron already points closed, so this matches what
-the user sees).
-
-**Keyboard.** Arrow keys operate on the `rows` array and focus changes are
-synchronous; no motion state is read on the key path. Scroll-into-view uses
+**Keyboard.** Arrow keys operate on the `rows` array, which already reflects
+the toggle; leaving copies have no index, id or role. Scroll-into-view uses
 `block: "nearest"` and has no transition.
 
-Measured frames (1440×900, `tree-expand` / `tree-collapse` in
-`.screenshots/motion/report.json`):
+Measured (1440×1300, Chromium headless, median of 3 runs of a per-frame
+recorder; the shape is guarded by `tests/e2e/e2e-tree-motion.mjs`). Rows below
+the folder reach their place in 160ms and their y-trace is monotonic with 10–12
+positions in both directions (before: a 113ms hold, then 30px steps on
+collapse; a single jump on expand):
 
-| beat | expand child | collapse child |
-| --- | --- | --- |
-| 0ms | opacity 0, `translateY(3px) scale(0.995)` | opacity 1, 31 rows mounted |
-| 60ms | opacity 0.903 | opacity 0.675, still mounted |
-| 120ms | opacity 0.994 | opacity 0, still mounted |
-| 200ms | opacity 1, transform none | unmounted, 27 rows |
+| toggle | commits | final state | frames > 20ms |
+| --- | --- | --- | --- |
+| 3-file folder, expand / collapse | 3 / 3 (was 3 / 9) | 179 / 180ms | 0 / 0 |
+| folder with open subfolders, collapse | 3 (was 14) | 180ms | 0 |
+| 1,303-row folder, collapse | 3 (was 248) | 195ms (was 4,027ms) | 0 (was 74) |
+| 1,303-row folder, expand | 3 | 263–395ms | 1–2 (one 150–220ms mount task, unchanged) |
+
+"Final state" includes the 180ms chevron transition.
 
 ### Tabs
 
@@ -229,12 +256,12 @@ CSS collapses every animation/transition to `0.01ms` with `delay: 0ms`
 through `useReducedMotion()` (store setting OR media query) and:
 
 - `usePresence` unmounts immediately instead of waiting for an exit beat;
-- the tree commits collapse immediately instead of holding the `collapsing` set;
-- `TabBar.requestClose` calls `closeTab` immediately;
-- ExplorerTree does not populate the `revealing` set.
+- the tree draws no leaving copies, plays no FLIP slide and does not populate
+  the `revealing` map, so expand and collapse are one instant commit;
+- `TabBar.requestClose` calls `closeTab` immediately.
 
 Verified with Playwright `reducedMotion: "reduce"` and with the in-app switch:
-transitions compute to `1e-05s`, tree collapse leaves no `.is-collapsing`,
+transitions compute to `1e-05s`, tree collapse draws no `.explorer-ghosts`,
 expanded rows are at opacity 1 immediately, tab close removes the tab within one
 tick, and the palette is fully visible without stagger.
 
@@ -245,10 +272,12 @@ tick, and the palette is fully visible without stagger.
   search results or editor content.
 - Stagger is a CSS `animation-delay`; no JS per-frame loop, no `setState` on a
   timer for visual properties. The only stateful motion bookkeeping is the
-  transient `revealing`/`collapsing` sets (set/clear, not per frame) and the two
-  presence flags.
-- Animation counts are capped by design: stagger cap 8 (≤96ms), tree reveal only
-  direct children and only the first 80 rows, palette stagger cap 12, menu cap 5.
+  transient tree `revealing`/`ghosts` maps (one set and one clear per toggle,
+  never per row or per frame) and the two presence flags. The tree slide is one
+  WAAPI `animate()` per on-screen row, started in a layout effect.
+- Animation counts are capped by design: stagger cap 8 (≤96ms), the tree animates
+  only rows that are on screen (about one viewport, whatever the folder size),
+  palette stagger cap 12, menu cap 5.
 - Timers (§`window.setTimeout`) and the theme MutationObserver are cleared on
   unmount. Tab timers live in a ref map and are cleared on TabBar unmount.
 - Drag-resize disables animations/transitions on the resized surface and its

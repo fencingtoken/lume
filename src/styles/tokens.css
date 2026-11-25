@@ -36,6 +36,16 @@
   --motion-stagger-cap: 8;
   --motion-stagger-max: 96ms;
 
+  /* File tree expand/collapse (docs/MOTION.md, "File tree"); mirrored by
+     MOTION.tree* in src/hooks/useMotion.ts. Both directions finish in 160ms:
+     slide = rows below the folder; enter/leave = the folder's on-screen rows,
+     staggered by min(slot, --motion-stagger-cap) x step. */
+  --motion-tree-slide: 160ms;
+  --motion-tree-enter: 110ms;
+  --motion-tree-enter-step: 6ms;
+  --motion-tree-leave: 96ms;
+  --motion-tree-leave-step: 8ms;
+
   /* Legacy aliases — existing surfaces keep working; new code uses --motion-*. */
   --ease: var(--motion-ease-standard);
   --ease-out: var(--motion-ease-emphasized);

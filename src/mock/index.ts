@@ -31,6 +31,7 @@ import {
   toFileContent,
   type MockFile,
 } from "./fixtures";
+import { bigTreeFiles } from "./bigtree";
 
 const ATLAS = "/Users/demo/atlas";
 const STORAGE_KEY = "lume.mock.state.v1";
@@ -319,6 +320,7 @@ function delay<T>(value: T): Promise<T> {
 function listForRoot(root: string): MockFile[] {
   if (root === NOTES) return MOCK_NOTES_FILES;
   if (root === "/Users/demo/research") return MOCK_RESEARCH_FILES;
+  if (params.get("bigtree") === "1") return [...MOCK_ATLAS_FILES, ...bigTreeFiles()];
   return MOCK_ATLAS_FILES;
 }
 

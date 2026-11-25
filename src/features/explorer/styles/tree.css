@@ -48,49 +48,40 @@
     box-shadow var(--motion-fast) var(--motion-ease-standard);
 }
 
-/* Expand: children enter with opacity + 3px rise + a hair of scale.
-   Stagger is capped at 8 steps (<=96ms) so big directories stay instant. */
-.explorer-skeleton-row--nested {
-  /* Local directories usually resolve in a few frames. Delay the skeleton so a
-     fast expand goes straight to the real rows instead of flashing a loader. */
-  opacity: 0;
-  animation: explorer-skeleton-in 120ms var(--motion-ease-standard) 110ms forwards;
+/* Expand / collapse (docs/MOTION.md, "File tree"). Every row moves with
+   opacity/transform only; timings are the --motion-tree-* tokens.
+   - Rows below the folder slide to their new place with one FLIP transform
+     (WAAPI in ExplorerTree, --motion-tree-slide), in both directions.
+   - Expand: the folder's on-screen rows enter top-down, following the edge
+     that slides down. Rows past the viewport mount still.
+   - Collapse: the store drops the subtree at once; leaving copies of the
+     on-screen rows fade bottom-up in a zero-height layer, so each copy is
+     mostly gone before the rows sliding up from below cover it. The fast-start
+     standard curve (not exit) is used for the same reason. */
+.explorer-row.is-revealing {
+  animation: explorer-reveal var(--motion-tree-enter) var(--motion-ease-emphasized) both;
+  animation-delay: calc(min(var(--motion-index, 0), var(--motion-stagger-cap)) * var(--motion-tree-enter-step));
 }
 
-@keyframes explorer-skeleton-in {
-  to {
-    opacity: 1;
-  }
-}
-
-.explorer-row.is-revealing,
-.explorer-skeleton-row.is-revealing {
-  animation: explorer-reveal 110ms var(--motion-ease-emphasized) both;
-  animation-delay: calc(min(var(--reveal-index, 0), var(--motion-stagger-cap)) * 5ms);
-}
-
-/* Collapse: the transient collapsing set keeps children mounted for ~120ms. */
-.explorer-row.is-collapsing,
-.explorer-skeleton-row.is-collapsing {
-  /* Rows are unmounted sequentially by ExplorerTree; keep each row's height
-     unchanged and only disable interaction while the count drops. */
+.explorer-ghosts {
+  height: 0;
   pointer-events: none;
 }
 
-.explorer-row.is-leaving,
-.explorer-skeleton-row.is-leaving {
+.explorer-row.is-leaving {
   pointer-events: none;
-  animation: explorer-row-leave 110ms var(--motion-ease-exit) both;
+  animation: explorer-row-leave var(--motion-tree-leave) var(--motion-ease-standard) both;
+  animation-delay: calc(min(var(--motion-index, 0), var(--motion-stagger-cap)) * var(--motion-tree-leave-step));
 }
 
 @keyframes explorer-row-leave {
   from {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: none;
   }
   to {
     opacity: 0;
-    transform: translateY(-6px) scale(0.998);
+    transform: translateY(-4px);
   }
 }
 
@@ -121,21 +112,6 @@
 @keyframes explorer-spin {
   to {
     transform: rotate(360deg);
-  }
-}
-
-@keyframes explorer-collapse {
-  from {
-    height: 30px;
-    min-height: 30px;
-    transform: translateY(0);
-  }
-  to {
-    height: 0;
-    min-height: 0;
-    padding-top: 0;
-    padding-bottom: 0;
-    transform: translateY(-8px);
   }
 }
 
@@ -306,58 +282,6 @@
   transform: none;
 }
 
-.explorer-ic--muted {
-  color: var(--text-3);
-}
-
-.explorer-ic--md {
-  color: var(--accent);
-}
-
-.explorer-ic--code {
-  color: var(--syn-function);
-}
-
-.explorer-ic--json {
-  color: var(--syn-attribute);
-}
-
-.explorer-ic--config {
-  color: var(--syn-operator);
-}
-
-.explorer-ic--style {
-  color: var(--syn-keyword);
-}
-
-.explorer-ic--html {
-  color: var(--syn-tag);
-}
-
-.explorer-ic--image {
-  color: var(--syn-type);
-}
-
-.explorer-ic--script {
-  color: var(--syn-string);
-}
-
-.explorer-ic--patch {
-  color: var(--git-modified);
-}
-
-.explorer-ic--notebook {
-  color: var(--syn-number);
-}
-
-.explorer-ic--pdf {
-  color: var(--git-deleted);
-}
-
-.explorer-ic--archive {
-  color: var(--text-3);
-}
-
 .explorer-name {
   min-width: 0;
   flex: 0 1 auto;
@@ -507,4 +431,3 @@
 .explorer-row__retry:hover {
   background: var(--accent-soft);
 }
-

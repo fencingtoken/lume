@@ -2,32 +2,30 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type CSSProperties,
   type KeyboardEvent,
   type MouseEvent as ReactMouseEvent,
+  type ReactNode,
 } from "react";
 import clsx from "clsx";
 import {
   Check,
   ChevronRight,
-  ClipboardPaste,
   Copy,
   CopyPlus,
   CornerDownLeft,
   Eye,
   FileDiff,
   FilePlus2,
-  FolderInput,
   FolderOpen,
   FolderPlus,
-  FolderSearch,
   GitCompareArrows,
   Link2,
   Pencil,
-  Scissors,
   Trash2,
   TriangleAlert,
   X,
@@ -59,6 +57,8 @@ import {
   takePendingRefresh,
 } from "./treeRefresh";
 import type { FileOpParent, FileOpTarget } from "../file-ops/useFileOps";
+import { LineIcon } from "@/ui/icon";
+import { ACTION_ICON } from "@/ui/actionIcons";
 
 const EMPTY_PATHS: string[] = [];
 const GUIDE_WIDTH = 14;
@@ -74,41 +74,42 @@ type Row =
   | { type: "error"; key: string; depth: number; rel: string; message: string; index: number }
   | { type: "empty"; key: string; depth: number; rel: string; index: number };
 
-/** True when `path` is `root` or inside it. */
-function withinAny(path: string, roots: ReadonlySet<string>): boolean {
-  if (roots.size === 0) return false;
-  for (const root of roots) {
-    if (path === root || path.startsWith(root + "/")) return true;
+/** The folder in `roots` that strictly contains `path`, if any. */
+function ancestorIn(path: string, roots: ReadonlyMap<string, unknown>): string | null {
+  if (roots.size === 0) return null;
+  for (const root of roots.keys()) {
+    if (path.startsWith(root + "/")) return root;
   }
-  return false;
+  return null;
 }
 
-/** True only when `path` is strictly inside a root (not the root itself). */
-function insideAny(path: string, roots: ReadonlySet<string>): boolean {
-  if (roots.size === 0) return false;
-  for (const root of roots) {
-    if (path.startsWith(root + "/")) return true;
-  }
-  return false;
+/** WAAPI id of the FLIP slide, so the next toggle can cancel a running one. */
+const TREE_SLIDE_ID = "explorer-tree-slide";
+
+function rowElement(container: HTMLElement, rel: string): HTMLElement | null {
+  return container.querySelector<HTMLElement>('[data-rel="' + CSS.escape(rel) + '"]');
 }
 
-/** True when `path` is a direct child of a root (one level down). */
-function directChildOfAny(path: string, roots: ReadonlySet<string>): boolean {
-  if (roots.size === 0) return false;
-  for (const root of roots) {
-    if (!path.startsWith(root + "/")) continue;
-    const rest = path.slice(root.length + 1);
-    if (rest.length > 0 && !rest.includes("/")) return true;
-  }
-  return false;
+/** Row height and how many rows fit in the tree viewport (plus a partial one). */
+function viewportRows(container: HTMLElement | null): { rowHeight: number; count: number } | null {
+  const sample = container?.querySelector<HTMLElement>(".explorer-row[data-rel]");
+  if (!container || !sample || sample.offsetHeight === 0) return null;
+  return {
+    rowHeight: sample.offsetHeight,
+    count: Math.ceil(container.clientHeight / sample.offsetHeight) + 1,
+  };
 }
 
-/**
- * Only the first rows of a revealed level get the stagger animation. Beyond
- * this the rows mount instantly — a 5,000-file directory must never schedule
- * thousands of animations (see docs/MOTION.md).
- */
-const REVEAL_ANIMATION_LIMIT = 80;
+/** Index of a folder row and the end (exclusive) of its visible subtree. */
+function subtreeRange(list: readonly Row[], path: string): { start: number; end: number } | null {
+  const key = "n:" + path;
+  const start = list.findIndex((row) => row.key === key);
+  if (start < 0) return null;
+  const depth = list[start].depth;
+  let end = start + 1;
+  while (end < list.length && list[end].depth > depth) end += 1;
+  return { start, end };
+}
 
 const ROOT_SKELETON = [
   { depth: 0, width: 52 },
@@ -181,13 +182,16 @@ interface NodeRowProps {
   node: FileNode;
   index: number;
   depth: number;
-  revealIndex: number;
-  /** Chevron and folder glyph state (flips before a collapse animation ends). */
+  /** Stagger slot for the entrance (top-down) or the exit (bottom-up). */
+  motionIndex: number;
   open: boolean;
   loading: boolean;
   reveal: boolean;
-  collapse: boolean;
-  leaving: boolean;
+  /**
+   * A leaving copy of a row whose folder just collapsed: drawn for the exit
+   * fade only, so it carries no id, index, path or treeitem role.
+   */
+  ghost?: boolean;
   selected: boolean;
   compareSelected: boolean;
   focused: boolean;
@@ -208,12 +212,11 @@ const NodeRow = memo(function NodeRow({
   node,
   index,
   depth,
-  revealIndex,
+  motionIndex,
   open,
   loading,
   reveal,
-  collapse,
-  leaving,
+  ghost = false,
   selected,
   compareSelected,
   focused,
@@ -226,10 +229,10 @@ const NodeRow = memo(function NodeRow({
   const isDir = node.kind === "dir";
   return (
     <div
-      id={"explorer-row-" + index}
-      data-index={index}
-      data-rel={node.relPath}
-      role="treeitem"
+      id={ghost ? undefined : "explorer-row-" + index}
+      data-index={ghost ? undefined : index}
+      data-rel={ghost ? undefined : node.relPath}
+      role={ghost ? undefined : "treeitem"}
       aria-level={depth + 1}
       aria-expanded={isDir ? open : undefined}
       aria-selected={selected}
@@ -242,10 +245,9 @@ const NodeRow = memo(function NodeRow({
         focused && "is-focused",
         node.hidden && "is-hidden-file",
         reveal && "is-revealing",
-        collapse && "is-collapsing",
-        leaving && "is-leaving",
+        ghost && "is-leaving",
       )}
-      style={{ "--reveal-index": revealIndex } as CSSProperties}
+      style={{ "--motion-index": motionIndex } as CSSProperties}
       onMouseDown={handlers.mouseDown}
       onClick={() => handlers.click(node)}
       onDoubleClick={() => handlers.doubleClick(node)}
@@ -259,7 +261,7 @@ const NodeRow = memo(function NodeRow({
         </span>
       ) : null}
       <span className={clsx("explorer-row__chevron", open && "is-open")}>
-        {isDir ? <ChevronRight size={12} strokeWidth={2.1} /> : null}
+        {isDir ? <LineIcon icon={ChevronRight} size={12} /> : null}
       </span>
       {isDir ? (
         <span className={clsx("explorer-ic", "explorer-ic--dir", open && "is-open")}>
@@ -279,7 +281,7 @@ const NodeRow = memo(function NodeRow({
       {loading ? <span className="explorer-row__loading" aria-hidden="true" /> : null}
       {node.isSymlink ? (
         <span className="explorer-symlink" title={translate(language, "explorer.symlink")}>
-          <Link2 size={10.5} strokeWidth={2} />
+          <LineIcon icon={Link2} size={10} />
         </span>
       ) : null}
       {compareSelected ? (
@@ -289,7 +291,7 @@ const NodeRow = memo(function NodeRow({
           aria-label={translate(language, "compare.selected")}
           title={translate(language, "compare.selected")}
         >
-          <GitCompareArrows size={11} strokeWidth={1.9} />
+          <LineIcon icon={GitCompareArrows} size={12} />
         </span>
       ) : null}
       {fileStatus ? (
@@ -377,43 +379,40 @@ export function ExplorerTree({
   // `node === null` is the tree background / root area: its menu only offers Paste.
   const [menu, setMenu] = useState<{ x: number; y: number; node: FileNode | null } | null>(null);
   const [copied, setCopied] = useState(false);
-  // Transient motion bookkeeping. `revealing` holds folders whose children are
-  // in their entrance stagger; `collapsing` holds folders whose children are
-  // fading out before the store actually removes them.
+  // Transient motion bookkeeping (docs/MOTION.md, "File tree"). The store is
+  // always updated at once, so keyboard navigation never waits on motion.
+  // `revealing`: folder -> how many rows below it are on screen; those rows
+  //   run the entrance, the rest mount still.
+  // `ghosts`: folder -> leaving copies of its on-screen descendants, drawn in a
+  //   zero-height layer under the folder until one commit drops them.
   const reducedMotion = useReducedMotion();
-  const [revealing, setRevealing] = useState<ReadonlySet<string>>(() => new Set());
-  const [collapsing, setCollapsing] = useState<ReadonlySet<string>>(() => new Set());
-  /** Rows being removed one-by-one during a collapse (height stays 30px). */
-  const [hiddenRows, setHiddenRows] = useState<ReadonlySet<string>>(() => new Set());
-  const [leavingRows, setLeavingRows] = useState<ReadonlySet<string>>(() => new Set());
-  const rowHideTimers = useRef<number[]>([]);
-  /** Folders whose sequential collapse is currently running (survives re-renders). */
-  const collapseInFlight = useRef<Set<string>>(new Set());
+  const [revealing, setRevealing] = useState<ReadonlyMap<string, number>>(() => new Map());
+  const [ghosts, setGhosts] = useState<ReadonlyMap<string, readonly Row[]>>(() => new Map());
+  const ghostTimers = useRef(new Map<string, number>());
+  // On-screen tops of the rows a toggle is about to move, keyed by relPath;
+  // the layout effect below plays them as one transform-only FLIP slide.
+  const pendingSlide = useRef(new Map<string, number>());
 
   const containerRef = useRef<HTMLDivElement>(null);
   const generation = useRef(0);
   const copiedTimer = useRef<number | null>(null);
   const revealTimers = useRef(new Map<string, number>());
-  const collapseTimers = useRef(new Map<string, number>());
   // Folders the user just expanded whose directory listing is still in flight.
-  // Their reveal runs once, when the real children exist — not on the skeleton.
+  // Their reveal and slide run once, in the commit that mounts the children.
   const pendingReveals = useRef(new Set<string>());
   const markRevealingRef = useRef<(path: string) => void>(() => {});
 
   useEffect(() => {
     const current = generation.current;
     const reveals = revealTimers.current;
-    const collapses = collapseTimers.current;
+    const leaving = ghostTimers.current;
     return () => {
       if (generation.current === current) generation.current += 1;
       if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current);
       for (const timer of reveals.values()) window.clearTimeout(timer);
-      for (const timer of collapses.values()) window.clearTimeout(timer);
-      for (const timer of rowHideTimers.current) window.clearTimeout(timer);
+      for (const timer of leaving.values()) window.clearTimeout(timer);
       reveals.clear();
-      collapses.clear();
-      rowHideTimers.current = [];
-      collapseInFlight.current.clear();
+      leaving.clear();
     };
   }, []);
 
@@ -438,10 +437,9 @@ export function ExplorerTree({
         return next ?? previous;
       });
       for (const { rel } of updates) {
-        if (pendingReveals.current.delete(rel)) {
-          // Let the real rows commit first, then start their single entrance.
-          window.setTimeout(() => markRevealingRef.current(rel), 0);
-        }
+        // A folder opened before its listing arrived: its rows mount in this
+        // commit, so the entrance and the slide of the rows below start here.
+        if (pendingReveals.current.delete(rel)) markRevealingRef.current(rel);
       }
     },
     [],
@@ -663,212 +661,205 @@ export function ExplorerTree({
     element?.scrollIntoView({ block: "nearest" });
   }, [focusedKey]);
 
-  const commitCollapse = useCallback(
-    (path: string) => {
+  /** Collapses or expands `path` in the store; the one state change of a toggle. */
+  const setFolderOpen = useCallback(
+    (path: string, open: boolean) => {
       const state = useAppStore.getState();
       const current = state.expanded[stateKey] ?? [];
-      state.setExpanded(
-        stateKey,
-        current.filter((item) => item !== path),
-      );
+      if (current.includes(path) === open) return;
+      state.setExpanded(stateKey, open ? [...current, path] : current.filter((item) => item !== path));
     },
     [stateKey],
   );
 
+  /**
+   * Records where the rows a toggle of `path` will move sit on screen now: the
+   * on-screen rows above the folder (a collapse can clamp scrollTop), the
+   * folder, and one viewport of rows after its subtree. Tops include any
+   * running slide, so a reversed toggle continues from what the user sees.
+   */
+  const captureSlide = useCallback(
+    (path: string) => {
+      if (reducedMotion) return;
+      const container = containerRef.current;
+      const view = viewportRows(container);
+      const list = rowsRef.current;
+      const range = subtreeRange(list, path);
+      if (!container || !view || !range) return;
+      const firstOnScreen = Math.floor(container.scrollTop / view.rowHeight);
+      const from = Math.max(firstOnScreen, range.start - view.count);
+      const indices: number[] = [];
+      for (let index = from; index <= range.start; index += 1) indices.push(index);
+      for (let index = range.end; index < Math.min(list.length, range.end + view.count); index += 1) {
+        indices.push(index);
+      }
+      for (const index of indices) {
+        const row = list[index];
+        if (row.type !== "node" || pendingSlide.current.has(row.node.relPath)) continue;
+        const element = rowElement(container, row.node.relPath);
+        if (element) pendingSlide.current.set(row.node.relPath, element.getBoundingClientRect().top);
+      }
+    },
+    [reducedMotion],
+  );
+
+  // FLIP: after the commit, every captured row starts at its old top and
+  // slides to its new one with one WAAPI transform. Both ends are clamped to
+  // the viewport, so a row arriving from (or leaving to) thousands of pixels
+  // away enters at the edge instead of streaking across the tree.
+  useLayoutEffect(() => {
+    const queued = pendingSlide.current;
+    if (queued.size === 0) return;
+    pendingSlide.current = new Map();
+    const container = containerRef.current;
+    if (!container) return;
+    const moving: { element: HTMLElement; oldTop: number }[] = [];
+    for (const [rel, oldTop] of queued) {
+      const element = rowElement(container, rel);
+      if (!element) continue;
+      for (const animation of element.getAnimations()) {
+        if (animation.id === TREE_SLIDE_ID) animation.cancel();
+      }
+      moving.push({ element, oldTop });
+    }
+    const box = container.getBoundingClientRect();
+    const easing = getComputedStyle(container).getPropertyValue("--motion-ease-emphasized").trim() || "ease-out";
+    const slides = moving.map(({ element, oldTop }) => {
+      const rect = element.getBoundingClientRect();
+      const clamp = (top: number) => Math.min(box.bottom, Math.max(box.top - rect.height, top));
+      return { element, from: clamp(oldTop) - rect.top, to: clamp(rect.top) - rect.top };
+    });
+    for (const { element, from, to } of slides) {
+      if (from === to) continue;
+      element.animate(
+        [{ transform: "translateY(" + from + "px)" }, { transform: "translateY(" + to + "px)" }],
+        { duration: MOTION.treeSlide, easing, id: TREE_SLIDE_ID },
+      );
+    }
+  });
+
   const markRevealing = useCallback(
     (path: string) => {
       if (reducedMotion) return;
-      setRevealing((previous) => {
-        if (previous.has(path)) return previous;
-        const next = new Set(previous);
-        next.add(path);
-        return next;
-      });
+      const container = containerRef.current;
+      const view = viewportRows(container);
+      const folder = container ? rowElement(container, path) : null;
+      if (!container || !view || !folder) return;
+      // Rows that will land on screen below the folder; deeper rows mount still.
+      const below = container.getBoundingClientRect().bottom - folder.getBoundingClientRect().bottom;
+      const budget = Math.max(0, Math.ceil(below / view.rowHeight));
+      if (budget === 0) return;
+      captureSlide(path);
+      setRevealing((previous) => new Map(previous).set(path, budget));
       const existing = revealTimers.current.get(path);
       if (existing !== undefined) window.clearTimeout(existing);
       const timer = window.setTimeout(() => {
         revealTimers.current.delete(path);
         setRevealing((previous) => {
           if (!previous.has(path)) return previous;
-          const next = new Set(previous);
+          const next = new Map(previous);
           next.delete(path);
           return next;
         });
       }, MOTION.treeReveal);
       revealTimers.current.set(path, timer);
     },
-    [reducedMotion],
+    [captureSlide, reducedMotion],
   );
   markRevealingRef.current = markRevealing;
 
-  const clearRowTimers = useCallback(() => {
-    for (const timer of rowHideTimers.current) window.clearTimeout(timer);
-    rowHideTimers.current = [];
-  }, []);
-
-  const startCollapse = useCallback(
-    (path: string) => {
-      if (collapseInFlight.current.has(path)) return;
-      if (reducedMotion) {
-        commitCollapse(path);
-        return;
-      }
-      collapseInFlight.current.add(path);
-      pendingReveals.current.delete(path);
-      clearRowTimers();
-      setHiddenRows(new Set());
-      setLeavingRows(new Set());
-      setCollapsing((previous) => {
-        if (previous.has(path)) return previous;
-        const next = new Set(previous);
-        next.add(path);
-        return next;
-      });
-      const existing = collapseTimers.current.get(path);
-      if (existing !== undefined) window.clearTimeout(existing);
-
-      // Collect the flat rows below this folder. Unmount them back-to-front at
-      // full row height so the visible count drops 10 → 9 → 8 … instead of
-      // squashing every row at once.
-      const start = rows.findIndex((row) => row.type === "node" && row.node.relPath === path);
-      const folderDepth = start >= 0 && rows[start].type === "node" ? rows[start].depth : -1;
-      const keys: string[] = [];
-      if (start >= 0 && folderDepth >= 0) {
-        for (let index = start + 1; index < rows.length; index += 1) {
-          const row = rows[index];
-          if (row.depth <= folderDepth) break;
-          keys.push(row.key);
-        }
-      }
-
-      if (keys.length === 0) {
-        collapseInFlight.current.delete(path);
-        setCollapsing(new Set());
-        commitCollapse(path);
-        return;
-      }
-
-      // Exit animation is 200ms; rows start on an ease-in-out curve so the
-      // cadence accelerates and settles instead of ticking at a constant rate.
-      const exitMs = 110;
-      const spreadMs = 40;
-      const ordered = [...keys].reverse();
-      const count = Math.max(1, ordered.length - 1);
-      const easeInOut = (t: number) =>
-        t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
-
-      ordered.forEach((key, index) => {
-        const delay = ordered.length <= 1 ? 0 : easeInOut(index / count) * spreadMs;
-        const leaveTimer = window.setTimeout(() => {
-          setLeavingRows((previous) => {
-            const next = new Set(previous);
-            next.add(key);
-            return next;
-          });
-        }, delay);
-        rowHideTimers.current.push(leaveTimer);
-
-        const hideTimer = window.setTimeout(() => {
-          setLeavingRows((previous) => {
-            const next = new Set(previous);
-            next.delete(key);
-            return next;
-          });
-          setHiddenRows((previous) => {
-            const next = new Set(previous);
-            next.add(key);
-            return next;
-          });
-        }, delay + exitMs);
-        rowHideTimers.current.push(hideTimer);
-      });
-
-      const timer = window.setTimeout(() => {
-        collapseTimers.current.delete(path);
-        collapseInFlight.current.delete(path);
-        clearRowTimers();
-        setHiddenRows(new Set());
-        setLeavingRows(new Set());
-        setCollapsing((previous) => {
-          if (!previous.has(path)) return previous;
-          const next = new Set(previous);
-          next.delete(path);
-          return next;
-        });
-        commitCollapse(path);
-      }, spreadMs + exitMs + 20);
-      collapseTimers.current.set(path, timer);
-    },
-    [clearRowTimers, commitCollapse, reducedMotion, rows],
-  );
-
-  const cancelCollapse = useCallback((path: string) => {
-    collapseInFlight.current.delete(path);
-    const existing = collapseTimers.current.get(path);
-    if (existing !== undefined) {
-      window.clearTimeout(existing);
-      collapseTimers.current.delete(path);
-    }
-    clearRowTimers();
-    setHiddenRows(new Set());
-    setLeavingRows(new Set());
-    setCollapsing((previous) => {
+  const dropGhosts = useCallback((path: string) => {
+    const timer = ghostTimers.current.get(path);
+    if (timer === undefined) return;
+    window.clearTimeout(timer);
+    ghostTimers.current.delete(path);
+    setGhosts((previous) => {
       if (!previous.has(path)) return previous;
-      const next = new Set(previous);
+      const next = new Map(previous);
       next.delete(path);
       return next;
     });
-  }, [clearRowTimers]);
+  }, []);
 
-  const revealWhenReady = useCallback(
-    (path: string) => {
-      if (dirs[path]?.status === "ready") markRevealing(path);
-      else pendingReveals.current.add(path);
+  /**
+   * The on-screen descendants of `path`, copied for the exit fade. Empty when
+   * nothing would be seen leaving, or when removing the rows clamps scrollTop
+   * (the zero-height layer would hold the old scroll height and jump at the
+   * end; the slide alone carries that case).
+   */
+  const leavingRowsOf = useCallback(
+    (path: string): Row[] => {
+      const container = containerRef.current;
+      const view = viewportRows(container);
+      const list = rowsRef.current;
+      const range = subtreeRange(list, path);
+      const folder = container ? rowElement(container, path) : null;
+      if (!container || !view || !range || !folder || range.end === range.start + 1) return [];
+      const box = container.getBoundingClientRect();
+      const folderBottom = folder.getBoundingClientRect().bottom;
+      if (folderBottom < box.top || folderBottom >= box.bottom) return [];
+      const removed = (range.end - range.start - 1) * view.rowHeight;
+      const maxScroll = container.scrollHeight - removed - container.clientHeight;
+      if (container.scrollTop > 0 && maxScroll < container.scrollTop) return [];
+      const onScreen = Math.ceil((box.bottom - folderBottom) / view.rowHeight);
+      return list.slice(range.start + 1, Math.min(range.end, range.start + 1 + onScreen));
     },
-    [dirs, markRevealing],
+    [],
   );
 
+  // Collapse: one commit removes the subtree from the store and adds the
+  // leaving copies; one timed commit drops the copies. No per-row timers.
+  const collapse = useCallback(
+    (path: string) => {
+      pendingReveals.current.delete(path);
+      if (!reducedMotion) {
+        const leaving = leavingRowsOf(path);
+        captureSlide(path);
+        dropGhosts(path);
+        if (leaving.length > 0) {
+          setGhosts((previous) => new Map(previous).set(path, leaving));
+          ghostTimers.current.set(
+            path,
+            window.setTimeout(() => {
+              ghostTimers.current.delete(path);
+              setGhosts((previous) => {
+                const next = new Map(previous);
+                next.delete(path);
+                return next;
+              });
+            }, MOTION.treeCollapse),
+          );
+        }
+      }
+      setFolderOpen(path, false);
+    },
+    [captureSlide, dropGhosts, leavingRowsOf, reducedMotion, setFolderOpen],
+  );
+
+  // Expand (also mid-collapse: the leaving copies go and the rows re-enter).
   const expand = useCallback(
     (path: string) => {
       const state = useAppStore.getState();
-      const current = state.expanded[stateKey] ?? [];
-      if (current.includes(path)) return;
-      revealWhenReady(path);
-      state.setExpanded(stateKey, [...current, path]);
+      if ((state.expanded[stateKey] ?? []).includes(path)) return;
+      dropGhosts(path);
+      if (dirsRef.current[path]?.status === "ready") markRevealing(path);
+      else pendingReveals.current.add(path);
+      setFolderOpen(path, true);
     },
-    [revealWhenReady, stateKey],
+    [dropGhosts, markRevealing, setFolderOpen, stateKey],
   );
 
   const toggle = useCallback(
     (path: string) => {
-      // Ignore ordinary clicks while the sequential collapse is running. The
-      // previous behaviour treated them as "cancel + reopen", which looked like
-      // the folder refreshed instead of closing.
-      if (collapseInFlight.current.has(path)) return;
       const state = useAppStore.getState();
-      const current = state.expanded[stateKey] ?? [];
-      if (current.includes(path)) {
-        startCollapse(path);
-      } else {
-        revealWhenReady(path);
-        state.setExpanded(stateKey, [...current, path]);
-      }
+      if ((state.expanded[stateKey] ?? []).includes(path)) collapse(path);
+      else expand(path);
     },
-    [revealWhenReady, startCollapse, stateKey],
+    [collapse, expand, stateKey],
   );
 
-  const ensureExpanded = useCallback(
-    (path: string) => {
-      // Double-click is an explicit "keep it open" gesture even mid-collapse.
-      if (collapseInFlight.current.has(path)) {
-        cancelCollapse(path);
-        revealWhenReady(path);
-        return;
-      }
-      expand(path);
-    },
-    [cancelCollapse, expand, revealWhenReady],
-  );
+  // ArrowRight: an explicit "keep it open", even mid-collapse.
+  const ensureExpanded = expand;
 
   const activate = useCallback(
     (node: FileNode, permanent: boolean) => {
@@ -1022,7 +1013,7 @@ export function ExplorerTree({
       items.push({
         id: "paste-here",
         label: t("file.pasteHere"),
-        icon: ClipboardPaste,
+        icon: ACTION_ICON.paste,
         shortcut: shortcut("mod+v"),
         disabled: !hasClipboard,
         onSelect: () => void pasteClipboard(treePath, { workspaceId: openIn }),
@@ -1086,7 +1077,7 @@ export function ExplorerTree({
       items.push({
         id: "new-folder",
         label: t("file.newFolder"),
-        icon: FolderPlus,
+        icon: ACTION_ICON.newFolder,
         disabled: !onCreate,
         onSelect: () => onCreate?.({ path: node.path, relPath: node.relPath }, "dir"),
       });
@@ -1100,14 +1091,14 @@ export function ExplorerTree({
     items.push({
       id: "copy-entry",
       label: t("file.copy"),
-      icon: Copy,
+      icon: ACTION_ICON.copy,
       shortcut: shortcut("mod+c"),
       onSelect: () => copySelection([clipItem]),
     });
     items.push({
       id: "cut-entry",
       label: t("file.cut"),
-      icon: Scissors,
+      icon: ACTION_ICON.cut,
       shortcut: shortcut("mod+x"),
       onSelect: () => cutSelection([clipItem]),
     });
@@ -1117,7 +1108,7 @@ export function ExplorerTree({
         node.kind === "dir"
           ? t("file.paste")
           : t("file.pasteInto", { name: baseName(pasteDir) }),
-      icon: ClipboardPaste,
+      icon: ACTION_ICON.paste,
       shortcut: shortcut("mod+v"),
       disabled: !hasClipboard,
       onSelect: () => void pasteClipboard(pasteDir, { workspaceId: openIn }),
@@ -1140,7 +1131,7 @@ export function ExplorerTree({
     items.push({
       id: "move",
       label: t("file.move"),
-      icon: FolderInput,
+      icon: ACTION_ICON.move,
       disabled: !onMove,
       onSelect: () => onMove?.(target),
     });
@@ -1156,7 +1147,7 @@ export function ExplorerTree({
     items.push({
       id: "reveal",
       label: t("explorer.reveal"),
-      icon: FolderSearch,
+      icon: ACTION_ICON.reveal,
       disabled: !isTauri,
       // A row whose file vanished since the last refresh fails quietly.
       onSelect: () => void revealPath(node.path).catch(() => undefined),
@@ -1164,13 +1155,13 @@ export function ExplorerTree({
     items.push({
       id: "copy-path",
       label: t("explorer.copyFilePath"),
-      icon: Copy,
+      icon: ACTION_ICON.copyPath,
       onSelect: () => copy(node.path),
     });
     items.push({
       id: "copy-relative",
       label: t("explorer.copyRelativePath"),
-      icon: Copy,
+      icon: ACTION_ICON.copyRelativePath,
       onSelect: () => copy(node.relPath),
     });
     return items;
@@ -1222,7 +1213,7 @@ export function ExplorerTree({
       <div className="explorer-tree-host">
         <div className="explorer-state" role="alert">
           <span className="explorer-state__icon">
-            <TriangleAlert size={20} strokeWidth={1.6} />
+            <LineIcon icon={TriangleAlert} size={20} />
           </span>
           <div className="explorer-state__title">{t("explorer.error")}</div>
           <div className="explorer-state__detail">{root.message}</div>
@@ -1250,7 +1241,7 @@ export function ExplorerTree({
           description={t("explorer.addFirst")}
           action={
             <Button variant="soft" size="sm" onClick={onAddFolder}>
-              <FolderPlus size={13} strokeWidth={1.8} />
+              <LineIcon icon={FolderPlus} size={14} />
               {t("explorer.addFolder")}
             </Button>
           }
@@ -1259,6 +1250,85 @@ export function ExplorerTree({
       </div>
     );
   }
+
+  /**
+   * One tree row. `ghost` draws a leaving copy (bottom-up slot in `motionIndex`);
+   * otherwise the row runs the entrance when it lands on screen under a
+   * revealing folder, staggered top-down by its distance from that folder.
+   */
+  const renderTreeRow = (row: Row, index: number, ghost: boolean, leaveSlot = 0): ReactNode => {
+    const key = ghost ? "ghost:" + row.key : row.key;
+    const rel = row.type === "node" ? row.node.relPath : row.rel;
+    let reveal = false;
+    let motionIndex = ghost ? leaveSlot : 0;
+    if (!ghost && revealing.size > 0) {
+      const folder = revealing.has(rel) && row.type !== "node" ? rel : ancestorIn(rel, revealing);
+      const folderIndex = folder === null ? undefined : rowIndexByKey.get("n:" + folder);
+      const offset = folderIndex === undefined ? 0 : index - folderIndex;
+      if (folder !== null && offset > 0 && offset <= (revealing.get(folder) ?? 0)) {
+        reveal = true;
+        motionIndex = offset - 1;
+      }
+    }
+    const motionStyle = { "--motion-index": motionIndex } as CSSProperties;
+    if (row.type === "loading") {
+      return (
+        <div key={key} className="explorer-skeleton-row">
+          <span className="explorer-skeleton-bar" style={{ width: skeletonWidth(row.depth) }} />
+        </div>
+      );
+    }
+    if (row.type === "error" || row.type === "empty") {
+      const error = row.type === "error";
+      return (
+        <div
+          key={key}
+          className={clsx(
+            "explorer-row",
+            error ? "explorer-row--error" : "explorer-row--empty",
+            reveal && "is-revealing",
+            ghost && "is-leaving",
+          )}
+          style={motionStyle}
+        >
+          <span className="explorer-row__chevron" />
+          {error ? <LineIcon icon={TriangleAlert} size={14} /> : null}
+          <span className="explorer-row__label">{t(error ? "explorer.error" : "explorer.empty")}</span>
+          {error && !ghost ? (
+            <button type="button" className="explorer-row__retry" onClick={() => retry(row.rel)}>
+              {t("common.retry")}
+            </button>
+          ) : null}
+        </div>
+      );
+    }
+    const node = row.node;
+    const isDir = node.kind === "dir";
+    const expanded = isDir && expandedSet.has(node.relPath);
+    const fileStatus = statusIndex.files.get(node.relPath);
+    const dirStatus = fileStatus ? undefined : statusIndex.dirs.get(node.relPath);
+    return (
+      <NodeRow
+        key={key}
+        node={node}
+        index={index}
+        depth={row.depth}
+        motionIndex={motionIndex}
+        open={expanded}
+        loading={expanded && dirs[node.relPath]?.status === "loading"}
+        reveal={reveal}
+        ghost={ghost}
+        selected={node.path === activePath}
+        compareSelected={!isDir && compareSelection?.path === node.path}
+        focused={!ghost && index === focusedIndex}
+        fileStatus={fileStatus?.status ?? null}
+        dirStatus={dirStatus?.status ?? null}
+        dirCount={dirStatus?.count ?? 0}
+        language={language}
+        handlers={rowHandlers}
+      />
+    );
+  };
 
   return (
     <div className="explorer-tree-host">
@@ -1280,105 +1350,24 @@ export function ExplorerTree({
           setMenu({ x: event.clientX, y: event.clientY, node: null });
         }}
       >
-        {rows.map((row, index) => {
-          if (hiddenRows.has(row.key)) return null;
-          const revealIndex = Math.min(row.index, MOTION.staggerCap);
-          const revealStyle = { "--reveal-index": revealIndex } as CSSProperties;
-          if (row.type === "loading") {
-            // The skeleton must not run the entrance stagger: the real children
-            // replace it and run their own reveal, which otherwise reads as a flash.
-            const collapse = withinAny(row.rel, collapsing);
-            return (
-              <div
-                key={row.key}
-                className={clsx(
-                  "explorer-skeleton-row",
-                  row.depth > 0 && "explorer-skeleton-row--nested",
-                  collapse && "is-collapsing",
-                  leavingRows.has(row.key) && "is-leaving",
-                )}
-                style={revealStyle}
-              >
-                <span className="explorer-skeleton-bar" style={{ width: skeletonWidth(row.depth) }} />
-              </div>
+        {rows.flatMap((row, index) => {
+          const out: ReactNode[] = [renderTreeRow(row, index, false)];
+          const leaving = row.type === "node" ? ghosts.get(row.node.relPath) : undefined;
+          if (leaving && row.type === "node" && !expandedSet.has(row.node.relPath)) {
+            // Zero-height layer: the copies overlap the rows sliding up from
+            // below (painted first, so the sliding rows cover them).
+            out.push(
+              <div key={"ghosts:" + row.key} className="explorer-ghosts" aria-hidden="true">
+                {leaving.map((ghost, slot) => renderTreeRow(ghost, -1, true, leaving.length - 1 - slot))}
+              </div>,
             );
           }
-          if (row.type === "error") {
-            const reveal = revealing.has(row.rel);
-            const collapse = withinAny(row.rel, collapsing);
-            return (
-              <div
-                key={row.key}
-                className={clsx(
-                  "explorer-row explorer-row--error",
-                  reveal && "is-revealing",
-                  collapse && "is-collapsing",
-                  leavingRows.has(row.key) && "is-leaving",
-                )}
-                style={revealStyle}
-              >
-                <span className="explorer-row__chevron" />
-                <TriangleAlert size={13} strokeWidth={1.8} />
-                <span className="explorer-row__label">{t("explorer.error")}</span>
-                <button type="button" className="explorer-row__retry" onClick={() => retry(row.rel)}>
-                  {t("common.retry")}
-                </button>
-              </div>
-            );
-          }
-          if (row.type === "empty") {
-            const reveal = revealing.has(row.rel);
-            const collapse = withinAny(row.rel, collapsing);
-            return (
-              <div
-                key={row.key}
-                className={clsx(
-                  "explorer-row explorer-row--empty",
-                  reveal && "is-revealing",
-                  collapse && "is-collapsing",
-                  leavingRows.has(row.key) && "is-leaving",
-                )}
-                style={revealStyle}
-              >
-                <span className="explorer-row__chevron" />
-                <span className="explorer-row__label">{t("explorer.empty")}</span>
-              </div>
-            );
-          }
-
-          const node = row.node;
-          const isDir = node.kind === "dir";
-          const expanded = isDir && expandedSet.has(node.relPath);
-          const fileStatus = statusIndex.files.get(node.relPath);
-          const dirStatus = fileStatus ? undefined : statusIndex.dirs.get(node.relPath);
-          return (
-            <NodeRow
-              key={row.key}
-              node={node}
-              index={index}
-              depth={row.depth}
-              revealIndex={revealIndex}
-              // Chevron and folder glyph flip immediately; only children animate out.
-              open={expanded && !collapsing.has(node.relPath)}
-              loading={expanded && dirs[node.relPath]?.status === "loading"}
-              reveal={row.index < REVEAL_ANIMATION_LIMIT && directChildOfAny(node.relPath, revealing)}
-              collapse={insideAny(node.relPath, collapsing)}
-              leaving={leavingRows.has(row.key)}
-              selected={node.path === activePath}
-              compareSelected={!isDir && compareSelection?.path === node.path}
-              focused={index === focusedIndex}
-              fileStatus={fileStatus?.status ?? null}
-              dirStatus={dirStatus?.status ?? null}
-              dirCount={dirStatus?.count ?? 0}
-              language={language}
-              handlers={rowHandlers}
-            />
-          );
+          return out;
         })}
       </div>
       {copied ? (
         <div className="explorer-toast" role="status">
-          <Check size={12} strokeWidth={2.2} />
+          <LineIcon icon={Check} size={12} />
           {t("common.copied")}
         </div>
       ) : null}
