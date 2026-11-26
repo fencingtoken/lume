@@ -46,7 +46,7 @@ import { useCodeContextMenu } from "./hooks/useCodeContextMenu";
 import { useReferences } from "./hooks/useReferences";
 import { ReferencesPanel } from "./ReferencesPanel";
 import { restoreReading, useReadingPersistence } from "./hooks/useReadingPosition";
-import { useEditorCompartmentSync } from "./hooks/useEditorCompartmentSync";
+import { recordEditorConfig, useEditorCompartmentSync } from "./hooks/useEditorCompartmentSync";
 import { isOwnWrite, takeReloadPlan, useReloadBase } from "./hooks/useChangeHighlight";
 import { setChangeMarks } from "./changeMarks";
 import "./code.css";
@@ -350,6 +350,11 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
 
     const view = new EditorView({ state: mountState, parent: host, scrollTo });
     viewRef.current = view;
+    recordEditorConfig(view, {
+      lineNumbers: initial.lineNumbers,
+      wordWrap: initial.wordWrap,
+      mode: modeRef.current,
+    });
     if (reloadPlan?.hunks && reloadPlan.hunks.length > 0) {
       view.dispatch({ effects: setChangeMarks.of(reloadPlan.hunks) });
     }

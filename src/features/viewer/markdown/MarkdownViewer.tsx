@@ -111,6 +111,26 @@ function findAnchorTarget(container: HTMLElement, anchor: string): HTMLElement |
   return container.querySelector<HTMLElement>('[id="' + cssEscape(anchor) + '"]');
 }
 
+/**
+ * Recently rendered documents, one entry per file. Reopening a file whose
+ * viewer was unmounted (a replaced preview tab, an evicted cache layer) used
+ * to parse and sanitise it again before its first frame, which for a long
+ * document is most of the switch. renderMarkdown is a pure function of the
+ * text and the context, so an identical text reuses the previous result.
+ */
+const RENDER_CACHE_MAX = 8;
+const renderCache = new Map<string, { source: string; result: ReturnType<typeof renderMarkdown> }>();
+
+function renderMarkdownCached(source: string, context: Parameters<typeof renderMarkdown>[1]) {
+  const key = [context.lang, context.basePath, context.workspacePath, context.idPrefix ?? ""].join("\u0000");
+  const hit = renderCache.get(key);
+  renderCache.delete(key);
+  const result = hit && hit.source === source ? hit.result : renderMarkdown(source, context);
+  renderCache.set(key, { source, result });
+  if (renderCache.size > RENDER_CACHE_MAX) renderCache.delete(renderCache.keys().next().value!);
+  return result;
+}
+
 export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
   const t = useT();
   const lang = useLanguage();
@@ -255,7 +275,7 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
 
   const rendered = useMemo(() => {
     if (!displayText || isEmpty) return null;
-    return renderMarkdown(displayText, {
+    return renderMarkdownCached(displayText, {
       lang,
       basePath: filePath,
       workspacePath: workspace.path,
@@ -354,7 +374,10 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
     return domSelection();
   }, [editorSelection, domSelection]);
 
-  const selectionText = currentSelection();
+  // Only the open context menu needs the selected text. Reading it on every
+  // render serialised the DOM selection, which forces a synchronous layout of
+  // the whole document on each tab switch; read it once per menu opening.
+  const selectionText = useMemo(() => (menu ? currentSelection() : ""), [menu, currentSelection]);
 
   const copySelection = useCallback(() => {
     const text = currentSelection();

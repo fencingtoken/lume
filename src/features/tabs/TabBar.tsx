@@ -96,17 +96,34 @@ export function TabBar() {
 
   // Bring an off-screen active tab into view. Only the track scrolls (never an
   // ancestor); glideScroll keeps it within the motion budget.
+  //
+  // The geometry is read in an IntersectionObserver callback, which runs after
+  // the browser's own layout of the frame. Reading offsetLeft right after the
+  // commit forced a second, synchronous layout of the page on every tab switch
+  // (the incoming viewer included). A fully visible tab needs no reads at all.
   useEffect(() => {
     const track = trackRef.current;
     if (!activeTabId || tabBarMode !== "scroll" || !track) return;
     const tab = tabElement(track, activeTabId);
-    if (!tab) return;
-    const inset = parseFloat(getComputedStyle(track).paddingLeft) || 0;
-    const start = tab.offsetLeft - inset;
-    const end = tab.offsetLeft + tab.offsetWidth + inset - track.clientWidth;
-    const left = start < track.scrollLeft ? start : end > track.scrollLeft ? end : null;
-    if (left === null) return;
-    glideScroll(track, left, reducedMotion);
+    if (!tab || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        observer.disconnect();
+        if (!entry || !tab.isConnected) return;
+        const inset = parseFloat(getComputedStyle(track).paddingLeft) || 0;
+        const box = entry.boundingClientRect;
+        const root = entry.rootBounds;
+        if (root && box.left >= root.left + inset - 0.5 && box.right <= root.right - inset + 0.5) return;
+        const start = tab.offsetLeft - inset;
+        const end = tab.offsetLeft + tab.offsetWidth + inset - track.clientWidth;
+        const left = start < track.scrollLeft ? start : end > track.scrollLeft ? end : null;
+        if (left === null) return;
+        glideScroll(track, left, reducedMotion);
+      },
+      { root: track, threshold: 1 },
+    );
+    observer.observe(tab);
+    return () => observer.disconnect();
   }, [activeTabId, tabBarMode, reducedMotion]);
 
   const endDrag = useCallback((instant: boolean) => {

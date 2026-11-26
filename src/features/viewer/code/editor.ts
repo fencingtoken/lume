@@ -3,6 +3,7 @@ import {
   StateEffect,
   StateField,
   EditorState,
+  type Extension,
   type Range,
 } from "@codemirror/state";
 import {
@@ -164,11 +165,27 @@ export const codeHighlightStyle = HighlightStyle.define([
 
 export const codeHighlightExtension = syntaxHighlighting(codeHighlightStyle);
 
+/** One theme extension per mode, shared by every editor (see codeTheme). */
+const codeThemes = new Map<boolean, Extension>();
+
 /**
  * Chrome for the read-only editor. All colours are token variables so
  * switching theme never requires reconfiguring the editor.
+ *
+ * Cached per mode: EditorView.theme() creates a new style module with its own
+ * generated class each call, so building it per editor inserted a new rule set
+ * (a document-wide style recalculation) on every file open.
  */
-export function codeTheme(dark: boolean) {
+export function codeTheme(dark: boolean): Extension {
+  let theme = codeThemes.get(dark);
+  if (!theme) {
+    theme = buildCodeTheme(dark);
+    codeThemes.set(dark, theme);
+  }
+  return theme;
+}
+
+function buildCodeTheme(dark: boolean): Extension {
   return EditorView.theme(
     {
       "&": {

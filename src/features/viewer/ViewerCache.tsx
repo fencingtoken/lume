@@ -144,12 +144,35 @@ interface ScrollSnapshot {
   top: number;
 }
 
-/** Remember the scroll offsets of a viewer before its layer is hidden. */
-function captureScroll(container: HTMLElement): ScrollSnapshot[] {
+/**
+ * Follows the scroll offsets inside a layer as they change, so hiding the layer
+ * needs no geometry read. Reading scrollTop in the hide pass forced a layout in
+ * the middle of the commit, between the incoming layer's DOM writes and the
+ * tab bar's, on every cached tab switch.
+ */
+function trackScroll(container: HTMLElement): Map<HTMLElement, number> {
+  const offsets = new Map<HTMLElement, number>();
+  container.addEventListener(
+    "scroll",
+    (event) => {
+      const element = event.target;
+      if (!(element instanceof HTMLElement) || !element.matches(SCROLL_SELECTOR)) return;
+      // Hidden layers are display: none; their offsets must not be clobbered.
+      if (container.dataset.visible === "false") return;
+      offsets.set(element, element.scrollTop);
+    },
+    { capture: true, passive: true },
+  );
+  return offsets;
+}
+
+/** The scroll offsets of a viewer as its layer is hidden (no DOM reads). */
+function captureScroll(offsets: Map<HTMLElement, number>): ScrollSnapshot[] {
   const snapshot: ScrollSnapshot[] = [];
-  container.querySelectorAll<HTMLElement>(SCROLL_SELECTOR).forEach((element) => {
-    if (element.scrollTop > 0) snapshot.push({ element, top: element.scrollTop });
-  });
+  for (const [element, top] of offsets) {
+    if (!element.isConnected) offsets.delete(element);
+    else if (top > 0) snapshot.push({ element, top });
+  }
   return snapshot;
 }
 
@@ -157,16 +180,16 @@ function captureScroll(container: HTMLElement): ScrollSnapshot[] {
  * Browsers keep a `display: none` element's scroll offset, but a hidden
  * CodeMirror can still measure 0 and collapse its viewport. Re-applying the
  * offset over two frames makes the restore robust without touching state.
+ * The first pass runs in the next animation frame, which still precedes the
+ * first paint of the shown layer, and reads every offset before writing any.
  */
 function restoreScroll(snapshot: ScrollSnapshot[]): void {
   if (snapshot.length === 0) return;
   const apply = () => {
-    for (const entry of snapshot) {
-      if (!entry.element.isConnected) continue;
-      if (Math.abs(entry.element.scrollTop - entry.top) > 1) entry.element.scrollTop = entry.top;
-    }
+    const live = snapshot.filter((entry) => entry.element.isConnected);
+    const drift = live.filter((entry) => Math.abs(entry.element.scrollTop - entry.top) > 1);
+    for (const entry of drift) entry.element.scrollTop = entry.top;
   };
-  apply();
   requestAnimationFrame(() => {
     apply();
     requestAnimationFrame(apply);
@@ -192,6 +215,7 @@ export const CachedViewerLayer = memo(function CachedViewerLayer({
     element.setAttribute("data-viewer-cache-layer", "true");
     return element;
   });
+  const [offsets] = useState(() => trackScroll(container));
   const visibleRef = useRef(false);
   const scrollRef = useRef<ScrollSnapshot[]>([]);
 
@@ -200,7 +224,7 @@ export const CachedViewerLayer = memo(function CachedViewerLayer({
     if (!target) return;
     const wasVisible = visibleRef.current;
     const visible = host !== null;
-    if (wasVisible && !visible) scrollRef.current = captureScroll(container);
+    if (wasVisible && !visible) scrollRef.current = captureScroll(offsets);
     // Hide before moving: a zero-size pool would otherwise clamp scrollTop.
     if (!visible) container.style.display = "none";
     if (container.parentNode !== target) target.appendChild(container);
@@ -219,7 +243,7 @@ export const CachedViewerLayer = memo(function CachedViewerLayer({
     container.dataset.cacheToken = String(tab.reloadToken ?? 0);
     visibleRef.current = visible;
     if (visible && !wasVisible) restoreScroll(scrollRef.current);
-  }, [container, host, pool, tab.id, tab.reloadToken]);
+  }, [container, offsets, host, pool, tab.id, tab.reloadToken]);
 
   // The container is not a React child, so React cannot remove it for us.
   useLayoutEffect(() => {
