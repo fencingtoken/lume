@@ -55,9 +55,11 @@ export const createTabsSlice: StateCreator<AppState, [], [], TabsSlice> = (set, 
     if (!workspace) return;
 
     // `relPath` is always relative to the owning root, so files from different
-    // roots of one group keep distinct, meaningful tab subtitles.
-    const relPath =
-      owner && owner.workspace.id === workspace.id
+    // roots of one group keep distinct, meaningful tab subtitles. An outside
+    // file has no root: its absolute path doubles as the label path.
+    const relPath = options.outside
+      ? path
+      : owner && owner.workspace.id === workspace.id
         ? owner.relPath
         : relativePath(rootPathForFile(workspace, path), path);
     const existing = state.tabs.find((tab) => tab.target.kind === "file" && tab.target.path === path);
@@ -88,6 +90,7 @@ export const createTabsSlice: StateCreator<AppState, [], [], TabsSlice> = (set, 
                 // once something opens it without the preview flag.
                 preview: tab.preview && options.preview !== false,
                 external: options.external ?? tab.external,
+                outside: options.outside ?? tab.outside,
               }
             : tab,
         ),
@@ -107,7 +110,11 @@ export const createTabsSlice: StateCreator<AppState, [], [], TabsSlice> = (set, 
     };
     const preview = Boolean(options.preview);
     const built = buildTab(workspace.id, target, preview);
-    const tab = options.external ? { ...built, external: true } : built;
+    const tab = options.outside
+      ? { ...built, external: true, outside: true }
+      : options.external
+        ? { ...built, external: true }
+        : built;
 
     set((s) => {
       let tabs = [...s.tabs];

@@ -238,7 +238,7 @@ fn serve(request: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
     if !path.is_file() {
         return error_response(StatusCode::NOT_FOUND, "file not found");
     }
-    if crate::files::scope::require(&path).is_err() {
+    if crate::files::scope::require_readable_file(&path).is_err() {
         return error_response(
             StatusCode::FORBIDDEN,
             "file is outside the opened workspaces",

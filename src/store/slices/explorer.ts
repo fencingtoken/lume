@@ -1,5 +1,6 @@
 import type { StateCreator } from "zustand";
 import type { ClipboardItem, FileClipboard, FileNode, FileOpNotice } from "@/types";
+import { api } from "@/lib/ipc";
 import { baseName } from "@/lib/path";
 import type { AppState } from "@/store/appState";
 import {
@@ -7,9 +8,12 @@ import {
   createEntry,
   deleteEntry,
   duplicateClipboardItem,
+  importExternalEntries,
   pasteClipboardInto,
   renameEntry,
 } from "@/store/fileOps";
+import { openDroppedEntries } from "@/store/dropOpen";
+import type { DroppedEntry } from "@/store/dropRouting";
 import { schedulePersist } from "@/store/persistence";
 import type { FileOpOptions } from "@/store/types";
 import { joinChildPath } from "@/store/workspaceRoots";
@@ -42,8 +46,10 @@ export interface ExplorerSlice {
   fileOpNotice: FileOpNotice | null;
   dismissFileOpNotice: () => void;
   /**
-   * Explorer copy/cut buffer. In-memory only: it is never persisted and never
-   * written to the system clipboard (it holds file paths, not text).
+   * Explorer copy/cut buffer. In-memory only and never persisted. Copy also
+   * writes the entries' file URLs to the system pasteboard (so Finder can
+   * paste them); cut stays in-app, like Finder's own ⌘X/⌥⌘V is unavailable
+   * to other apps. `pasteboardChange` records the pasteboard's changeCount.
    */
   clipboard: FileClipboard | null;
   /** Put entries on the clipboard in copy mode; the sources stay in place. */
@@ -51,18 +57,37 @@ export interface ExplorerSlice {
   /** Put entries on the clipboard in cut mode; pasting moves them. */
   cutSelection: (items: ClipboardItem[]) => void;
   /**
-   * Paste the clipboard into `targetDir`. Copy mode never overwrites a file:
-   * a conflicting name becomes "name copy", "name copy 2"…; cut mode moves
-   * through the existing rename rules, so an existing target name is refused.
-   * Returns the first new entry (or null when empty / failed) and never opens it.
+   * Paste into `targetDir`: Lume's clipboard while it is newer than the
+   * system pasteboard, otherwise the files/image another app copied (see
+   * `choosePasteSource`). Copy mode never overwrites a file: a conflicting
+   * name becomes "name copy", "name copy 2"…; cut mode moves through the
+   * existing rename rules, so an existing target name is refused. Returns the
+   * first new entry (or null when empty / failed) and never opens it.
    */
   pasteClipboard: (targetDir: string, options?: FileOpOptions) => Promise<FileNode | null>;
+  /**
+   * Open entries dropped from Finder on the preview area: add / switch to /
+   * reveal folders, open files (outside files as read-only "outside" tabs).
+   */
+  openDroppedEntries: (entries: DroppedEntry[]) => Promise<void>;
+  /** Copy entries dropped from Finder into `targetDir` (copy, never overwrite). */
+  importDroppedPaths: (
+    paths: string[],
+    targetDir: string,
+    options?: FileOpOptions,
+  ) => Promise<FileNode | null>;
   /** Copy `item` next to itself under a generated "copy" name. */
   duplicateSelection: (item: ClipboardItem, options?: FileOpOptions) => Promise<FileNode | null>;
   clearClipboard: () => void;
 }
 
-export const createExplorerSlice: StateCreator<AppState, [], [], ExplorerSlice> = (set, get) => ({
+export const createExplorerSlice: StateCreator<AppState, [], [], ExplorerSlice> = (set, get) => {
+  /** Store the pasteboard changeCount if `clipboard` is still the current one. */
+  const recordPasteboardChange = (clipboard: FileClipboard, pasteboardChange: number | null) => {
+    if (get().clipboard !== clipboard) return;
+    set({ clipboard: { ...clipboard, pasteboardChange } });
+  };
+  return {
   expandAllToken: 0,
   expanded: {},
   reading: {},
@@ -102,23 +127,45 @@ export const createExplorerSlice: StateCreator<AppState, [], [], ExplorerSlice> 
   copySelection(items) {
     if (items.length === 0) return;
     const language = get().settings.language;
+    const clipboard: FileClipboard = { mode: "copy", items };
     set({
-      clipboard: { mode: "copy", items },
+      clipboard,
       fileOpNotice: { kind: "copied", name: clipboardLabel(language, items), path: items[0].path },
     });
+    // Finder can paste what Lume copied; the returned changeCount marks the
+    // pasteboard as Lume's until another app copies.
+    void api
+      .osClipboardWriteFiles(items.map((item) => item.path))
+      .catch(() => null)
+      .then((pasteboardChange) => recordPasteboardChange(clipboard, pasteboardChange));
   },
 
   cutSelection(items) {
     if (items.length === 0) return;
     const language = get().settings.language;
+    const clipboard: FileClipboard = { mode: "cut", items };
     set({
-      clipboard: { mode: "cut", items },
+      clipboard,
       fileOpNotice: { kind: "cut", name: clipboardLabel(language, items), path: items[0].path },
     });
+    void api
+      .osClipboardChangeCount()
+      .catch(() => null)
+      .then((pasteboardChange) => recordPasteboardChange(clipboard, pasteboardChange));
   },
 
   pasteClipboard(targetDir, options) {
     return pasteClipboardInto(get, set, targetDir, options);
+  },
+
+  openDroppedEntries(entries) {
+    return openDroppedEntries(get, set, entries);
+  },
+
+  importDroppedPaths(paths, targetDir, options) {
+    const files = paths.map((path) => ({ path, name: baseName(path) }));
+    if (files.length === 0) return Promise.resolve(null);
+    return importExternalEntries(get, set, targetDir, { files }, options);
   },
 
   duplicateSelection(item, options) {
@@ -149,4 +196,5 @@ export const createExplorerSlice: StateCreator<AppState, [], [], ExplorerSlice> 
     set((state) => ({ reading: { ...state.reading, [key]: value } }));
     schedulePersist();
   },
-});
+  };
+};

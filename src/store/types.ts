@@ -34,6 +34,8 @@ export interface OpenFileOptions {
   workspaceId?: string;
   /** Read-only source outside the workspace roots (dependency/stdlib). */
   external?: boolean;
+  /** Finder drop outside every workspace: read-only, marked and persisted (implies external). */
+  outside?: boolean;
 }
 
 /** Optional routing for an explorer file operation (multi-root needs the group id). */

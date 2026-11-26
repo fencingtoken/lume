@@ -30,6 +30,7 @@ import { useT, type TFn } from "@/i18n";
 import { useConfirm } from "@/ui/useConfirm";
 import { revealPath } from "@/lib/ipc";
 import { shortcut } from "@/lib/platform";
+import { useSystemPasteable } from "@/features/file-ops/useSystemPasteable";
 import { useAppStore, expandedStateKey, rootsOf } from "@/store/appStore";
 import { Button } from "@/ui/Button";
 import { IconButton } from "@/ui/IconButton";
@@ -115,7 +116,6 @@ export function MultiRootExplorer({ workspace }: MultiRootExplorerProps) {
   const changesCount = useAppStore((state) => state.gitStatus[workspace.id]?.length ?? 0);
   const clipboard = useAppStore((state) => state.clipboard);
   const pasteClipboard = useAppStore((state) => state.pasteClipboard);
-  const hasClipboard = (clipboard?.items.length ?? 0) > 0;
 
   const [collapsedRoots, setCollapsedRoots] = useState<ReadonlySet<string>>(() => new Set());
   const [newMenu, setNewMenu] = useState<MenuAnchor | null>(null);
@@ -123,6 +123,9 @@ export function MultiRootExplorer({ workspace }: MultiRootExplorerProps) {
   const [rootMenu, setRootMenu] = useState<{ anchor: MenuAnchor; rootId: string } | null>(null);
   // Right-click on a root header: the VS Code "Paste here" for that folder.
   const [pasteMenu, setPasteMenu] = useState<{ x: number; y: number; path: string } | null>(null);
+  // Files copied in Finder also enable Paste (Lume's own clipboard is not required).
+  const systemPaste = useSystemPasteable(pasteMenu !== null);
+  const hasClipboard = (clipboard?.items.length ?? 0) > 0 || systemPaste;
   const [pendingRemove, setPendingRemove] = useState<WorkspaceRoot | null>(null);
   const newButtonRef = useRef<HTMLButtonElement>(null);
   const openFile = useAppStore((state) => state.openFile);
@@ -421,7 +424,7 @@ export function MultiRootExplorer({ workspace }: MultiRootExplorerProps) {
             </div>
           </div>
         ) : (
-          <div className="explorer-multiroot">
+          <div className="explorer-multiroot" data-tree-scroller="true">
             {unavailableCount > 0 ? (
               <div className="explorer-root-warning" role="status">
                 <LineIcon icon={CircleAlert} size={12} />
@@ -521,6 +524,7 @@ export function MultiRootExplorer({ workspace }: MultiRootExplorerProps) {
                       onRename={fileOps.rename}
                       onMove={fileOps.move}
                       onDelete={fileOps.remove}
+                      sharedScroller
                     />
                   ) : (
                     <div className="explorer-root__missing">{t("explorer.unavailableDetail")}</div>

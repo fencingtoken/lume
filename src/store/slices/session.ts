@@ -22,6 +22,7 @@ import {
   publishDraftNotice,
   sanitizeSettings,
 } from "@/store/persistence";
+import { syncOutsideGrants } from "@/store/dropOpen";
 import { buildTab } from "@/store/tabHelpers";
 import { pathKey, rootFromInfo } from "@/store/workspaceRoots";
 import { specDisplayName } from "@/store/workspaceScopes";
@@ -213,12 +214,22 @@ export const createSessionSlice: StateCreator<AppState, [], [], SessionSlice> = 
       for (const stored of Array.isArray(session.tabs) ? session.tabs : []) {
         if (!stored?.target || !validWorkspaceIds.has(stored.workspaceId)) continue;
         if (!isRestorableTarget(stored.target)) continue;
-        const tab = buildTab(stored.workspaceId, stored.target, false);
+        const built = buildTab(stored.workspaceId, stored.target, false);
+        const tab: Tab = stored.outside ? { ...built, external: true, outside: true } : built;
         // Two entries for one target would share a runtime id (and a React key).
         if (restoredIds.has(tab.id)) continue;
         restoredIds.add(tab.id);
         tabs.push(tab);
       }
+
+      // Outside files dropped from Finder: re-grant read access to their
+      // folder before any viewer reads; a missing file keeps its tab and the
+      // viewer shows "file not found".
+      await Promise.all(
+        tabs.map((tab) =>
+          tab.outside && tab.target.kind === "file" ? api.grantReadDir(tab.target.path).catch(() => false) : false,
+        ),
+      );
 
       // Crash-safe drafts (task-43): reattach persisted unsaved text to the tabs
       // that still exist. A restored draft marks its tab dirty and keeps the
@@ -295,7 +306,10 @@ export const createSessionSlice: StateCreator<AppState, [], [], SessionSlice> = 
     // session as opaque JSON, so no Rust schema change is needed and the browser
     // mock persists them in localStorage for free.
     const drafts = state.hydrated ? collectPersistedDrafts(state) : null;
-    const persistedTabs = state.tabs.filter((tab) => !tab.external);
+    // Dependency tabs are transient; Finder files outside the workspaces stay.
+    const persistedTabs = state.tabs.filter((tab) => !tab.external || tab.outside);
+    // Closed outside tabs lose their read grant (and are not re-granted on launch).
+    syncOutsideGrants(state);
     const persistedIds = new Set(persistedTabs.map((tab) => tab.id));
     const persistedActiveTabs = Object.fromEntries(
       Object.entries(state.activeTabByWorkspace).filter(([, tabId]) => persistedIds.has(tabId)),
@@ -305,6 +319,7 @@ export const createSessionSlice: StateCreator<AppState, [], [], SessionSlice> = 
       tabs: persistedTabs.map((tab) => ({
         workspaceId: tab.workspaceId,
         target: tab.target,
+        ...(tab.outside ? { outside: true } : {}),
       })),
       activeTabByWorkspace: persistedActiveTabs,
       expanded: state.expanded,

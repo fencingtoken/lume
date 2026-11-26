@@ -1,4 +1,12 @@
-import type { ClipboardItem, CompareFileRef, FileNode, Language, Workspace } from "@/types";
+import type {
+  ClipboardItem,
+  CompareFileRef,
+  FileNode,
+  Language,
+  OsClipboard,
+  OsClipboardFile,
+  Workspace,
+} from "@/types";
 import { api } from "@/lib/ipc";
 import { translate } from "@/i18n";
 import { baseName, dirName, relativePath } from "@/lib/path";
@@ -14,6 +22,7 @@ import {
   tabTouchesPath,
 } from "@/store/tabHelpers";
 import type { FileOpOptions, StoreGet, StoreSet } from "@/store/types";
+import { choosePasteSource, pastedImageName } from "@/store/pasteSource";
 import {
   bumpWorkspaceRevision,
   errorMessage,
@@ -338,11 +347,24 @@ async function copyWithUniqueName(
   targetDir: string,
   suffix: string,
 ): Promise<FileNode> {
+  return withUniqueName(item.name, suffix, (name) => api.copyPath(item.path, targetDir, name));
+}
+
+/**
+ * Run `write` with the original name (null), then "name copy", "name copy 2"…
+ * while the backend answers "已存在". Shared by in-app copies and imports from
+ * the system pasteboard / Finder drops, so neither ever overwrites.
+ */
+async function withUniqueName(
+  baseName: string,
+  suffix: string,
+  write: (name: string | null) => Promise<FileNode>,
+): Promise<FileNode> {
   let lastError: unknown = null;
   for (let attempt = 0; attempt <= COPY_NAME_ATTEMPTS; attempt += 1) {
-    const name = attempt === 0 ? null : copyNameFor(item.name, attempt - 1, suffix);
+    const name = attempt === 0 ? null : copyNameFor(baseName, attempt - 1, suffix);
     try {
-      return await api.copyPath(item.path, targetDir, name);
+      return await write(name);
     } catch (error) {
       lastError = error;
       if (!errorMessage(error).includes("已存在")) throw error;
@@ -370,6 +392,79 @@ function clipErrorNotice(language: Language, path: string, error: unknown): Part
   };
 }
 
+/** System pasteboard snapshot, or null when it cannot be read. */
+async function readSystemClipboard(): Promise<OsClipboard | null> {
+  try {
+    return await api.osClipboardRead();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Copy external entries (Finder Copy or a Finder drop) into `targetDir`.
+ * Always a copy: the backend only accepts sources that are on the pasteboard
+ * or in the last drop, never overwrites, and the conflict flow below names
+ * clashes "name copy", "name copy 2"…. `image` saves the pasteboard image.
+ */
+export async function importExternalEntries(
+  get: StoreGet,
+  set: StoreSet,
+  targetDir: string,
+  sources: { files: Pick<OsClipboardFile, "path" | "name">[]; image?: boolean },
+  options?: FileOpOptions,
+): Promise<FileNode | null> {
+  const before = get();
+  const language = before.settings.language;
+  let target: { workspace: Workspace; rootPath: string };
+  try {
+    target = fileOpTarget(before, targetDir, options?.workspaceId);
+  } catch (error) {
+    set(clipErrorNotice(language, targetDir, error));
+    return null;
+  }
+  try {
+    const suffix = translate(language, "file.copySuffix");
+    const nodes: FileNode[] = [];
+    for (const file of sources.files) {
+      nodes.push(
+        await withUniqueName(file.name, suffix, (name) =>
+          api.osClipboardCopyFile(file.path, targetDir, name),
+        ),
+      );
+    }
+    if (sources.files.length === 0 && sources.image) {
+      const imageName = pastedImageName(translate(language, "file.pastedImageName"), new Date());
+      nodes.push(
+        await withUniqueName(imageName, suffix, (name) =>
+          api.osClipboardSaveImage(targetDir, name ?? imageName),
+        ),
+      );
+    }
+    const first = nodes[0] ?? null;
+    const label =
+      nodes.length > 1 ? translate(language, "file.itemCount", { count: nodes.length }) : first?.name ?? "";
+    set((state) => {
+      const workspace =
+        state.workspaces.find((item) => item.id === target.workspace.id) ?? target.workspace;
+      return {
+        expanded: expandPathIn(state.expanded, workspace, targetDir),
+        ...bumpWorkspaceRevision(state, workspace.id),
+        fileOpNotice: first ? { kind: "pasted", name: label, path: first.path } : null,
+      };
+    });
+    if (first) requestExplorerFocus(first.path);
+    await refreshAfterClipboardOp(get, target.workspace.id);
+    return first;
+  } catch (error) {
+    set((state) => ({
+      ...bumpWorkspaceRevision(state, target.workspace.id),
+      ...clipErrorNotice(get().settings.language, targetDir, error),
+    }));
+    return null;
+  }
+}
+
 /** Paste the clipboard into a folder; see `pasteClipboard` on the store. */
 export async function pasteClipboardInto(
   get: StoreGet,
@@ -377,8 +472,13 @@ export async function pasteClipboardInto(
   targetDir: string,
   options?: FileOpOptions,
 ): Promise<FileNode | null> {
+  const system = await readSystemClipboard();
   const before = get();
   const clipboard = before.clipboard;
+  const source = choosePasteSource(clipboard, system);
+  if (source === "system" && system) {
+    return importExternalEntries(get, set, targetDir, system, options);
+  }
   if (!clipboard || clipboard.items.length === 0) return null;
   const language = before.settings.language;
 

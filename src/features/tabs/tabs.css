@@ -8,7 +8,7 @@
   border-radius: 50%;
   background: var(--accent);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--surface) 70%, transparent);
-  animation: tab-dirty-in 180ms ease-out;
+  animation: tab-dirty-in var(--motion-base) var(--motion-ease-emphasized);
 }
 
 .tabbar__tab:hover .tabbar__dirty,
@@ -46,6 +46,40 @@
   color: var(--accent);
   opacity: 0.72;
   margin-left: 1px;
+}
+
+/* File dropped from Finder that lives outside every workspace (read-only). */
+/* Corner badge on the file type icon; the 1px ring in the tab's own
+   background keeps it legible over the icon in every tab state. */
+.tabbar__icon-host {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+
+.tabbar__tab {
+  --tab-badge-bg: rgb(var(--bg-rgb));
+}
+
+.tabbar__tab:hover {
+  --tab-badge-bg: var(--surface-2);
+}
+
+.tabbar__tab.is-active {
+  --tab-badge-bg: var(--surface);
+}
+
+.tabbar__outside {
+  position: absolute;
+  right: -2px;
+  bottom: -1px;
+  width: 6px;
+  height: 6px;
+  box-sizing: border-box;
+  border: 1.25px solid var(--text-3);
+  border-radius: 50%;
+  background: var(--tab-badge-bg);
+  box-shadow: 0 0 0 1px var(--tab-badge-bg);
 }
 
 .tabbar__tab:hover .tabbar__split,

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type WheelEvent as ReactWheelEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type DragEvent as ReactDragEvent, type WheelEvent as ReactWheelEvent } from "react";
 import {
   Columns2,
   Ellipsis,
@@ -17,8 +17,9 @@ import { baseName } from "@/lib/path";
 import type { Tab } from "@/types";
 import { shortcut } from "@/lib/platform";
 import { FileTypeIcon } from "@/ui/FileTypeIcon";
-import { MOTION, useReducedMotion } from "@/hooks/useMotion";
+import { useReducedMotion } from "@/hooks/useMotion";
 import { runViewTransition } from "@/hooks/viewTransition";
+import { TabDragSession, glideScroll, stopGlide, useTabBarMotion } from "./tabMotion";
 import "./tabs.css";
 import { LineIcon } from "@/ui/icon";
 import { ACTION_ICON } from "@/ui/actionIcons";
@@ -51,12 +52,6 @@ function tabElement(track: HTMLElement | null, tabId: string): HTMLElement | nul
   );
 }
 
-/** Measured once when closing starts; the next frame collapses it to 0. */
-interface ClosingTab {
-  width: number;
-  collapsed: boolean;
-}
-
 export function TabBar() {
   const t = useT();
   const tabs = useAppStore((state) => state.tabs);
@@ -78,62 +73,70 @@ export function TabBar() {
   const [menu, setMenu] = useState<{ x: number; y: number; tab: Tab } | null>(null);
   const [moreMenu, setMoreMenu] = useState<{ x: number; y: number } | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
-  const [closing, setClosing] = useState<Record<string, ClosingTab>>({});
   const trackRef = useRef<HTMLDivElement>(null);
+  const dragSession = useRef<TabDragSession | null>(null);
   const reducedMotion = useReducedMotion();
-  const closingTimers = useRef(new Map<string, number>());
-  const closingIds = useRef(new Set<string>());
 
   const visibleTabs = tabs.filter((tab) => tab.workspaceId === activeWorkspaceId);
 
-  useEffect(() => {
-    return () => {
-      for (const timer of closingTimers.current.values()) window.clearTimeout(timer);
-      closingTimers.current.clear();
-      closingIds.current.clear();
-    };
-  }, []);
+  // Close ghosts, neighbour FLIP, indicator slide and the kept-label crossfade
+  // all follow the store; see tabMotion.ts.
+  useTabBarMotion(trackRef, reducedMotion);
 
   /**
-   * Plays the tab exit beat: fade + width collapse (~120ms), then the store
-   * removes the tab. Reduced motion skips straight to closeTab().
+   * The store closes the tab at once (a dirty tab asks first); the leaving
+   * ghost and the neighbours' slide are drawn by useTabBarMotion.
    */
   const requestClose = useCallback(
     (tabId: string) => {
-      if (reducedMotion) {
-        closeTab(tabId);
-        return;
-      }
-      if (closingIds.current.has(tabId)) return;
-      const width = tabElement(trackRef.current, tabId)?.getBoundingClientRect().width ?? 0;
-      closingIds.current.add(tabId);
-      setClosing((previous) => ({ ...previous, [tabId]: { width, collapsed: false } }));
-      // Next frame: the measured width is committed, so width can transition.
-      window.requestAnimationFrame(() => {
-        setClosing((previous) =>
-          previous[tabId] ? { ...previous, [tabId]: { ...previous[tabId], collapsed: true } } : previous,
-        );
-      });
-      const timer = window.setTimeout(() => {
-        closingTimers.current.delete(tabId);
-        closingIds.current.delete(tabId);
-        setClosing((previous) => {
-          if (!(tabId in previous)) return previous;
-          const next = { ...previous };
-          delete next[tabId];
-          return next;
-        });
-        closeTab(tabId);
-      }, MOTION.tabExit);
-      closingTimers.current.set(tabId, timer);
+      void closeTab(tabId);
     },
-    [closeTab, reducedMotion],
+    [closeTab],
   );
 
+  // Bring an off-screen active tab into view. Only the track scrolls (never an
+  // ancestor); glideScroll keeps it within the motion budget.
   useEffect(() => {
-    if (!activeTabId || tabBarMode !== "scroll") return;
-    tabElement(trackRef.current, activeTabId)?.scrollIntoView({ inline: "nearest", block: "nearest" });
-  }, [activeTabId, tabBarMode]);
+    const track = trackRef.current;
+    if (!activeTabId || tabBarMode !== "scroll" || !track) return;
+    const tab = tabElement(track, activeTabId);
+    if (!tab) return;
+    const inset = parseFloat(getComputedStyle(track).paddingLeft) || 0;
+    const start = tab.offsetLeft - inset;
+    const end = tab.offsetLeft + tab.offsetWidth + inset - track.clientWidth;
+    const left = start < track.scrollLeft ? start : end > track.scrollLeft ? end : null;
+    if (left === null) return;
+    glideScroll(track, left, reducedMotion);
+  }, [activeTabId, tabBarMode, reducedMotion]);
+
+  const endDrag = useCallback((instant: boolean) => {
+    dragSession.current?.end(instant);
+    dragSession.current = null;
+    setDraggingId(null);
+  }, []);
+
+  const handleTrackDragOver = useCallback((event: ReactDragEvent<HTMLDivElement>) => {
+    const session = dragSession.current;
+    if (!session) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+    session.update(event.clientX, event.clientY);
+  }, []);
+
+  const handleTrackDrop = useCallback(
+    (event: ReactDragEvent<HTMLDivElement>) => {
+      const session = dragSession.current;
+      if (!session) return;
+      event.preventDefault();
+      const target = session.update(event.clientX, event.clientY);
+      const moved = session.from >= 0 && target !== session.from;
+      // Store first: its subscription measures the tabs where they are drawn,
+      // offsets included; then the offsets go and the commit FLIPs from there.
+      if (moved) reorderTab(session.id, target);
+      endDrag(moved);
+    },
+    [endDrag, reorderTab],
+  );
 
   const selectTab = useCallback(
     (tabId: string) => {
@@ -152,6 +155,7 @@ export function TabBar() {
   const handleWheel = useCallback(
     (event: ReactWheelEvent<HTMLDivElement>) => {
       if (tabBarMode !== "scroll" || !trackRef.current) return;
+      stopGlide(trackRef.current);
       if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
       trackRef.current.scrollLeft += event.deltaY;
     },
@@ -237,18 +241,17 @@ export function TabBar() {
 
   return (
     <div className={"tabbar tabbar--" + tabBarMode} data-tab-mode={tabBarMode}>
-      <div className="tabbar__track" ref={trackRef} role="tablist" onWheel={handleWheel}>
-        {visibleTabs.map((tab, index) => {
+      <div
+        className="tabbar__track"
+        ref={trackRef}
+        role="tablist"
+        onWheel={handleWheel}
+        onDragOver={handleTrackDragOver}
+        onDrop={handleTrackDrop}
+      >
+        {visibleTabs.map((tab) => {
           const active = tab.id === activeTabId;
           const inSplit = tab.id === splitTabId;
-          const closingTab = closing[tab.id];
-          const closingStyle = closingTab
-            ? ({
-                width: closingTab.collapsed ? 0 : closingTab.width,
-                minWidth: closingTab.collapsed ? 0 : closingTab.width,
-                maxWidth: closingTab.collapsed ? 0 : closingTab.width,
-              } as CSSProperties)
-            : undefined;
           return (
             <div
               key={tab.id}
@@ -257,17 +260,15 @@ export function TabBar() {
               aria-selected={active}
               title={tabTooltip(tab)}
               tabIndex={active ? 0 : -1}
-              draggable={!closingTab}
+              draggable
               className={
                 "tabbar__tab" +
                 (active ? " is-active" : "") +
                 (tab.preview ? " is-preview" : "") +
                 (inSplit ? " is-split" : "") +
-                (closingTab ? " is-closing" : "")
+                (draggingId === tab.id ? " is-drag-source" : "")
               }
-              style={closingStyle}
               onMouseDown={(event) => {
-                if (closingTab) return;
                 if (event.button === 1) {
                   event.preventDefault();
                   requestClose(tab.id);
@@ -288,21 +289,36 @@ export function TabBar() {
                 }
               }}
               onDragStart={(event) => {
+                const track = trackRef.current;
+                dragSession.current?.end(true);
+                dragSession.current = track
+                  ? new TabDragSession(track, tab.id, tabBarMode === "wrap", !reducedMotion)
+                  : null;
                 setDraggingId(tab.id);
                 event.dataTransfer.effectAllowed = "move";
                 event.dataTransfer.setData("text/plain", tab.id);
               }}
-              onDragEnd={() => setDraggingId(null)}
-              onDragOver={(event) => {
-                if (draggingId && draggingId !== tab.id) event.preventDefault();
-              }}
-              onDrop={(event) => {
-                event.preventDefault();
-                if (draggingId && draggingId !== tab.id) reorderTab(draggingId, index);
-                setDraggingId(null);
+              // A drop already ended the session; this covers Escape and
+              // drops outside the bar: the tabs slide back to their slots.
+              onDragEnd={() => {
+                if (dragSession.current) endDrag(false);
               }}
             >
-              {tab.target.kind === "file" ? (
+              {tab.target.kind === "file" && tab.outside ? (
+                // Corner badge on the type icon: "outside the workspaces". It
+                // stays off the slot right of the name, which belongs to the
+                // unsaved dot, and is a hollow ring so it never reads as an action.
+                <span className="tabbar__icon-host">
+                  <FileTypeIcon name={baseName(tab.target.path)} size={15} className="tabbar__icon" />
+                  <span
+                    className="tabbar__outside"
+                    title={t("tabs.outsideMarker")}
+                    aria-label={t("tabs.outsideMarker")}
+                    role="img"
+                    data-outside="true"
+                  />
+                </span>
+              ) : tab.target.kind === "file" ? (
                 <FileTypeIcon name={baseName(tab.target.path)} size={15} className="tabbar__icon" />
               ) : tab.target.kind === "git-diff" ? (
                 <LineIcon icon={GitCompareArrows} size={16} className="tabbar__icon" />

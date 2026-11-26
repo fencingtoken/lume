@@ -17,6 +17,12 @@ struct Registry {
     /// Canonical single files outside the workspaces that may be read but never
     /// written (dependency and standard-library sources opened by navigation).
     read_grants: HashSet<PathBuf>,
+    /// Canonical folders whose files may be read (never listed, searched,
+    /// watched or written): the folder of a file dropped from Finder outside
+    /// every workspace, so its Markdown can show relative images.
+    read_dirs: Vec<PathBuf>,
+    /// Canonical single outside files (sensitive or too-broad folders).
+    outside_files: HashSet<PathBuf>,
 }
 
 fn registry() -> &'static Mutex<Registry> {
@@ -89,6 +95,40 @@ pub fn is_allowed(path: &Path) -> bool {
 
 pub fn require(path: &Path) -> Result<(), String> {
     if is_allowed(path) {
+        Ok(())
+    } else {
+        Err("This file is outside the opened workspaces".into())
+    }
+}
+
+/// Replace the read-only grants for files opened from outside every
+/// workspace (see `files::outside`): `dirs` are folders whose files may be
+/// read, `files` single files. Neither is listed, searched, watched or
+/// written; both are rebuilt wholesale, so closing a tab revokes its grant.
+pub fn set_outside_reads(dirs: Vec<PathBuf>, files: Vec<PathBuf>) {
+    let mut registry = lock();
+    registry.read_dirs = dirs;
+    registry.outside_files = files.into_iter().collect();
+}
+
+/// Single-file reads (file content, binary, `lume://` assets): everything
+/// [`is_allowed`] accepts plus the outside grants of [`set_outside_reads`].
+pub fn is_readable_file(path: &Path) -> bool {
+    if is_allowed(path) {
+        return true;
+    }
+    let Ok(canonical) = path.canonicalize() else {
+        return false;
+    };
+    if !canonical.is_file() {
+        return false;
+    }
+    let registry = lock();
+    registry.outside_files.contains(&canonical) || registry.read_dirs.iter().any(|dir| canonical.starts_with(dir))
+}
+
+pub fn require_readable_file(path: &Path) -> Result<(), String> {
+    if is_readable_file(path) {
         Ok(())
     } else {
         Err("This file is outside the opened workspaces".into())

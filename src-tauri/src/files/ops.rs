@@ -8,7 +8,7 @@ use super::FileNode;
 /// Entry names Lume is willing to create or rename to. Rejects separators,
 /// traversal segments and the Git metadata directory. The parent is validated
 /// separately (canonicalised + inside a registered workspace).
-fn validate_entry_name(name: &str) -> Result<(), String> {
+pub(super) fn validate_entry_name(name: &str) -> Result<(), String> {
     if name.is_empty() || name == "." || name == ".." {
         return Err("名称不能为空，也不能是 . 或 ..".into());
     }
@@ -30,7 +30,7 @@ fn validate_entry_name(name: &str) -> Result<(), String> {
 
 /// True when any component of `path` is `.git` (in any letter case, see
 /// validate_entry_name). Lume never writes Git metadata.
-fn path_has_git_component(path: &Path) -> bool {
+pub(super) fn path_has_git_component(path: &Path) -> bool {
     path.components()
         .any(|component| component.as_os_str().eq_ignore_ascii_case(".git"))
 }
@@ -121,7 +121,7 @@ fn workspace_rel_path(path: &Path) -> String {
         .unwrap_or_default()
 }
 
-fn node_for(path: &Path) -> Result<FileNode, String> {
+pub(super) fn node_for(path: &Path) -> Result<FileNode, String> {
     let metadata = fs::symlink_metadata(path).map_err(|e| format!("无法读取文件信息（{e}）"))?;
     let is_dir = metadata.is_dir();
     let name = path
@@ -362,7 +362,20 @@ pub(crate) fn fs_copy_sync(
     if path_has_git_component(&source) {
         return Err("不能复制 .git 中的内容".into());
     }
+    copy_into_workspace(&source, &destination, name)
+}
 
+/// Copy a canonical, already-authorised `source` into a destination folder
+/// inside an opened workspace. Shared by `fs_copy` (source in scope) and the
+/// system-clipboard / Finder-drop import (source granted by the pasteboard or
+/// the drop). Never overwrites: an existing target name is an error, and the
+/// explorer retries with "name copy", "name copy 2"…
+pub(super) fn copy_into_workspace(
+    source: &Path,
+    destination: &str,
+    name: Option<String>,
+) -> Result<FileNode, String> {
+    let source = source.to_path_buf();
     let destination_raw = destination.trim();
     if destination_raw.is_empty() {
         return Err("需要提供目标文件夹".into());

@@ -94,8 +94,10 @@ async function recheckOpenTabs(get: StoreGet, set: StoreSet, rootKey: string): P
       touched = true;
       reloaded = true;
       // Recording the disk mtime keeps a tab whose viewer is not mounted from
-      // reloading again on every later capped batch.
-      return { ...tab, reloadToken: (tab.reloadToken ?? 0) + 1, externalChange: false, savedMtime: hit.mtime };
+      // reloading again on every later capped batch; externalReload tells the
+      // remounted viewer that this mtime came from outside (change highlight).
+      const reloadToken = (tab.reloadToken ?? 0) + 1;
+      return { ...tab, reloadToken, externalChange: false, savedMtime: hit.mtime, externalReload: reloadToken };
     });
     if (!touched) return current;
     return { tabs, fsNotice: reloaded ? Date.now() : current.fsNotice };

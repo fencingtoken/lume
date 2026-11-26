@@ -161,7 +161,7 @@ pub(crate) fn fs_read_binary_sync(
 ) -> Result<BinaryFile, String> {
     use base64::Engine as _;
     let canonical = fs::canonicalize(path.trim()).map_err(|e| format!("无法访问该文件（{e}）"))?;
-    crate::files::scope::require(&canonical)?;
+    crate::files::scope::require_readable_file(&canonical)?;
     if !canonical.is_file() {
         return Err("该路径不是文件".into());
     }
@@ -205,7 +205,7 @@ pub(crate) fn fs_read_file_sync(
     max_bytes: Option<u64>,
 ) -> Result<FileContent, String> {
     let canonical = fs::canonicalize(path.trim()).map_err(|e| format!("无法访问该文件（{e}）"))?;
-    crate::files::scope::require(&canonical)?;
+    crate::files::scope::require_readable_file(&canonical)?;
     if !canonical.is_file() {
         return Err("该路径不是文件".into());
     }
