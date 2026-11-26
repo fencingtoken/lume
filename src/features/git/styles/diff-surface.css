@@ -22,6 +22,7 @@
   background: var(--code-bg);
   color: var(--text-3);
   font-size: var(--fs-12);
+  line-height: calc(var(--fs-12) + 5px);
 }
 
 .diff-surface__state--error {
@@ -210,6 +211,7 @@ body.is-resizing-git-split * {
 .diff-surface .cm-scroller {
   font-family: var(--git-code-font, var(--font-mono));
   font-size: var(--git-code-size, var(--fs-code));
+  line-height: var(--git-code-line, calc(var(--fs-code) + 7px));
 }
 
 .diff-surface ::selection {

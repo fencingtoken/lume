@@ -1,4 +1,7 @@
-/* ---------- patch viewer ---------- */
+/* ---------- patch viewer ----------
+   Line boxes are whole pixels (see the note in diff-chrome.css): chrome text
+   uses the --fs-* scale, code lines use --fs-code + 7px (20px at 13px, the
+   old 1.55 rounded). */
 
 .patch-root {
   display: flex;
@@ -32,6 +35,7 @@
 .patch-head__name {
   color: var(--text);
   font-size: var(--fs-13);
+  line-height: calc(2 * var(--fs-13) - 8px);
   font-weight: 600;
   white-space: nowrap;
 }
@@ -44,6 +48,7 @@
   color: var(--text-3);
   font-family: var(--font-mono);
   font-size: var(--fs-12);
+  line-height: calc(2 * var(--fs-12) - 8px);
 }
 
 .patch-head__stats {
@@ -53,6 +58,7 @@
   color: var(--text-3);
   font-family: var(--font-mono);
   font-size: var(--fs-11);
+  line-height: calc(2 * var(--fs-11) - 6px);
   white-space: nowrap;
 }
 
@@ -88,6 +94,7 @@
   border-bottom: 1px solid var(--border);
   color: var(--text-2);
   font-size: var(--fs-12);
+  line-height: calc(var(--fs-12) + 5px);
 }
 
 .patch-file {
@@ -123,6 +130,7 @@
   color: var(--text);
   font-family: var(--font-mono);
   font-size: var(--fs-13);
+  line-height: calc(2 * var(--fs-13) - 8px);
 }
 
 .patch-file__old {
@@ -133,6 +141,7 @@
   color: var(--text-3);
   font-family: var(--font-mono);
   font-size: var(--fs-12);
+  line-height: calc(2 * var(--fs-12) - 8px);
   text-decoration: line-through;
   text-decoration-color: var(--border-strong);
 }
@@ -144,6 +153,7 @@
   flex: 0 0 auto;
   font-family: var(--font-mono);
   font-size: var(--fs-11);
+  line-height: calc(2 * var(--fs-11) - 6px);
 }
 
 .patch-file__binary {
@@ -153,6 +163,7 @@
   color: var(--text-3);
   font-family: var(--font-ui);
   font-size: var(--fs-11);
+  line-height: calc(2 * var(--fs-11) - 6px);
 }
 
 .patch-file__meta {
@@ -168,13 +179,14 @@
   color: var(--text-3);
   font-family: var(--font-mono);
   font-size: var(--fs-11);
-  line-height: 1.6;
+  line-height: calc(var(--fs-11) + 7px);
 }
 
 .patch-file__empty {
   padding: 8px 14px 9px 40px;
   color: var(--text-3);
   font-size: var(--fs-12);
+  line-height: calc(var(--fs-12) + 5px);
 }
 
 .patch-hunk__head {
@@ -187,6 +199,7 @@
   color: var(--text-2);
   font-family: var(--font-mono);
   font-size: var(--fs-11);
+  line-height: calc(2 * var(--fs-11) - 6px);
   white-space: nowrap;
   overflow: hidden;
 }
@@ -205,7 +218,7 @@
 .patch-lines {
   font-family: var(--font-mono);
   font-size: var(--fs-code);
-  line-height: 1.55;
+  line-height: calc(var(--fs-code) + 7px);
   font-variant-ligatures: none;
 }
 
@@ -231,7 +244,7 @@
   padding: 0 8px 0 4px;
   color: var(--text-3);
   font-size: var(--fs-11);
-  line-height: calc(var(--fs-code) * 1.55);
+  line-height: calc(var(--fs-code) + 7px);
   text-align: right;
   user-select: none;
   border-right: 1px solid var(--border);
@@ -279,7 +292,7 @@
   color: var(--text-2);
   font-family: var(--font-mono);
   font-size: var(--fs-code);
-  line-height: 1.55;
+  line-height: calc(var(--fs-code) + 7px);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

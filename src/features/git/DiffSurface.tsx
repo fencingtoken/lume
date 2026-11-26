@@ -55,9 +55,12 @@ type DiffInstance =
   | { mode: "split"; view: MergeViewType }
   | { mode: "unified"; view: EditorViewType };
 
+// Code size and line box in whole pixels: the line height keeps the 1.55
+// ratio, rounded so every line starts on a pixel at 1x (13px -> 20px).
 const SURFACE_STYLE = (size: number, family: string): CSSProperties =>
   ({
     "--git-code-size": size + "px",
+    "--git-code-line": Math.round(size * 1.55) + "px",
     "--git-code-font": family,
   }) as CSSProperties;
 
@@ -358,7 +361,7 @@ export const DiffSurface = forwardRef<DiffSurfaceHandle, DiffSurfaceProps>(funct
           ".cm-scroller": {
             fontFamily: "var(--git-code-font, var(--font-mono))",
             fontSize: "var(--git-code-size, var(--fs-code))",
-            lineHeight: "1.55",
+            lineHeight: "var(--git-code-line, calc(var(--fs-code) + 7px))",
           },
           ".cm-content": {
             padding: "10px 0 18px",
@@ -467,7 +470,8 @@ export const DiffSurface = forwardRef<DiffSurfaceHandle, DiffSurfaceProps>(funct
     };
   }, [original, modified, path, mode, showLineNumbers, wordWrap, dark, syncChunks]);
 
-  const size = clampCodeSize(codeFontSize);
+  // clampCodeSize falls back to 12.75 when the setting is missing; keep whole pixels.
+  const size = Math.round(clampCodeSize(codeFontSize));
   const family = CODE_FONT_STACKS[codeFontFamily] ?? CODE_FONT_STACKS.jetbrains;
 
   return (

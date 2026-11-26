@@ -1,4 +1,12 @@
-/* ---------- shared diff chrome ---------- */
+/* ---------- shared diff chrome ----------
+   Text here sets whole-pixel line boxes instead of inheriting body's 1.45
+   (18.85px at 13px). Text centered in a fixed-height row uses
+   2 x size - k, so the box keeps its parity and moves 2px per 1px of
+   interface text size, like the fixed heights in tokens.css:
+     --fs-11 -> 14 / 16 / 18px   calc(2 * var(--fs-11) - 6px)
+     --fs-12 -> 14 / 16 / 18px   calc(2 * var(--fs-12) - 8px)
+     --fs-13 -> 16 / 18 / 20px   calc(2 * var(--fs-13) - 8px)
+   Free-flowing text uses size + n (about 1.45 at Standard). */
 
 .diff-root {
   display: flex;
@@ -35,6 +43,7 @@
 
 .diff-head__name {
   font-size: var(--fs-13);
+  line-height: calc(2 * var(--fs-13) - 8px);
   font-weight: 600;
   color: var(--text);
   white-space: nowrap;
@@ -48,11 +57,13 @@
   color: var(--text-3);
   font-family: var(--font-mono);
   font-size: var(--fs-12);
+  line-height: calc(2 * var(--fs-12) - 8px);
 }
 
 .diff-head__status,
 .commit-diff__status {
   font-size: var(--fs-11);
+  line-height: calc(2 * var(--fs-11) - 6px);
   color: var(--text-3);
   white-space: nowrap;
 }
@@ -70,6 +81,8 @@
   color: var(--text-3);
   font-family: var(--font-mono);
   font-size: var(--fs-10);
+  /* Fills the 16px inside the border, so the letter sits on whole pixels. */
+  line-height: 16px;
   font-weight: 600;
 }
 
@@ -110,6 +123,7 @@
   gap: 7px;
   font-family: var(--font-mono);
   font-size: var(--fs-11);
+  line-height: calc(2 * var(--fs-11) - 6px);
   white-space: nowrap;
 }
 
@@ -152,6 +166,7 @@
   color: var(--text-3);
   font-family: var(--font-mono);
   font-size: var(--fs-11);
+  line-height: calc(2 * var(--fs-11) - 6px);
   font-variant-numeric: tabular-nums;
   text-align: center;
   white-space: nowrap;
@@ -185,6 +200,7 @@
   color: var(--text-2);
   font-family: var(--font-mono);
   font-size: var(--fs-11);
+  line-height: calc(2 * var(--fs-11) - 6px);
 }
 
 .diff-commit-chip:hover {
@@ -212,6 +228,7 @@
   padding: 40px 24px;
   color: var(--text-3);
   font-size: var(--fs-12);
+  line-height: calc(var(--fs-12) + 5px);
   text-align: center;
 }
 
@@ -225,6 +242,7 @@
 
 .diff-state__title {
   font-size: var(--fs-17);
+  line-height: calc(var(--fs-17) + 8px);
   font-weight: 600;
   color: var(--text);
 }
@@ -235,7 +253,7 @@
   color: var(--text-3);
   font-family: var(--font-mono);
   font-size: var(--fs-12);
-  line-height: 1.5;
+  line-height: calc(var(--fs-12) + 6px);
   overflow-wrap: anywhere;
 }
 
@@ -252,6 +270,7 @@
   color: var(--text-3);
   font-family: var(--font-mono);
   font-size: var(--fs-11);
+  line-height: calc(2 * var(--fs-11) - 6px);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
