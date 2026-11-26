@@ -43,8 +43,12 @@ import {
   type RevealAt,
 } from "./hooks/useCodeNavigation";
 import { useCodeContextMenu } from "./hooks/useCodeContextMenu";
+import { useReferences } from "./hooks/useReferences";
+import { ReferencesPanel } from "./ReferencesPanel";
 import { restoreReading, useReadingPersistence } from "./hooks/useReadingPosition";
 import { useEditorCompartmentSync } from "./hooks/useEditorCompartmentSync";
+import { isOwnWrite, takeReloadPlan, useReloadBase } from "./hooks/useChangeHighlight";
+import { setChangeMarks } from "./changeMarks";
 import "./code.css";
 import { LineIcon } from "@/ui/icon";
 
@@ -72,6 +76,10 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
   // here would recreate the editor when a line target is consumed.
   const initialTargetLineRef = useRef(targetLine);
   const initialTargetColumnRef = useRef(targetColumn);
+  // Fixed per instance (the viewer is keyed by reloadToken). The mtime the tab
+  // recorded before this load tells a reader's own write from an external one.
+  const reloadTokenRef = useRef(tab.reloadToken ?? 0);
+  const mountSavedMtimeRef = useRef(tab.savedMtime);
 
   const [status, setStatus] = useState<LoadStatus>("loading");
   const [content, setContent] = useState<FileContent | null>(null);
@@ -102,6 +110,8 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
     definitionClickRef,
     navigateRef,
     navigateToCandidate,
+    goToImplementationAt,
+    implementationAtCursorRef,
   } = useDefinitionJump({ path, workspace, viewRef, tRef, setToast, revealAtRef, originAtRef });
 
   const editable =
@@ -237,6 +247,8 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
     canSearchWorkspace,
     findReferences,
     findReferencesRef,
+    findReferencesFromMenu,
+    semanticReferencesRef,
     handleContextMenu,
     handleMenuKey,
     getSelectionText,
@@ -245,6 +257,23 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
     pasteClipboard,
     selectAllText,
   } = contextMenu;
+
+  // Semantic Find All References (Go); other languages keep the text search.
+  const { references, referencesOpenRef, referencesAt, openReference, closeReferences } = useReferences({
+    path,
+    viewRef,
+    providerRef,
+    tRef,
+    setToast,
+    originAtRef,
+    navigateToCandidate,
+    textSearch: findReferences,
+  });
+  semanticReferencesRef.current = referencesAt;
+  const closeReferencesAndFocus = useCallback(() => {
+    closeReferences();
+    viewRef.current?.focus();
+  }, [closeReferences]);
 
   // Create the read-only editor once the file content is available.
   useEffect(() => {
@@ -263,7 +292,8 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
           providerRef,
           open: (location, offset) =>
             navigateRef.current(locationCandidate(location), originAtRef.current(offset)),
-          blocked: () => definitionMenuOpenRef.current || contextMenuOpenRef.current,
+          blocked: () =>
+            definitionMenuOpenRef.current || contextMenuOpenRef.current || referencesOpenRef.current,
           labels: () => ({
             openDefinition: tRef.current("code.hover.openDefinition"),
             approximate: tRef.current("code.hover.approximate"),
@@ -292,6 +322,7 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
         onGoToLine: openGoToLine,
         onClosePanels: closePanels,
         onFindReferences: () => findReferencesRef.current(),
+        onGoToImplementation: () => implementationAtCursorRef.current(),
       }),
     });
 
@@ -309,10 +340,21 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
       scrollTo = lineTargetScroll(range);
     }
 
+    // External reload: keep the reader on the line they were reading and mark
+    // what changed. A restored draft or a line target wins over both.
+    const reloadPlan =
+      typeof storedDraft !== "string" && !hasLineTarget
+        ? takeReloadPlan(tab.id, reloadTokenRef.current, state.doc, isOwnWrite(content.mtime, mountSavedMtimeRef.current, tab))
+        : null;
+    if (reloadPlan?.scrollTo) scrollTo = reloadPlan.scrollTo;
+
     const view = new EditorView({ state: mountState, parent: host, scrollTo });
     viewRef.current = view;
+    if (reloadPlan?.hunks && reloadPlan.hunks.length > 0) {
+      view.dispatch({ effects: setChangeMarks.of(reloadPlan.hunks) });
+    }
 
-    if (!hasLineTarget) {
+    if (!hasLineTarget && !reloadPlan?.scrollTo) {
       window.requestAnimationFrame(() => {
         if (viewRef.current === view) restoreReading(view, "reading:" + tab.id);
       });
@@ -339,6 +381,7 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
   const jsonTree = useJsonEditorSync({ json, status, content, docVersion, viewRef });
 
   useReadingPersistence(viewRef, docVersion, tab.id, setReading);
+  useReloadBase(viewRef, docVersion, tab.id, reloadTokenRef.current);
 
   useLineTargetReveal({
     tabId: tab.id,
@@ -590,11 +633,16 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
                 find: openFind,
                 goToLine: openGoToLine,
                 findReferences:
-                  menu.reference && canSearchWorkspace
-                    ? () => findReferences(menu.reference as string)
+                  menu.reference && canSearchWorkspace ? () => findReferencesFromMenu(menu) : undefined,
+                goToImplementation:
+                  menu.reference && menu.pos != null && providerRef.current?.implementations
+                    ? () => goToImplementationAt(menu.pos as number, { x: menu.x, y: menu.y })
                     : undefined,
               })}
             />
+          ) : null}
+          {references ? (
+            <ReferencesPanel state={references} onOpen={openReference} onClose={closeReferencesAndFocus} />
           ) : null}
         </>
       ) : null}

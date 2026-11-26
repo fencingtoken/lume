@@ -2,3 +2,4 @@
 
 pub(crate) mod go;
 pub(crate) mod python;
+pub(crate) mod ts;

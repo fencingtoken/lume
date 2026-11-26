@@ -1,16 +1,18 @@
 import { isTauri } from "@/lib/platform";
 import type { Workspace, WorkspaceRoot } from "@/types";
-import { goNavDeps } from "./goNavDeps";
-import { createGoResolver } from "../go/goResolve";
+import { goNativeDeps } from "./goNativeDeps";
+import { createGoNativeProvider } from "./goNative";
 import { pyNavDeps } from "./pyNavDeps";
 import { createPyResolver } from "../python/pyResolve";
+import { createTsProvider } from "../ts/tsProvider";
 
 /**
  * Language-neutral seam between the code viewer and a static definition
  * resolver. The viewer owns the presentation (definition menu, column jump,
  * Go Back history, Cmd-hover card); a provider only answers requests for one
- * document. Go and Python have providers; other languages keep the viewer's
- * generic declaration search.
+ * document. Go, Python and TS/JS have providers; other languages keep the viewer's
+ * generic declaration search. The Go provider also answers implementations
+ * and semantic references.
  */
 
 export interface DefinitionRequest {
@@ -40,6 +42,9 @@ export interface DefinitionLocation {
 
 export type DefinitionResult =
   | { kind: "none" }
+  // The provider has no answer; the viewer runs its generic declaration
+  // search (name-based, like languages without a provider).
+  | { kind: "generic" }
   // approximate: a name-only fallback; the target type was unknown.
   | { kind: "locations"; locations: DefinitionLocation[]; approximate: boolean };
 
@@ -62,9 +67,31 @@ export interface WorkspaceRootAccess {
   rootPathForFile(workspace: Workspace, path: string): string;
 }
 
+/** One semantic reference (Go): a location plus its source line. */
+export interface ReferenceLocation extends DefinitionLocation {
+  /** Trimmed source line of the reference. */
+  preview: string;
+  /** The declaration of the symbol itself. */
+  isDefinition: boolean;
+  /** UTF-16 offsets of the name in its file, end exclusive. */
+  from: number;
+  to: number;
+  /**
+   * A method reference found through its interface or concrete partner
+   * (gopls semantics); absent for direct references.
+   */
+  via?: "interface" | "implementation";
+  /** Partner's qualified receiver type, e.g. "io.Reader". */
+  viaName?: string;
+}
+
 export interface DefinitionProvider {
   definition(request: DefinitionRequest): Promise<DefinitionResult>;
   hover?(request: DefinitionRequest): Promise<HoverInfo | null>;
+  /** Implementations of an interface, or interfaces a concrete type satisfies. */
+  implementations?(request: DefinitionRequest): Promise<DefinitionLocation[]>;
+  /** Semantic references; rejects when the viewer should fall back to text search. */
+  references?(request: DefinitionRequest): Promise<ReferenceLocation[]>;
 }
 
 /**
@@ -77,8 +104,20 @@ export function providerFor(
   getWorkspace: () => Workspace,
   roots: WorkspaceRootAccess,
 ): DefinitionProvider | null {
+  if (path.endsWith(".go") && (isTauri || goMockActive())) {
+    // Native type-checked answers; an empty definition falls back to the
+    // viewer's generic declaration search.
+    return createGoNativeProvider(goNativeDeps(getWorkspace, roots));
+  }
   if (!isTauri) return null;
-  if (path.endsWith(".go")) return createGoResolver(goNavDeps(getWorkspace, roots));
   if (path.endsWith(".py") || path.endsWith(".pyi")) return createPyResolver(pyNavDeps(getWorkspace, roots));
+  // .ts .tsx .js .jsx .mjs .cjs .mts .cts (and .d.ts); null outside Tauri.
+  const ts = createTsProvider(path, getWorkspace, roots);
+  if (ts) return ts;
   return null;
+}
+
+/** The browser mock serves the Go commands only when a test installs stubs. */
+function goMockActive(): boolean {
+  return typeof window !== "undefined" && "__lumeGoMock" in window;
 }

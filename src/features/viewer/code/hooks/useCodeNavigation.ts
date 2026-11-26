@@ -12,6 +12,7 @@ import type { NavLocation } from "@/store/navigationHistory";
 import { resolveColumnOffset } from "@/features/codeintel/jumpTarget";
 import { recordJumpOrigin, registerCodeNavigator } from "@/features/navigation/navigation";
 import { buildLineAnchorDecorations, clampLine, lineFromHash, setLineAnchor } from "../editor";
+import { jumpTo } from "../jumpScroll";
 import { placeOf } from "../definitionCandidates";
 
 export type RevealAt = (line: number, column?: number, name?: string) => void;
@@ -70,15 +71,15 @@ export function useCodeNavigation({
   revealAtRef,
   originAtRef,
 }: CodeNavigationOptions) {
-  /** Reveal a line with the line-anchor flash; see lineTargetSelection. */
+  /**
+   * Reveal a line with the line-anchor flash; see lineTargetSelection. Near
+   * targets in a visible document glide there (jumpScroll.ts), far ones cut.
+   */
   const revealAt = useCallback((requested: number, column?: number, name?: string) => {
     const view = viewRef.current;
     if (!view) return;
     const { range, lineFrom, lineNumber } = lineTargetSelection(view.state, requested, column, name);
-    view.dispatch({
-      selection: EditorSelection.create([range]),
-      effects: [lineTargetScroll(range), setLineAnchor.of(buildLineAnchorDecorations(lineFrom))],
-    });
+    jumpTo(view, range, [setLineAnchor.of(buildLineAnchorDecorations(lineFrom))]);
     anchorNonceRef.current += 1;
     setAnchor({ line: lineNumber, nonce: anchorNonceRef.current });
   }, [viewRef, setAnchor, anchorNonceRef]);

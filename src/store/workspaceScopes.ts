@@ -33,6 +33,8 @@ export function releaseWorkspaceScopes(
   for (const path of closing) {
     if (stillUsed.has(path)) continue;
     void api.workspaceClose(path).catch(() => undefined);
+    void api.goXrefClose(path).catch(() => undefined);
+    void api.tsRelease(path).catch(() => undefined);
   }
 }
 

@@ -43,7 +43,8 @@ interface DefinitionJumpOptions {
 
 /**
  * Go to Definition: Cmd / Ctrl + Click, the language provider lookup, the
- * generic fallback search, and the candidate picker.
+ * generic fallback search, and the candidate picker. Go to Implementation
+ * (Cmd / Ctrl + Alt + Click, Cmd / Ctrl + Alt + B) shares the picker.
  */
 export function useDefinitionJump({
   path,
@@ -140,10 +141,57 @@ export function useDefinitionJump({
     [navigateToCandidate, setToast, tRef],
   );
 
+  /**
+   * Go to Implementation at a document position: one result jumps, several
+   * open the candidate picker. False when this file's provider has no
+   * implementation lookup or nothing names a symbol there.
+   */
+  const goToImplementationAt = useCallback(
+    (pos: number, point?: { x: number; y: number }): boolean => {
+      const view = viewRef.current;
+      const lookup = providerRef.current?.implementations;
+      if (!view || !lookup) return false;
+      const word = symbolRangeAt(view.state, pos);
+      if (!word || word.importPath) return false;
+      view.dispatch({ effects: closeHoverTooltips });
+      const coords = view.coordsAtPos(word.from);
+      const at = point ?? { x: coords?.left ?? 0, y: coords?.bottom ?? 0 };
+      const origin = originAtRef.current(word.from);
+      const seq = ++definitionSeqRef.current;
+      const offset = Math.min(Math.max(pos, word.from), word.to - 1);
+      void lookup
+        .call(providerRef.current, { path, text: view.state.doc.toString(), offset })
+        .then((locations) => {
+          if (seq !== definitionSeqRef.current) return;
+          if (locations.length === 0) {
+            setToast(tRef.current("code.implementationNotFound"));
+            return;
+          }
+          presentCandidates(locations.map(locationCandidate), at, origin);
+        })
+        .catch(() => {
+          if (seq === definitionSeqRef.current) setToast(tRef.current("code.implementationNotFound"));
+        });
+      return true;
+    },
+    [originAtRef, path, presentCandidates, setToast, tRef, viewRef],
+  );
+  const implementationAtCursorRef = useRef<() => boolean>(() => false);
+  implementationAtCursorRef.current = () => {
+    const view = viewRef.current;
+    return view ? goToImplementationAt(view.state.selection.main.head) : false;
+  };
+
   const handleDefinitionClick = useCallback(
     (event: MouseEvent, view: EditorView): boolean => {
       const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
       if (pos == null) return false;
+      // Cmd / Ctrl + Alt + Click: Go to Implementation, where the provider has it.
+      if (event.altKey && providerRef.current?.implementations) {
+        event.preventDefault();
+        goToImplementationAt(pos, { x: event.clientX, y: event.clientY });
+        return true;
+      }
       // Keywords, comments, strings and numbers have nothing to visit.
       const word = symbolRangeAt(view.state, pos);
       if (!word) return false;
@@ -156,9 +204,76 @@ export function useDefinitionJump({
       const seq = ++definitionSeqRef.current;
       const current = () => seq === definitionSeqRef.current;
 
-      // A language provider (Go, Python) owns the whole lookup: scopes,
-      // imports, receivers and members. Without one (other languages, the
-      // browser preview) the generic path below runs.
+      // Generic declaration search (other languages, the browser preview, and
+      // a provider that hands the click back): local declaration, same-file
+      // outline, then a declaration regex over the roots. False: nothing to do.
+      const genericLookup = (): boolean => {
+        // A local declaration shadows a top-level declaration with the same name.
+        const localDeclaration = findLocalDeclaration(path, text, name, localLine);
+        if (localDeclaration !== null && localDeclaration !== localLine) {
+          navigateToCandidate(
+            { path, line: localDeclaration, name, label: name, external: false },
+            origin,
+          );
+          return true;
+        }
+        // Go and Python outlines list fields and methods as children; only
+        // top-level declarations stand in for a same-name definition.
+        const topLevelOnly = /\.(?:go|pyi?)$/.test(path);
+        const local = extractCodeSymbols(path, text).filter(
+          (symbol) =>
+            symbol.name === name && symbol.line !== localLine && (!topLevelOnly || symbol.depth === 0),
+        );
+        if (local.length > 0) {
+          navigateToCandidate({ path, line: local[0].line, name, label: name, external: false }, origin);
+          return true;
+        }
+        const roots = rootsOf(workspace);
+        if (roots.length === 0) return false;
+        const pattern = declarationPattern(path, name);
+        void Promise.allSettled(
+          roots.map((root) =>
+            api.searchText({
+              workspacePath: root.path,
+              query: pattern,
+              regex: true,
+              caseSensitive: true,
+              wholeWord: false,
+              include: path.endsWith(".go") ? "*.go" : null,
+              exclude: null,
+              ignore: workspace.ignore ?? [],
+              maxResults: 20,
+            }),
+          ),
+        ).then((settled) => {
+          if (!current()) return;
+          const candidates: DefinitionCandidate[] = [];
+          const seen = new Set<string>();
+          for (const result of settled) {
+            if (result.status !== "fulfilled") continue;
+            for (const hit of result.value.hits) {
+              const key = hit.path + ":" + hit.line;
+              if (seen.has(key)) continue;
+              seen.add(key);
+              candidates.push({
+                path: hit.path,
+                line: hit.line,
+                column: hit.column,
+                name,
+                label: previewLabel(hit.preview, name),
+                detail: hit.relPath + ":" + hit.line,
+                external: false,
+              });
+            }
+          }
+          presentCandidates(candidates, point, origin);
+        });
+        return true;
+      };
+
+      // A language provider (Go, Python, TS) owns the lookup: scopes,
+      // imports, receivers and members. Without one the generic search runs;
+      // a provider answering { kind: "generic" } hands the click back to it.
       const languageProvider = providerRef.current;
       if (languageProvider) {
         event.preventDefault();
@@ -167,6 +282,10 @@ export function useDefinitionJump({
           .definition({ path, text, offset })
           .then((result) => {
             if (!current()) return;
+            if (result.kind === "generic") {
+              if (!genericLookup()) setToast(tRef.current("code.definitionNotFound"));
+              return;
+            }
             if (result.kind === "none") {
               setToast(tRef.current("code.definitionNotFound"));
               return;
@@ -178,73 +297,11 @@ export function useDefinitionJump({
           });
         return true;
       }
-
-      // A local declaration shadows a top-level declaration with the same name.
-      const localDeclaration = findLocalDeclaration(path, text, name, localLine);
-      if (localDeclaration !== null && localDeclaration !== localLine) {
-        event.preventDefault();
-        navigateToCandidate(
-          { path, line: localDeclaration, name, label: name, external: false },
-          origin,
-        );
-        return true;
-      }
-      // Go and Python outlines list fields and methods as children; only
-      // top-level declarations stand in for a same-name definition.
-      const topLevelOnly = /\.(?:go|pyi?)$/.test(path);
-      const local = extractCodeSymbols(path, text).filter(
-        (symbol) =>
-          symbol.name === name && symbol.line !== localLine && (!topLevelOnly || symbol.depth === 0),
-      );
-      if (local.length > 0) {
-        event.preventDefault();
-        navigateToCandidate({ path, line: local[0].line, name, label: name, external: false }, origin);
-        return true;
-      }
-      const roots = rootsOf(workspace);
-      if (roots.length === 0) return false;
+      if (!genericLookup()) return false;
       event.preventDefault();
-      const pattern = declarationPattern(path, name);
-      void Promise.allSettled(
-        roots.map((root) =>
-          api.searchText({
-            workspacePath: root.path,
-            query: pattern,
-            regex: true,
-            caseSensitive: true,
-            wholeWord: false,
-            include: path.endsWith(".go") ? "*.go" : null,
-            exclude: null,
-            ignore: workspace.ignore ?? [],
-            maxResults: 20,
-          }),
-        ),
-      ).then((settled) => {
-        if (!current()) return;
-        const candidates: DefinitionCandidate[] = [];
-        const seen = new Set<string>();
-        for (const result of settled) {
-          if (result.status !== "fulfilled") continue;
-          for (const hit of result.value.hits) {
-            const key = hit.path + ":" + hit.line;
-            if (seen.has(key)) continue;
-            seen.add(key);
-            candidates.push({
-              path: hit.path,
-              line: hit.line,
-              column: hit.column,
-              name,
-              label: previewLabel(hit.preview, name),
-              detail: hit.relPath + ":" + hit.line,
-              external: false,
-            });
-          }
-        }
-        presentCandidates(candidates, point, origin);
-      });
       return true;
     },
-    [navigateToCandidate, originAtRef, path, presentCandidates, workspace],
+    [goToImplementationAt, navigateToCandidate, originAtRef, path, presentCandidates, workspace],
   );
   definitionClickRef.current = handleDefinitionClick;
 
@@ -256,6 +313,8 @@ export function useDefinitionJump({
     definitionClickRef,
     navigateRef,
     navigateToCandidate,
+    goToImplementationAt,
+    implementationAtCursorRef,
   };
 }
 

@@ -55,6 +55,9 @@ const KIND_ALIASES: Record<string, CodeSymbolKind> = {
   attribute: "field",
   package: "module",
   import: "module",
+  // Native Go checker spellings (go_definition, go_references…).
+  pkgname: "module",
+  typeparam: "type",
   // Predeclared identifiers live in Go's builtin pseudo-package.
   builtin: "module",
 };

@@ -22,6 +22,15 @@ interface CodeContextMenuOptions {
   setToast: (message: string | null) => void;
 }
 
+export interface ContextMenuState {
+  x: number;
+  y: number;
+  /** Identifier under the pointer (or cursor), for Find All References. */
+  reference: string | null;
+  /** Document position the menu was opened for. */
+  pos: number | null;
+}
+
 /**
  * The editor's context menu (it replaces the WebView's native menu), its
  * clipboard actions, and Find All References.
@@ -52,19 +61,28 @@ export function useCodeContextMenu({ path, workspace, viewRef, tRef, setToast }:
     [path],
   );
   const canSearchWorkspace = rootsOf(workspace).length > 0;
+  /**
+   * Semantic references (a language provider's list) for a position; false
+   * hands the request to the text search. The viewer installs it.
+   */
+  const semanticReferencesRef = useRef<(pos: number, point?: { x: number; y: number }) => boolean>(
+    () => false,
+  );
 
   const findReferencesAtCursor = useCallback((): boolean => {
     if (!canSearchWorkspace) return false;
+    const view = viewRef.current;
+    if (view && semanticReferencesRef.current(view.state.selection.main.head)) return true;
     const name = referenceNameAt();
     if (!name) return false;
     findReferences(name);
     return true;
-  }, [canSearchWorkspace, findReferences, referenceNameAt]);
+  }, [canSearchWorkspace, findReferences, referenceNameAt, viewRef]);
   const findReferencesRef = useRef(findReferencesAtCursor);
   findReferencesRef.current = findReferencesAtCursor;
 
   // Lume context menu: replaces the WebView's native menu inside the editor.
-  const [menu, setMenu] = useState<{ x: number; y: number; reference: string | null } | null>(null);
+  const [menu, setMenu] = useState<ContextMenuState | null>(null);
   const contextMenuOpenRef = useRef(false);
   contextMenuOpenRef.current = menu !== null;
 
@@ -78,6 +96,7 @@ export function useCodeContextMenu({ path, workspace, viewRef, tRef, setToast }:
         x: event.clientX,
         y: event.clientY,
         reference: pos == null ? null : referenceNameAt(pos),
+        pos,
       });
     },
     [referenceNameAt, viewRef],
@@ -88,9 +107,19 @@ export function useCodeContextMenu({ path, workspace, viewRef, tRef, setToast }:
       if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
       event.preventDefault();
       const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-      setMenu({ x: rect.left + 28, y: rect.top + 28, reference: referenceNameAt() });
+      const pos = viewRef.current?.state.selection.main.head ?? null;
+      setMenu({ x: rect.left + 28, y: rect.top + 28, reference: referenceNameAt(), pos });
     },
-    [referenceNameAt],
+    [referenceNameAt, viewRef],
+  );
+
+  /** Find All References from the context menu: semantic first, then text. */
+  const findReferencesFromMenu = useCallback(
+    (target: ContextMenuState) => {
+      if (target.pos != null && semanticReferencesRef.current(target.pos, { x: target.x, y: target.y })) return;
+      if (target.reference) findReferences(target.reference);
+    },
+    [findReferences],
   );
 
   const getSelectionText = useCallback(() => {
@@ -144,6 +173,8 @@ export function useCodeContextMenu({ path, workspace, viewRef, tRef, setToast }:
     canSearchWorkspace,
     findReferences,
     findReferencesRef,
+    findReferencesFromMenu,
+    semanticReferencesRef,
     handleContextMenu,
     handleMenuKey,
     getSelectionText,

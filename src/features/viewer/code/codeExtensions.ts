@@ -27,6 +27,8 @@ import {
   multiCursorExtensions,
   symbolRangeAt,
 } from "./editor";
+import { changeMarksExtension } from "./changeMarks";
+import { jumpScrollTracker } from "./jumpScroll";
 
 export interface EditorCompartments {
   language: Compartment;
@@ -98,6 +100,14 @@ export interface CodeEditorOptions {
   onGoToLine: () => void;
   onClosePanels: () => void;
   onFindReferences: () => boolean;
+  /** Go to Implementation at the cursor; false when unsupported here. */
+  onGoToImplementation: () => boolean;
+}
+
+/** Cmd (macOS) / Ctrl + Alt + B, by physical key. */
+export function isImplementationKey(event: KeyboardEvent): boolean {
+  const mod = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+  return mod && event.altKey && !event.shiftKey && event.code === "KeyB";
 }
 
 /** Extensions of the code viewer's editor; the compartments start configured. */
@@ -105,6 +115,9 @@ export function codeEditorExtensions(options: CodeEditorOptions): Extension[] {
   const { compartments, editable } = options;
   return [
     compartments.lineNumbers.of(options.lineNumbers ? lineNumbers() : []),
+    // After line numbers so the change bar sits between numbers and text.
+    changeMarksExtension(),
+    jumpScrollTracker,
     compartments.wrap.of(options.wordWrap ? EditorView.lineWrapping : []),
     compartments.theme.of(codeTheme(options.dark)),
     compartments.language.of([]),
@@ -126,6 +139,16 @@ export function codeEditorExtensions(options: CodeEditorOptions): Extension[] {
       mousedown: (event, view) => {
         if (event.button !== 0 || !(isMac ? event.metaKey : event.ctrlKey)) return false;
         return options.onDefinitionClick(event, view);
+      },
+      // Cmd / Ctrl + Alt + B: Go to Implementation (JetBrains; VS Code's
+      // Cmd+F12 is a macOS function key). Matched on event.code because
+      // Option changes the typed character on macOS (⌥B is "∫"). Always
+      // consumed, so Ctrl+Alt+B never reaches the Ctrl+B sidebar toggle.
+      keydown: (event) => {
+        if (!isImplementationKey(event)) return false;
+        event.preventDefault();
+        options.onGoToImplementation();
+        return true;
       },
     }),
     editable

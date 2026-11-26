@@ -201,7 +201,7 @@ export function declarationPattern(path: string, name: string): string {
   const escaped = escapeRegex(name);
   const ext = extOf(path);
   if (ext === "go") {
-    return "^(?:func\\s+(?:\\([^)]*\\)\\s*)?" + escaped + "\\b|^(?:type|var|const)\\s+" + escaped + "\\b";
+    return "^(?:func\\s+(?:\\([^)]*\\)\\s*)?" + escaped + "\\b)|^(?:type|var|const)\\s+" + escaped + "\\b";
   }
   if (["ts", "tsx", "js", "jsx", "mjs", "cjs", "mts", "cts"].includes(ext)) {
     return "^(?:\\s*)(?:export\\s+)?(?:default\\s+)?(?:async\\s+)?(?:function|class|interface|type|enum|const|let|var)\\s+" + escaped + "\\b";

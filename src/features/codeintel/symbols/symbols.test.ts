@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { extractCodeSymbols } from "@/features/codeintel/symbols";
+import { declarationPattern, extractCodeSymbols } from "@/features/codeintel/symbols";
 import type { CodeSymbol } from "@/features/codeintel/symbols";
 
 /** One line per symbol: indentation by depth, kind, name and detail. */
@@ -602,4 +602,12 @@ test("rust outline is unchanged", () => {
     ["type", "Alias", 11, 6, 0],
     ["function", "main", 12, 10, 0],
   ]);
+});
+
+test("the Go declaration pattern is a valid regex for funcs, methods and types", () => {
+  const pattern = new RegExp(declarationPattern("/w/main.go", "Handler"));
+  assert.ok(pattern.test("type Handler interface {"));
+  assert.ok(pattern.test("func Handler() {}"));
+  assert.ok(pattern.test("func (s *server) Handler() {}"));
+  assert.ok(!pattern.test("func run(h Handler) error {"));
 });

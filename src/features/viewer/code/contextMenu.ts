@@ -1,5 +1,6 @@
 import {
   Hash,
+  Plug,
   Search,
   TextSearch,
   TextSelect,
@@ -32,6 +33,8 @@ export interface ViewerMenuActions {
    * there is one and the workspace has folders to search.
    */
   findReferences?: () => void;
+  /** Go to Implementation (Go); offered when the provider supports it. */
+  goToImplementation?: () => void;
 }
 
 /**
@@ -75,8 +78,17 @@ export function viewerMenuItems(t: TFn, actions: ViewerMenuActions): MenuEntry[]
     shortcut: shortcut("mod+a"),
     onSelect: actions.selectAll,
   });
-  if (actions.find || actions.goToLine || actions.findReferences) {
+  if (actions.find || actions.goToLine || actions.findReferences || actions.goToImplementation) {
     items.push({ id: "sep-search", separator: true });
+    if (actions.goToImplementation) {
+      items.push({
+        id: "go-to-implementation",
+        label: t("code.goToImplementation"),
+        icon: Plug,
+        shortcut: shortcut("mod+alt+b"),
+        onSelect: () => actions.goToImplementation?.(),
+      });
+    }
     if (actions.findReferences) {
       items.push({
         id: "find-references",

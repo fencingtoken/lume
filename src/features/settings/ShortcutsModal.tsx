@@ -18,6 +18,8 @@ const GROUPS: { titleKey: TKey; items: { labelKey: TKey; keys: string }[] }[] = 
       { labelKey: "code.hover.openDefinition", keys: "mod+click" },
       { labelKey: "shortcut.definitionPreview", keys: "mod+hover" },
       { labelKey: "viewer.findReferences", keys: "shift+f12" },
+      { labelKey: "code.goToImplementation", keys: "mod+alt+b" },
+      { labelKey: "code.goToImplementationClick", keys: "mod+alt+click" },
       // VS Code defaults; they match the global and editor keymaps.
       { labelKey: "cmd.goBack", keys: isMac ? "ctrl+-" : "alt+left" },
       { labelKey: "cmd.goForward", keys: isMac ? "ctrl+shift+-" : "alt+right" },

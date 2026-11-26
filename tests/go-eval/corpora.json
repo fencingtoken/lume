@@ -1,0 +1,19 @@
+{
+  "goroot": {
+    "root": "${GOROOT}/src",
+    "goVersion": "go1.23.0",
+    "patterns": [
+      "net/http",
+      "encoding/json",
+      "go/ast",
+      "sync",
+      "context",
+      "slices",
+      "maps",
+      "io",
+      "bufio"
+    ],
+    "quota": 24,
+    "seed": 1
+  }
+}

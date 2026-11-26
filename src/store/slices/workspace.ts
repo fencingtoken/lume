@@ -218,6 +218,8 @@ export const createWorkspaceSlice: StateCreator<AppState, [], [], WorkspaceSlice
       for (const path of pathsToClose) {
         if (!pathKey(path) || stillUsed.has(pathKey(path))) continue;
         void api.workspaceClose(path).catch(() => undefined);
+        void api.goXrefClose(path).catch(() => undefined);
+        void api.tsRelease(path).catch(() => undefined);
       }
     }
     set((state) => {

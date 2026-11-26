@@ -1,16 +1,14 @@
 //! Go import path resolution: vendor/modules.txt, go.work, go.mod, GOROOT and
 //! GOMODCACHE, plus the cached go env probe.
 
-use super::symbols::read_package_name;
+use super::build::{current_goos_goarch, matches_platform};
+use super::syntax::{parse_file_with, ParseOptions};
 use serde::Serialize;
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::io::Read;
-use std::process::{Command, Stdio};
-use std::sync::{mpsc, Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::sync::{Mutex, OnceLock};
 
 /// Where an import path points on disk.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -33,18 +31,9 @@ pub struct GoImportResolution {
 // Import resolution
 // ---------------------------------------------------------------------------
 
-/// Synchronous entry point used by the command and by integration tests. The
-/// Go toolchain is consulted lazily, and each go env key is cached.
-pub fn resolve_import_sync(
-    workspace_path: &str,
-    file_path: &str,
-    import_path: &str,
-) -> Result<GoImportResolution, String> {
-    resolve_import_with_env(workspace_path, file_path, import_path, &detected_go_env)
-}
-
-/// Resolution body with an injectable environment lookup so tests do not need
-/// a real Go installation or a writable GOMODCACHE.
+/// One import resolved with an injectable environment lookup, so tests do
+/// not need a real Go installation or a writable GOMODCACHE.
+#[cfg(test)]
 pub(super) fn resolve_import_with_env(
     workspace_path: &str,
     file_path: &str,
@@ -54,9 +43,8 @@ pub(super) fn resolve_import_with_env(
     ResolveContext::new(workspace_path, file_path, go_env).resolve(import_path)
 }
 
-/// Module metadata that applies to one source file. It is loaded once per IPC
-/// call, so go_resolve_qualifier can try every import of a file without
-/// re-reading go.mod and go.work for each one.
+/// Module metadata that applies to one source file, loaded once so every
+/// import of a file resolves without re-reading go.mod and go.work.
 pub(super) struct ResolveContext<'a> {
     /// Canonical workspace root: dependency directories inside it open as
     /// normal workspace files instead of read-only external tabs.
@@ -65,6 +53,10 @@ pub(super) struct ResolveContext<'a> {
     go_mod: Option<GoMod>,
     work: Option<GoWork>,
     go_env: &'a dyn Fn(&str) -> Option<PathBuf>,
+    /// (go, toolchain) directives of the main module, which picks the one
+    /// toolchain of the build: go.work, else the workspace module of the
+    /// file, else the workspace root's module (for dependency files).
+    main_versions: (Option<String>, Option<String>),
 }
 
 impl<'a> ResolveContext<'a> {
@@ -88,12 +80,27 @@ impl<'a> ResolveContext<'a> {
         let workspace_root = (!workspace_path.is_empty())
             .then(|| Path::new(workspace_path).canonicalize().ok())
             .flatten();
+        let inside = workspace_root.as_ref().is_some_and(|root| {
+            Path::new(file_path).canonicalize().is_ok_and(|file| file.starts_with(root))
+        });
+        let main_versions = match &work {
+            Some(work) => (work.go_version.clone(), work.toolchain.clone()),
+            None => {
+                let main = if inside && !borrowed {
+                    go_mod.clone()
+                } else {
+                    nearest_go_mod(workspace_path).map(|(_, parsed)| parsed)
+                };
+                main.map(|m| (m.go_version, m.toolchain)).unwrap_or_default()
+            }
+        };
         Self {
             workspace_root,
             module_root,
             go_mod,
             work,
             go_env,
+            main_versions,
         }
     }
 
@@ -215,7 +222,21 @@ impl<'a> ResolveContext<'a> {
                 _ => {}
             }
         }
-        (self.go_env)("GOROOT").map(|root| root.join("src"))
+        self.goroot().map(|root| root.join("src"))
+    }
+
+    /// The GOROOT this module builds with: the default one, or a toolchain
+    /// from the module cache when go.mod asks for a newer go (see
+    /// select_toolchain).
+    fn goroot(&self) -> Option<PathBuf> {
+        let default = (self.go_env)("GOROOT");
+        let (go, toolchain) = &self.main_versions;
+        if go.is_none() && toolchain.is_none() {
+            return default;
+        }
+        let modcache = (self.go_env)("GOMODCACHE");
+        select_toolchain(go.as_deref(), toolchain.as_deref(), default.clone(), modcache.as_deref())
+            .or(default)
     }
 
     /// Whether a resolved directory lies outside the workspace and therefore
@@ -313,6 +334,72 @@ fn resolution(
     }
 }
 
+/// Bytes read to find a package clause before reading the whole file; only
+/// very long package doc comments exceed this.
+const HEADER_PROBE_BYTES: u64 = 64 * 1024;
+/// Larger files are not read for their package clause.
+const MAX_SOURCE_BYTES: u64 = 2 * 1024 * 1024;
+
+/// Package clause name of a directory, from its first non-test file in sorted
+/// order that builds for this platform. Excluded files only count when
+/// nothing else declares a name: //go:build ignore generators often declare
+/// package main. Like the go command, names starting with _ or . are ignored.
+pub(super) fn read_package_name(dir: &Path) -> Option<String> {
+    let mut files: Vec<(String, PathBuf)> = fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .filter(|entry| entry.file_type().map_or(false, |kind| kind.is_file()))
+        .filter_map(|entry| Some((entry.file_name().to_str()?.to_string(), entry.path())))
+        .filter(|(name, _)| {
+            name.ends_with(".go")
+                && !name.ends_with("_test.go")
+                && !name.starts_with('_')
+                && !name.starts_with('.')
+        })
+        .collect();
+    files.sort();
+    let (goos, goarch) = current_goos_goarch();
+    let mut excluded = None;
+    for (name, path) in files {
+        let Some(head) = read_file_head(&path) else {
+            continue;
+        };
+        let Some(package) = head.package_name().map(str::to_string) else {
+            continue;
+        };
+        let constraint = crate::lang::go::types::constraint_of(&head);
+        if matches_platform(&name, constraint.as_deref(), &goos, &goarch) {
+            return Some(package);
+        }
+        excluded.get_or_insert(package);
+    }
+    excluded
+}
+
+/// Package clause and imports of a file, reading only its first
+/// HEADER_PROBE_BYTES (cut at the last full line) unless the clause lies
+/// beyond them.
+fn read_file_head(path: &Path) -> Option<super::syntax::File> {
+    use std::io::Read;
+    let header = |text: &str| {
+        let options = ParseOptions { imports_only: true, ..ParseOptions::default() };
+        Some(parse_file_with(text, options)).filter(|file| file.package_name().is_some())
+    };
+    let mut head = Vec::new();
+    fs::File::open(path).ok()?.take(HEADER_PROBE_BYTES).read_to_end(&mut head).ok()?;
+    if (head.len() as u64) < HEADER_PROBE_BYTES {
+        return header(&String::from_utf8_lossy(&head));
+    }
+    let full_lines = head.iter().rposition(|&byte| byte == b'\n').map_or(0, |i| i + 1);
+    if let Some(file) = header(&String::from_utf8_lossy(&head[..full_lines])) {
+        return Some(file);
+    }
+    if fs::metadata(path).ok()?.len() > MAX_SOURCE_BYTES {
+        return None;
+    }
+    header(&fs::read_to_string(path).ok()?)
+}
+
 /// Parsed subset of a go.mod (or go.work) file that the resolver needs.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 struct GoMod {
@@ -321,6 +408,10 @@ struct GoMod {
     replaces: Vec<Replace>,
     /// go.work use directives, as written.
     uses: Vec<String>,
+    /// The go directive ("1.24", "1.24.2").
+    go_version: Option<String>,
+    /// The toolchain directive ("go1.25.0").
+    toolchain: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -373,6 +464,9 @@ struct GoWork {
     /// (module path, module directory) of every use directive with a go.mod.
     modules: Vec<(String, PathBuf)>,
     replaces: Vec<Replace>,
+    /// go and toolchain directives of go.work (they pick the toolchain).
+    go_version: Option<String>,
+    toolchain: Option<String>,
 }
 
 impl GoWork {
@@ -418,6 +512,8 @@ fn load_go_work(root: &Path, text: &str) -> GoWork {
         root: root.to_path_buf(),
         modules,
         replaces: parsed.replaces,
+        go_version: parsed.go_version,
+        toolchain: parsed.toolchain,
     }
 }
 
@@ -521,6 +617,20 @@ fn parse_go_mod(text: &str) -> GoMod {
                 if !candidate.is_empty() {
                     parsed.module = Some(candidate);
                 }
+            }
+            continue;
+        }
+
+        if let Some(rest) = directive_rest(line, "go") {
+            if parsed.go_version.is_none() && !rest.is_empty() {
+                parsed.go_version = Some(rest.to_string());
+            }
+            continue;
+        }
+
+        if let Some(rest) = directive_rest(line, "toolchain") {
+            if parsed.toolchain.is_none() && !rest.is_empty() {
+                parsed.toolchain = Some(rest.to_string());
             }
             continue;
         }
@@ -851,186 +961,135 @@ pub(super) fn display_path(path: &Path) -> String {
     path.to_string_lossy().to_string()
 }
 
-/// Deadline for one go env run; a wedged toolchain is killed.
-const GO_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
-/// How long a failed probe (no toolchain) is reused before probing again.
-const GO_PROBE_RETRY: Duration = Duration::from_secs(60);
-
-/// go env <key> once per key. A success is kept for the process lifetime; a
-/// miss for GO_PROBE_RETRY, so navigation degrades to dir: null without
-/// spawning every candidate toolchain on each call.
+/// go env values for the app, from files only: environment variables, the
+/// go env file, install directories and the toolchain module cache
+/// (types::file_only_env). No go command is ever run.
 pub(super) fn detected_go_env(key: &str) -> Option<PathBuf> {
-    static CACHE: OnceLock<GoEnvCache> = OnceLock::new();
-    CACHE
-        .get_or_init(GoEnvCache::default)
-        .get(key, GO_PROBE_RETRY, || probe_go_env(key))
+    static ENV: OnceLock<super::types::GoEnv> = OnceLock::new();
+    let env = ENV.get_or_init(|| super::types::file_only_env(super::types::EnvSources::from_process()));
+    env(key)
 }
 
-/// Probe result of one key and when it was taken.
-type GoEnvSlot = Arc<Mutex<Option<(Option<PathBuf>, Instant)>>>;
-
-#[derive(Default)]
-struct GoEnvCache {
-    slots: Mutex<HashMap<String, GoEnvSlot>>,
+/// GOROOT of the build a file belongs to (toolchain selection applied), for
+/// callers that need GOROOT itself, e.g. the checker's builtin package.
+pub(super) fn selected_goroot(
+    workspace_path: &str,
+    file_path: &str,
+    go_env: &dyn Fn(&str) -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    ResolveContext::new(workspace_path, file_path, go_env).goroot()
 }
 
-impl GoEnvCache {
-    /// The map lock is only held to find the key's slot; the probe runs under
-    /// that slot's lock, so callers of the same key wait for one probe while
-    /// other keys proceed.
-    fn get(
-        &self,
-        key: &str,
-        retry_after: Duration,
-        probe: impl FnOnce() -> Option<PathBuf>,
-    ) -> Option<PathBuf> {
-        let slot = {
-            let mut slots = self
-                .slots
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            slots.entry(key.to_string()).or_default().clone()
+/// Toolchain selection without the go command, after its GOTOOLCHAIN=auto
+/// rule: a module needs max(toolchain directive, go directive). When that
+/// is newer than the default GOROOT's VERSION, the matching toolchain
+/// module from the cache (golang.org/toolchain@v0.0.1-go<ver>.<os>-<arch>)
+/// is used: the exact version, else the newest cached one that is at least
+/// the requirement. None keeps the default GOROOT.
+fn select_toolchain(
+    go_version: Option<&str>,
+    toolchain: Option<&str>,
+    default: Option<PathBuf>,
+    modcache: Option<&Path>,
+) -> Option<PathBuf> {
+    let required = [toolchain, go_version]
+        .into_iter()
+        .flatten()
+        .map(go_version_numbers)
+        .filter(|v| !v.is_empty())
+        .max()?;
+    if let Some(current) = default.as_deref().and_then(goroot_version) {
+        if !version_less(&current, &required) {
+            return None;
+        }
+    }
+    let base = modcache?.join("golang.org");
+    let (goos, goarch) = current_goos_goarch();
+    let suffix = format!(".{goos}-{goarch}");
+    let mut best: Option<(Vec<u32>, PathBuf)> = None;
+    for entry in fs::read_dir(&base).ok()?.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(version) = name
+            .strip_prefix("toolchain@v0.0.1-")
+            .and_then(|rest| rest.strip_suffix(suffix.as_str()))
+        else {
+            continue;
         };
-        let mut guard = slot.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some((value, at)) = guard.as_ref() {
-            if value.is_some() || at.elapsed() < retry_after {
-                return value.clone();
-            }
+        let have = go_version_numbers(version);
+        let path = entry.path();
+        if have.is_empty() || version_less(&have, &required) || !path.join("src/runtime").is_dir() {
+            continue;
         }
-        let value = probe();
-        *guard = Some((value.clone(), Instant::now()));
-        value
+        if have == required {
+            return Some(path);
+        }
+        if best.as_ref().map_or(true, |(b, _)| version_less(b, &have)) {
+            best = Some((have, path));
+        }
     }
+    best.map(|(_, path)| path)
 }
 
-/// stdout of `go env <key>`, or None when it fails or exceeds the timeout.
-fn run_go_env(go: &Path, key: &str, timeout: Duration) -> Option<String> {
-    let mut child = Command::new(go)
-        .args(["env", key])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    let (sender, receiver) = mpsc::channel();
-    if let Some(mut stdout) = child.stdout.take() {
-        std::thread::spawn(move || {
-            let mut text = String::new();
-            let _ = stdout.read_to_string(&mut text);
-            let _ = sender.send(text);
-        });
-    }
-    let Ok(text) = receiver.recv_timeout(timeout) else {
-        let _ = child.kill();
-        let _ = child.wait();
-        return None;
-    };
-    if !child.wait().ok()?.success() {
-        return None;
-    }
-    let value = text.trim().to_string();
-    (!value.is_empty()).then_some(value)
+/// Version of a GOROOT from its VERSION file ("go1.23.0" on the first line).
+fn goroot_version(root: &Path) -> Option<Vec<u32>> {
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, Option<Vec<u32>>>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    let mut cache = cache.lock().unwrap_or_else(|p| p.into_inner());
+    cache
+        .entry(root.to_path_buf())
+        .or_insert_with(|| {
+            let text = fs::read_to_string(root.join("VERSION")).ok()?;
+            let version = go_version_numbers(text.lines().next()?);
+            (!version.is_empty()).then_some(version)
+        })
+        .clone()
 }
 
-fn probe_go_env(key: &str) -> Option<PathBuf> {
-    if let Ok(value) = std::env::var(key) {
-        if !value.trim().is_empty() {
-            return Some(PathBuf::from(value.trim()));
+/// [1, 25, 0] from "go1.25.0", "1.25", "go1.25rc1" (pre-release suffixes
+/// are dropped).
+fn go_version_numbers(text: &str) -> Vec<u32> {
+    let text = text.trim().trim_start_matches("go");
+    let mut out = Vec::new();
+    for part in text.split('.') {
+        let digits: String = part.chars().take_while(|c| c.is_ascii_digit()).collect();
+        let Ok(n) = digits.parse() else { break };
+        out.push(n);
+        if digits.len() != part.len() {
+            break;
         }
     }
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_default();
-    let candidates = [
-        PathBuf::from("go"),
-        PathBuf::from("/opt/homebrew/bin/go"),
-        PathBuf::from("/usr/local/go/bin/go"),
-        home.join(".goenv/shims/go"),
-        home.join("go/bin/go"),
-    ];
-    for go in candidates {
-        if let Some(value) = run_go_env(&go, key, GO_PROBE_TIMEOUT) {
-            return Some(PathBuf::from(value));
-        }
-    }
-    if key == "GOMODCACHE" {
-        let gopath = std::env::var_os("GOPATH")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home.join("go"));
-        let path = gopath.join("pkg/mod");
-        return path.is_dir().then_some(path);
-    }
-    if key == "GOROOT" {
-        let path = PathBuf::from("/usr/local/go");
-        return path.is_dir().then_some(path);
-    }
-    None
+    out
+}
+
+/// Numeric comparison where missing parts count as 0 ("1.24" == "1.24.0").
+fn version_less(a: &[u32], b: &[u32]) -> bool {
+    let len = a.len().max(b.len());
+    let pad = |v: &[u32], i: usize| v.get(i).copied().unwrap_or(0);
+    (0..len).map(|i| (pad(a, i), pad(b, i))).find(|(x, y)| x != y).is_some_and(|(x, y)| x < y)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::lang::go::test_support::{env_map, put, resolve_in, temp_dir, text};
-    use std::time::Duration;
-
-    #[cfg(unix)]
-    #[test]
-    fn go_env_probe_reads_stdout_and_kills_a_hung_toolchain() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let root = temp_dir("probe");
-        let script = |name: &str, body: &str| {
-            let path = root.join(name);
-            fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
-            path
-        };
-        let working = script("go-ok", r#"echo "/opt/go-$2""#);
-        let failing = script("go-fail", "exit 2");
-        let empty = script("go-empty", "echo");
-        let hung = script("go-hung", "sleep 10");
-
-        let timeout = Duration::from_secs(5);
-        assert_eq!(
-            run_go_env(&working, "GOROOT", timeout).as_deref(),
-            Some("/opt/go-GOROOT")
-        );
-        assert_eq!(run_go_env(&failing, "GOROOT", timeout), None);
-        assert_eq!(run_go_env(&empty, "GOROOT", timeout), None);
-        assert_eq!(run_go_env(&root.join("missing"), "GOROOT", timeout), None);
-        let started = Instant::now();
-        assert_eq!(run_go_env(&hung, "GOROOT", Duration::from_millis(300)), None);
-        assert!(started.elapsed() < Duration::from_secs(5));
-        let _ = fs::remove_dir_all(&root);
-    }
 
     #[test]
-    fn go_env_cache_keeps_hits_and_retries_misses_after_the_interval() {
-        use std::cell::Cell;
-
-        let cache = GoEnvCache::default();
-        let calls = Cell::new(0);
-        let miss = || {
-            calls.set(calls.get() + 1);
-            None
-        };
-        let long = Duration::from_secs(60);
-        assert_eq!(cache.get("GOROOT", long, miss), None);
-        assert_eq!(cache.get("GOROOT", long, miss), None);
-        assert_eq!(calls.get(), 1, "a recent miss is reused");
-        assert_eq!(cache.get("GOROOT", Duration::ZERO, miss), None);
-        assert_eq!(calls.get(), 2, "an expired miss probes again");
-
-        let hit = || {
-            calls.set(calls.get() + 1);
-            Some(PathBuf::from("/opt/go"))
-        };
-        assert_eq!(cache.get("GOROOT", Duration::ZERO, hit), Some(PathBuf::from("/opt/go")));
-        assert_eq!(cache.get("GOROOT", Duration::ZERO, miss), Some(PathBuf::from("/opt/go")));
-        assert_eq!(calls.get(), 3, "a hit is never probed again");
-        // Keys are independent.
-        assert_eq!(cache.get("GOMODCACHE", long, miss), None);
-        assert_eq!(calls.get(), 4);
+    fn package_name_skips_tests_and_excluded_files() {
+        let root = temp_dir("pkgname");
+        put(&root, "gen/aaa_gen.go", "//go:build ignore\n\n// Command gen.\npackage main\n");
+        put(&root, "gen/a_test.go", "package gen2_test\n");
+        put(&root, "gen/_skip.go", "package skipped\n");
+        put(&root, "gen/b.go", "\n\n// Package gen2 is generated.\npackage gen2\n\nimport \"fmt\"\n");
+        assert_eq!(read_package_name(&root.join("gen")).as_deref(), Some("gen2"));
+        // Only excluded files: their name still counts.
+        put(&root, "only/x_plan9.go", "package only\n");
+        assert_eq!(read_package_name(&root.join("only")).as_deref(), Some("only"));
+        // A package doc comment longer than the probe.
+        let doc = "// filler line of a very long package comment\n".repeat(2000);
+        put(&root, "long/l.go", &format!("{doc}package long\n"));
+        assert_eq!(read_package_name(&root.join("long")).as_deref(), Some("long"));
+        put(&root, "tests_only/x_test.go", "package x\n");
+        assert_eq!(read_package_name(&root.join("tests_only")), None);
     }
 
     #[test]
@@ -1368,5 +1427,83 @@ mod tests {
         shuffled.swap(0, 5);
         shuffled.sort_by(|a, b| compare_module_versions(a, b));
         assert_eq!(shuffled, expected);
+    }
+}
+
+#[cfg(test)]
+mod toolchain_tests {
+    use super::*;
+    use crate::lang::go::test_support::{put, temp_dir};
+
+    fn goroot_at(dir: &Path, version: &str) -> PathBuf {
+        put(dir, "VERSION", &format!("{version}\ntime 2024\n"));
+        put(dir, "src/runtime/runtime.go", "package runtime\n");
+        dir.to_path_buf()
+    }
+
+    fn toolchain(cache: &Path, version: &str) -> PathBuf {
+        let (goos, goarch) = crate::lang::go::build::current_goos_goarch();
+        let dir = cache.join(format!("golang.org/toolchain@v0.0.1-{version}.{goos}-{goarch}"));
+        goroot_at(&dir, version)
+    }
+
+    #[test]
+    fn parses_go_and_toolchain_directives() {
+        let parsed = parse_go_mod("module m\n\ngo 1.24 // lang\n\ntoolchain go1.25.1\n");
+        assert_eq!(parsed.go_version.as_deref(), Some("1.24"));
+        assert_eq!(parsed.toolchain.as_deref(), Some("go1.25.1"));
+        assert_eq!(go_version_numbers("go1.25rc1"), [1, 25]);
+        assert!(version_less(&[1, 23, 0], &[1, 24]) && !version_less(&[1, 24], &[1, 24, 0]));
+    }
+
+    #[test]
+    fn newer_requirement_picks_a_cached_toolchain() {
+        let root = temp_dir("toolchain");
+        let default = goroot_at(&root.join("go"), "go1.23.0");
+        let cache = root.join("mod");
+        let exact = toolchain(&cache, "go1.25.0");
+        let newer = toolchain(&cache, "go1.25.3");
+        toolchain(&cache, "go1.24.9");
+        let pick = |text: &str| {
+            let m = parse_go_mod(text);
+            select_toolchain(m.go_version.as_deref(), m.toolchain.as_deref(), Some(default.clone()), Some(&cache))
+        };
+        assert_eq!(pick("module m\ngo 1.24\ntoolchain go1.25.0\n"), Some(exact));
+        assert_eq!(pick("module m\ngo 1.25.1\n"), Some(newer));
+        assert_eq!(pick("module m\ngo 1.22\n"), None);
+        assert_eq!(pick("module m\n"), None);
+        assert_eq!(pick("module m\ngo 1.26\n"), None);
+    }
+
+    #[test]
+    fn stdlib_imports_resolve_in_the_selected_toolchain() {
+        let root = temp_dir("toolchain-resolve");
+        let default = goroot_at(&root.join("go"), "go1.23.0");
+        put(&default, "src/iter/iter.go", "package iter\n");
+        let cache = root.join("mod");
+        let tc = toolchain(&cache, "go1.25.0");
+        put(&tc, "src/iter/iter.go", "package iter\n");
+        let ws = root.join("ws");
+        put(&ws, "go.mod", "module example.com/ws\n\ngo 1.25.0\n");
+        let file = put(&ws, "main.go", "package main\n");
+        let old = root.join("old");
+        put(&old, "go.mod", "module example.com/old\n\ngo 1.21\n");
+        let old_file = put(&old, "main.go", "package main\n");
+        let env = |key: &str| match key {
+            "GOROOT" => Some(default.clone()),
+            "GOMODCACHE" => Some(cache.clone()),
+            _ => None,
+        };
+        let new = resolve_import_with_env(&ws.to_string_lossy(), &file.to_string_lossy(), "iter", &env).unwrap();
+        assert_eq!(new.dir.map(PathBuf::from), Some(tc.join("src/iter")));
+        let kept = resolve_import_with_env(&old.to_string_lossy(), &old_file.to_string_lossy(), "iter", &env).unwrap();
+        assert_eq!(kept.dir.map(PathBuf::from), Some(default.join("src/iter")));
+        // A dependency asking for a newer go does not switch the build: the
+        // main module (the workspace) picks the toolchain.
+        let dep = cache.join("example.com/dep@v1.0.0");
+        put(&dep, "go.mod", "module example.com/dep\n\ngo 1.25.0\n");
+        let dep_file = put(&dep, "dep.go", "package dep\n");
+        let via_dep = resolve_import_with_env(&old.to_string_lossy(), &dep_file.to_string_lossy(), "iter", &env).unwrap();
+        assert_eq!(via_dep.dir.map(PathBuf::from), Some(default.join("src/iter")));
     }
 }
