@@ -38,7 +38,11 @@
   cursor: default;
 }
 
+/* Icon-only action: one pixel taller than the odd --git-row-h (22 / 24 / 26px)
+   so the 14px icon centers on a whole pixel; the view toggle beside it
+   matches that height. */
 .git-action--icon {
+  height: calc(var(--git-row-h) + 1px);
   padding: 0 6px;
 }
 
@@ -57,7 +61,9 @@
   align-items: center;
   justify-content: center;
   width: 22px;
-  height: 19px;
+  /* 18 / 20 / 22px: with the toggle's 1px padding and border this equals the
+     icon action height, and centers the 14px icon on a whole pixel. */
+  height: calc(var(--git-row-h) - 3px);
   border-radius: 4px;
   background: transparent;
   color: var(--text-3);
@@ -374,6 +380,9 @@
   gap: 6px;
   color: var(--text-2);
   font-size: var(--fs-11);
+  /* Even line box (14 / 16 / 18px) in a row set by the 20px collapse button,
+     so the title, count and their 14px / 12px icons sit on whole pixels. */
+  line-height: calc(2 * var(--fs-11) - 6px);
 }
 
 .git-commit-box__title {
@@ -446,7 +455,7 @@
   color: var(--text);
   font: inherit;
   font-size: var(--fs-13);
-  line-height: 1.5;
+  line-height: calc(var(--fs-13) + 6px);
   resize: vertical;
 }
 

@@ -190,6 +190,8 @@
   color: var(--text-3);
   font: inherit;
   font-size: var(--fs-11);
+  /* 14 / 16 / 18px line box: chips are 22 / 24 / 26px tall. */
+  line-height: calc(2 * var(--fs-11) - 6px);
   cursor: pointer;
   transition: color var(--motion-fast) var(--ease), background var(--motion-fast) var(--ease), border-color var(--motion-fast) var(--ease);
 }
@@ -590,6 +592,9 @@
   border-top: 1px solid var(--border);
   color: var(--text-3);
   font-size: var(--fs-11);
+  /* Odd line box (13 / 15 / 17px): the 24px footer minus its 1px top border
+     leaves 23px, so the text centers on a whole pixel. */
+  line-height: calc(2 * var(--fs-11) - 7px);
   overflow: hidden;
 }
 
