@@ -99,32 +99,47 @@
   white-space: pre;
 }
 
-/* One block per source line (codeLines.ts): numbers and hanging indents. */
+/* One row per source line (codeLines.ts): a number cell, then the source
+   cell. The number sits in the same row as its code, so a wrapped line pushes
+   the next number down; continuation rows hang under the source cell. */
 .md-code__line {
+  display: flex;
+  align-items: flex-start;
+  gap: 1.6em;
+}
+
+.md-code__src {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.md-code__ln {
+  display: none;
+}
+
+.md-viewer[data-code-lines="true"] .md-code--multiline .md-code__ln {
   display: block;
-  position: relative;
-}
-
-.md-viewer[data-code-lines="true"] .md-code--multiline .md-code__line {
-  padding-left: calc(var(--md-code-digits, 1) * 1ch + 1.6em);
-}
-
-.md-viewer[data-code-lines="true"] .md-code--multiline .md-code__line::before {
-  content: counter(md-code-line);
-  counter-increment: md-code-line;
-  position: absolute;
-  left: 0;
-  width: calc(var(--md-code-digits, 1) * 1ch);
+  flex: none;
+  /* Width of the block's widest number; grows rather than breaks if a
+     fallback font's digits are wider than 1ch. */
+  min-width: calc(var(--md-code-digits, 1) * 1ch);
   text-align: right;
   color: var(--text-3);
   font-variant-numeric: tabular-nums;
+  /* The wrap toggle sets pre-wrap/anywhere on the code; a number never wraps,
+     and inherited tracking would make "100" wider than 3ch. */
+  letter-spacing: 0;
+  white-space: nowrap;
+  overflow-wrap: normal;
   user-select: none;
   -webkit-user-select: none;
   pointer-events: none;
 }
 
-.md-code__pre code {
-  counter-reset: md-code-line;
+/* The digit lives in a pseudo-element, so Copy (textContent) and text
+   selections never include it. */
+.md-viewer[data-code-lines="true"] .md-code--multiline .md-code__ln::before {
+  content: attr(data-n);
 }
 
 /* The toolbar wrap toggle covers code blocks as well as tables. */
