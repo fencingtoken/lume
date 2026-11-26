@@ -19,7 +19,7 @@ import { splitHighlightedLines } from "./codeLines";
 import { highlightCode, languageLabelFor } from "./highlight";
 import { svgIcon } from "./icons";
 import { classifyHref, resolveImageSource } from "./paths";
-import { sanitizeHtml } from "./sanitize";
+import { fragmentHtml, sanitizeHtmlFragment } from "./sanitize";
 import { createSlugger, type Slugger } from "./slug";
 
 /**
@@ -49,7 +49,14 @@ export interface RenderContext {
 }
 
 export interface RenderResult {
-  html: string;
+  /**
+   * The sanitized document as a template: insert a clone
+   * (`dom.cloneNode(true)`), never the fragment itself, since a result can be
+   * shown by several viewers and reused from cache.
+   */
+  readonly dom: DocumentFragment;
+  /** Sanitized markup, serialized from `dom` on first read. */
+  readonly html: string;
   headings: Heading[];
   stats: RenderStats;
 }
@@ -471,9 +478,14 @@ export function renderMarkdown(source: string, context: RenderContext): RenderRe
     slugger: createSlugger(context.idPrefix ?? ""),
     ...(context.idPrefix ? { docId: context.idPrefix } : {}),
   };
-  const rendered = md.render(source, env);
+  const dom = sanitizeHtmlFragment(md.render(source, env));
+  let html: string | null = null;
   return {
-    html: sanitizeHtml(rendered),
+    dom,
+    get html() {
+      html ??= fragmentHtml(dom);
+      return html;
+    },
     headings: env.headings,
     stats: computeStats(source, context.lang),
   };

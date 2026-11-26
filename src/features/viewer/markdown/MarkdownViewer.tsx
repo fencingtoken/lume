@@ -64,7 +64,9 @@ import { LineIcon } from "@/ui/icon";
 import { ACTION_ICON } from "@/ui/actionIcons";
 import { MarkdownEditor } from "./split/MarkdownEditor";
 import { normalizeMode, showsEditor, showsPreview, type MarkdownViewMode } from "./split/modes";
-import { headingAtLine, headingLinesFromHtml, lineOfHeading } from "./split/headingLines";
+import { headingAtLine, headingLinesFromDom, lineOfHeading } from "./split/headingLines";
+import { MarkdownContent } from "./MarkdownContent";
+import { cacheEvictions } from "./renderCacheBudget";
 import {
   editorTopLine,
   lineForTop,
@@ -117,17 +119,21 @@ function findAnchorTarget(container: HTMLElement, anchor: string): HTMLElement |
  * to parse and sanitise it again before its first frame, which for a long
  * document is most of the switch. renderMarkdown is a pure function of the
  * text and the context, so an identical text reuses the previous result.
+ * Entries hold DOM fragments, so the cache is bounded by element count
+ * (renderCacheBudget.ts); the Map's order is least to most recently used.
  */
-const RENDER_CACHE_MAX = 8;
-const renderCache = new Map<string, { source: string; result: ReturnType<typeof renderMarkdown> }>();
+const renderCache = new Map<string, { source: string; result: ReturnType<typeof renderMarkdown>; size: number }>();
 
 function renderMarkdownCached(source: string, context: Parameters<typeof renderMarkdown>[1]) {
   const key = [context.lang, context.basePath, context.workspacePath, context.idPrefix ?? ""].join("\u0000");
   const hit = renderCache.get(key);
   renderCache.delete(key);
-  const result = hit && hit.source === source ? hit.result : renderMarkdown(source, context);
-  renderCache.set(key, { source, result });
-  if (renderCache.size > RENDER_CACHE_MAX) renderCache.delete(renderCache.keys().next().value!);
+  const fresh = !(hit && hit.source === source);
+  const result = fresh ? renderMarkdown(source, context) : hit.result;
+  const size = fresh ? result.dom.querySelectorAll("*").length : hit.size;
+  renderCache.set(key, { source, result, size });
+  const sized = Array.from(renderCache, ([entryKey, entry]) => ({ key: entryKey, size: entry.size }));
+  for (const evicted of cacheEvictions(sized)) renderCache.delete(evicted);
   return result;
 }
 
@@ -283,7 +289,7 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
   }, [displayText, isEmpty, lang, filePath, workspace.path]);
 
   const headingLines = useMemo(
-    () => (rendered ? headingLinesFromHtml(rendered.html, rendered.headings) : []),
+    () => (rendered ? headingLinesFromDom(rendered.dom, rendered.headings) : []),
     [rendered],
   );
   const headingLinesRef = useRef(headingLines);
@@ -898,7 +904,7 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
   }, [mode, rendered, contentNode, settings.docFontSize]);
 
   // DOM behaviour (links, copy, images) ------------------------------------
-  useMarkdownDom(contentNode, rendered?.html ?? "", { headingLink, onAnchor: scrollToHeadingLocal });
+  useMarkdownDom(contentNode, rendered, { headingLink, onAnchor: scrollToHeadingLocal });
 
   // Split layout, editor features and scroll sync ----------------------------
   const split = useMarkdownSplit();
@@ -910,7 +916,7 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
     style: editStyle,
     onCursorLine: followCursor,
   });
-  const syncRef = useScrollSync(previewVisible, editorView, splitScroll, contentNode, rendered?.html);
+  const syncRef = useScrollSync(previewVisible, editorView, splitScroll, contentNode, rendered);
 
   // Clicking a preview block moves the editor there, keeping the block's
   // height on screen; links, buttons and selections keep their behaviour.
@@ -926,9 +932,12 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
     if (!block || !Number.isFinite(line)) return;
     const inset = block.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
     syncRef.current.claim("preview");
-    view.focus();
     const doc = view.state.doc;
     view.dispatch({ selection: { anchor: doc.line(Math.min(doc.lines, Math.max(1, line))).from } });
+    // Focus after the selection: WebKit puts the DOM caret into the editor on
+    // focus, and when the target line is outside the rendered viewport the
+    // selectionchange that follows resets the cursor to line 1.
+    view.focus();
     scrollEditorToLine(view, line, inset);
   }, [syncRef]);
 
@@ -1269,11 +1278,7 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
             </div>
           ) : null}
           {rendered ? (
-            <div
-              ref={setContentNodeRef}
-              className="md-content"
-              dangerouslySetInnerHTML={{ __html: rendered.html }}
-            />
+            <MarkdownContent dom={rendered.dom} nodeRef={setContentNodeRef} />
           ) : null}
         </div>
         {contextMenu}
@@ -1343,11 +1348,7 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
             <div ref={setSplitScroll} className="md-scroll md-split__preview" onClick={locateFromPreview}>
               <div className="md-doc" style={docStyle} data-width={settings.docWidth}>
                 {rendered ? (
-                  <div
-                    ref={setContentNodeRef}
-                    className="md-content"
-                    dangerouslySetInnerHTML={{ __html: rendered.html }}
-                  />
+                  <MarkdownContent dom={rendered.dom} nodeRef={setContentNodeRef} />
                 ) : null}
               </div>
             </div>

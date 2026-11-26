@@ -10,9 +10,10 @@ import { isExternalUrl, splitHref } from "./paths";
 /**
  * DOM behaviour for rendered markdown (and notebook markdown cells).
  *
- * The rendered HTML is inserted with dangerouslySetInnerHTML, so links, copy
- * buttons and image fallbacks are handled by one delegated listener instead of
- * one React component per node.
+ * The rendered HTML is inserted outside React (a sanitized fragment in the
+ * viewer, dangerouslySetInnerHTML in notebooks), so links, copy buttons and
+ * image fallbacks are handled by one delegated listener instead of one React
+ * component per node. `revision` changes whenever that content is replaced.
  */
 
 export interface MarkdownDomOptions {

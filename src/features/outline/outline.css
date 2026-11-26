@@ -1,4 +1,7 @@
 :root {
+  /* Row pitch of the virtualized outline: a row plus its 1px gap. Rows are
+     uniform (single-line, ellipsized) and follow the interface text size. */
+  --outline-row-h: 32px;
   --outline-sym-function: #2f7d78;
   --outline-sym-method: #3d72a8;
   --outline-sym-class: #7b5ea7;
@@ -10,6 +13,14 @@
   --outline-sym-constant: #7d6a52;
   --outline-sym-field: #5f7488;
   --outline-sym-module: #8a6a45;
+}
+
+:root[data-ui-text-size="small"] {
+  --outline-row-h: 30px;
+}
+
+:root[data-ui-text-size="large"] {
+  --outline-row-h: 34px;
 }
 
 :root[data-mode="dark"] {
@@ -83,10 +94,16 @@
   padding: 8px 0 20px;
 }
 
+/* Virtualized rows: row i sits at top = i x --outline-row-h inside a spacer
+   of the full height (set inline); only a few screens of rows are rendered. */
 .outline__list {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
+  position: relative;
+}
+
+.outline__list > .outline__item {
+  position: absolute;
+  left: 0;
+  height: calc(var(--outline-row-h) - 1px);
 }
 
 .outline__item {
