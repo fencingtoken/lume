@@ -179,6 +179,50 @@ body.is-resizing-git-split * {
   background: var(--diff-del-word) !important;
 }
 
+/* Word highlights stack a second tint on the line tint, which left syntax
+   colours below 4.5:1. Inside them each syntax colour is mixed toward --text
+   by the theme's --diff-word-syn-mix (tokens.css), keeping its hue. The mixes
+   resolve on .diff-surface so the overrides below never reference themselves. */
+.diff-surface {
+  --diff-word-syn-keyword: color-mix(in oklab, var(--syn-keyword) var(--diff-word-syn-mix), var(--text));
+  --diff-word-syn-string: color-mix(in oklab, var(--syn-string) var(--diff-word-syn-mix), var(--text));
+  --diff-word-syn-number: color-mix(in oklab, var(--syn-number) var(--diff-word-syn-mix), var(--text));
+  --diff-word-syn-comment: color-mix(in oklab, var(--syn-comment) var(--diff-word-syn-mix), var(--text));
+  --diff-word-syn-function: color-mix(in oklab, var(--syn-function) var(--diff-word-syn-mix), var(--text));
+  --diff-word-syn-type: color-mix(in oklab, var(--syn-type) var(--diff-word-syn-mix), var(--text));
+  --diff-word-syn-tag: color-mix(in oklab, var(--syn-tag) var(--diff-word-syn-mix), var(--text));
+  --diff-word-syn-attribute: color-mix(in oklab, var(--syn-attribute) var(--diff-word-syn-mix), var(--text));
+  --diff-word-syn-operator: color-mix(in oklab, var(--syn-operator) var(--diff-word-syn-mix), var(--text));
+  --diff-word-syn-punctuation: color-mix(in oklab, var(--syn-punctuation) var(--diff-word-syn-mix), var(--text));
+  --diff-word-syn-constant: color-mix(in oklab, var(--syn-constant) var(--diff-word-syn-mix), var(--text));
+  --diff-word-syn-invalid: color-mix(in oklab, var(--syn-invalid) var(--diff-word-syn-mix), var(--text));
+  --diff-word-accent: color-mix(in oklab, var(--accent) var(--diff-word-syn-mix), var(--text));
+  --diff-word-text-2: color-mix(in oklab, var(--text-2) var(--diff-word-syn-mix), var(--text));
+}
+
+.diff-surface .cm-changedText,
+.diff-surface .cm-deletedText {
+  --syn-keyword: var(--diff-word-syn-keyword);
+  --syn-string: var(--diff-word-syn-string);
+  --syn-number: var(--diff-word-syn-number);
+  --syn-comment: var(--diff-word-syn-comment);
+  --syn-function: var(--diff-word-syn-function);
+  --syn-type: var(--diff-word-syn-type);
+  --syn-tag: var(--diff-word-syn-tag);
+  --syn-attribute: var(--diff-word-syn-attribute);
+  --syn-operator: var(--diff-word-syn-operator);
+  --syn-punctuation: var(--diff-word-syn-punctuation);
+  --syn-constant: var(--diff-word-syn-constant);
+  --syn-invalid: var(--diff-word-syn-invalid);
+  --accent: var(--diff-word-accent);
+}
+
+/* Unified deleted chunks draw plain text in --text-2. */
+.diff-surface .cm-deletedLine > .cm-changedText,
+.diff-surface .cm-deletedLine > .cm-deletedText {
+  color: var(--diff-word-text-2);
+}
+
 .diff-surface .cm-deletedChunk {
   padding: 2px 0 2px 12px !important;
   background-color: var(--diff-del-bg) !important;

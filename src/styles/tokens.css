@@ -147,11 +147,14 @@
   --diff-add-word: rgb(105 180 125 / 0.28);
   --diff-del-bg: rgb(224 120 110 / 0.1);
   --diff-del-word: rgb(224 120 110 / 0.24);
+  /* Share of each syntax colour kept inside diff word highlights (rest is
+     --text); the largest value keeping every token >= 4.5:1 there. */
+  --diff-word-syn-mix: 56%;
 
   --syn-keyword: #d99ac0;
   --syn-string: #a8c98a;
   --syn-number: #e5b179;
-  --syn-comment: #6f6a62;
+  --syn-comment: #979289;
   --syn-function: #8fc0d8;
   --syn-type: #c2a8e0;
   --syn-variable: #e9e4db;
@@ -254,7 +257,7 @@
   --syn-keyword: #d99ac0;
   --syn-string: #a8c98a;
   --syn-number: #e5b179;
-  --syn-comment: #6f6a62;
+  --syn-comment: #979289;
   --syn-function: #8fc0d8;
   --syn-type: #c2a8e0;
   --syn-variable: #e9e4db;
@@ -300,10 +303,11 @@
   --diff-add-word: rgb(103 185 137 / 0.26);
   --diff-del-bg: rgb(224 122 122 / 0.1);
   --diff-del-word: rgb(224 122 122 / 0.24);
+  --diff-word-syn-mix: 59%;
   --syn-keyword: #c39ae8;
   --syn-string: #8fc9a8;
   --syn-number: #e2b477;
-  --syn-comment: #697785;
+  --syn-comment: #8795a4;
   --syn-function: #82b8ee;
   --syn-type: #a9c8e8;
   --syn-variable: #e3e9f0;
@@ -336,45 +340,48 @@
   --text-3: #6a635a;
   --border: #e5dccd;
   --border-strong: #d6c9b6;
-  --accent: #b0632c;
-  --accent-hover: #97521f;
+  /* Same rule as linen: accent / status / syntax text >= 4.5:1 on soft fills,
+     tints and surfaces, --bg on solid status badges (was 3.4-4.5:1). */
+  --accent: #9a4f13;
+  --accent-hover: #823f02;
   --accent-soft: #f2e2ce;
   --accent-contrast: #fffaf3;
   --selection: #ecd3b2;
-  --focus-ring: rgb(176 99 44 / 0.4);
+  --focus-ring: rgb(154 79 19 / 0.4);
   --overlay: rgb(43 38 33 / 0.28);
   --scrollbar: #d9cfbe;
   --scrollbar-hover: #c8bba6;
   --shadow-rgb: 48 38 24;
-  --git-added: #3f7a4d;
-  --git-modified: #a06f24;
-  --git-deleted: #ae4f45;
-  --git-untracked: #4e7488;
-  --git-conflicted: #9a4d8f;
+  --git-added: #346f43;
+  --git-modified: #8a5a01;
+  --git-deleted: #a4463d;
+  --git-untracked: #43687c;
+  --git-conflicted: #944789;
   --diff-add-bg: rgb(63 122 77 / 0.1);
   --diff-add-word: rgb(63 122 77 / 0.22);
   --diff-del-bg: rgb(174 79 69 / 0.08);
   --diff-del-word: rgb(174 79 69 / 0.18);
+  --diff-word-syn-mix: 80%;
   --syn-keyword: #a32266;
-  --syn-string: #2f7a3a;
-  --syn-number: #a85313;
-  --syn-comment: #746b5f;
+  --syn-string: #267233;
+  --syn-number: #a04c06;
+  --syn-comment: #6b6257;
   --syn-function: #166a94;
   --syn-type: #6e3fa2;
   --syn-variable: #262220;
-  --syn-constant: #a85313;
+  --syn-constant: #a04c06;
   --syn-operator: #645a4e;
   --syn-tag: #b23a32;
-  --syn-attribute: #9a5b00;
+  --syn-attribute: #915603;
   --syn-punctuation: #6a6055;
   --syn-heading: #262220;
-  --syn-invalid: #c62828;
+  --syn-invalid: #c12224;
   --code-bg: #fbf8f1;
   --code-gutter: #f3ecdf;
   --md-code-bg: #f5eee2;
   --md-quote-bg: #f7f1e7;
   --md-table-stripe: rgb(43 38 33 / 0.022);
-  --chart-1: #b0632c;
+  --chart-1: #9a4f13;
   --chart-2: #2f6f8a;
   --chart-3: #497b46;
   --shadow-1: 0 1px 2px rgb(var(--shadow-rgb) / 0.05);
@@ -395,36 +402,40 @@
   --text-3: #5d6670;
   --border: #e1e6eb;
   --border-strong: #cdd5dd;
-  --accent: #2f7d78;
-  --accent-hover: #266762;
+  /* Accent, git status and syntax colours are text on --accent-soft, their own
+     8-16% tints and every surface up to --surface-3, and --bg is the letter on
+     solid status badges: all >= 4.5:1 (was 3.3-4.4:1 for #2f7d78, #9a6b1f ...). */
+  --accent: #1f706c;
+  --accent-hover: #175b56;
   --accent-soft: #dceee8;
   --accent-contrast: #f6fffc;
   --selection: #cfe6e1;
-  --focus-ring: rgb(47 125 120 / 0.38);
+  --focus-ring: rgb(31 112 108 / 0.38);
   --overlay: rgb(30 37 43 / 0.28);
   --scrollbar: #cfd6de;
   --scrollbar-hover: #bcc5cf;
   --shadow-rgb: 22 34 46;
-  --git-added: #2f7d4a;
-  --git-modified: #9a6b1f;
-  --git-deleted: #b05248;
-  --git-untracked: #3f7189;
+  --git-added: #247341;
+  --git-modified: #8a5c05;
+  --git-deleted: #a5483f;
+  --git-untracked: #396b83;
   --git-conflicted: #8f4a86;
   --diff-add-bg: rgb(47 125 74 / 0.09);
   --diff-add-word: rgb(47 125 74 / 0.2);
   --diff-del-bg: rgb(176 82 72 / 0.08);
   --diff-del-word: rgb(176 82 72 / 0.18);
+  --diff-word-syn-mix: 82%;
   --syn-keyword: #a61b68;
-  --syn-string: #157f3f;
-  --syn-number: #b45309;
-  --syn-comment: #65707d;
+  --syn-string: #037738;
+  --syn-number: #a84c04;
+  --syn-comment: #5e6976;
   --syn-function: #0f6d9e;
   --syn-type: #6a3fa0;
   --syn-variable: #1e252b;
-  --syn-constant: #b45309;
+  --syn-constant: #a84c04;
   --syn-operator: #54616e;
-  --syn-tag: #c0392b;
-  --syn-attribute: #9a5b00;
+  --syn-tag: #bd3628;
+  --syn-attribute: #975901;
   --syn-punctuation: #5b6773;
   --syn-heading: #1e252b;
   --syn-invalid: #c62828;
@@ -433,7 +444,7 @@
   --md-code-bg: #f2f5f7;
   --md-quote-bg: #f4f7f9;
   --md-table-stripe: rgb(30 37 43 / 0.02);
-  --chart-1: #2f7d78;
+  --chart-1: #1f706c;
   --chart-2: #266b8c;
   --chart-3: #3c7a52;
   --shadow-1: 0 1px 2px rgb(var(--shadow-rgb) / 0.05);
@@ -485,7 +496,7 @@
 :root[data-theme="paper"] {
   --bg-rgb: 244 239 230;
   --surface-rgb: 255 253 248;
-  --accent-rgb: 176 99 44;
+  --accent-rgb: 154 79 19;
   --material-bg: rgb(var(--bg-rgb) / var(--material-alpha));
   --material-elevated: rgb(var(--surface-rgb) / calc(var(--material-alpha) + 0.08));
   --hairline: rgb(43 38 33 / 0.07);
@@ -494,7 +505,7 @@
 :root[data-theme="linen"] {
   --bg-rgb: 241 243 245;
   --surface-rgb: 255 255 255;
-  --accent-rgb: 47 125 120;
+  --accent-rgb: 31 112 108;
   --material-bg: rgb(var(--bg-rgb) / var(--material-alpha));
   --material-elevated: rgb(var(--surface-rgb) / calc(var(--material-alpha) + 0.08));
   --hairline: rgb(30 37 43 / 0.07);

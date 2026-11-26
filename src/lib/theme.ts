@@ -19,7 +19,7 @@ export const THEMES: ThemeDefinition[] = [
     mode: "light",
     labelKey: "settings.theme.paper",
     descKey: "settings.theme.paperDesc",
-    accent: "#b0632c",
+    accent: "#9a4f13",
     background: "#f4efe6",
   },
   {
@@ -27,7 +27,7 @@ export const THEMES: ThemeDefinition[] = [
     mode: "light",
     labelKey: "settings.theme.linen",
     descKey: "settings.theme.linenDesc",
-    accent: "#2f7d78",
+    accent: "#1f706c",
     background: "#f1f3f5",
   },
   {

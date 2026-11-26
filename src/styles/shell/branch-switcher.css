@@ -260,7 +260,9 @@
   flex: 0 0 auto;
   padding: 0 5px;
   border-radius: 999px;
-  background: rgb(var(--accent-rgb) / 0.16);
+  /* The pill sits on the current row's --accent-soft fill; an accent tint on
+     top of that tint left accent text below 4.5:1 in linen, paper and slate. */
+  background: var(--surface);
   color: var(--accent);
   font-size: var(--fs-10);
   font-weight: 600;

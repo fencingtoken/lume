@@ -185,6 +185,13 @@
   color: var(--git-deleted);
 }
 
+/* The page stays white in dark themes, where --git-deleted is a light red
+   (2.6:1 on white); use the light-theme red there (5.8:1). */
+:root[data-mode="dark"] .pdf-page.is-failed .pdf-page__placeholder,
+:root[data-mode="dark"] .pdf-page__failed {
+  color: #a5483f;
+}
+
 /* Password prompt: a single focused input, no modal. */
 .pdf-password {
   max-width: 340px;
