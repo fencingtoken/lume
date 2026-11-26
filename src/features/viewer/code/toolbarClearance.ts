@@ -4,7 +4,7 @@ import { EditorView, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 /*
  * The floating toolbar (.code-toolbar, top-right of .code-root) sits over the
  * first rows of the document. Instead of a permanent strip above line 1, this
- * plugin checks whether the first rows, laid out with the normal 14px top
+ * plugin checks whether the first rows, laid out with the normal 6px top
  * padding and scrolled to the top, would reach into the toolbar's rectangle.
  * Only then does .code-root get data-toolbar-clear="true" and code.css moves
  * the text below the toolbar. The JSON tree header gets the same check from
@@ -20,7 +20,9 @@ import { EditorView, ViewPlugin, type ViewUpdate } from "@codemirror/view";
  */
 
 /** .cm-content top padding without the toolbar strip (codeTheme). */
-const BASE_PADDING = 14;
+const BASE_PADDING = 6;
+/** JSON tree header: top and right padding beside the toolbar (json.css). */
+const HEAD_PADDING = 14;
 /** .cm-line left padding (codeTheme); used for off-screen estimates. */
 const LINE_PADDING_LEFT = 14;
 /** Text closer than this to the toolbar's left edge counts as covered. */
@@ -112,10 +114,10 @@ function editorCovered(view: EditorView, rootRect: DOMRect, box: ToolbarBox, lin
  * clear means the row does not fit beside the toolbar and moves below it.
  */
 function jsonHead(head: HTMLElement, rootRect: DOMRect, box: ToolbarBox | null): JsonHead {
-  if (!box) return { clear: false, reserve: BASE_PADDING };
+  if (!box) return { clear: false, reserve: HEAD_PADDING };
   const headRect = head.getBoundingClientRect();
   const headLeft = headRect.left - rootRect.left;
-  const reserve = Math.max(BASE_PADDING, Math.ceil(headRect.right - rootRect.left - box.left + GAP));
+  const reserve = Math.max(HEAD_PADDING, Math.ceil(headRect.right - rootRect.left - box.left + GAP));
   const style = getComputedStyle(head);
   const gap = parseFloat(style.columnGap) || 0;
   let need = parseFloat(style.paddingLeft) || 0;
@@ -129,7 +131,7 @@ function jsonHead(head: HTMLElement, rootRect: DOMRect, box: ToolbarBox | null):
     count++;
   }
   need += gap * Math.max(0, count - 1);
-  const rowTop = headRect.top - rootRect.top + BASE_PADDING;
+  const rowTop = headRect.top - rootRect.top + HEAD_PADDING;
   const overlaps = rowTop < box.bottom && rowTop + rowHeight > box.top;
   return { clear: overlaps && need > box.left - GAP - headLeft, reserve };
 }

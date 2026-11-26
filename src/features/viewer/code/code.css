@@ -49,7 +49,7 @@
 }
 
 /* The floating toolbar sits over the top-right corner. Line 1 normally keeps
-   the theme's 14px; toolbarClearance.ts sets data-toolbar-clear only when the
+   the theme's 6px; toolbarClearance.ts sets data-toolbar-clear only when the
    first rows would run under the toolbar, and then line 1 gets its own strip
    below it: 10px offset + 34px toolbar + 6px. With a notice banner the
    toolbar is hidden (see below), so no strip is needed. Not animated: the

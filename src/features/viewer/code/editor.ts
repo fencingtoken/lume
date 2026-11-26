@@ -203,7 +203,7 @@ function buildCodeTheme(dark: boolean): Extension {
       },
       ".cm-content": {
         caretColor: "var(--accent)",
-        padding: "14px 0 32px",
+        padding: "6px 0 32px",
       },
       ".cm-line": {
         padding: "0 28px 0 14px",
