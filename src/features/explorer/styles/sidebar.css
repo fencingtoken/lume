@@ -117,7 +117,7 @@
   height: 18px;
   border-radius: var(--radius-xs);
   color: var(--text-3);
-  transition: color 120ms var(--ease), background 120ms var(--ease);
+  transition: color var(--motion-fast) var(--ease), background var(--motion-fast) var(--ease);
 }
 
 .explorer-filter-clear:hover {

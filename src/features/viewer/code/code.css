@@ -148,7 +148,7 @@
   color: var(--text);
   font-family: var(--font-ui);
   font-size: var(--fs-12);
-  animation: lm-fade-in 120ms var(--ease-out);
+  animation: lm-fade-in var(--motion-fast) var(--ease-out);
 }
 
 .code-hover__signature {
@@ -300,7 +300,7 @@ button.code-hover__footer:hover {
   /* Local reads usually finish in a frame or two. Delay the skeleton so a tab
      switch never flashes a wall of placeholder bars before the real text. */
   opacity: 0;
-  animation: code-skeleton-in 120ms var(--motion-ease-standard) 120ms forwards;
+  animation: code-skeleton-in var(--motion-fast) var(--motion-ease-standard) var(--motion-fast) forwards;
 }
 
 @keyframes code-skeleton-in {
@@ -338,7 +338,7 @@ button.code-hover__footer:hover {
   );
   background-size: 460px 100%;
   opacity: 0.75;
-  animation: lm-shimmer 1.5s ease-in-out infinite;
+  animation: lm-shimmer var(--motion-loop-shimmer) ease-in-out infinite;
 }
 
 /* Floating toolbar */
@@ -359,8 +359,8 @@ button.code-hover__footer:hover {
   transform: translateY(-3px);
   pointer-events: none;
   transition:
-    opacity 150ms var(--ease),
-    transform 150ms var(--ease);
+    opacity var(--motion-fast) var(--ease),
+    transform var(--motion-fast) var(--ease);
 }
 
 .code-root:hover .code-toolbar,
@@ -407,7 +407,7 @@ button.code-hover__footer:hover {
   border-radius: var(--radius-md);
   background: var(--surface);
   box-shadow: var(--shadow-3);
-  animation: lm-fade-in 120ms var(--ease-out);
+  animation: lm-fade-in var(--motion-fast) var(--ease-out);
 }
 
 .code-find {
@@ -497,7 +497,7 @@ button.code-hover__footer:hover {
 }
 
 .code-line-anchor {
-  animation: code-line-anchor 3.6s var(--ease-out) forwards;
+  animation: code-line-anchor var(--motion-line-anchor) var(--ease-out) forwards;
 }
 
 @keyframes code-line-anchor {
@@ -533,7 +533,7 @@ button.code-hover__footer:hover {
   color: var(--text-2);
   font-size: var(--fs-11);
   font-variant-numeric: tabular-nums;
-  animation: code-badge-in 180ms var(--ease-out);
+  animation: code-badge-in var(--motion-base) var(--ease-out);
 }
 
 .code-line-badge:hover {
@@ -577,7 +577,7 @@ button.code-hover__footer:hover {
   box-shadow: var(--shadow-3);
   color: var(--text);
   font-size: var(--fs-12);
-  animation: code-toast-in 160ms var(--ease-out);
+  animation: code-toast-in var(--motion-base) var(--ease-out);
 }
 
 .code-toast svg {

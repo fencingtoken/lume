@@ -71,8 +71,8 @@
   background: var(--border);
   transform: translateX(-50%);
   transition:
-    width 120ms var(--ease),
-    background 120ms var(--ease);
+    width var(--motion-fast) var(--ease),
+    background var(--motion-fast) var(--ease);
 }
 
 .diff-split-handle:hover::before,
@@ -96,7 +96,7 @@
     0 -7px 0 var(--text-3),
     0 7px 0 var(--text-3);
   opacity: 0;
-  transition: opacity 120ms var(--ease);
+  transition: opacity var(--motion-fast) var(--ease);
 }
 
 .diff-split-handle:hover::after,

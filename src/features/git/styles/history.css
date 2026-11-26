@@ -235,9 +235,9 @@
   color: var(--text-3);
   opacity: 0;
   transition:
-    opacity 110ms var(--ease),
-    background 110ms var(--ease),
-    color 110ms var(--ease);
+    opacity var(--motion-fast) var(--ease),
+    background var(--motion-fast) var(--ease),
+    color var(--motion-fast) var(--ease);
 }
 
 .git-commit-wrap:hover .git-commit__more,

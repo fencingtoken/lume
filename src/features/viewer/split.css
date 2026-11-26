@@ -91,6 +91,32 @@
   background: var(--bg);
 }
 
+/* Split open/close (SplitPane useSplitPresence): the pane and divider enter
+   from the right through WAAPI, so the shared lm-viewer-in rise is off here,
+   and the body content does not rise a second time inside the moving pane. */
+.app-viewer[data-split="true"] .app-viewer__pane.app-viewer__pane--secondary {
+  animation: none;
+}
+
+.app-viewer__pane--secondary[data-entering="true"] .app-viewer__pane-body > * {
+  animation: none;
+}
+
+/* The closed pane's static copy, leaving to the right over the primary pane
+   that already fills the width. The hairline stands in for the divider. */
+.app-viewer > .split-ghost {
+  position: absolute;
+  z-index: 15;
+  pointer-events: none;
+  background: var(--bg);
+  box-shadow: -1px 0 0 var(--hairline);
+}
+
+.app-viewer > .split-ghost * {
+  animation: none !important;
+  transition: none !important;
+}
+
 @media (max-width: 1100px) {
   .split-pane__header {
     height: 31px;

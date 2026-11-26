@@ -18,7 +18,7 @@
   font-size: var(--fs-12);
   line-height: 1.4;
   transform: translateX(-50%);
-  animation: lm-pop-in 220ms var(--ease-spring) both;
+  animation: lm-pop-in var(--motion-base) var(--motion-ease-emphasized) both;
   pointer-events: none;
 }
 

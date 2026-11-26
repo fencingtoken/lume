@@ -143,7 +143,7 @@
   max-width: none;
   opacity: 0;
   transform-origin: center center;
-  transition: opacity 180ms var(--ease-out);
+  transition: opacity var(--motion-base) var(--ease-out);
   -webkit-user-drag: none;
   user-select: none;
 }

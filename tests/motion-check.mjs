@@ -20,7 +20,7 @@ import process from "node:process";
  * enlarged UI metrics at 1440x900 / 980x620, absence of layout shift and
  * console errors.
  *
- * Usage: node scripts/motion-check.mjs
+ * Usage: node tests/motion-check.mjs
  * Env:   LUME_URL (default http://127.0.0.1:5183)
  *        LUME_MOTION_SHOTS (default .screenshots/motion)
  */
@@ -46,9 +46,12 @@ function near(value, expected, tolerance = 1.5) {
   return Math.abs(value - expected) <= tolerance;
 }
 
-async function openPage(browser, viewport, contextOptions = {}) {
+async function openPage(browser, viewport, contextOptions = {}, { fakeClock = false } = {}) {
   const context = await browser.newContext({ viewport, deviceScaleFactor: 2, ...contextOptions });
   const page = await context.newPage();
+  // Installing after load restarts performance.now() at 0 under the running
+  // app (Playwright's fake clock counts from install), so install first.
+  if (fakeClock) await page.clock.install();
   const errors = [];
   page.on("pageerror", (error) => errors.push("pageerror: " + String(error)));
   page.on("console", (message) => {
@@ -106,7 +109,10 @@ async function finishAnimations(page) {
  */
 async function captureFrozen(page, name, options) {
   const { trigger, selectors, probe, runFor = 0, advance = {}, subtree = false } = options;
-  await page.clock.pauseAt(new Date());
+  // Pause at the page's own now: the fake clock lags Node's Date after earlier
+  // pauses (pauseAt would fast-forward through pending timers) and can lead it
+  // by a millisecond ("Cannot fast-forward to the past").
+  await page.clock.pauseAt(await page.evaluate(() => Date.now()));
   await trigger();
   // React commits event handlers/effects on MessageChannel, not the faked clock.
   await page.waitForTimeout(30);
@@ -168,15 +174,17 @@ const browser = await chromium.launch();
     });
     report.viewport[name] = metrics;
     await page.screenshot({ path: outDir + "/" + name + ".png" });
+    // Type scale and shell metrics from tokens.css: --tree-row-h 30px, --fs-13
+    // row labels, --fs-11 header, --rail-w 62px with 40px buttons.
     check(
-      name + ": tree rows 30px / 13.5px / 18px icons",
-      metrics.rowHeight === 30 && metrics.rowFont === "13.5px" && metrics.iconSize === 18 && metrics.iconComputed === "18px",
+      name + ": tree rows 30px / 13px / 18px icons",
+      metrics.rowHeight === 30 && metrics.rowFont === "13px" && metrics.iconSize === 18 && metrics.iconComputed === "18px",
       JSON.stringify(metrics),
     );
     check(
-      name + ": rail 54px / 20px glyph / 32px hit / 11.5px header",
-      metrics.railWidth === 54 && metrics.railGlyph === 20 && metrics.railButton === 32 && metrics.headerFont === "11.5px",
-      "rail=" + metrics.railWidth,
+      name + ": rail 62px / 20px glyph / 40px hit / 11px header",
+      metrics.railWidth === 62 && metrics.railGlyph === 20 && metrics.railButton === 40 && metrics.headerFont === "11px",
+      "rail=" + metrics.railWidth + " button=" + metrics.railButton + " header=" + metrics.headerFont,
     );
     check(name + ": shell does not scroll sideways", metrics.scrollLeft === 0 && metrics.titlebarX === 0, "scrollLeft=" + metrics.scrollLeft);
     check(name + ": no console errors", errors.length === 0, errors.slice(0, 4).join(" | "));
@@ -188,34 +196,46 @@ const browser = await chromium.launch();
    2. Main motion pass at 1440x900
    ------------------------------------------------------------------------- */
 {
-  const { context, page, errors } = await openPage(browser, { width: 1440, height: 900 });
-  await page.clock.install();
+  const { context, page, errors } = await openPage(browser, { width: 1440, height: 900 }, {}, { fakeClock: true });
 
-  // 2a. File tree - expand (examples starts collapsed).
+  // 2a. File tree - expand (examples starts collapsed). The tree is
+  // virtualized: rows are absolutely positioned, the new children play a WAAPI
+  // presence entrance (id explorer-row-presence, top-down stagger) and the rows
+  // below slide down with a WAAPI translate (id explorer-row-slide).
+  const treeProbe = (target, childText) =>
+    target.evaluate((text) => {
+      const rows = Array.from(document.querySelectorAll(".explorer-tree .explorer-row"));
+      const child = rows.find((row) => row.textContent === text);
+      const below = rows.find((row) => row.textContent === "media");
+      const timed = (id) =>
+        rows
+          .flatMap((row) => row.getAnimations().filter((a) => a.id === id).map((a) => ({ y: Number(row.dataset.y), delay: a.effect.getTiming().delay })))
+          .sort((a, b) => a.y - b.y);
+      return {
+        childFound: Boolean(child),
+        childPosition: child ? getComputedStyle(child).position : null,
+        childOpacity: child ? Number(getComputedStyle(child).opacity) : null,
+        childTransform: child ? getComputedStyle(child).transform : null,
+        belowTranslate: below ? getComputedStyle(below).translate : null,
+        delays: timed("explorer-row-presence").map((item) => item.delay),
+        slides: timed("explorer-row-slide").length,
+      };
+    }, childText);
   const assetsBefore = await boxOf(page, '.explorer-row:has-text("assets")');
   const expandFrames = await captureFrozen(page, "tree-expand", {
     trigger: () => page.locator(".explorer-row", { hasText: /^examples$/ }).first().click(),
+    // The mock listing for examples resolves on the (paused) clock.
     runFor: 60,
-    selectors: [".explorer-row.is-revealing", ".explorer-skeleton-row.is-revealing"],
-    probe: (target) =>
-      target.evaluate(() => {
-        const child = Array.from(document.querySelectorAll(".explorer-row")).find((row) => row.textContent === "demo.ipynb");
-        const revealing = Array.from(document.querySelectorAll(".explorer-row.is-revealing"));
-        return {
-          childFound: Boolean(child),
-          childOpacity: child ? Number(getComputedStyle(child).opacity) : null,
-          childTransform: child ? getComputedStyle(child).transform : null,
-          revealing: revealing.length,
-          animationDelays: revealing.slice(0, 5).map((row) => getComputedStyle(row).animationDelay),
-        };
-      }),
+    selectors: [".explorer-tree"],
+    subtree: true,
+    probe: (target) => treeProbe(target, "demo.ipynb"),
   });
   const expand0 = expandFrames.find((frame) => frame.frame === 0)?.data;
   const expand60 = expandFrames.find((frame) => frame.frame === 60)?.data;
   const expand200 = expandFrames.find((frame) => frame.frame === 200)?.data;
   check(
-    "tree expand: frame 0 starts at opacity 0 / translateY(3px)",
-    expand0.childFound && expand0.childOpacity === 0 && expand0.childTransform !== "none",
+    "tree expand: frame 0 child is an absolute row at opacity 0 / translateY(5px) scale(0.997)",
+    expand0.childFound && expand0.childPosition === "absolute" && expand0.childOpacity === 0 && expand0.childTransform !== "none",
     JSON.stringify(expand0),
   );
   check(
@@ -223,7 +243,17 @@ const browser = await chromium.launch();
     expand60.childOpacity > 0 && expand60.childOpacity < 1,
     JSON.stringify({ opacity: expand60.childOpacity, transform: expand60.childTransform }),
   );
-  check("tree expand: stagger delays are capped", Math.max(...expand0.animationDelays.map((value) => parseFloat(value))) <= 0.096, JSON.stringify(expand0.animationDelays));
+  const expandDelays = expand0.delays;
+  check(
+    "tree expand: entrance stagger runs top-down, capped at 8 x 6ms",
+    expandDelays.length > 1 && expandDelays.every((delay, i) => i === 0 || delay >= expandDelays[i - 1]) && expandDelays.at(-1) > 0 && Math.max(...expandDelays) <= 48,
+    JSON.stringify(expandDelays),
+  );
+  check(
+    "tree expand: rows below slide down (WAAPI translate), done by 200ms",
+    expand0.slides > 0 && expand0.belowTranslate !== "none" && expand200.belowTranslate === "none",
+    JSON.stringify({ slides: expand0.slides, from: expand0.belowTranslate, at200: expand200.belowTranslate }),
+  );
   check(
     "tree expand: settles at opacity 1 by 200ms",
     expand200.childOpacity === 1 && (expand200.childTransform === "none" || expand200.childTransform === "matrix(1, 0, 0, 1, 0, 0)"),
@@ -233,53 +263,81 @@ const browser = await chromium.launch();
   const assetsAfter = await boxOf(page, '.explorer-row:has-text("assets")');
   check("tree expand: rows above stay put", JSON.stringify(assetsBefore) === JSON.stringify(assetsAfter), JSON.stringify({ assetsBefore, assetsAfter }));
 
-  // 2b. File tree - collapse (docs starts expanded).
+  // 2b. File tree - collapse (docs starts expanded). The store drops the
+  // children at once; on-screen ones stay as inert .is-leaving rows at their
+  // old y and fade bottom-up, then one commit drops them after the exit.
   const tabbarBefore = await boxOf(page, ".tabbar");
+  const collapseProbe = (target) =>
+    target.evaluate(() => {
+      const rows = Array.from(document.querySelectorAll(".explorer-tree .explorer-row"));
+      const child = rows.find((row) => row.textContent?.includes("architecture.md"));
+      const leaving = rows.filter((row) => row.classList.contains("is-leaving"));
+      const docs = rows.find((row) => row.textContent === "docs");
+      return {
+        docsExpanded: docs ? docs.getAttribute("aria-expanded") : null,
+        childFound: Boolean(child),
+        childLeaving: child ? child.classList.contains("is-leaving") : null,
+        childInert: child ? !child.hasAttribute("data-rel") && child.getAttribute("role") === null && child.getAttribute("aria-hidden") === "true" : null,
+        childOpacity: child ? Number(getComputedStyle(child).opacity) : null,
+        leaving: leaving.length,
+        leavingOpacities: leaving.map((row) => Number(getComputedStyle(row).opacity)),
+        delays: leaving
+          .map((row) => ({ y: Number(row.dataset.y), delay: row.getAnimations().find((a) => a.id === "explorer-row-presence")?.effect.getTiming().delay ?? null }))
+          .sort((a, b) => a.y - b.y)
+          .map((item) => item.delay),
+      };
+    });
   const collapseFrames = await captureFrozen(page, "tree-collapse", {
     trigger: () => page.locator(".explorer-row", { hasText: /^docs$/ }).first().click(),
-    selectors: [".explorer-row.is-collapsing", ".explorer-skeleton-row.is-collapsing"],
-    advance: { 200: 180 },
-    probe: (target) =>
-      target.evaluate(() => {
-        const child = Array.from(document.querySelectorAll(".explorer-row")).find((row) => row.textContent?.includes("architecture.md"));
-        return {
-          childFound: Boolean(child),
-          childOpacity: child ? Number(getComputedStyle(child).opacity) : null,
-          collapsing: document.querySelectorAll(".explorer-row.is-collapsing").length,
-          rows: document.querySelectorAll(".explorer-row").length,
-        };
-      }),
+    selectors: [".explorer-tree"],
+    subtree: true,
+    probe: collapseProbe,
   });
   const collapse0 = collapseFrames.find((frame) => frame.frame === 0)?.data;
   const collapse60 = collapseFrames.find((frame) => frame.frame === 60)?.data;
   const collapse200 = collapseFrames.find((frame) => frame.frame === 200)?.data;
-  check("tree collapse: frame 0 children still mounted", collapse0.childFound && collapse0.collapsing > 0, JSON.stringify(collapse0));
   check(
-    "tree collapse: children fade while still mounted",
-    collapse60.childFound && collapse60.collapsing > 0 && collapse60.childOpacity < 1,
-    JSON.stringify(collapse60),
+    "tree collapse: one store change, children stay as inert leaving rows",
+    collapse0.docsExpanded === "false" && collapse0.childFound && collapse0.childLeaving && collapse0.childInert && collapse0.childOpacity === 1,
+    JSON.stringify(collapse0),
   );
-  check("tree collapse: unmounted after the exit beat", collapse200.childFound === false && collapse200.collapsing === 0, JSON.stringify(collapse200));
+  const collapseDelays = collapse0.delays;
+  check(
+    "tree collapse: exit stagger runs bottom-up, capped at 8 x 8ms",
+    collapseDelays.length > 1 && collapseDelays.every((delay, i) => i === 0 || delay <= collapseDelays[i - 1]) && collapseDelays[0] > 0 && Math.max(...collapseDelays) <= 64,
+    JSON.stringify(collapseDelays),
+  );
+  check("tree collapse: children fade while still mounted", collapse60.childFound && collapse60.childLeaving && collapse60.childOpacity < 1, JSON.stringify(collapse60));
+  check("tree collapse: every leaving row has faded out by 200ms", collapse200.leaving > 0 && collapse200.leavingOpacities.every((value) => value === 0), JSON.stringify(collapse200));
+  const collapseAfter = await collapseProbe(page);
+  check("tree collapse: leaving rows dropped after the exit finishes", collapseAfter.leaving === 0 && collapseAfter.childFound === false, JSON.stringify(collapseAfter));
   check("tree collapse: tab bar does not jump", JSON.stringify(tabbarBefore) === JSON.stringify(await boxOf(page, ".tabbar")), "");
 
-  // 2c. Keyboard navigation is immediate (motion never blocks focus).
+  // 2c. Keyboard navigation is immediate (motion never blocks focus). Roving
+  // tabindex: the focused row holds DOM focus and the only tabindex=0.
   await page.locator(".explorer-row", { hasText: /^assets$/ }).first().click();
+  await finishAnimations(page);
   await page.waitForTimeout(60);
+  const keyboardStart = await page.evaluate(() => Number(document.activeElement?.dataset?.index));
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("ArrowDown");
   await page.waitForTimeout(60);
   const keyboard = await page.evaluate(() => {
     const tree = document.querySelector(".explorer-tree");
-    const activeId = tree?.getAttribute("aria-activedescendant");
-    const active = activeId ? document.getElementById(activeId) : null;
+    const active = document.activeElement;
     return {
-      activeId,
-      focusedText: active?.textContent ?? null,
-      focusedRows: document.querySelectorAll(".explorer-row.is-focused").length,
-      enterAnimations: document.querySelectorAll(".is-revealing").length,
+      activeIndex: active?.classList.contains("explorer-row") ? Number(active.dataset.index) : null,
+      activeFocused: Boolean(active?.classList.contains("is-focused")),
+      tabStops: tree.querySelectorAll('.explorer-row[tabindex="0"]').length,
+      focusedRows: tree.querySelectorAll(".explorer-row.is-focused").length,
+      rowAnimations: tree.getAnimations({ subtree: true }).filter((a) => a.id === "explorer-row-presence" || a.id === "explorer-row-slide").length,
     };
   });
-  check("tree keyboard: arrows move focus without triggering reveals", Boolean(keyboard.activeId) && keyboard.focusedRows === 1 && keyboard.enterAnimations === 0, JSON.stringify(keyboard));
+  check(
+    "tree keyboard: arrows move focus without triggering row motion",
+    Number.isInteger(keyboardStart) && keyboard.activeIndex === keyboardStart + 2 && keyboard.activeFocused && keyboard.tabStops === 1 && keyboard.focusedRows === 1 && keyboard.rowAnimations === 0,
+    JSON.stringify({ keyboardStart, ...keyboard }),
+  );
 
   // 2d. Tabs - mount scale/fade, then close width/opacity beat.
   const tabCountBefore = await page.locator(".tabbar__tab").count();
@@ -305,30 +363,31 @@ const browser = await chromium.launch();
   check("tab open: mid-frame is still settling", openTab60.opacity > 0 && openTab60.opacity < 1, JSON.stringify(openTab60));
   check("tab open: settles visible, still draggable", openTab200.opacity === 1 && openTab200.draggable === "true", JSON.stringify(openTab200));
 
+  // Close: the store drops the tab at once; a ghost copy fades where it was
+  // and the neighbours FLIP into the gap (tabMotion.ts). No width collapse.
   const closingTab = page.locator(".tabbar__tab").last();
   await closingTab.hover();
   const closeTabFrames = await captureFrozen(page, "tab-close", {
     trigger: () => closingTab.locator(".tabbar__close").click(),
-    selectors: [".tabbar__tab.is-closing"],
+    selectors: [".tabbar__ghost"],
     advance: { 60: 40, 200: 180 },
     probe: (target) =>
       target.evaluate(() => {
-        const tabs = Array.from(document.querySelectorAll(".tabbar__tab"));
-        const closing = tabs.find((tab) => tab.classList.contains("is-closing"));
+        const ghost = document.querySelector(".tabbar__ghost");
         return {
-          count: tabs.length,
-          closing: Boolean(closing),
-          width: closing ? Math.round(closing.getBoundingClientRect().width) : null,
-          opacity: closing ? Number(getComputedStyle(closing).opacity) : null,
+          count: document.querySelectorAll(".tabbar__tab").length,
+          ghost: Boolean(ghost),
+          width: ghost ? Math.round(ghost.getBoundingClientRect().width) : null,
+          opacity: ghost ? Number(getComputedStyle(ghost).opacity) : null,
         };
       }),
   });
   const closeTab0 = closeTabFrames.find((frame) => frame.frame === 0)?.data;
   const closeTab60 = closeTabFrames.find((frame) => frame.frame === 60)?.data;
   const closeTab200 = closeTabFrames.find((frame) => frame.frame === 200)?.data;
-  check("tab close: starts at full width", closeTab0.closing && closeTab0.width >= 90, JSON.stringify(closeTab0));
-  check("tab close: width shrinks and opacity fades", closeTab60.closing && closeTab60.width < closeTab0.width && closeTab60.opacity < 1, JSON.stringify(closeTab60));
-  check("tab close: store removes the tab after the beat", closeTab200.closing === false && closeTab200.count === tabCountBefore, JSON.stringify(closeTab200));
+  check("tab close: store removes the tab at once", closeTab0.count === tabCountBefore, JSON.stringify(closeTab0));
+  check("tab close: ghost keeps its width and fades", closeTab0.ghost && closeTab60.ghost && closeTab60.width > closeTab0.width * 0.8 && closeTab60.opacity < 1, JSON.stringify(closeTab60));
+  check("tab close: ghost gone after the beat", closeTab200.ghost === false, JSON.stringify(closeTab200));
 
   // 2e. Sidebar view switch - directional fade + 4px slide.
   const tabbarStable = await boxOf(page, ".tabbar");
@@ -374,28 +433,30 @@ const browser = await chromium.launch();
   await page.waitForTimeout(300);
   check("sidebar switch: tab bar geometry stable", JSON.stringify(tabbarStable) === JSON.stringify(await boxOf(page, ".tabbar")), "");
 
-  // 2f. Terminal drawer - height eases in/out; unmount after exit.
+  // 2f. Terminal drawer - fixed-height frame, the layer slides up (transform
+  // only, drawerMotion.ts); the frame is display:none after the exit.
   const statusbarBefore = await boxOf(page, ".statusbar");
   const terminalButton = page.locator(".activity-rail__group--bottom .lm-icon-btn").first();
+  const terminalProbe = (target) =>
+    target.evaluate(() => {
+      const terminal = document.querySelector(".app-terminal");
+      const layer = document.querySelector(".app-terminal__layer");
+      const shown = Boolean(terminal) && getComputedStyle(terminal).display !== "none";
+      const height = shown ? Math.round(terminal.getBoundingClientRect().height) : 0;
+      const ty = layer ? new DOMMatrixReadOnly(getComputedStyle(layer).transform).m42 : 0;
+      return { exists: Boolean(terminal), shown, height, slide: height ? Math.round((ty / height) * 100) / 100 : null };
+    });
   const terminalOpenFrames = await captureFrozen(page, "terminal-open", {
     trigger: () => terminalButton.click(),
-    selectors: [".app-terminal"],
-    probe: (target) =>
-      target.evaluate(() => {
-        const terminal = document.querySelector(".app-terminal");
-        return {
-          exists: Boolean(terminal),
-          height: terminal ? Math.round(terminal.getBoundingClientRect().height) : 0,
-          opacity: terminal ? Number(getComputedStyle(terminal).opacity) : null,
-        };
-      }),
+    selectors: [".app-terminal__layer"],
+    probe: terminalProbe,
   });
-  const terminalHeights = terminalOpenFrames.map((frame) => frame.data?.height ?? 0);
-  const terminalOpacities = terminalOpenFrames.map((frame) => frame.data?.opacity ?? null);
+  const terminalOpen = terminalOpenFrames.map((frame) => frame.data);
   check(
-    "terminal open: height eases from ~0 and opacity ramps",
-    terminalHeights[0] < 20 && terminalHeights[1] > terminalHeights[0] && terminalHeights[3] > 180 && terminalOpacities[1] < 1,
-    JSON.stringify({ terminalHeights, terminalOpacities }),
+    "terminal open: full height at once, layer slides up from the status bar",
+    terminalOpen[0].height > 200 && terminalOpen[0].slide > 0.9 && terminalOpen[1].slide < terminalOpen[0].slide && terminalOpen[3].slide === 0 &&
+      terminalOpen.every((frame) => frame.height === terminalOpen[0].height),
+    JSON.stringify(terminalOpen),
   );
   await page.waitForTimeout(450);
   const terminalSettled = await boxOf(page, ".app-terminal");
@@ -403,23 +464,15 @@ const browser = await chromium.launch();
 
   const terminalCloseFrames = await captureFrozen(page, "terminal-close", {
     trigger: () => terminalButton.click(),
-    selectors: [".app-terminal"],
+    selectors: [".app-terminal__layer"],
     advance: { 200: 220 },
-    probe: (target) =>
-      target.evaluate(() => {
-        const terminal = document.querySelector(".app-terminal");
-        return {
-          exists: Boolean(terminal),
-          closing: terminal ? terminal.classList.contains("is-closing") : false,
-          height: terminal ? Math.round(terminal.getBoundingClientRect().height) : 0,
-        };
-      }),
+    probe: terminalProbe,
   });
-  const terminalCloseHeights = terminalCloseFrames.map((frame) => frame.data?.height ?? 0);
+  const terminalClose = terminalCloseFrames.map((frame) => frame.data);
   check(
-    "terminal close: height shrinks to 0 and the mounted panel is hidden, not destroyed",
-    terminalCloseHeights[0] > 200 && terminalCloseHeights[1] < terminalCloseHeights[0] && terminalCloseHeights[3] === 0 && terminalCloseFrames[3].data.exists === true,
-    JSON.stringify(terminalCloseHeights),
+    "terminal close: layer slides down, then the mounted panel is hidden, not destroyed",
+    terminalClose[0].shown && terminalClose[1].slide > terminalClose[0].slide && terminalClose[3].shown === false && terminalClose[3].exists === true,
+    JSON.stringify(terminalClose),
   );
   check("terminal drawer: status bar stays pinned", JSON.stringify(statusbarBefore) === JSON.stringify(await boxOf(page, ".statusbar")), "");
 
@@ -467,7 +520,9 @@ const browser = await chromium.launch();
       }),
   });
   check("palette close: fades before unmount", paletteCloseFrames[0].data.closing && paletteCloseFrames[1].data.opacity < 1, JSON.stringify(paletteCloseFrames.map((frame) => frame.data)));
-  check("palette close: unmounted after the exit beat", paletteCloseFrames[3].data.exists === false, "");
+  // Unmount follows the exit's finish (usePresence + ref), which a frozen clock
+  // never delivers; captureFrozen resumes and lets it finish first.
+  check("palette close: unmounted after the exit finishes", (await page.locator(".palette-layer").count()) === 0, "");
 
   // 2h. Settings modal - modal + section reveals, exit before unmount.
   const settingsFrames = await captureFrozen(page, "settings-open", {
@@ -482,14 +537,22 @@ const browser = await chromium.launch();
           exists: Boolean(layer),
           opacity: layer ? Number(getComputedStyle(layer).opacity) : null,
           modalOpacity: modal ? Number(getComputedStyle(modal).opacity) : null,
-          sectionDelays: Array.from(document.querySelectorAll(".settings > .settings-section")).slice(0, 4).map((section) => getComputedStyle(section).animationDelay),
+          step: parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--motion-stagger-step")),
+          sectionNames: Array.from(document.querySelectorAll(".lm-modal .settings-section")).map((section) => getComputedStyle(section).animationName),
+          sectionDelays: Array.from(document.querySelectorAll(".lm-modal .settings-section")).map((section) => getComputedStyle(section).animationDelay),
         };
       }),
   });
   const settings0 = settingsFrames.find((frame) => frame.frame === 0)?.data;
   const settings60 = settingsFrames.find((frame) => frame.frame === 60)?.data;
   check("settings open: modal starts transparent", settings0.exists && settings0.modalOpacity < 0.3, JSON.stringify(settings0));
-  check("settings open: sections stagger in order", settings60.sectionDelays.join(",") === "0s,0.014s,0.028s,0.042s", JSON.stringify(settings60.sectionDelays));
+  // settings.css: delay = min(index, 5) x --motion-stagger-step (12ms), in DOM order.
+  const settingsExpected = settings60.sectionDelays.map((_, index) => Math.min(index, 5) * settings60.step / 1000 + "s");
+  check(
+    "settings open: sections stagger in order, capped at 5 steps",
+    settings60.step === 12 && settings60.sectionDelays.length >= 4 && settings60.sectionNames.every((name) => name === "settings-section-in") && settings60.sectionDelays.join(",") === settingsExpected.join(","),
+    JSON.stringify({ delays: settings60.sectionDelays, expected: settingsExpected }),
+  );
   await page.waitForTimeout(450);
   const settingsCloseFrames = await captureFrozen(page, "settings-close", {
     trigger: () => page.keyboard.press("Escape"),
@@ -503,40 +566,34 @@ const browser = await chromium.launch();
       }),
   });
   check("settings close: fade-out before unmount", settingsCloseFrames[0].data.closing && settingsCloseFrames[1].data.opacity < 1, JSON.stringify(settingsCloseFrames.map((frame) => frame.data)));
-  check("settings close: unmounted after exit", settingsCloseFrames[3].data.exists === false, "");
+  check("settings close: unmounted after the exit finishes", (await page.locator(".lm-modal-layer").count()) === 0, "");
 
-  // 2i. Outline panel - width + fade enter/exit.
+  // 2i. Outline panel - fixed-width frame, the layer slides in from the window
+  // edge (transform only); unmounted after the exit.
   const outlineButton = page.locator(".activity-rail__group--bottom .lm-icon-btn").nth(1);
+  const outlineProbe = (target) =>
+    target.evaluate(() => {
+      const outline = document.querySelector(".app-outline");
+      const layer = document.querySelector(".app-outline__layer");
+      const width = outline ? Math.round(outline.getBoundingClientRect().width) : 0;
+      const tx = layer ? new DOMMatrixReadOnly(getComputedStyle(layer).transform).m41 : 0;
+      return { exists: Boolean(outline), closing: outline ? outline.classList.contains("is-closing") : false, width, slide: width ? Math.round((tx / width) * 100) / 100 : null };
+    });
   const outlineCloseFrames = await captureFrozen(page, "outline-close", {
     trigger: () => outlineButton.click(),
-    selectors: [".app-outline"],
+    selectors: [".app-outline__layer"],
     advance: { 200: 220 },
-    probe: (target) =>
-      target.evaluate(() => {
-        const outline = document.querySelector(".app-outline");
-        return {
-          exists: Boolean(outline),
-          closing: outline ? outline.classList.contains("is-closing") : false,
-          width: outline ? Math.round(outline.getBoundingClientRect().width) : 0,
-          opacity: outline ? Number(getComputedStyle(outline).opacity) : null,
-        };
-      }),
+    probe: outlineProbe,
   });
-  check("outline close: width + opacity shrink before unmount", outlineCloseFrames[0].data.width > 100 && outlineCloseFrames[1].data.width < outlineCloseFrames[0].data.width && outlineCloseFrames[3].data.exists === false, JSON.stringify(outlineCloseFrames.map((frame) => frame.data)));
+  const outlineClose = outlineCloseFrames.map((frame) => frame.data);
+  check("outline close: layer slides out at full width, then unmounts", outlineClose[0].width > 100 && outlineClose[1].width === outlineClose[0].width && outlineClose[1].slide > outlineClose[0].slide && outlineClose[3].exists === false, JSON.stringify(outlineClose));
   const outlineOpenFrames = await captureFrozen(page, "outline-open", {
     trigger: () => outlineButton.click(),
-    selectors: [".app-outline"],
-    probe: (target) =>
-      target.evaluate(() => {
-        const outline = document.querySelector(".app-outline");
-        return {
-          exists: Boolean(outline),
-          width: outline ? Math.round(outline.getBoundingClientRect().width) : 0,
-          opacity: outline ? Number(getComputedStyle(outline).opacity) : null,
-        };
-      }),
+    selectors: [".app-outline__layer"],
+    probe: outlineProbe,
   });
-  check("outline open: width grows from 0 with fade", outlineOpenFrames[0].data.width < 120 && outlineOpenFrames[2].data.width > outlineOpenFrames[0].data.width && outlineOpenFrames[2].data.opacity > 0.5, JSON.stringify(outlineOpenFrames.map((frame) => frame.data)));
+  const outlineOpen = outlineOpenFrames.map((frame) => frame.data);
+  check("outline open: full width at once, layer slides in from the edge", outlineOpen[0].width > 100 && outlineOpen[0].slide > 0.9 && outlineOpen[2].slide < outlineOpen[0].slide && outlineOpen[3].slide === 0, JSON.stringify(outlineOpen));
 
   // 2j. Theme crossfade class is applied to chrome, then removed.
   const themeBefore = await page.evaluate(() => document.documentElement.dataset.theme);
@@ -600,6 +657,7 @@ const browser = await chromium.launch();
       return element ? { delay: getComputedStyle(element).animationDelay, name: getComputedStyle(element).animationName } : null;
     };
     return {
+      step: parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--motion-stagger-step")),
       title: style(".welcome-title"),
       sub: style(".welcome-sub"),
       recent: style(".welcome-recent-item"),
@@ -609,7 +667,10 @@ const browser = await chromium.launch();
   await page.screenshot({ path: outDir + "/welcome-stagger.png" });
   check(
     "welcome: content reveals in a top-down stagger",
-    welcome.eyebrow.name === "lm-reveal" && welcome.title.delay === "0.04s" && welcome.sub.delay === "0.08s" && welcome.recent.delay === "0.18s",
+    // n x --motion-stagger-step (12ms): eyebrow 0, title 1, sub 2, first recent item 4.
+    welcome.step === 12 &&
+      [welcome.eyebrow, welcome.title, welcome.sub, welcome.recent].every((item) => item?.name === "lm-reveal") &&
+      welcome.eyebrow.delay === "0s" && welcome.title.delay === "0.012s" && welcome.sub.delay === "0.024s" && welcome.recent.delay === "0.048s",
     JSON.stringify(welcome),
   );
   check("welcome: no console errors", errors.length === 0, errors.slice(0, 4).join(" | "));
@@ -631,8 +692,8 @@ const browser = await chromium.launch();
     docs.click();
     await new Promise((resolve) => setTimeout(resolve, 40));
     out.collapse = {
-      collapsing: document.querySelectorAll(".is-collapsing").length,
-      hasArchitecture: Array.from(document.querySelectorAll(".explorer-row")).some((row) => row.textContent === "architecture.mdM"),
+      leaving: document.querySelectorAll(".explorer-row.is-leaving").length,
+      hasArchitecture: Array.from(document.querySelectorAll(".explorer-row")).some((row) => row.textContent?.includes("architecture.md")),
     };
     const examples = Array.from(document.querySelectorAll(".explorer-row")).find((row) => row.textContent === "examples");
     examples.click();
@@ -641,7 +702,7 @@ const browser = await chromium.launch();
     out.expand = {
       found: Boolean(demo),
       opacity: demo ? getComputedStyle(demo).opacity : null,
-      revealing: document.querySelectorAll(".is-revealing").length,
+      rowAnimations: document.querySelector(".explorer-tree").getAnimations({ subtree: true }).filter((a) => a.id === "explorer-row-presence" || a.id === "explorer-row-slide").length,
     };
     const tab = document.querySelector(".tabbar__tab");
     const id = tab.dataset.tabId;
@@ -655,8 +716,8 @@ const browser = await chromium.launch();
   });
 
   check("reduced motion: transitions collapse to ~0s", reduced.rowTransition <= 0.001, String(reduced.rowTransition));
-  check("reduced motion: tree collapse is instant", reduced.collapse.collapsing === 0 && reduced.collapse.hasArchitecture === false, JSON.stringify(reduced.collapse));
-  check("reduced motion: expanded children appear at opacity 1", reduced.expand.found === true && reduced.expand.opacity === "1" && reduced.expand.revealing === 0, JSON.stringify(reduced.expand));
+  check("reduced motion: tree collapse is instant", reduced.collapse.leaving === 0 && reduced.collapse.hasArchitecture === false, JSON.stringify(reduced.collapse));
+  check("reduced motion: expanded children appear at opacity 1", reduced.expand.found === true && reduced.expand.opacity === "1" && reduced.expand.rowAnimations === 0, JSON.stringify(reduced.expand));
   check("reduced motion: tab closes instantly (no closing class)", reduced.tab.exists === false && reduced.tab.closing === 0, JSON.stringify(reduced.tab));
 
   await page.keyboard.press("Meta+k");
@@ -706,10 +767,13 @@ const browser = await chromium.launch();
     const docs = Array.from(document.querySelectorAll(".explorer-row")).find((row) => row.textContent === "docs");
     docs.click();
     await new Promise((resolve) => setTimeout(resolve, 40));
-    return { collapsing: document.querySelectorAll(".is-collapsing").length, rows: document.querySelectorAll(".explorer-row").length };
+    return {
+      leaving: document.querySelectorAll(".explorer-row.is-leaving").length,
+      hasArchitecture: Array.from(document.querySelectorAll(".explorer-row")).some((row) => row.textContent?.includes("architecture.md")),
+    };
   });
   check("in-app reduce motion sets data-reduce-motion", reduceFlag === "true", String(reduceFlag));
-  check("in-app reduce motion makes tree collapse instant", instant.collapsing === 0, JSON.stringify(instant));
+  check("in-app reduce motion makes tree collapse instant", instant.leaving === 0 && instant.hasArchitecture === false, JSON.stringify(instant));
   await context.close();
 }
 

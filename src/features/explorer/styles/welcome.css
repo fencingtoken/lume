@@ -28,14 +28,15 @@
   padding: clamp(46px, 9vh, 100px) 48px 56px;
 }
 
-/* Welcome reads top-down: each block lands a beat after the one above it. */
+/* Welcome reads top-down: each block lands one --motion-stagger-step after the
+   one above it; the last recent item settles by ~276ms. */
 .welcome-eyebrow,
 .welcome-title,
 .welcome-sub,
 .welcome-actions,
 .welcome-pills,
 .welcome-shortcuts {
-  animation: lm-reveal var(--motion-slow) var(--motion-ease-emphasized) both;
+  animation: lm-reveal var(--motion-base) var(--motion-ease-emphasized) both;
 }
 
 .welcome-eyebrow {
@@ -43,23 +44,23 @@
 }
 
 .welcome-title {
-  animation-delay: 40ms;
+  animation-delay: var(--motion-stagger-step);
 }
 
 .welcome-sub {
-  animation-delay: 80ms;
+  animation-delay: calc(2 * var(--motion-stagger-step));
 }
 
 .welcome-actions {
-  animation-delay: 120ms;
+  animation-delay: calc(3 * var(--motion-stagger-step));
 }
 
 .welcome-pills {
-  animation-delay: 200ms;
+  animation-delay: calc(5 * var(--motion-stagger-step));
 }
 
 .welcome-shortcuts {
-  animation-delay: 220ms;
+  animation-delay: calc(6 * var(--motion-stagger-step));
 }
 
 .welcome-recent-item {
@@ -67,23 +68,23 @@
 }
 
 .welcome-recent-item:nth-child(1) {
-  animation-delay: 180ms;
+  animation-delay: calc(4 * var(--motion-stagger-step));
 }
 
 .welcome-recent-item:nth-child(2) {
-  animation-delay: 194ms;
+  animation-delay: calc(5 * var(--motion-stagger-step));
 }
 
 .welcome-recent-item:nth-child(3) {
-  animation-delay: 208ms;
+  animation-delay: calc(6 * var(--motion-stagger-step));
 }
 
 .welcome-recent-item:nth-child(4) {
-  animation-delay: 222ms;
+  animation-delay: calc(7 * var(--motion-stagger-step));
 }
 
 .welcome-recent-item:nth-child(n + 5) {
-  animation-delay: 236ms;
+  animation-delay: calc(8 * var(--motion-stagger-step));
 }
 
 .welcome-pill:active {
@@ -208,7 +209,7 @@
   padding: 10px 14px;
   border-top: 1px solid var(--border);
   text-align: left;
-  transition: background 130ms var(--ease);
+  transition: background var(--motion-fast) var(--ease);
 }
 
 .welcome-recent-item:first-child {
@@ -302,7 +303,7 @@
   color: var(--text-3);
   opacity: 0;
   transform: translateX(-3px);
-  transition: opacity 130ms var(--ease), transform 130ms var(--ease);
+  transition: opacity var(--motion-fast) var(--ease), transform var(--motion-fast) var(--ease);
 }
 
 .welcome-recent-item:hover .welcome-recent-item__arrow {

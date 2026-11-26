@@ -73,7 +73,7 @@
 .ws-branch-chip__chevron {
   flex: 0 0 auto;
   color: var(--text-3);
-  transition: transform 130ms var(--ease);
+  transition: transform var(--motion-fast) var(--ease);
 }
 
 .ws-branch-chip.is-open .ws-branch-chip__chevron {

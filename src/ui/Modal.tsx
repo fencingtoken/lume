@@ -28,7 +28,9 @@ export function Modal({ open, onClose, title, subtitle, children, footer, size =
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   // Keep the dialog mounted for one short exit beat so closing is not a cut.
-  const { mounted, closing } = usePresence(open, MOTION.modalExit);
+  const layerRef = useRef<HTMLDivElement>(null);
+  // Unmounts when the exit animation finishes (modalExit is the fallback floor).
+  const { mounted, closing } = usePresence(open, MOTION.modalExit, layerRef);
 
   useEffect(() => {
     // usePresence mounts the panel one render after `open` flips, so wait for it.
@@ -83,6 +85,7 @@ export function Modal({ open, onClose, title, subtitle, children, footer, size =
 
   return createPortal(
     <div
+      ref={layerRef}
       className={clsx("lm-modal-layer", "lm-modal-layer--" + align, closing && "is-closing")}
       onMouseDown={closing ? undefined : onClose}
       aria-hidden={closing ? true : undefined}

@@ -106,7 +106,7 @@
   font-size: var(--fs-13);
   line-height: 1.45;
   text-align: left;
-  transition: color 120ms var(--ease), background 120ms var(--ease);
+  transition: color var(--motion-fast) var(--ease), background var(--motion-fast) var(--ease);
 }
 
 .outline__item:hover {
@@ -121,7 +121,7 @@
   margin: 1px 0;
   border-radius: 2px;
   background: transparent;
-  transition: background 120ms var(--ease);
+  transition: background var(--motion-fast) var(--ease);
 }
 
 .outline__item.is-active {

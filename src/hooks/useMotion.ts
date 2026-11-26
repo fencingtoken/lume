@@ -1,49 +1,13 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState, type RefObject } from "react";
 import { useAppStore } from "@/store/appStore";
+import { REDUCED_MOTION_QUERY, waitForAnimations } from "@/lib/motion";
 
 /**
- * Motion constants shared by the few places that need to delay an unmount or
- * mount a surface in a second frame. CSS owns the curves and durations (see
- * --motion-* in tokens.css); these values mirror them so JS choreography and
- * CSS never disagree. The one JS-driven animation, the file-tree FLIP slide,
- * takes its duration from `treeSlide` and its curve from the CSS token.
- * Keep in sync with docs/MOTION.md.
+ * Motion constants live in the framework-free kit (src/lib/motion/timing.ts)
+ * and mirror the --motion-* tokens in tokens.css; re-exported here so existing
+ * imports keep working. See docs/MOTION.md.
  */
-export const MOTION = {
-  /** press / hover feedback */
-  fast: 120,
-  /** small surface enter/exit */
-  base: 180,
-  /** drawers, palette, larger reveals */
-  slow: 280,
-  /** file tree: rows below a toggled folder slide (FLIP), --motion-tree-slide */
-  treeSlide: 160,
-  /** file tree: one entering row, --motion-tree-enter */
-  treeEnter: 110,
-  /** file tree: entrance stagger step (top-down), --motion-tree-enter-step */
-  treeEnterStep: 6,
-  /** file tree: one leaving row, --motion-tree-leave */
-  treeLeave: 96,
-  /** file tree: exit stagger step (bottom-up), --motion-tree-leave-step */
-  treeLeaveStep: 8,
-  /** file tree: is-revealing lifetime = max(slide, enter + step x cap) */
-  treeReveal: 160,
-  /** file tree: leaving copies lifetime = max(slide, leave + step x cap) */
-  treeCollapse: 160,
-  /** tab close: width + opacity before the store removes the tab */
-  tabExit: 120,
-  /** terminal drawer exit */
-  terminalExit: 180,
-  /** outline panel exit */
-  outlineExit: 200,
-  /** modal exit */
-  modalExit: 140,
-  /** stagger step and count cap; total stays <= ~96ms */
-  staggerStep: 12,
-  staggerCap: 8,
-} as const;
-
-const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
+export { MOTION, EASE } from "@/lib/motion";
 
 function systemPrefersReducedMotion(): boolean {
   if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
@@ -74,9 +38,17 @@ export function useReducedMotion(): boolean {
 /**
  * Keeps a surface mounted while it animates out, then removes it.
  * Returns `closing` for the exit class. Opening is immediate (CSS enter
- * animation runs on mount), closing waits for `exitMs` unless motion is reduced.
+ * animation runs on mount). Closing unmounts when the exit animations on
+ * `ref` (and its subtree) finish, with a fallback of at least `exitMs`;
+ * with no animation running it unmounts at once. Reduced motion unmounts
+ * immediately. Without `ref` it falls back to a plain `exitMs` timer
+ * (legacy; pass the surface ref).
  */
-export function usePresence(open: boolean, exitMs: number): { mounted: boolean; closing: boolean } {
+export function usePresence(
+  open: boolean,
+  exitMs: number,
+  ref?: RefObject<Element | null>,
+): { mounted: boolean; closing: boolean } {
   const reduced = useReducedMotion();
   const [mounted, setMounted] = useState(open);
   const [closing, setClosing] = useState(false);
@@ -94,12 +66,28 @@ export function usePresence(open: boolean, exitMs: number): { mounted: boolean; 
       return;
     }
     setClosing(true);
-    const timer = window.setTimeout(() => {
+  }, [open, mounted, reduced, exitMs]);
+
+  // Layout effect: the exit class is committed, so getAnimations() sees it.
+  useLayoutEffect(() => {
+    if (!closing || open) return;
+    const finish = () => {
       setMounted(false);
       setClosing(false);
-    }, exitMs);
-    return () => window.clearTimeout(timer);
-  }, [open, mounted, reduced, exitMs]);
+    };
+    const element = ref?.current;
+    if (!element) {
+      const timer = window.setTimeout(finish, exitMs);
+      return () => window.clearTimeout(timer);
+    }
+    const controller = new AbortController();
+    void waitForAnimations(element, { subtree: true, timeoutMs: exitMs, signal: controller.signal }).then(
+      (result) => {
+        if (result !== "aborted") finish();
+      },
+    );
+    return () => controller.abort();
+  }, [closing, open, exitMs, ref]);
 
   return { mounted, closing };
 }

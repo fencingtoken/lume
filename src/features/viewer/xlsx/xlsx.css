@@ -51,8 +51,8 @@
   white-space: nowrap;
   cursor: default;
   transition:
-    color 140ms var(--ease),
-    background 140ms var(--ease);
+    color var(--motion-fast) var(--ease),
+    background var(--motion-fast) var(--ease);
 }
 
 .xlsx-tab::after {
@@ -64,7 +64,7 @@
   height: 2px;
   border-radius: 1px;
   background: transparent;
-  transition: background 160ms var(--ease);
+  transition: background var(--motion-base) var(--ease);
 }
 
 .xlsx-tab:hover {
@@ -219,7 +219,7 @@
 .xlsx-cell {
   background: var(--surface);
   color: var(--text);
-  transition: background 90ms var(--ease);
+  transition: background var(--motion-fast) var(--ease);
 }
 
 .xlsx-cell.is-empty {

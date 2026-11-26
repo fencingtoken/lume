@@ -272,7 +272,7 @@
   display: flex;
   flex-direction: column;
   gap: 9px;
-  transition: opacity 140ms var(--ease);
+  transition: opacity var(--motion-fast) var(--ease);
 }
 
 .search-groups.is-pending {
@@ -543,7 +543,7 @@
   color: var(--text-2);
   font-size: var(--fs-12);
   line-height: 1.45;
-  animation: lm-fade-in 140ms var(--ease) both;
+  animation: lm-fade-in var(--motion-fast) var(--ease) both;
 }
 
 .search-toast > svg {
@@ -653,7 +653,7 @@
   background: var(--overlay);
   -webkit-backdrop-filter: blur(10px) saturate(125%);
   backdrop-filter: blur(10px) saturate(125%);
-  animation: lm-fade-in 150ms var(--ease-out) both;
+  animation: lm-fade-in var(--motion-base) var(--ease-out) both;
 }
 
 .quickopen {
@@ -717,6 +717,7 @@
 }
 
 .quickopen-body {
+  position: relative;
   flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
@@ -750,17 +751,28 @@
   align-items: center;
   gap: 9px;
   width: 100%;
-  height: 33px;
+  height: calc(var(--palette-row-h) + 1px);
   padding: 0 10px;
   border-radius: var(--radius-sm);
   color: var(--text-2);
   text-align: left;
-  transition: background var(--speed) var(--ease), color var(--speed) var(--ease);
+  position: relative;
+  z-index: 1;
+  transition: color var(--speed) var(--ease);
 }
 
-.quickopen-item.is-active {
+/* One highlight slides between rows (useSlidingHighlight); rows stay still. */
+.quickopen-highlight {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 0;
+  border-radius: var(--radius-sm);
   background: var(--accent-soft);
   box-shadow: inset 2px 0 0 var(--accent);
+  pointer-events: none;
+  transition: transform var(--motion-fast) var(--motion-ease-standard);
+  will-change: transform;
 }
 
 .quickopen-item-icon {

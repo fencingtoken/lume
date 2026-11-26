@@ -1,4 +1,4 @@
-import { useMemo, useRef, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useRef, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import clsx from "clsx";
 import { ChevronRight, Minus, Plus, Trash2, Undo2 } from "lucide-react";
 import type { GitStatusEntry } from "@/types";
@@ -7,6 +7,8 @@ import { FileTypeIcon } from "@/ui/FileTypeIcon";
 import { fileDir, STATUS_LABEL_KEY, STATUS_LETTER } from "./diffModel";
 import { buildGitTree, filesInNode, type GitTreeDir, type GitTreeFile, type GitTreeNode } from "./gitTree";
 import { LineIcon } from "@/ui/icon";
+import { useReducedMotion } from "@/hooks/useMotion";
+import { captureStaging, playStaging } from "./stagingFlip";
 
 export type GitRowAction = "stage" | "unstage" | "discard";
 
@@ -84,6 +86,10 @@ export function ChangesSection({
 }: ChangesSectionProps) {
   const t = useT();
   const treeRef = useRef<HTMLDivElement>(null);
+  const reduced = useReducedMotion();
+  // Staging FLIP: positions are captured on intent; the first commit whose rows
+  // differ plays one slide for the whole list (see stagingFlip.ts).
+  useLayoutEffect(() => playStaging(reduced));
   // Only the active layout is built; both are cheap to rebuild on a toggle.
   const tree = useMemo(() => (mode === "flat" ? [] : buildGitTree(entries)), [entries, mode]);
   const flatEntries = useMemo(
@@ -123,6 +129,7 @@ export function ChangesSection({
     event.preventDefault();
     event.stopPropagation();
     if (busy || files.length === 0) return;
+    captureStaging(event.currentTarget, reduced);
     onAction(action, files);
   };
 
@@ -179,7 +186,11 @@ export function ChangesSection({
           event.preventDefault();
           onOpen(entry);
         }}
-        onContextMenu={(event) => onContextMenu(event, entry)}
+        onContextMenu={(event) => {
+          // The menu's Stage / Unstage runs later; capture where rows are now.
+          captureStaging(event.currentTarget, reduced);
+          onContextMenu(event, entry);
+        }}
       >
         <FileTypeIcon name={name} size={18} className="git-row__icon" />
         <span className="git-row__name">{name}</span>
@@ -291,6 +302,7 @@ export function ChangesSection({
             onClick={(event) => {
               event.preventDefault();
               event.stopPropagation();
+              captureStaging(event.currentTarget, reduced);
               onSectionUnstage();
             }}
           >
@@ -308,6 +320,7 @@ export function ChangesSection({
             onClick={(event) => {
               event.preventDefault();
               event.stopPropagation();
+              captureStaging(event.currentTarget, reduced);
               onSectionStage();
             }}
           >

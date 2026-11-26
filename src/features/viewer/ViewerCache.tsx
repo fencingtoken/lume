@@ -10,6 +10,7 @@ import {
 import { createPortal } from "react-dom";
 import type { Tab, Workspace } from "@/types";
 import { viewerKindForPath } from "@/lib/language";
+import { setMotionPaused } from "@/lib/motion";
 import { ViewerPane } from "./ViewerPane";
 import "./viewerCache.css";
 
@@ -212,6 +213,8 @@ export const CachedViewerLayer = memo(function CachedViewerLayer({
       container.setAttribute("aria-hidden", "true");
     }
     container.dataset.visible = visible ? "true" : "false";
+    // Parked layers keep no loops running (spinners, skeleton shimmer).
+    setMotionPaused(container, !visible);
     container.dataset.cacheTab = tab.id;
     container.dataset.cacheToken = String(tab.reloadToken ?? 0);
     visibleRef.current = visible;

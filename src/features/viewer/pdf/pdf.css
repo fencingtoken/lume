@@ -42,8 +42,8 @@
   border-radius: var(--radius-sm);
   background: var(--surface-2);
   transition:
-    background 140ms var(--ease),
-    box-shadow 140ms var(--ease);
+    background var(--motion-fast) var(--ease),
+    box-shadow var(--motion-fast) var(--ease);
 }
 
 .pdf-pagebox:focus-within {
@@ -119,7 +119,7 @@
   display: block;
   border-radius: 2px;
   opacity: 0;
-  transition: opacity 200ms var(--ease-out);
+  transition: opacity var(--motion-base) var(--ease-out);
 }
 
 .pdf-page__canvas.is-ready {
@@ -143,7 +143,7 @@
     transparent 66%
   );
   background-size: 240% 100%;
-  animation: pdf-shimmer 1.7s linear infinite;
+  animation: pdf-shimmer var(--motion-loop-shimmer) linear infinite;
 }
 
 .pdf-page__number {
@@ -212,8 +212,8 @@
   letter-spacing: 0.08em;
   outline: none;
   transition:
-    border-color 140ms var(--ease),
-    box-shadow 140ms var(--ease);
+    border-color var(--motion-fast) var(--ease),
+    box-shadow var(--motion-fast) var(--ease);
 }
 
 .pdf-password__input:focus {

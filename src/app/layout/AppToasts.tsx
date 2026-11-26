@@ -1,4 +1,7 @@
+import { useLayoutEffect, useRef } from "react";
 import { useT } from "@/i18n";
+import { useReducedMotion } from "@/hooks/useMotion";
+import { flip, MOTION, waitForAnimations, type FlipSnapshot } from "@/lib/motion";
 import { formatBytes } from "@/lib/format";
 import type { DraftNotice, WorkspaceNotice } from "@/types";
 
@@ -13,6 +16,75 @@ interface AppToastsProps {
   dismissDraftNotice: () => void;
 }
 
+/** Leaving copies get these names, so selectors for live toasts never match them. */
+function toGhost(node: HTMLElement): HTMLElement {
+  const ghost = node.cloneNode(true) as HTMLElement;
+  for (const element of [ghost, ...Array.from(ghost.querySelectorAll<HTMLElement>("[class]"))]) {
+    element.className = element.className.replace(/\bapp-toast/g, "lm-toast-ghost");
+  }
+  ghost.removeAttribute("role");
+  ghost.removeAttribute("aria-live");
+  ghost.removeAttribute("data-toast");
+  ghost.setAttribute("aria-hidden", "true");
+  ghost.inert = true;
+  return ghost;
+}
+
+/**
+ * Stack motion (docs/MOTION.md, "Toasts"): one bottom-anchored stack. Before a
+ * commit that adds or removes a toast, the current boxes are recorded; after
+ * it, the toasts that stayed FLIP to their new slots, a new one pops in, and a
+ * dismissed one leaves as a copy that fades out where it was (the store has
+ * already dropped it, so nothing waits). Reduced motion: instant.
+ */
+function useToastStackMotion(keys: string) {
+  const reduced = useReducedMotion();
+  const stackRef = useRef<HTMLDivElement>(null);
+  const ghostsRef = useRef<HTMLDivElement>(null);
+  const last = useRef<{ keys: string; nodes: Map<string, HTMLElement> }>({ keys, nodes: new Map() });
+  const before = useRef<{ rects: FlipSnapshot; nodes: Map<string, HTMLElement>; boxes: Map<string, DOMRect> } | null>(null);
+
+  // First: measure in render, while the DOM still shows the previous toasts.
+  if (keys !== last.current.keys && !reduced && stackRef.current) {
+    const rects: FlipSnapshot = new Map();
+    const boxes = new Map<string, DOMRect>();
+    for (const [key, node] of last.current.nodes) {
+      if (!node.isConnected) continue;
+      const box = node.getBoundingClientRect();
+      rects.set(node, box);
+      boxes.set(key, box);
+    }
+    before.current = { rects, nodes: new Map(last.current.nodes), boxes };
+  }
+
+  useLayoutEffect(() => {
+    const stack = stackRef.current;
+    const nodes = new Map<string, HTMLElement>();
+    for (const node of Array.from(stack?.querySelectorAll<HTMLElement>("[data-toast]") ?? [])) {
+      nodes.set(node.dataset.toast ?? "", node);
+    }
+    const snapshot = before.current;
+    before.current = null;
+    last.current = { keys, nodes };
+    if (!snapshot || reduced) return;
+    flip(nodes.values(), snapshot.rects, { duration: MOTION.base });
+    const layer = ghostsRef.current;
+    if (!layer) return;
+    for (const [key, node] of snapshot.nodes) {
+      const box = snapshot.boxes.get(key);
+      if (nodes.has(key) || !box) continue;
+      const ghost = toGhost(node);
+      ghost.style.left = box.left + "px";
+      ghost.style.top = box.top + "px";
+      ghost.style.width = box.width + "px";
+      layer.appendChild(ghost);
+      void waitForAnimations(ghost, { timeoutMs: MOTION.fast }).then(() => ghost.remove());
+    }
+  }, [keys, reduced]);
+
+  return { stackRef, ghostsRef };
+}
+
 /** Bottom-edge toasts: workspace error, open result, watcher update, drafts. */
 export function AppToasts({
   workspaceError,
@@ -25,10 +97,19 @@ export function AppToasts({
   dismissDraftNotice,
 }: AppToastsProps) {
   const t = useT();
+  const keys = [
+    workspaceError ? "error" : "",
+    notice ? "notice" : "",
+    fsNotice !== null ? "fs" : "",
+    draftNotice ? "draft" : "",
+  ].join(",");
+  const { stackRef, ghostsRef } = useToastStackMotion(keys);
+  // DOM order is bottom-up (column-reverse): an error stays nearest the edge.
   return (
     <>
+    <div className="app-toasts" ref={stackRef}>
     {workspaceError ? (
-      <div className="app-toast" role="alert">
+      <div className="app-toast" data-toast="error" role="alert">
         <span className="app-toast__text">{workspaceError}</span>
         <button type="button" className="app-toast__close" onClick={() => setWorkspaceError(null)} aria-label={t("common.close")}>
           ×
@@ -36,12 +117,7 @@ export function AppToasts({
       </div>
     ) : null}
     {notice ? (
-      <div
-        className="app-toast"
-        style={workspaceError ? { bottom: "calc(var(--statusbar-h) + 58px)" } : undefined}
-        role="status"
-        aria-live="polite"
-      >
+      <div className="app-toast" data-toast="notice" role="status" aria-live="polite">
         <span className="app-toast__text">
           {notice.kind === "workspace-opened"
             ? notice.skipped > 0
@@ -64,8 +140,7 @@ export function AppToasts({
     {fsNotice !== null ? (
       <div
         className="app-toast"
-        // Stack above a workspace error toast so a failed read never hides it.
-        style={workspaceError ? { bottom: "calc(var(--statusbar-h) + 58px)" } : undefined}
+        data-toast="fs"
         role="status"
         aria-live="polite"
         title={t("watch.updatedHint")}
@@ -84,12 +159,7 @@ export function AppToasts({
     {draftNotice ? (
       <div
         className="app-toast app-toast--draft"
-        // Keep clear of the error / notice / watcher toasts at the same edge.
-        style={
-          workspaceError || notice || fsNotice !== null
-            ? { bottom: "calc(var(--statusbar-h) + 58px)" }
-            : undefined
-        }
+        data-toast="draft"
         role="status"
         aria-live="polite"
       >
@@ -116,6 +186,8 @@ export function AppToasts({
         </button>
       </div>
     ) : null}
+    </div>
+    <div className="app-toasts__ghosts" ref={ghostsRef} aria-hidden="true" />
     </>
   );
 }

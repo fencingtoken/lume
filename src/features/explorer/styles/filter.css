@@ -52,7 +52,7 @@
   cursor: default;
   -webkit-user-select: none;
   user-select: none;
-  transition: background 120ms var(--ease), color 120ms var(--ease);
+  transition: background var(--motion-fast) var(--ease), color var(--motion-fast) var(--ease);
 }
 
 .explorer-flat-row:hover {

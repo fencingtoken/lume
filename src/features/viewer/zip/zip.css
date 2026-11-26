@@ -136,7 +136,7 @@
   width: 14px;
   height: 14px;
   color: var(--text-3);
-  transition: transform 150ms var(--motion-ease-spring), color 150ms var(--ease);
+  transition: transform var(--motion-fast) var(--motion-ease-spring), color var(--motion-fast) var(--ease);
 }
 
 .zip-chevron.is-open {

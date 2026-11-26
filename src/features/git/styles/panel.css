@@ -47,7 +47,7 @@
 }
 
 .git-head__refresh.is-busy svg {
-  animation: lm-spin 800ms linear infinite;
+  animation: lm-spin var(--motion-loop-spin) linear infinite;
 }
 
 .git-pill {
@@ -185,7 +185,7 @@
   font: inherit;
   font-size: var(--fs-11);
   cursor: pointer;
-  transition: color 120ms var(--ease), background 120ms var(--ease), border-color 120ms var(--ease);
+  transition: color var(--motion-fast) var(--ease), background var(--motion-fast) var(--ease), border-color var(--motion-fast) var(--ease);
 }
 
 .git-root-chip:hover {

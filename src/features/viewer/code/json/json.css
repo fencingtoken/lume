@@ -91,7 +91,7 @@ button.code-json-status.is-invalid:hover {
   font-size: var(--fs-12);
   line-height: 1.45;
   text-align: left;
-  animation: lm-fade-in 120ms var(--ease-out);
+  animation: lm-fade-in var(--motion-fast) var(--ease-out);
 }
 
 .code-json-error svg {
@@ -141,7 +141,7 @@ button.code-json-status.is-invalid:hover {
   min-height: 0;
   background: var(--code-bg);
   color: var(--text);
-  animation: lm-fade-in 140ms var(--ease-out);
+  animation: lm-fade-in var(--motion-fast) var(--ease-out);
 }
 
 .code-json-tree__head {

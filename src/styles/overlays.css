@@ -9,7 +9,7 @@
   background: var(--overlay);
   backdrop-filter: blur(14px) saturate(150%);
   -webkit-backdrop-filter: blur(14px) saturate(150%);
-  animation: lm-fade-in 170ms var(--ease) both;
+  animation: lm-fade-in var(--motion-base) var(--ease) both;
 }
 
 .palette-layer.is-closing {
@@ -29,7 +29,7 @@
   box-shadow: var(--shadow-3), inset 0 1px 0 rgb(255 255 255 / 0.07);
   backdrop-filter: var(--material-blur);
   -webkit-backdrop-filter: var(--material-blur);
-  animation: lm-pop-in var(--motion-slow) var(--motion-ease-spring) both;
+  animation: lm-pop-in var(--motion-base) var(--motion-ease-emphasized) both;
   transform-origin: top center;
 }
 
@@ -40,7 +40,7 @@
 /* Stagger only on open; filtering keeps the list still. Cap at 12 items. */
 .palette.is-entering .palette__item {
   animation: lm-reveal var(--motion-fast) var(--motion-ease-emphasized) both;
-  animation-delay: calc(min(var(--palette-index, 0), 12) * 9ms);
+  animation-delay: calc(min(var(--palette-index, 0), var(--motion-stagger-cap)) * var(--motion-stagger-step));
 }
 
 .palette__search {
@@ -77,10 +77,28 @@
 }
 
 .palette__list {
+  position: relative;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   padding: 6px 6px 8px;
+}
+
+/* One highlight slides between rows (useSlidingHighlight); rows stay still. */
+.palette__highlight {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 0;
+  border-radius: 7px;
+  background: rgb(var(--accent-rgb) / 0.13);
+  pointer-events: none;
+  transition: transform var(--motion-fast) var(--motion-ease-standard);
+  will-change: transform;
+}
+
+.palette.is-entering .palette__highlight {
+  animation: lm-reveal var(--motion-fast) var(--motion-ease-emphasized) both;
 }
 
 .palette__group {
@@ -97,21 +115,22 @@
 }
 
 .palette__item {
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
   gap: 10px;
   width: 100%;
-  height: 32px;
+  height: var(--palette-row-h);
   padding: 0 10px;
   border-radius: 7px;
   color: var(--text-2);
   font-size: var(--fs-13);
   text-align: left;
-  transition: background 140ms var(--ease), color 140ms var(--ease);
+  transition: color var(--motion-fast) var(--ease);
 }
 
 .palette__item.is-active {
-  background: rgb(var(--accent-rgb) / 0.13);
   color: var(--text);
 }
 
@@ -186,7 +205,7 @@
   font-variant-numeric: tabular-nums;
   pointer-events: none;
   /* Fade in only: the hook unmounts it, so reduced motion still shows it. */
-  animation: lm-zoom-indicator 140ms var(--ease) both;
+  animation: lm-zoom-indicator var(--motion-fast) var(--ease) both;
 }
 
 @keyframes lm-zoom-indicator {

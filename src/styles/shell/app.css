@@ -45,7 +45,7 @@
 .boot-screen__hint {
   font-size: var(--fs-12);
   color: var(--text-3);
-  animation: lm-fade-in 800ms var(--ease) infinite alternate;
+  animation: lm-fade-in var(--motion-loop-pulse) var(--ease) infinite alternate;
 }
 
 .boot-screen__error {

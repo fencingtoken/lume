@@ -5,7 +5,7 @@
   flex: 0 0 auto;
   color: var(--text-3);
   opacity: 0;
-  transition: opacity 120ms var(--ease), background 120ms var(--ease), color 120ms var(--ease);
+  transition: opacity var(--motion-fast) var(--ease), background var(--motion-fast) var(--ease), color var(--motion-fast) var(--ease);
 }
 
 .explorer-root__head:hover .explorer-root__menu,
@@ -99,7 +99,7 @@
   color: var(--text-2);
   font-size: var(--fs-13);
   text-align: left;
-  transition: background 120ms var(--ease), color 120ms var(--ease);
+  transition: background var(--motion-fast) var(--ease), color var(--motion-fast) var(--ease);
 }
 
 .ws-switcher-action:hover:not(:disabled) {

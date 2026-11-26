@@ -155,13 +155,13 @@ kbd {
   pointer-events: none;
   transition:
     opacity var(--motion-fast) var(--motion-ease-standard),
-    transform var(--motion-base) var(--motion-ease-spring);
+    transform var(--motion-base) var(--motion-ease-standard);
 }
 
 [data-tip]:hover::after {
   opacity: 1;
   transform: translateX(-50%) translateY(0) scale(1);
-  transition-delay: 360ms;
+  transition-delay: var(--motion-hover-delay);
 }
 
 [data-tip-pos="top"]::after {
@@ -198,7 +198,7 @@ kbd {
   letter-spacing: -0.005em;
   white-space: nowrap;
   pointer-events: none;
-  animation: lm-portal-tip-in 120ms var(--motion-ease-standard) both;
+  animation: lm-portal-tip-in var(--motion-fast) var(--motion-ease-standard) both;
 }
 
 .lm-portal-tip--right {
@@ -242,11 +242,11 @@ textarea {
 }
 
 .lm-fade-in {
-  animation: lm-fade-in var(--motion-slow) var(--motion-ease-emphasized) both;
+  animation: lm-fade-in var(--motion-base) var(--motion-ease-emphasized) both;
 }
 
 .lm-slide-up {
-  animation: lm-slide-up 240ms var(--motion-ease-emphasized) both;
+  animation: lm-slide-up var(--motion-base) var(--motion-ease-emphasized) both;
 }
 
 /* Small-surface reveal: opacity + transform only, safe inside scrolling lists.
@@ -328,13 +328,35 @@ textarea {
   view-transition-name: lume-viewer;
 }
 
+/* Tab switches must never swallow input. In Chromium every hit test during a
+   view transition lands on <html> while the root is snapshotted, so
+   runViewTransition marks <html> and the root opts out: only the viewer
+   (lume-viewer) is captured, and the overlay lets clicks and drags through to
+   the live tab bar and shell. */
+:root[data-vt-live] {
+  view-transition-name: none;
+}
+
+:root[data-vt-live]::view-transition {
+  pointer-events: none;
+}
+
+/* The groups and the root crossfade would default to 250ms; keep them on the
+   token so the whole transition ends with the viewer. */
+::view-transition-group(lume-viewer),
+::view-transition-group(root),
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: var(--motion-base);
+}
+
 ::view-transition-old(lume-viewer) {
-  animation: lm-viewer-old 160ms var(--motion-ease-exit) both;
+  animation: lm-viewer-old var(--motion-fast) var(--motion-ease-exit) both;
   transform-origin: center top;
 }
 
 ::view-transition-new(lume-viewer) {
-  animation: lm-viewer-new 220ms var(--motion-ease-emphasized) both;
+  animation: lm-viewer-new var(--motion-base) var(--motion-ease-emphasized) both;
   transform-origin: center top;
 }
 
@@ -364,11 +386,11 @@ textarea {
 }
 
 .lm-pop-in {
-  animation: lm-pop-in 280ms var(--ease-spring) both;
+  animation: lm-pop-in var(--motion-base) var(--motion-ease-emphasized) both;
 }
 
 .lm-viewer-enter {
-  animation: lm-viewer-in 240ms var(--ease-spring) both;
+  animation: lm-viewer-in var(--motion-base) var(--motion-ease-emphasized) both;
 }
 
 @keyframes lm-shimmer {
@@ -404,9 +426,9 @@ textarea {
 :root.lm-theme-transition .palette,
 :root.lm-theme-transition .palette-layer {
   transition:
-    background-color var(--motion-slow) var(--motion-ease-standard),
-    border-color var(--motion-slow) var(--motion-ease-standard),
-    color var(--motion-slow) var(--motion-ease-standard);
+    background-color var(--motion-base) var(--motion-ease-standard),
+    border-color var(--motion-base) var(--motion-ease-standard),
+    color var(--motion-base) var(--motion-ease-standard);
 }
 
 /* ---------- reduced motion ----------
@@ -416,10 +438,10 @@ textarea {
 :root[data-reduce-motion="true"] *,
 :root[data-reduce-motion="true"] *::before,
 :root[data-reduce-motion="true"] *::after {
-  animation-duration: 0.01ms !important;
+  animation-duration: var(--motion-instant) !important;
   animation-delay: 0ms !important;
   animation-iteration-count: 1 !important;
-  transition-duration: 0.01ms !important;
+  transition-duration: var(--motion-instant) !important;
   transition-delay: 0ms !important;
   scroll-behavior: auto !important;
 }
@@ -428,10 +450,10 @@ textarea {
   *,
   *::before,
   *::after {
-    animation-duration: 0.01ms !important;
+    animation-duration: var(--motion-instant) !important;
     animation-delay: 0ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    transition-duration: var(--motion-instant) !important;
     transition-delay: 0ms !important;
     scroll-behavior: auto !important;
   }

@@ -11,7 +11,7 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 23px;
+  height: var(--git-row-h);
   padding: 0 7px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
@@ -22,9 +22,9 @@
   font-weight: 550;
   cursor: pointer;
   transition:
-    background 120ms var(--ease),
-    color 120ms var(--ease),
-    border-color 120ms var(--ease);
+    background var(--motion-fast) var(--ease),
+    color var(--motion-fast) var(--ease),
+    border-color var(--motion-fast) var(--ease);
 }
 
 .git-action:hover:not(:disabled) {
@@ -63,8 +63,8 @@
   color: var(--text-3);
   cursor: pointer;
   transition:
-    background 120ms var(--ease),
-    color 120ms var(--ease);
+    background var(--motion-fast) var(--ease),
+    color var(--motion-fast) var(--ease);
 }
 
 .git-view-btn:hover {
@@ -83,7 +83,7 @@
 }
 
 .git-action.is-busy svg {
-  animation: lm-spin 800ms linear infinite;
+  animation: lm-spin var(--motion-loop-spin) linear infinite;
 }
 
 .git-changes {
@@ -143,7 +143,7 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
-  min-height: 27px;
+  min-height: calc(var(--git-row-h) + 4px);
   padding: 3px 6px;
   border-radius: var(--radius-sm);
   color: var(--text);
@@ -164,7 +164,7 @@
 .git-tree__chevron {
   flex: 0 0 auto;
   color: var(--text-3);
-  transition: transform 140ms var(--ease);
+  transition: transform var(--motion-fast) var(--ease);
 }
 
 .git-tree__chevron.is-open {
@@ -296,14 +296,14 @@
   align-items: center;
   justify-content: flex-end;
   gap: 1px;
-  height: 23px;
+  height: var(--git-row-h);
   border-radius: 5px;
   opacity: 0;
   pointer-events: none;
   transition:
     max-width var(--motion-fast) var(--motion-ease-standard),
-    opacity 100ms var(--ease),
-    background 100ms var(--ease);
+    opacity var(--motion-fast) var(--ease),
+    background var(--motion-fast) var(--ease);
 }
 
 .git-row:hover > .git-row__actions:not(.is-empty),
@@ -321,14 +321,14 @@
   align-items: center;
   justify-content: center;
   width: 22px;
-  height: 22px;
+  height: calc(var(--git-row-h) - 1px);
   border-radius: 5px;
   color: var(--text-2);
   background: transparent;
   cursor: pointer;
   transition:
-    background 100ms var(--ease),
-    color 100ms var(--ease);
+    background var(--motion-fast) var(--ease),
+    color var(--motion-fast) var(--ease);
 }
 
 .git-row__action:hover:not(:disabled) {

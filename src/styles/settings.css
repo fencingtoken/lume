@@ -57,7 +57,7 @@
   align-items: center;
   gap: 9px;
   width: 100%;
-  height: 34px;
+  height: calc(var(--settings-row-h) - 8px);
   padding: 0 10px;
   border-radius: 7px;
   color: var(--text-2);
@@ -149,7 +149,7 @@
 
 .settings-section {
   animation: settings-section-in var(--motion-base) var(--motion-ease-emphasized) both;
-  animation-delay: calc(min(var(--settings-section-index, 0), 5) * 14ms);
+  animation-delay: calc(min(var(--settings-section-index, 0), 5) * var(--motion-stagger-step));
 }
 
 .settings-section + .settings-section {
@@ -198,7 +198,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 24px;
-  min-height: 42px;
+  min-height: var(--settings-row-h);
   padding: 3px 0;
 }
 
@@ -262,10 +262,10 @@
   background: rgb(var(--bg-rgb) / 0.45);
   text-align: left;
   transition:
-    border-color 180ms var(--ease),
-    background 180ms var(--ease),
-    box-shadow 220ms var(--ease),
-    transform 240ms var(--ease-spring);
+    border-color var(--motion-base) var(--ease),
+    background var(--motion-base) var(--ease),
+    box-shadow var(--motion-base) var(--ease),
+    transform var(--motion-base) var(--motion-ease-emphasized);
 }
 
 .theme-card:hover {
@@ -736,7 +736,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  height: 32px;
+  height: var(--palette-row-h);
   padding: 0 2px;
   border-bottom: 1px solid var(--border);
   font-size: var(--fs-13);

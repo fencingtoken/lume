@@ -170,7 +170,7 @@
 
 .diff-head__actions .is-busy svg,
 .commit-diff__actions .is-busy svg {
-  animation: lm-spin 800ms linear infinite;
+  animation: lm-spin var(--motion-loop-spin) linear infinite;
 }
 
 .diff-commit-chip {

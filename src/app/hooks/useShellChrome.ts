@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useAppStore } from "@/store/appStore";
 import { isTauri } from "@/lib/platform";
 import { api } from "@/lib/ipc";
+import { MOTION, waitForAnimations } from "@/lib/motion";
 import type { Language } from "@/types";
 
 interface ShellChromeOptions {
@@ -66,8 +67,18 @@ export function useShellChrome({
       setSidebarHidden(false);
       return;
     }
-    const timer = window.setTimeout(() => setSidebarHidden(true), 280);
-    return () => window.clearTimeout(timer);
+    // Hide (display: none) once the closing width transition has finished;
+    // the store already says closed, this only drops the collapsed box.
+    const sidebar = document.querySelector(".app-sidebar");
+    if (!sidebar) {
+      setSidebarHidden(true);
+      return;
+    }
+    const controller = new AbortController();
+    void waitForAnimations(sidebar, { timeoutMs: MOTION.base, signal: controller.signal }).then((result) => {
+      if (result !== "aborted") setSidebarHidden(true);
+    });
+    return () => controller.abort();
   }, [sidebarOpen]);
 
   // The material opacity is a pure CSS variable: follow the store directly so a

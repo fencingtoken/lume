@@ -167,7 +167,7 @@
 
 .nb-gutter__index {
   opacity: 0;
-  transition: opacity 140ms var(--ease);
+  transition: opacity var(--motion-fast) var(--ease);
 }
 
 .nb-cell:hover .nb-gutter__index {
@@ -229,7 +229,7 @@
   background: var(--surface-2);
   color: var(--text-3);
   opacity: 0;
-  transition: opacity 140ms var(--ease), color 120ms var(--ease), background 120ms var(--ease);
+  transition: opacity var(--motion-fast) var(--ease), color var(--motion-fast) var(--ease), background var(--motion-fast) var(--ease);
 }
 
 .nb-cell:hover .nb-cell__action,
@@ -306,7 +306,7 @@
   height: 22px;
   border-radius: var(--radius-xs);
   color: var(--text-3);
-  transition: color 120ms var(--ease), background 120ms var(--ease);
+  transition: color var(--motion-fast) var(--ease), background var(--motion-fast) var(--ease);
 }
 
 .nb-copy:hover {
@@ -423,7 +423,7 @@
   font-family: var(--font-ui);
   font-size: var(--fs-11);
   text-align: left;
-  transition: color 120ms var(--ease), background 120ms var(--ease);
+  transition: color var(--motion-fast) var(--ease), background var(--motion-fast) var(--ease);
 }
 
 .nb-out__toggle:hover {
