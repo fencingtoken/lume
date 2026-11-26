@@ -285,9 +285,9 @@
 }
 
 
-/* File status is a solid 16px rounded-square badge: a bold letter on the
-   status colour with the theme background as the letter colour, which stays
-   high-contrast in all four themes. Directories get a small ring aggregate. */
+/* File status is a solid 16px rounded-square badge: a bold letter in
+   --git-mark-ink on the status mark colour (--git-*-mark, >= 4.5:1 for the
+   letter in all four themes). Directories get one small aggregate mark. */
 .explorer-badge {
   display: inline-grid;
   place-items: center;
@@ -318,71 +318,82 @@
 .explorer-badge.is-untracked,
 .explorer-badge.is-renamed,
 .explorer-badge.is-conflicted {
-  color: var(--bg);
+  color: var(--git-mark-ink);
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
 }
 
 .explorer-badge.is-modified {
-  background: var(--git-modified);
+  background: var(--git-modified-mark);
 }
 
 .explorer-badge.is-added {
-  background: var(--git-added);
+  background: var(--git-added-mark);
 }
 
 .explorer-badge.is-deleted {
-  background: var(--git-deleted);
+  background: var(--git-deleted-mark);
 }
 
 .explorer-badge.is-untracked {
-  background: var(--git-untracked);
+  background: var(--git-untracked-mark);
 }
 
 .explorer-badge.is-renamed {
-  background: var(--syn-type);
+  background: var(--git-renamed-mark);
 }
 
 .explorer-badge.is-conflicted {
-  background: var(--git-conflicted);
+  background: var(--git-conflicted-mark);
 }
 
 .explorer-dot {
-  /* Directory aggregate: one solid status dot. A ring + inner dot looked
-     off-centre at 1x because two circles had to share a fractional pixel
-     grid. A single filled dot has no concentric alignment to get wrong. */
+  /* Directory aggregate: one solid 8px status dot in the mark colour. Even
+     sizes keep it on whole pixels in the 28 / 30 / 32px rows; the 4px right
+     margin puts its centre on the file badges' centre line. No halo: a
+     translucent ring only blurred the edge against the row. */
   display: block;
   margin-left: auto;
+  margin-right: 4px;
   flex: 0 0 auto;
-  width: 7px;
-  height: 7px;
+  box-sizing: border-box;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
   background: currentColor;
-  box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 16%, transparent);
-  color: var(--git-modified);
+  color: var(--git-modified-mark);
 }
 
 .explorer-dot.is-modified {
-  color: var(--git-modified);
+  color: var(--git-modified-mark);
 }
 
 .explorer-dot.is-added {
-  color: var(--git-added);
+  color: var(--git-added-mark);
 }
 
 .explorer-dot.is-deleted {
-  color: var(--git-deleted);
+  color: var(--git-deleted-mark);
 }
 
+/* Second cue besides hue: untracked is a ring (nothing tracked yet),
+   conflicted a diamond of the same area as the dot. */
 .explorer-dot.is-untracked {
-  color: var(--git-untracked);
+  border: 2px solid currentColor;
+  background: transparent;
+  color: var(--git-untracked-mark);
 }
 
 .explorer-dot.is-renamed {
-  color: var(--syn-type);
+  color: var(--git-renamed-mark);
 }
 
 .explorer-dot.is-conflicted {
-  color: var(--git-conflicted);
+  width: 10px;
+  height: 10px;
+  margin-right: 3px;
+  border-radius: 0;
+  clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+  color: var(--git-conflicted-mark);
 }
 
 .explorer-row--error {

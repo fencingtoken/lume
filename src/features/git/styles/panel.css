@@ -349,19 +349,19 @@
 }
 
 .git-group__dot--added {
-  background: var(--git-added);
+  background: var(--git-added-mark);
 }
 
 .git-group__dot--modified {
-  background: var(--git-modified);
+  background: var(--git-modified-mark);
 }
 
 .git-group__dot--untracked {
-  background: var(--git-untracked);
+  background: var(--git-untracked-mark);
 }
 
 .git-group__dot--conflicted {
-  background: var(--git-conflicted);
+  background: var(--git-conflicted-mark);
 }
 
 .git-group__label {

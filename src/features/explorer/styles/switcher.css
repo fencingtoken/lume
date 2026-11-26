@@ -125,7 +125,7 @@
   height: 4px;
   flex: 0 0 auto;
   border-radius: 50%;
-  background: var(--git-modified);
+  background: var(--git-modified-mark);
 }
 
 .ws-switcher__chevron {
@@ -256,7 +256,7 @@
   height: 4px;
   flex: 0 0 auto;
   border-radius: 50%;
-  background: var(--git-modified);
+  background: var(--git-modified-mark);
 }
 
 .ws-switcher-item__path {

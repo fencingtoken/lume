@@ -143,6 +143,19 @@
   --git-deleted: #e08c82;
   --git-untracked: #7fb3c9;
   --git-conflicted: #d79ac9;
+  /* Status marks: fills for dots, status-letter badges and other non-text
+     status shapes (WCAG 1.4.11: >= 3:1 on every row background up to
+     --surface-3 and --accent-soft). Brighter and more saturated than the
+     --git-* text colours: amber, green, red, blue, purple, teal, each at its
+     own lightness so pairs stay apart under protanopia and deuteranopia. --git-mark-ink is the badge letter on them (>= 4.5:1).
+     Checked by src/styles/gitMarks.test.ts. */
+  --git-modified-mark: #ffc670;
+  --git-added-mark: #50bb6d;
+  --git-deleted-mark: #da4b48;
+  --git-untracked-mark: #85c4ff;
+  --git-conflicted-mark: #be7cdb;
+  --git-renamed-mark: #339797;
+  --git-mark-ink: #0e1015;
   --diff-add-bg: rgb(105 180 125 / 0.12);
   --diff-add-word: rgb(105 180 125 / 0.28);
   --diff-del-bg: rgb(224 120 110 / 0.1);
@@ -249,6 +262,13 @@
   --scrollbar: #2b303a;
   --scrollbar-hover: #3a414e;
   --shadow-rgb: 0 0 0;
+  --git-modified-mark: #ffc670;
+  --git-added-mark: #50bb6d;
+  --git-deleted-mark: #da4b48;
+  --git-untracked-mark: #85c4ff;
+  --git-conflicted-mark: #be7cdb;
+  --git-renamed-mark: #339797;
+  --git-mark-ink: #0e1015;
   --code-bg: #101218;
   --code-gutter: #171a21;
   --md-code-bg: #171b22;
@@ -299,6 +319,13 @@
   --git-deleted: #e08b8b;
   --git-untracked: #7fb8d9;
   --git-conflicted: #c99ae0;
+  --git-modified-mark: #ffc670;
+  --git-added-mark: #50bb6d;
+  --git-deleted-mark: #da4b48;
+  --git-untracked-mark: #85c4ff;
+  --git-conflicted-mark: #be7cdb;
+  --git-renamed-mark: #339797;
+  --git-mark-ink: #0b0f14;
   --diff-add-bg: rgb(103 185 137 / 0.12);
   --diff-add-word: rgb(103 185 137 / 0.26);
   --diff-del-bg: rgb(224 122 122 / 0.1);
@@ -357,6 +384,15 @@
   --git-deleted: #a4463d;
   --git-untracked: #43687c;
   --git-conflicted: #944789;
+  /* Status marks (see :root): white letters, so the fills stay at or below
+     the lightness that keeps 4.5:1 for the letter and >= 3:1 on the rows. */
+  --git-modified-mark: #b85902;
+  --git-added-mark: #298646;
+  --git-deleted-mark: #a51f1e;
+  --git-untracked-mark: #1b6ab6;
+  --git-conflicted-mark: #702c84;
+  --git-renamed-mark: #036262;
+  --git-mark-ink: #ffffff;
   --diff-add-bg: rgb(63 122 77 / 0.1);
   --diff-add-word: rgb(63 122 77 / 0.22);
   --diff-del-bg: rgb(174 79 69 / 0.08);
@@ -420,6 +456,15 @@
   --git-deleted: #a5483f;
   --git-untracked: #396b83;
   --git-conflicted: #8f4a86;
+  /* Status marks (see :root): white letters, so the fills stay at or below
+     the lightness that keeps 4.5:1 for the letter and >= 3:1 on the rows. */
+  --git-modified-mark: #b85902;
+  --git-added-mark: #298646;
+  --git-deleted-mark: #a51f1e;
+  --git-untracked-mark: #1b6ab6;
+  --git-conflicted-mark: #702c84;
+  --git-renamed-mark: #036262;
+  --git-mark-ink: #ffffff;
   --diff-add-bg: rgb(47 125 74 / 0.09);
   --diff-add-word: rgb(47 125 74 / 0.2);
   --diff-del-bg: rgb(176 82 72 / 0.08);

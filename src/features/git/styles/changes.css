@@ -246,7 +246,8 @@
   text-align: right;
 }
 
-/* Compact status badge after the filename: the file type leads the row. */
+/* Compact status badge after the filename: the file type leads the row.
+   Fill and letter use the status mark tokens, as in the file tree. */
 .git-status-badge {
   display: inline-flex;
   align-items: center;
@@ -264,33 +265,33 @@
 }
 
 .git-status-badge--modified {
-  background: var(--git-modified);
-  color: var(--bg);
+  background: var(--git-modified-mark);
+  color: var(--git-mark-ink);
 }
 
 .git-status-badge--added {
-  background: var(--git-added);
-  color: var(--bg);
+  background: var(--git-added-mark);
+  color: var(--git-mark-ink);
 }
 
 .git-status-badge--deleted {
-  background: var(--git-deleted);
-  color: var(--bg);
+  background: var(--git-deleted-mark);
+  color: var(--git-mark-ink);
 }
 
 .git-status-badge--untracked {
-  background: var(--git-untracked);
-  color: var(--bg);
+  background: var(--git-untracked-mark);
+  color: var(--git-mark-ink);
 }
 
 .git-status-badge--renamed {
-  background: var(--syn-type);
-  color: var(--bg);
+  background: var(--git-renamed-mark);
+  color: var(--git-mark-ink);
 }
 
 .git-status-badge--conflicted {
-  background: var(--git-conflicted);
-  color: var(--bg);
+  background: var(--git-conflicted-mark);
+  color: var(--git-mark-ink);
 }
 
 .git-row__actions {
