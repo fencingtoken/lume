@@ -1,7 +1,8 @@
 import type { StateCreator } from "zustand";
 import type { GitCommitResult, GitInfo, GitStatusEntry } from "@/types";
 import { api } from "@/lib/ipc";
-import { stableGitInfo, stableGitStatus } from "@/store/storeHelpers";
+import { stableGitInfo } from "@/store/storeHelpers";
+import { refreshedRootStatuses } from "@/store/gitEntries";
 import type { AppState } from "@/store/appState";
 import type { GitWriteOptions } from "@/store/types";
 import { bumpRefreshToken, gitWriteTarget, rootsOf } from "@/store/workspaceRoots";
@@ -66,7 +67,6 @@ export const createGitSlice: StateCreator<AppState, [], [], GitSlice> = (set, ge
       }),
     );
     if (gitRequests[targetId] !== requestId) return;
-    const mergedStatus = results.flatMap((entry) => entry.status);
     const primary = results[0] ?? null;
     // A refresh follows every filesystem batch and usually reports what is
     // already shown: unchanged values keep their identity so the explorer, the
@@ -74,21 +74,28 @@ export const createGitSlice: StateCreator<AppState, [], [], GitSlice> = (set, ge
     set((state) => {
       let rootGitInfo = state.rootGitInfo;
       let rootGitStatus = state.rootGitStatus;
-      for (const entry of results) {
+      // Unchanged rows keep their objects, so the Changes pane re-renders only
+      // the rows a stage / unstage actually moved (see gitEntries.ts).
+      const statuses = refreshedRootStatuses(
+        state.rootGitStatus,
+        state.gitStatus[targetId],
+        results.map((entry) => ({ id: entry.root.id, status: entry.status })),
+      );
+      results.forEach((entry, index) => {
         const id = entry.root.id;
         const info = stableGitInfo(state.rootGitInfo[id], entry.info);
         if (info !== state.rootGitInfo[id]) {
           if (rootGitInfo === state.rootGitInfo) rootGitInfo = { ...state.rootGitInfo };
           rootGitInfo[id] = info;
         }
-        const status = stableGitStatus(state.rootGitStatus[id], entry.status);
+        const status = statuses.byRoot[index];
         if (status !== state.rootGitStatus[id]) {
           if (rootGitStatus === state.rootGitStatus) rootGitStatus = { ...state.rootGitStatus };
           rootGitStatus[id] = status;
         }
-      }
+      });
       const workspaceInfo = stableGitInfo(state.gitInfo[targetId], primary?.info ?? null);
-      const workspaceStatus = stableGitStatus(state.gitStatus[targetId], mergedStatus);
+      const workspaceStatus = statuses.merged;
       let workspacesChanged = false;
       const workspaces = state.workspaces.map((item) => {
         if (item.id !== targetId) return item;

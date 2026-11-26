@@ -1,11 +1,23 @@
-import { useLayoutEffect, useMemo, useRef, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import {
+  createContext,
+  memo,
+  useContext,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+  type MouseEvent,
+} from "react";
 import clsx from "clsx";
 import { ChevronRight, Minus, Plus, Trash2, Undo2 } from "lucide-react";
 import type { GitStatusEntry } from "@/types";
 import { useT } from "@/i18n";
 import { FileTypeIcon } from "@/ui/FileTypeIcon";
 import { fileDir, STATUS_LABEL_KEY, STATUS_LETTER } from "./diffModel";
-import { buildGitTree, filesInNode, type GitTreeDir, type GitTreeFile, type GitTreeNode } from "./gitTree";
+import { filesInNode, type GitTreeDir, type GitTreeFile, type GitTreeNode } from "./gitTree";
+import { cachedGitTree, stabilizeTree } from "./gitTreeReuse";
 import { LineIcon } from "@/ui/icon";
 import { useReducedMotion } from "@/hooks/useMotion";
 import { captureStaging, playStaging } from "./stagingFlip";
@@ -20,6 +32,8 @@ interface ChangesSectionProps {
   section: GitSectionId;
   label: string;
   entries: GitStatusEntry[];
+  /** Repository root the rows belong to; handed back with every action. */
+  rootPath: string;
   mode: GitChangesMode;
   /** Expansion key (section + ":" + folder path) -> open state. Defaults to open. */
   expanded: Record<string, boolean>;
@@ -28,10 +42,10 @@ interface ChangesSectionProps {
   onOpen: (entry: GitStatusEntry) => void;
   onContextMenu: (event: MouseEvent, entry: GitStatusEntry) => void;
   /** Files is always concrete files (folders are expanded by the caller). */
-  onAction: (action: GitRowAction, files: GitTreeFile[]) => void;
+  onAction: (action: GitRowAction, files: GitTreeFile[], rootPath: string) => void;
   /** Section-wide action on the group header (stage all / unstage all). */
-  onSectionStage?: () => void;
-  onSectionUnstage?: () => void;
+  onSectionStage?: (entries: GitStatusEntry[], rootPath: string) => void;
+  onSectionUnstage?: (entries: GitStatusEntry[], rootPath: string) => void;
 }
 
 interface ActionSpec {
@@ -42,38 +56,228 @@ interface ActionSpec {
   danger?: boolean;
 }
 
-function ActionButton({
+/**
+ * Row callbacks shared by every row of a section. The object never changes
+ * identity (it reads the latest section props), so memoized rows only render
+ * when their own entry, depth or expansion changes.
+ */
+interface RowApi {
+  open: (entry: GitStatusEntry) => void;
+  contextMenu: (event: MouseEvent<HTMLElement>, entry: GitStatusEntry) => void;
+  toggleDir: (key: string) => void;
+  trigger: (event: MouseEvent<HTMLButtonElement>, action: GitRowAction, files: GitTreeFile[]) => void;
+}
+
+/**
+ * The write-busy flag of the section. Row buttons own no disabled prop: the
+ * section writes `disabled` on its buttons when busy flips and a new button
+ * copies it on mount, so a stage request does not re-render 600 buttons twice.
+ */
+const BusyContext = createContext<{ readonly current: boolean }>({ current: false });
+
+const ActionButton = memo(function ActionButton({
   spec,
   folder,
-  busy,
   onTrigger,
 }: {
   spec: ActionSpec;
   folder: boolean;
-  busy: boolean;
   onTrigger: (event: MouseEvent<HTMLButtonElement>) => void;
 }) {
+  const busy = useContext(BusyContext);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (buttonRef.current) buttonRef.current.disabled = busy.current;
+  }, [busy]);
   const Icon = spec.danger ? Trash2 : spec.icon;
   return (
     <button
+      ref={buttonRef}
       type="button"
       className={clsx("git-row__action", spec.danger && "is-danger")}
       data-action={spec.action}
       data-scope={folder ? "folder" : "file"}
       aria-label={folder ? spec.folderLabel : spec.label}
       title={folder ? spec.folderLabel : spec.label}
-      disabled={busy}
       onClick={onTrigger}
     >
       <LineIcon icon={Icon} size={12} aria-hidden="true" />
     </button>
   );
+});
+
+/** The action slot is always laid out (never overlaid) so status, path and
+ * folder counts never sit underneath a hover control. */
+function RowActions({
+  node,
+  folder,
+  actions,
+  api,
+}: {
+  node: GitTreeNode;
+  folder: boolean;
+  actions: ActionSpec[];
+  api: RowApi;
+}) {
+  // Folder file lists are collected on click; building them for every folder
+  // on every render cost O(files x depth) per keystroke in the composer.
+  return (
+    <span className={clsx("git-row__actions", actions.length === 0 && "is-empty")}>
+      {actions.map((spec) => (
+        <ActionButton
+          key={spec.action}
+          spec={spec}
+          folder={folder}
+          onTrigger={(event) => api.trigger(event, spec.action, filesInNode(node))}
+        />
+      ))}
+    </span>
+  );
 }
 
-export function ChangesSection({
+const FileRow = memo(function FileRow({
+  entry,
+  depth,
+  actions,
+  api,
+}: {
+  entry: GitStatusEntry;
+  depth: number;
+  actions: ActionSpec[];
+  api: RowApi;
+}) {
+  const t = useT();
+  const name = entry.relPath.slice(entry.relPath.lastIndexOf("/") + 1);
+  const dir = fileDir(entry.relPath);
+  const statusLabel = t(STATUS_LABEL_KEY[entry.status]);
+  return (
+    <div
+      className="git-row git-tree__file"
+      data-git-row
+      data-rel-path={entry.relPath}
+      data-status={entry.status}
+      data-staged={entry.staged ? "true" : "false"}
+      role="button"
+      tabIndex={0}
+      aria-label={entry.relPath + " — " + statusLabel}
+      title={entry.relPath + " — " + statusLabel}
+      style={{ paddingLeft: 20 + depth * 14 } as CSSProperties}
+      onClick={() => api.open(entry)}
+      onKeyDown={(event) => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        // Enter/Space on a nested stage/discard button must activate that
+        // button, not open the diff (preventDefault here cancelled its click).
+        if (event.target !== event.currentTarget) return;
+        event.preventDefault();
+        api.open(entry);
+      }}
+      onContextMenu={(event) => api.contextMenu(event, entry)}
+    >
+      <FileTypeIcon name={name} size={18} className="git-row__icon" />
+      <span className="git-row__name">{name}</span>
+      <span
+        className={"git-status-badge git-status-badge--" + entry.status}
+        role="img"
+        aria-label={statusLabel}
+        title={statusLabel}
+      >
+        {STATUS_LETTER[entry.status]}
+      </span>
+      <span className="git-row__path" title={dir || undefined} aria-hidden="true">
+        {dir}
+      </span>
+      <RowActions
+        node={{ kind: "file", name, relPath: entry.relPath, entry }}
+        folder={false}
+        actions={actions}
+        api={api}
+      />
+    </div>
+  );
+});
+
+function fileKey(entry: GitStatusEntry): string {
+  return entry.relPath + ":" + entry.staged + ":" + entry.status;
+}
+
+const DirRow = memo(function DirRow({
+  node,
+  depth,
+  section,
+  expanded,
+  actions,
+  api,
+}: {
+  node: GitTreeDir;
+  depth: number;
+  section: GitSectionId;
+  expanded: Record<string, boolean>;
+  actions: ActionSpec[];
+  api: RowApi;
+}) {
+  const t = useT();
+  const key = section + ":" + node.path;
+  const open = expanded[key] ?? true;
+  const statuses = node.statuses.map((status) => t(STATUS_LABEL_KEY[status])).join(" / ");
+  const summary =
+    node.count === 1
+      ? t("git.folderStatusOne", { statuses })
+      : t("git.folderStatus", { count: node.count, statuses });
+  return (
+    <div className="git-tree__dir" data-dir={node.path} data-statuses={node.statuses.join(",")}>
+      <div className="git-tree__dir-row">
+        <button
+          type="button"
+          data-git-row
+          data-dir-toggle
+          className="git-tree__dir-main"
+          aria-expanded={open}
+          aria-label={node.name + " — " + summary}
+          title={node.path + " — " + summary}
+          onClick={() => api.toggleDir(key)}
+          style={{ paddingLeft: 4 + depth * 14 } as CSSProperties}
+        >
+          <LineIcon
+            icon={ChevronRight}
+            size={12}
+            className={clsx("git-tree__chevron", open && "is-open")}
+            aria-hidden="true"
+          />
+          <FileTypeIcon name={node.name} isDir expanded={open} size={18} />
+          <span className="git-tree__dir-name">{node.name}</span>
+          <span className="git-tree__count" aria-hidden="true">
+            {node.count}
+          </span>
+        </button>
+        <RowActions node={node} folder actions={actions} api={api} />
+      </div>
+      {open ? (
+        <div className="git-tree__children" role="group">
+          {node.dirs.map((child) => (
+            <DirRow
+              key={section + ":" + child.path}
+              node={child}
+              depth={depth + 1}
+              section={section}
+              expanded={expanded}
+              actions={actions}
+              api={api}
+            />
+          ))}
+          {node.files.map((child) => (
+            <FileRow key={fileKey(child.entry)} entry={child.entry} depth={depth + 1} actions={actions} api={api} />
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+});
+
+export const ChangesSection = memo(function ChangesSection({
   section,
   label,
   entries,
+  rootPath,
   mode,
   expanded,
   busy,
@@ -90,8 +294,46 @@ export function ChangesSection({
   // Staging FLIP: positions are captured on intent; the first commit whose rows
   // differ plays one slide for the whole list (see stagingFlip.ts).
   useLayoutEffect(() => playStaging(reduced));
-  // Only the active layout is built; both are cheap to rebuild on a toggle.
-  const tree = useMemo(() => (mode === "flat" ? [] : buildGitTree(entries)), [entries, mode]);
+
+  // Rows read the latest props through one stable object (see RowApi).
+  const latest = useRef({ busy, reduced, rootPath, onToggleDir, onOpen, onContextMenu, onAction });
+  useLayoutEffect(() => {
+    latest.current = { busy, reduced, rootPath, onToggleDir, onOpen, onContextMenu, onAction };
+  });
+  // See BusyContext: one DOM pass instead of a render of every row button.
+  const busyRef = useRef(busy);
+  useLayoutEffect(() => {
+    busyRef.current = busy;
+    const buttons = treeRef.current?.querySelectorAll<HTMLButtonElement>(".git-row__action") ?? [];
+    for (const button of Array.from(buttons)) button.disabled = busy;
+  }, [busy]);
+  const [api] = useState<RowApi>(() => ({
+    open: (entry) => latest.current.onOpen(entry),
+    contextMenu: (event, entry) => {
+      // The menu's Stage / Unstage runs later; capture where rows are now.
+      captureStaging(event.currentTarget, latest.current.reduced);
+      latest.current.onContextMenu(event, entry);
+    },
+    toggleDir: (key) => latest.current.onToggleDir(key),
+    trigger: (event, action, files) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const current = latest.current;
+      if (current.busy || files.length === 0) return;
+      captureStaging(event.currentTarget, current.reduced);
+      current.onAction(action, files, current.rootPath);
+    },
+  }));
+
+  // Only the active layout is built. Unchanged folders and files keep their
+  // node objects across status refreshes so their rows skip rendering.
+  const previousTree = useRef<GitTreeNode[]>([]);
+  const tree = useMemo(() => {
+    if (mode === "flat") return [];
+    const next = stabilizeTree(previousTree.current, cachedGitTree(entries));
+    previousTree.current = next;
+    return next;
+  }, [entries, mode]);
   const flatEntries = useMemo(
     () =>
       mode === "flat"
@@ -120,143 +362,6 @@ export function ChangesSection({
     }
     return [];
   }, [section, t]);
-
-  const trigger = (
-    event: MouseEvent<HTMLButtonElement>,
-    action: GitRowAction,
-    files: GitTreeFile[],
-  ) => {
-    event.preventDefault();
-    event.stopPropagation();
-    if (busy || files.length === 0) return;
-    captureStaging(event.currentTarget, reduced);
-    onAction(action, files);
-  };
-
-  /** The action slot is always laid out (never overlaid) so status, path and
-   * folder counts never sit underneath a hover control. */
-  const renderActions = (node: GitTreeNode, folder: boolean) => {
-    // Folder file lists are collected on click; building them for every folder
-    // on every render cost O(files x depth) per keystroke in the composer.
-    return (
-      <span className={clsx("git-row__actions", actions.length === 0 && "is-empty")}>
-        {actions.map((spec) => (
-          <ActionButton
-            key={spec.action}
-            spec={spec}
-            folder={folder}
-            busy={busy}
-            onTrigger={(event) => trigger(event, spec.action, filesInNode(node))}
-          />
-        ))}
-      </span>
-    );
-  };
-
-  const folderSummary = (dir: GitTreeDir): string => {
-    const statuses = dir.statuses.map((status) => t(STATUS_LABEL_KEY[status])).join(" / ");
-    return dir.count === 1
-      ? t("git.folderStatusOne", { statuses })
-      : t("git.folderStatus", { count: dir.count, statuses });
-  };
-
-  const renderFileRow = (entry: GitStatusEntry, depth: number) => {
-    const name = entry.relPath.slice(entry.relPath.lastIndexOf("/") + 1);
-    const dir = fileDir(entry.relPath);
-    const statusLabel = t(STATUS_LABEL_KEY[entry.status]);
-    return (
-      <div
-        key={entry.relPath + ":" + entry.staged + ":" + entry.status}
-        className="git-row git-tree__file"
-        data-git-row
-        data-rel-path={entry.relPath}
-        data-status={entry.status}
-        data-staged={entry.staged ? "true" : "false"}
-        role="button"
-        tabIndex={0}
-        aria-label={entry.relPath + " — " + statusLabel}
-        title={entry.relPath + " — " + statusLabel}
-        style={{ paddingLeft: 20 + depth * 14 } as CSSProperties}
-        onClick={() => onOpen(entry)}
-        onKeyDown={(event) => {
-          if (event.key !== "Enter" && event.key !== " ") return;
-          // Enter/Space on a nested stage/discard button must activate that
-          // button, not open the diff (preventDefault here cancelled its click).
-          if (event.target !== event.currentTarget) return;
-          event.preventDefault();
-          onOpen(entry);
-        }}
-        onContextMenu={(event) => {
-          // The menu's Stage / Unstage runs later; capture where rows are now.
-          captureStaging(event.currentTarget, reduced);
-          onContextMenu(event, entry);
-        }}
-      >
-        <FileTypeIcon name={name} size={18} className="git-row__icon" />
-        <span className="git-row__name">{name}</span>
-        <span
-          className={"git-status-badge git-status-badge--" + entry.status}
-          role="img"
-          aria-label={statusLabel}
-          title={statusLabel}
-        >
-          {STATUS_LETTER[entry.status]}
-        </span>
-        <span className="git-row__path" title={dir || undefined} aria-hidden="true">
-          {dir}
-        </span>
-        {renderActions({ kind: "file", name, relPath: entry.relPath, entry }, false)}
-      </div>
-    );
-  };
-
-  const renderNode = (node: GitTreeNode, depth: number): ReactNode => {
-    if (node.kind === "file") return renderFileRow(node.entry, depth);
-
-    const key = section + ":" + node.path;
-    const open = expanded[key] ?? true;
-    return (
-      <div
-        className="git-tree__dir"
-        key={key}
-        data-dir={node.path}
-        data-statuses={node.statuses.join(",")}
-      >
-        <div className="git-tree__dir-row">
-          <button
-            type="button"
-            data-git-row
-            data-dir-toggle
-            className="git-tree__dir-main"
-            aria-expanded={open}
-            aria-label={node.name + " — " + folderSummary(node)}
-            title={node.path + " — " + folderSummary(node)}
-            onClick={() => onToggleDir(key)}
-            style={{ paddingLeft: 4 + depth * 14 } as CSSProperties}
-          >
-            <LineIcon
-              icon={ChevronRight}
-              size={12}
-              className={clsx("git-tree__chevron", open && "is-open")}
-              aria-hidden="true"
-            />
-            <FileTypeIcon name={node.name} isDir expanded={open} size={18} />
-            <span className="git-tree__dir-name">{node.name}</span>
-            <span className="git-tree__count" aria-hidden="true">
-              {node.count}
-            </span>
-          </button>
-          {renderActions(node, true)}
-        </div>
-        {open ? (
-          <div className="git-tree__children" role="group">
-            {node.dirs.map((child) => renderNode(child, depth + 1))}
-            {node.files.map((child) => renderNode(child, depth + 1))}
-          </div>
-        ) : null}
-      </div>
-    );
-  };
 
   const onTreeKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
@@ -303,7 +408,7 @@ export function ChangesSection({
               event.preventDefault();
               event.stopPropagation();
               captureStaging(event.currentTarget, reduced);
-              onSectionUnstage();
+              onSectionUnstage(entries, rootPath);
             }}
           >
             <LineIcon icon={Minus} size={12} aria-hidden="true" />
@@ -321,7 +426,7 @@ export function ChangesSection({
               event.preventDefault();
               event.stopPropagation();
               captureStaging(event.currentTarget, reduced);
-              onSectionStage();
+              onSectionStage(entries, rootPath);
             }}
           >
             <LineIcon icon={Plus} size={12} aria-hidden="true" />
@@ -339,10 +444,28 @@ export function ChangesSection({
         onKeyDown={onTreeKeyDown}
         onDragStart={(event) => event.preventDefault()}
       >
-        {mode === "flat"
-          ? flatEntries.map((entry) => renderFileRow(entry, 0))
-          : tree.map((node) => renderNode(node, 0))}
+        <BusyContext.Provider value={busyRef}>
+          {mode === "flat"
+            ? flatEntries.map((entry) => (
+                <FileRow key={fileKey(entry)} entry={entry} depth={0} actions={actions} api={api} />
+              ))
+            : tree.map((node) =>
+                node.kind === "file" ? (
+                  <FileRow key={fileKey(node.entry)} entry={node.entry} depth={0} actions={actions} api={api} />
+                ) : (
+                  <DirRow
+                    key={section + ":" + node.path}
+                    node={node}
+                    depth={0}
+                    section={section}
+                    expanded={expanded}
+                    actions={actions}
+                    api={api}
+                  />
+                ),
+              )}
+        </BusyContext.Provider>
       </div>
     </section>
   );
-}
+});

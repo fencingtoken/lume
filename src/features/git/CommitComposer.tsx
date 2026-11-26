@@ -1,4 +1,4 @@
-import { useMemo, useState, type KeyboardEvent } from "react";
+import { memo, useMemo, useState, type KeyboardEvent } from "react";
 import clsx from "clsx";
 import { Check, CircleAlert, GitCommitHorizontal, Minus, Plus } from "lucide-react";
 import { useT } from "@/i18n";
@@ -28,8 +28,10 @@ interface CommitComposerProps {
 /**
  * Commit composer pinned below the Changes tree. The button is disabled until
  * there is both a message and a staged change; Cmd/Ctrl+Enter commits.
+ * Memoized: the panel passes stable callbacks, so it only renders when its
+ * own message, count or busy state changes.
  */
-export function CommitComposer({
+export const CommitComposer = memo(function CommitComposer({
   message,
   onMessageChange,
   stagedCount,
@@ -142,4 +144,4 @@ export function CommitComposer({
       )}
     </div>
   );
-}
+});

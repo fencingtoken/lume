@@ -1,4 +1,4 @@
-import { animationsDone, baseUrl, frames, getBrowser, quiet, shot as takeShot, until } from "./harness.mjs";
+import { animationsDone, baseUrl, frames, getBrowser, quiet, shot as takeShot, storeImport, until } from "./harness.mjs";
 
 /**
  * Git working-tree write workflow e2e (task-31).
@@ -366,6 +366,66 @@ await step("collapsing a folder survives a refresh", async () => {
       "docs did not expand",
     ),
   );
+});
+
+await step("row buttons mounted while a write is busy start disabled and re-enable after", async () => {
+  // Row buttons get `disabled` from a layout effect, not a prop; a folder
+  // expanded mid-write must still mount disabled buttons.
+  const docs = dirNode("untracked", "docs");
+  const toggle = docs.locator("> .git-tree__dir-row > [data-dir-toggle]");
+  const buttonStates = () =>
+    docs.locator(".git-row__action").evaluateAll((buttons) => buttons.map((button) => button.disabled));
+  await toggle.click();
+  await until(async () =>
+    assert((await docs.locator("> .git-tree__children").count()) === 0, "docs did not collapse"),
+  );
+  // Hold the next stage request until the test releases it.
+  await page.evaluate(
+    "(async () => { const { useAppStore } = await import(" + storeImport + ");" +
+      " const original = useAppStore.getState().stageGit;" +
+      " useAppStore.setState({ stageGit: async (...args) => {" +
+      "   await new Promise((resolve) => { window.__lumeReleaseStage = resolve; });" +
+      "   useAppStore.setState({ stageGit: original });" +
+      "   return original(...args);" +
+      " } }); })()",
+  );
+  await frames(page);
+  try {
+    await rowAction("changes", "README.md", "stage");
+    await until(async () =>
+      assert(
+        await page.evaluate(() => typeof window.__lumeReleaseStage === "function"),
+        "stage request was not held",
+      ),
+    );
+    await until(async () => {
+      const states = await buttonStates();
+      assert(states.length > 0 && states.every(Boolean), "folder button not disabled while busy: " + JSON.stringify(states));
+    });
+    await toggle.click();
+    await until(async () =>
+      assert((await docs.locator("> .git-tree__children .git-tree__file").count()) > 0, "docs did not expand"),
+    );
+    const mounted = await docs.locator("> .git-tree__children .git-row__action").evaluateAll((buttons) =>
+      buttons.map((button) => button.disabled),
+    );
+    assert(mounted.length > 0 && mounted.every(Boolean), "buttons mounted while busy are enabled: " + JSON.stringify(mounted));
+  } finally {
+    // Never leave the write held (or the hook installed) for later steps.
+    await page.evaluate(() => window.__lumeReleaseStage?.());
+  }
+  await waitVisible(fileRow("staged", "README.md"));
+  await until(async () => {
+    const states = await buttonStates();
+    assert(states.length > 0 && states.every((value) => !value), "buttons stayed disabled after the write: " + JSON.stringify(states));
+  });
+  // Put README.md back so the following steps start from the seeded state.
+  await page.evaluate(
+    "(async () => { const { useAppStore } = await import(" + storeImport + ");" +
+      " delete window.__lumeReleaseStage; await useAppStore.getState().unstageGit(['README.md']); })()",
+  );
+  await waitVisible(fileRow("changes", "README.md"));
+  await page.locator(".git-toast").first().waitFor({ state: "detached", timeout: 8000 }).catch(() => {});
 });
 
 await step("stage a changed file and move it into Staged", async () => {

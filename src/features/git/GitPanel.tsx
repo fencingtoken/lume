@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
 import {
   ArrowDown,
@@ -38,7 +38,7 @@ import { Menu, type MenuEntry } from "@/ui/Menu";
 import { buildCommitPatch, commitAuthorTime, shortCommitHash } from "./commitActions";
 import { useGitCopy } from "./useGitCopy";
 import { ChangesSection, type GitRowAction, type GitSectionId } from "./ChangesTree";
-import { buildGitTree } from "./gitTree";
+import { cachedGitTree } from "./gitTreeReuse";
 import { CommitRefs } from "./CommitRefs";
 import { CommitComposer, type CommitRootOption } from "./CommitComposer";
 import { DiscardDialog, type DiscardRequest } from "./DiscardDialog";
@@ -85,6 +85,19 @@ function errorMessage(error: unknown): string {
 }
 
 const EMPTY_STATUS: GitStatusEntry[] = [];
+
+/**
+ * A callback with a fixed identity that always runs the latest closure. Memoized
+ * sections and the composer receive these, so panel re-renders (busy flag,
+ * refresh spinner, composer typing) do not re-render 300 change rows.
+ */
+function useStableHandler<A extends unknown[], R>(handler: (...args: A) => R): (...args: A) => R {
+  const ref = useRef(handler);
+  useLayoutEffect(() => {
+    ref.current = handler;
+  });
+  return useCallback((...args: A) => ref.current(...args), []);
+}
 
 interface GroupedStatuses {
   staged: GitStatusEntry[];
@@ -280,14 +293,14 @@ export function GitPanel() {
         ["untracked", groups.untracked],
         ["conflicted", groups.conflicted],
       ] as const) {
-        const walk = (nodes: ReturnType<typeof buildGitTree>) => {
+        const walk = (nodes: ReturnType<typeof cachedGitTree>) => {
           for (const node of nodes) {
             if (node.kind !== "dir") continue;
             keys.add(section + ":" + node.path);
             walk(node.dirs);
           }
         };
-        walk(buildGitTree(entries));
+        walk(cachedGitTree(entries));
       }
     }
     return keys;
@@ -378,7 +391,7 @@ export function GitPanel() {
     }
   };
 
-  const handleAction = (action: GitRowAction, files: GitTreeFile[], rootPath: string) => {
+  const handleAction = useStableHandler((action: GitRowAction, files: GitTreeFile[], rootPath: string) => {
     const paths = Array.from(new Set(files.map((file) => file.relPath)));
     if (paths.length === 0) return;
     if (action === "discard") {
@@ -405,10 +418,10 @@ export function GitPanel() {
         await unstageGit(paths, { workspaceId: workspace?.id, rootPath });
       }
     }, success);
-  };
+  });
 
   /** Section header actions operate only on the section/root the row belongs to. */
-  const stageSection = (sectionEntries: GitStatusEntry[], rootPath: string) => {
+  const stageSection = useStableHandler((sectionEntries: GitStatusEntry[], rootPath: string) => {
     const paths = sectionEntries
       .filter((entry) => !entry.staged && entry.status !== "conflicted")
       .map((entry) => entry.relPath);
@@ -417,9 +430,9 @@ export function GitPanel() {
       () => stageGit(paths, { workspaceId: workspace?.id, rootPath }),
       countMessage("git.stageAllSuccessOne", "git.stageAllSuccess", paths.length),
     );
-  };
+  });
 
-  const unstageSection = (sectionEntries: GitStatusEntry[], rootPath: string) => {
+  const unstageSection = useStableHandler((sectionEntries: GitStatusEntry[], rootPath: string) => {
     const paths = sectionEntries
       .filter((entry) => entry.staged && entry.status !== "conflicted")
       .map((entry) => entry.relPath);
@@ -428,7 +441,7 @@ export function GitPanel() {
       () => unstageGit(paths, { workspaceId: workspace?.id, rootPath }),
       countMessage("git.unstageAllSuccessOne", "git.unstageAllSuccess", paths.length),
     );
-  };
+  });
 
   const confirmDiscard = () => {
     const request = discardRequest;
@@ -449,7 +462,7 @@ export function GitPanel() {
     );
   };
 
-  const commit = () => {
+  const commit = useStableHandler(() => {
     const root = activeCommitRoot;
     const message = commitMessage.trim();
     if (!root || !message || stagedCount === 0 || writeBusy) return;
@@ -466,11 +479,11 @@ export function GitPanel() {
       undefined,
       true,
     );
-  };
+  });
 
-  const toggleDir = (key: string) => {
+  const toggleDir = useCallback((key: string) => {
     setExpandedDirs((current) => ({ ...current, [key]: !(current[key] ?? true) }));
-  };
+  }, []);
 
   const filteredHistory = useMemo(() => {
     const query = filter.trim().toLowerCase();
@@ -495,16 +508,21 @@ export function GitPanel() {
     void refreshGit(workspaceId).finally(() => setRefreshing(false));
   };
 
-  const openEntry = (entry: GitStatusEntry) => {
+  const openEntry = useStableHandler((entry: GitStatusEntry) => {
     // Passing the active workspace id keeps multi-root diffs in the group's tab
     // set; the store resolves the owning root for the relative path.
     openDiff(entry.path, entry.status, undefined, workspace?.id);
-  };
+  });
 
-  const handleContext = (event: React.MouseEvent, entry: GitStatusEntry) => {
+  const handleContext = useCallback((event: React.MouseEvent, entry: GitStatusEntry) => {
     event.preventDefault();
     setMenu({ x: event.clientX, y: event.clientY, entry });
-  };
+  }, []);
+
+  const changeCommitMessage = useStableHandler((value: string) => {
+    setCommitMessage(value);
+    if (writeError) setWriteError(null);
+  });
 
   const menuItems: MenuEntry[] = menu
     ? [
@@ -689,15 +707,16 @@ export function GitPanel() {
         section={section}
         label={label}
         entries={groupEntries}
+        rootPath={rootPath}
         mode={changesView}
         expanded={expandedDirs}
         busy={writeBusy}
         onToggleDir={toggleDir}
         onOpen={openEntry}
         onContextMenu={handleContext}
-        onAction={(action, files) => handleAction(action, files, rootPath)}
-        onSectionStage={() => stageSection(groupEntries, rootPath)}
-        onSectionUnstage={() => unstageSection(groupEntries, rootPath)}
+        onAction={handleAction}
+        onSectionStage={stageSection}
+        onSectionUnstage={unstageSection}
       />
     );
   };
@@ -1083,10 +1102,7 @@ export function GitPanel() {
       {tab === "changes" && isRepo ? (
         <CommitComposer
           message={commitMessage}
-          onMessageChange={(value) => {
-            setCommitMessage(value);
-            if (writeError) setWriteError(null);
-          }}
+          onMessageChange={changeCommitMessage}
           stagedCount={stagedCount}
           busy={writeBusy}
           error={writeError}
