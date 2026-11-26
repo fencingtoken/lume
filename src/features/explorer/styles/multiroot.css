@@ -18,6 +18,8 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--font-mono);
+  /* Even line box (14 / 16 / 18px) beside the 18px folder count. */
+  line-height: calc(2 * var(--fs-11) - 6px);
 }
 
 .explorer-multiroot__count {

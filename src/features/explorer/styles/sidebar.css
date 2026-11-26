@@ -33,6 +33,8 @@
   white-space: nowrap;
   text-overflow: ellipsis;
   font-size: var(--fs-11);
+  /* Even line box (14 / 16 / 18px) centered in the 24px head row. */
+  line-height: calc(2 * var(--fs-11) - 6px);
   font-weight: 600;
   letter-spacing: var(--tracking-label);
   text-transform: uppercase;

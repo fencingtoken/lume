@@ -91,7 +91,9 @@
   padding: 0 2px;
   color: var(--text-3);
   font-size: var(--fs-11);
-  line-height: 1.2;
+  /* Even line box (12 / 14 / 16px) so the 12px icon and the 16px folder
+     count center on whole pixels; 1.2 gave 13.2px at Standard. */
+  line-height: calc(2 * var(--fs-11) - 8px);
 }
 
 .search-scope svg {

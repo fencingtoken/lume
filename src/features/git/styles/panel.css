@@ -20,8 +20,13 @@
   min-width: 0;
 }
 
+/* Header text sets whole-pixel line boxes (instead of body's 1.45) so the
+   Changes / History switch below starts on a whole pixel at every interface
+   text size. The repo row centers 12px / 10px icons, so its line box and
+   pills are even: 14 / 16 / 18px. */
 .git-head__title {
   font-size: var(--fs-15);
+  line-height: calc(var(--fs-15) + 7px);
   font-weight: 600;
   letter-spacing: 0.01em;
   color: var(--text);
@@ -35,6 +40,7 @@
   min-width: 0;
   color: var(--text-3);
   font-size: var(--fs-11);
+  line-height: calc(2 * var(--fs-11) - 6px);
 }
 
 .git-head__branch {
@@ -54,12 +60,12 @@
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  height: 15px;
+  height: calc(2 * var(--fs-11) - 6px);
   padding: 0 4px;
   border-radius: 4px;
   font-family: var(--font-mono);
   font-size: var(--fs-10);
-  line-height: 1;
+  line-height: calc(2 * var(--fs-11) - 6px);
 }
 
 .git-pill--ahead {
