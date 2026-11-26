@@ -53,6 +53,25 @@ pnpm tauri build --bundles app --config src-tauri/tauri.qa.conf.json
 own state in `~/Library/Application Support/com.lume.reader.qa/` and can sit
 in the Dock next to the release build without being mistaken for it.
 
+### What the release bundle leaves out
+
+`scripts/vite-plugin-lean-build.ts` (wired in `vite.config.ts`) trims the frontend:
+
+- KaTeX fonts: only woff2 is shipped. The plugin strips the woff/ttf entries from
+  `katex/dist/katex.min.css`, so Vite never emits those files (dev and build).
+- Tauri builds only (`tauri build` sets `TAURI_ENV_PLATFORM` for its
+  `beforeBuildCommand`): `public/demo/**` is not copied and `src/mock/index.ts`
+  is replaced by a stub. A plain `pnpm build`/`pnpm dev` keeps both for the
+  browser mock and e2e. The build fails if code under `src/` (other than the
+  `!isTauri` branch of `fileUrl` in `src/lib/ipc.ts`) references `/demo/`.
+  `release-dmg.sh` re-checks `dist/` after `tauri build`.
+
+`[profile.release]` stays at `opt-level = "s"`. Measured on 2026-11-26 (M-series,
+median of 9 runs × 3 rounds), `"z"` shrank `__text` by about 630 KB but made the Go/Python
+declaration scanners about 2.3× slower (Go: 650 → 1500 ms over 3000 GOROOT
+files; Python: 405 → 1000 ms over 1500 stdlib files); search, ZIP listing and
+file reads moved by 0–15 %.
+
 ## 3. DMG for other people to try
 
 ```bash

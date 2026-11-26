@@ -1,9 +1,10 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { fileURLToPath, URL } from "node:url";
+import { leanBuild } from "./scripts/vite-plugin-lean-build";
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), ...leanBuild()],
   resolve: {
     alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
   },

@@ -31,6 +31,14 @@ pnpm build
 echo "==> build app"
 pnpm tauri build --bundles app
 
+# tauri build re-runs `pnpm build` with TAURI_ENV_* set, so the lean-build Vite
+# plugin (scripts/vite-plugin-lean-build.ts) drops the browser-mock fixtures
+# and KaTeX's woff/ttf fallbacks. Fail if the embedded dist still has them.
+if [[ -d dist/demo ]] || compgen -G "dist/assets/KaTeX_*.ttf" >/dev/null || compgen -G "dist/assets/KaTeX_*.woff" >/dev/null; then
+  echo "dist/ still ships demo fixtures or KaTeX woff/ttf fonts; see scripts/vite-plugin-lean-build.ts" >&2
+  exit 1
+fi
+
 echo "==> sign app"
 if [[ -n "${APPLE_SIGNING_IDENTITY:-}" ]]; then
   codesign --force --deep --options runtime --timestamp \
