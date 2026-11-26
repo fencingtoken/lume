@@ -17,6 +17,74 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { browserName, browserType, launchOptions } from "./harness.mjs";
+import { E2E_DIST, buildE2E } from "../../scripts/build-e2e.mjs";
+import { startDistServer } from "./serve-dist.mjs";
+
+/* ------------------------------------------------------------------ */
+/* Tiers                                                              */
+/* ------------------------------------------------------------------ */
+// fast    — key paths only (~30 s wall on an idle machine), prod bundle,
+//           instant motion, 0-5 ms mock latency, one page per worker slot.
+// full    — every suite, same speedups; default.
+// release — the strict settings: vite dev server, real motion durations,
+//           fixed 25 ms mock latency, a fresh page per case.
+// Every preset can be overridden for a one-off experiment:
+//   LUME_E2E_MODE=dev|prod LUME_E2E_MOTION=real|instant
+//   LUME_E2E_REUSE=0|1 LUME_E2E_MOCK_DELAY=<ms>
+const TIERS = {
+  fast: { mode: "prod", motion: "instant", mockDelay: null, reuse: true, jobs: 4, shuffle: true },
+  full: { mode: "prod", motion: "instant", mockDelay: null, reuse: true, jobs: 4, shuffle: true },
+  release: { mode: "dev", motion: "real", mockDelay: 25, reuse: false, jobs: 3, shuffle: false },
+};
+const TIER = process.env.LUME_E2E_TIER || "full";
+if (!TIERS[TIER]) throw new Error("LUME_E2E_TIER must be fast, full or release, got " + TIER);
+
+// Suites that assert real motion: they keep the real --motion-* durations and
+// are never run on a reused page mid-suite unless they ask for it.
+const MOTION_SCRIPTS = new Set([
+  "e2e-motion-check.mjs",
+  "e2e-reduced-motion.mjs",
+  "e2e-tree-motion.mjs",
+  "e2e-tab-motion.mjs",
+  "e2e-change-highlight.mjs",
+]);
+
+// Key paths: open a file, switch tabs, edit and save, stage in git, render
+// Markdown, jump to a definition. Selected by script name or by suite name
+// (the same syntax as the CLI filters). The list also carries the regression
+// suites for bug classes the strict tier guards, so a fast run can catch a
+// reverted fix instead of only running the happy path:
+//   smoke                          open a file, switch a tab, restore a session
+//   e2e-edit                       edit / save / conflict / draft recovery
+//   e2e-git-write                  stage, commit, discard
+//   md-sanitize, md-codelines      Markdown render + code-line mapping
+//   md-split                       split preview/editor sync (WebKit line-1 bug)
+//   md-images                      pasted/dropped assets (same-second suffix bug)
+//   theme-system                   theme switch + crossfade
+//   go-ui                          Go definition/hover/implementation UI
+// extras and the remaining suites stay in full; see tests/e2e/README.md for why.
+// Includes the regression suites for the bug classes the strict tier guards
+// (same-second paste names, theme crossfade, WebKit split locate): a fast run
+// that cannot catch a deliberately reverted fix is not a smaller gate, it is
+// a weaker one. extras is left out on purpose; smoke covers open/switch.
+const FAST_FILTERS = [
+  "smoke",
+  "e2e-edit",
+  "e2e-git-write",
+  "md-sanitize",
+  "md-codelines",
+  "md-split",
+  "md-images",
+  "theme-system",
+  "go-ui",
+];
+
+// Page reuse (one page per worker slot, in-page reset between suites) is
+// opt-in per script: a merged script that builds every suite from a fresh
+// page and never assumes a virgin one. It is paid for one page load per suite
+// and verified script by script; anything else keeps the fresh-page semantics
+// the strict tier gives it.
+const REUSE_SCRIPTS = new Set(["e2e-code.mjs"]);
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "../..");
@@ -107,6 +175,16 @@ async function startVite() {
   return { url: "http://127.0.0.1:" + port, stop: () => server.close() };
 }
 
+// LUME_E2E_MODE=prod: one test build (mock backend kept, no dev-server
+// transforms, no HMR) served as static files on a random port. A page load
+// drops from ~0.4-1.4 s of module work to ~0.2 s; the build is reused while
+// its inputs are unchanged (scripts/build-e2e.mjs).
+async function startProd() {
+  const build = await buildE2E();
+  const server = await startDistServer(E2E_DIST);
+  return { url: server.url, stop: () => server.stop(), build };
+}
+
 // One browser for the whole run; scripts attach over its websocket and open
 // their own contexts. A crashed server is replaced before the next script.
 class BrowserServer {
@@ -173,7 +251,16 @@ function runScript(job, env, logDir) {
   const { script, grep } = job;
   return new Promise((done) => {
     const started = Date.now();
-    const childEnv = grep ? { ...env, LUME_E2E_GREP: grep } : env;
+    const childEnv = {
+      ...env,
+      ...(grep ? { LUME_E2E_GREP: grep } : {}),
+      LUME_E2E_MOTION: MOTION_SCRIPTS.has(script) ? "real" : env.LUME_E2E_MOTION,
+      // Page reuse only pays off inside a merged script; a single-suite script
+      // has one page anyway and keeps its own close() semantics.
+      LUME_E2E_REUSE:
+        env.LUME_E2E_REUSE === "1" && REUSE_SCRIPTS.has(script) && suitesOf(script).length > 1 ? "1" : "0",
+      LUME_E2E_STATS: "1",
+    };
     const child = spawn(process.execPath, [join(here, script)], { cwd: root, env: childEnv, stdio: ["ignore", "pipe", "pipe"] });
     let output = "";
     child.stdout.on("data", (chunk) => (output += chunk));
@@ -189,15 +276,28 @@ function runScript(job, env, logDir) {
       const lines = output.split("\n");
       const fails = lines.filter((line) => line.startsWith("FAIL "));
       const passes = lines.filter((line) => line.startsWith("PASS ")).length;
-      done({ script, grep, ok: code === 0, code: code ?? signal, seconds: (Date.now() - started) / 1000, passes, fails, log, output });
+      const statsLine = lines.find((line) => line.startsWith("STATS "));
+      let stats = null;
+      if (statsLine) {
+        try {
+          stats = JSON.parse(statsLine.slice(6));
+        } catch {
+          stats = null;
+        }
+      }
+      done({ script, grep, ok: code === 0, code: code ?? signal, seconds: (Date.now() - started) / 1000, passes, fails, log, output, stats });
     });
   });
 }
 
 // Longest-first scheduling from the previous run's timings keeps the slowest
 // script from starting last and stretching the wall time.
-async function runPool(jobs, workers, makeEnv, logDir, timings, onDone) {
-  const queue = jobs.slice().sort((left, right) => (timings[right.script] ?? 60) - (timings[left.script] ?? 60));
+async function runPool(jobs, workers, makeEnv, logDir, timings, onDone, orderByTimings) {
+  // Longest-first scheduling shortens the tail; a shuffled tier keeps the
+  // seeded order so a failure reproduces with the same seed.
+  const queue = orderByTimings
+    ? jobs.slice().sort((left, right) => (timings[right.script] ?? 60) - (timings[left.script] ?? 60))
+    : jobs.slice();
   const busy = new Set();
   const results = [];
   const waiters = [];
@@ -231,12 +331,23 @@ async function runPool(jobs, workers, makeEnv, logDir, timings, onDone) {
   return results;
 }
 
+function sumStat(results, key) {
+  return results.reduce((sum, result) => sum + (result.stats?.[key] ?? 0), 0);
+}
+
 function printTable(results, wall) {
   const width = Math.max(6, ...results.map((result) => result.script.length));
-  console.log("\n" + "script".padEnd(width) + "  status  steps  seconds");
+  console.log(
+    "\n" + "script".padEnd(width) + "  status  steps  seconds   loads  resets  waits",
+  );
   for (const result of results) {
     const status = result.ok ? "PASS" : "FAIL";
-    console.log(result.script.padEnd(width) + "  " + status.padEnd(6) + "  " + String(result.passes).padStart(5) + "  " + result.seconds.toFixed(1).padStart(7));
+    const stats = result.stats ?? {};
+    console.log(
+      result.script.padEnd(width) + "  " + status.padEnd(6) + "  " + String(result.passes).padStart(5) + "  " +
+        result.seconds.toFixed(1).padStart(7) + "  " + String(stats.goto ?? "-").padStart(6) + "  " +
+        String(stats.softReset ?? "-").padStart(6) + "  " + String(stats.waits ?? "-").padStart(5),
+    );
   }
   const failed = results.filter((result) => !result.ok).length;
   const steps = results.reduce((sum, result) => sum + result.passes, 0);
@@ -244,6 +355,11 @@ function printTable(results, wall) {
   console.log(
     "\n" + (results.length - failed) + " passed, " + failed + " failed, " + steps + " steps passed, serial " +
       serial.toFixed(1) + " s, wall " + wall.toFixed(1) + " s",
+  );
+  console.log(
+    "totals: page loads " + sumStat(results, "goto") + " (in-page resets " + sumStat(results, "softReset") +
+      ", reloads " + sumStat(results, "reload") + ", resetApp " + sumStat(results, "reset") +
+      "), harness waits " + sumStat(results, "waits"),
   );
 }
 
@@ -271,8 +387,36 @@ function selectJobs(all, filters, grep) {
 }
 
 const options = parseArgs(process.argv.slice(2));
+const preset = TIERS[TIER];
+const mode = process.env.LUME_E2E_MODE || preset.mode;
+const motion = process.env.LUME_E2E_MOTION || preset.motion;
+const reuse = process.env.LUME_E2E_REUSE ? process.env.LUME_E2E_REUSE === "1" : preset.reuse;
+const mockDelay = process.env.LUME_E2E_MOCK_DELAY ? Number(process.env.LUME_E2E_MOCK_DELAY) : preset.mockDelay;
+const jobsCount = options.jobs ?? preset.jobs;
 const all = readdirSync(here).filter((name) => /^e2e.*\.mjs$/.test(name)).sort();
-const jobs = selectJobs(all, options.filters, options.grep);
+const filters = options.filters.length ? options.filters : TIER === "fast" ? FAST_FILTERS : [];
+const selected = selectJobs(all, filters, options.grep);
+// A fixed seed shuffles case order (fast/full) so cross-case state leaks show
+// up instead of hiding behind one canonical order; the seed is printed, and a
+// failing run can be replayed with LUME_E2E_SEED=<seed>.
+const seed = Number(process.env.LUME_E2E_SEED) || Date.now() % 100000;
+function mulberry32(a) {
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+if (preset.shuffle) {
+  const random = mulberry32(seed);
+  for (let index = selected.length - 1; index > 0; index -= 1) {
+    const other = Math.floor(random() * (index + 1));
+    [selected[index], selected[other]] = [selected[other], selected[index]];
+  }
+}
+const jobs = selected;
 if (!jobs.length) {
   console.error("no e2e script or suite matches " + options.filters.join(", "));
   process.exit(2);
@@ -285,14 +429,14 @@ mkdirSync(logDir, { recursive: true });
 if (options.shots) mkdirSync(join(root, ".screenshots"), { recursive: true });
 
 const started = Date.now();
-const vite = process.env.LUME_URL ? null : await startVite();
-const url = process.env.LUME_URL ?? vite.url;
+const server = process.env.LUME_URL ? null : mode === "prod" ? await startProd() : await startVite();
+const url = process.env.LUME_URL ?? server.url;
 const browser = new BrowserServer();
 let exitCode = 1;
 
 async function cleanup() {
   await browser.close();
-  await vite?.stop();
+  await server?.stop();
 }
 for (const signal of ["SIGINT", "SIGTERM"]) {
   process.once(signal, () => {
@@ -303,14 +447,25 @@ for (const signal of ["SIGINT", "SIGTERM"]) {
 try {
   const filtered = jobs.filter((job) => job.grep).map((job) => job.script + " [" + job.grep + "]");
   console.log(
-    "e2e: " + jobs.length + " scripts against " + url + " in " + browserName + ", " + options.jobs + " jobs" +
+    "e2e: " + TIER + " tier, " + jobs.length + " scripts against " + url + " in " + browserName + ", " + jobsCount + " jobs" +
       (options.shots ? ", screenshots on" : "") + (filtered.length ? ", suites: " + filtered.join(", ") : ""),
   );
+  console.log(
+    "e2e: mode " + mode + (server?.build ? " (" + (server.build.built ? "built" : "reused") + " dist-e2e)" : "") +
+      ", motion " + motion + ", reuse " + (reuse ? "on" : "off") +
+      ", mock delay " + (mockDelay == null ? "random 0-5 ms" : mockDelay + " ms") +
+      (preset.shuffle ? ", order seed " + seed : ""),
+  );
+  if (preset.shuffle) console.log("e2e: replay this order with LUME_E2E_SEED=" + seed);
   const makeEnv = async () => ({
     ...process.env,
     LUME_URL: url,
     LUME_E2E_WS: await browser.ensure(),
     LUME_E2E_SHOTS: options.shots ? "1" : "0",
+    LUME_E2E_TIER: TIER,
+    LUME_E2E_MOTION: motion,
+    LUME_E2E_REUSE: reuse ? "1" : "0",
+    LUME_E2E_MOCK_DELAY: mockDelay == null ? "" : String(mockDelay),
   });
   const report = (result) => {
     console.log((result.ok ? "PASS " : "FAIL ") + result.script + " (" + result.seconds.toFixed(1) + " s)");
@@ -322,7 +477,7 @@ try {
   };
   // A LUME_URL server can be just as cold as a private one (first transforms,
   // dependency discovery reloads), so warm it too; a warm server answers fast.
-  {
+  if (mode === "dev") {
     const warmStarted = Date.now();
     await warmUp(await browser.ensure(), url);
     console.log("vite warmed up in " + ((Date.now() - warmStarted) / 1000).toFixed(1) + " s");
@@ -334,7 +489,7 @@ try {
   } catch {
     // First run: fall back to alphabetical order with equal weights.
   }
-  const results = await runPool(jobs, options.jobs, makeEnv, logDir, timings, report);
+  const results = await runPool(jobs, jobsCount, makeEnv, logDir, timings, report, !preset.shuffle);
   // Only whole-script runs say how long a script takes.
   for (const result of results) if (!result.grep) timings[result.script] = Math.round(result.seconds);
   for (const script of Object.keys(timings)) if (!all.includes(script)) delete timings[script];

@@ -301,10 +301,25 @@ function exposeMockCleanWorktree() {
 }
 exposeMockCleanWorktree();
 
+/**
+ * e2e page reuse: forget folders/workspaces registered by the previous in-page
+ * case. A real reset (navigation) drops this module's state; the reset path
+ * keeps the page, so the harness asks for it explicitly.
+ */
+if (typeof window !== "undefined") {
+  window.__lumeMockResetSession = () => {
+    mockSessionWorkspaces.clear();
+  };
+}
+
 declare global {
   interface Window {
     /** e2e helper: empty the mock working tree so a branch checkout succeeds. */
     __lumeMockCleanWorktree?: (workspacePath?: string) => void;
+    /** e2e: fixed mock latency in ms; absent = random 0-5 ms. */
+    __lumeE2eMockDelay?: number;
+    /** e2e page reuse: drop session-registered mock workspaces. */
+    __lumeMockResetSession?: () => void;
   }
 }
 
@@ -323,8 +338,18 @@ function settingsForScene(): AppSettings {
   };
 }
 
+/**
+ * Mock backend latency. Real IPC is asynchronous; every call paying a fixed
+ * 25 ms made the e2e suites wait for serialized round trips, so the default is
+ * a random 0-5 ms. Random order still lets a slow response land after a fast
+ * one, which is exactly the stale-response bug class the suites cover. Suites
+ * that assert a loading state (or need a slow backend) set
+ * window.__lumeE2eMockDelay to a larger value through the e2e harness.
+ */
 function delay<T>(value: T): Promise<T> {
-  return new Promise((resolve) => setTimeout(() => resolve(value), 25));
+  const override = typeof window !== "undefined" ? window.__lumeE2eMockDelay : undefined;
+  const ms = typeof override === "number" ? override : Math.random() * 5;
+  return new Promise((resolve) => setTimeout(() => resolve(value), ms));
 }
 
 function listForRoot(root: string): MockFile[] {

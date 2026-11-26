@@ -32,7 +32,7 @@ const row = (rel) => page.locator('.explorer-tree .explorer-row[data-rel="' + re
 async function store(body, arg) {
   await page.evaluate(
     async ([imp, source, value]) => {
-      const { useAppStore } = await import(eval(imp));
+      const { useAppStore } = await (eval(imp));
       useAppStore.setState(new Function("s", "a", source)(useAppStore.getState(), value));
     },
     [storeImport, body, arg ?? null],

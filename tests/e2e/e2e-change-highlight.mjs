@@ -38,7 +38,7 @@ const BASE = lines(300, (i) => "fn line_" + i + "() -> u32 { " + i + " }");
 async function external(text) {
   await page.evaluate(
     async ({ FILE, WS, text }) => {
-      const { api } = await import("/src/lib/ipc.ts");
+      const { api } = await window.__lumeE2e.module("ipc");
       await api.writeFile(FILE, text);
       window.dispatchEvent(
         new CustomEvent("lume:fs-change", { detail: { workspace: WS, paths: ["src/main.rs"], kind: "modified" } }),
@@ -99,13 +99,7 @@ const setScroll = (top) =>
 // The specifier is absolute: WebKit resolves import() in an init script
 // against the script's own (unsupported) URL, not the page's.
 await page.addInitScript(() => {
-  window.__lumeStore = () => {
-    const url = performance
-      .getEntriesByType("resource")
-      .map((entry) => new URL(entry.name).pathname + new URL(entry.name).search)
-      .find((name) => name.startsWith("/src/store/appStore.ts"));
-    return import(new URL(url ?? "/src/store/appStore.ts", location.href).href);
-  };
+  window.__lumeStore = () => window.__lumeE2e.module("appStore");
 });
 await gotoApp(page, base + "/?scene=code&theme=paper&lang=en");
 await page.locator(".code-editor .cm-line").first().waitFor({ timeout: 15000 });
@@ -243,7 +237,7 @@ await step("capped watcher batch: the recheck reload still marks the change", as
   capped[149] = "fn line_147() -> u32 { 147 + 1 }";
   await page.evaluate(
     async ({ FILE, WS, text }) => {
-      const { api } = await import("/src/lib/ipc.ts");
+      const { api } = await window.__lumeE2e.module("ipc");
       await api.writeFile(FILE, text);
       const paths = Array.from({ length: 200 }, (_, i) => "target/debug/build/out-" + i + ".o");
       window.dispatchEvent(new CustomEvent("lume:fs-change", { detail: { workspace: WS, paths, kind: "modified" } }));
@@ -349,7 +343,7 @@ const SECTIONS = Array.from({ length: 60 }, (_, i) => "## Section " + (i + 1) + 
 async function externalMd(text) {
   await page.evaluate(
     async ({ MD, WS, text }) => {
-      const { api } = await import("/src/lib/ipc.ts");
+      const { api } = await window.__lumeE2e.module("ipc");
       await api.writeFile(MD, text);
       window.dispatchEvent(new CustomEvent("lume:fs-change", { detail: { workspace: WS, paths: ["README.md"], kind: "modified" } }));
     },
@@ -415,8 +409,7 @@ await step("markdown edit view: reload keeps the editor, marks the line in the g
     // Live preview hides markup in the DOM, so read the document from the
     // editor state (CodeMirror's own module instance).
     .waitForFunction(async () => {
-      const url = performance.getEntriesByType("resource").map((entry) => entry.name).find((name) => name.includes("/@codemirror_view.js"));
-      const { EditorView } = await import(url);
+      const { EditorView } = await window.__lumeE2e.module("codemirrorView");
       const dom = document.querySelector(".md-source-editor .cm-editor");
       return Boolean(dom && EditorView.findFromDOM(dom)?.state.doc.toString().includes("edited in the editor"));
     }, null, { timeout: 6000, polling: 100 })

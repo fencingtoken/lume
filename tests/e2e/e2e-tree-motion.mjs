@@ -129,8 +129,7 @@ await step("big folder: copies bounded by the viewport and gone within 320ms", a
 
 const store = () =>
   page.evaluate(async () => {
-    const url = performance.getEntriesByType("resource").map((entry) => entry.name).find((name) => name.includes("/src/store/appStore.ts")) ?? "/src/store/appStore.ts";
-    window.__lumeStore = (await import(url)).useAppStore;
+    window.__lumeStore = (await window.__lumeE2e.module("appStore")).useAppStore;
   });
 
 await step("virtualized: a 1,300-row folder keeps the DOM to a bounded window", async () => {

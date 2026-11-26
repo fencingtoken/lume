@@ -171,10 +171,8 @@ await step("restore defaults keeps the language and resets everything else", asy
 
 await step("settings saved by older builds load unchanged", async () => {
   const out = await page.evaluate(async () => {
-    const entry = performance.getEntriesByType("resource").map((e) => e.name).find((n) => n.includes("/src/store/persistence.ts"));
-    const defaultsEntry = performance.getEntriesByType("resource").map((e) => e.name).find((n) => n.includes("/src/lib/defaults.ts"));
-    const { sanitizeSettings } = await import(entry ?? "/src/store/persistence.ts");
-    const { DEFAULT_SETTINGS } = await import(defaultsEntry ?? "/src/lib/defaults.ts");
+    const { sanitizeSettings } = await window.__lumeE2e.module("persistence");
+    const { DEFAULT_SETTINGS } = await window.__lumeE2e.module("defaults");
     // A pre-editing settings object: no editableText, Markdown or zoom fields.
     const legacy = {
       theme: "ink", language: "en", codeFontSize: 15, codeFontFamily: "menlo", docFontSize: 18, wordWrap: true,

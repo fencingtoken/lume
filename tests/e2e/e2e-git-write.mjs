@@ -379,7 +379,7 @@ await step("row buttons mounted while a write is busy start disabled and re-enab
   );
   // Hold the next stage request until the test releases it.
   await page.evaluate(
-    "(async () => { const { useAppStore } = await import(" + storeImport + ");" +
+    "(async () => { const { useAppStore } = await (" + storeImport + ");" +
       " const original = useAppStore.getState().stageGit;" +
       " useAppStore.setState({ stageGit: async (...args) => {" +
       "   await new Promise((resolve) => { window.__lumeReleaseStage = resolve; });" +
@@ -419,7 +419,7 @@ await step("row buttons mounted while a write is busy start disabled and re-enab
   });
   // Put README.md back so the following steps start from the seeded state.
   await page.evaluate(
-    "(async () => { const { useAppStore } = await import(" + storeImport + ");" +
+    "(async () => { const { useAppStore } = await (" + storeImport + ");" +
       " delete window.__lumeReleaseStage; await useAppStore.getState().unstageGit(['README.md']); })()",
   );
   await waitVisible(fileRow("changes", "README.md"));

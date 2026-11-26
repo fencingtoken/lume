@@ -620,3 +620,32 @@
 :root[data-contrast="more"] .explorer-tree.is-keyboard .explorer-row.is-focused {
   box-shadow: inset 0 0 0 2px var(--focus-ring);
 }
+
+/* ---- Test-only motion collapse ------------------------------------
+   The e2e harness sets data-motion-instant on <html> for every suite except
+   the motion suites (e2e-motion-check, e2e-reduced-motion, e2e-tree-motion,
+   e2e-tab-motion, e2e-change-highlight), so transitions settle in a frame
+   instead of 96-340ms. Loops, the hover-intent delay and the change wash keep
+   their real values: they are display timing, not something a test waits out.
+   Real product runs never set the attribute, so this rule is inert unless a
+   test asks for it. */
+:root[data-motion-instant] {
+  --motion-fast: 1ms;
+  --motion-base: 1ms;
+  --motion-slow: 1ms;
+  --motion-slower: 1ms;
+  --motion-stagger-step: 0.01ms;
+  --motion-stagger-max: 0.01ms;
+  --motion-tree-slide: 1ms;
+  --motion-tree-enter: 1ms;
+  --motion-tree-enter-step: 0.01ms;
+  --motion-tree-leave: 1ms;
+  --motion-tree-leave-step: 0.01ms;
+  --motion-tab-exit: 1ms;
+  --motion-tab-slide: 1ms;
+  --motion-tab-indicator: 1ms;
+  --motion-tab-keep: 1ms;
+  --motion-split-enter: 1ms;
+  --motion-split-exit: 1ms;
+  --motion-jump-scroll: 1ms;
+}

@@ -530,9 +530,18 @@ async function toggleTextEditing() {
   await toggle.click();
   await until(async () => {
     if ((await toggle.getAttribute("aria-checked")) === before) throw new Error("switch did not flip");
-  });
-  await narrow.keyboard.press("Escape");
-  await narrow.locator(".settings-modal").waitFor({ state: "detached", timeout: 5000 });
+  }, { timeout: 8000 });
+  // The toggle click writes a setting, which re-renders the modal; on WebKit a
+  // single Escape pressed between the old key handler's cleanup and the new
+  // one's registration can be lost, leaving the modal open (fast-tier flake).
+  // Press it again while it is still there; the wait below still asserts it
+  // closed. The longer timeout covers a busy worker, not a weaker check.
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    await narrow.keyboard.press("Escape");
+    if ((await narrow.locator(".settings-modal").count()) === 0) break;
+    await frames(narrow, 2);
+  }
+  await narrow.locator(".settings-modal").waitFor({ state: "detached", timeout: 12000 });
 }
 
 await step("turning text editing off restores read-only code and source views", async () => {

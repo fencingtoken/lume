@@ -31,7 +31,7 @@ export const mockInvoke = unavailable;
 export const mockPickFolder = unavailable;
 `;
 
-function katexWoff2Only(): Plugin {
+export function katexWoff2Only(): Plugin {
   return {
     name: "lume:katex-woff2-only",
     enforce: "pre",

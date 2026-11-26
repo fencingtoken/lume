@@ -20,11 +20,7 @@ page.on("pageerror", (error) => errors.push("pageerror: " + error));
 // The fallback is absolute: WebKit resolves import() in an init script
 // against the script's own URL, not the page's.
 await page.addInitScript(() => {
-  window.__store = () =>
-    import(
-      performance.getEntriesByType("resource").map((entry) => entry.name).find((name) => name.includes("/src/store/appStore.ts")) ??
-        new URL("/src/store/appStore.ts", location.href).href
-    );
+  window.__store = () => window.__lumeE2e.module("appStore");
 });
 
 async function step(name, fn) {

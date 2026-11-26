@@ -212,7 +212,7 @@ await page.addInitScript(
 async function writeMockFile(path, content) {
   await page.evaluate(
     async ({ path, content }) => {
-      const mock = await import("/src/mock/index.ts");
+      const mock = await window.__lumeE2e.module("mock");
       try {
         await mock.mockInvoke("fs_create", { path, kind: "file" });
       } catch {
@@ -566,7 +566,7 @@ await page.addInitScript(
 async function writeMockFile(path, content) {
   await page.evaluate(
     async ({ path, content, root }) => {
-      const mock = await import("/src/mock/index.ts");
+      const mock = await window.__lumeE2e.module("mock");
       const parts = path.slice(root.length + 1).split("/");
       let dir = root;
       for (const part of parts.slice(0, -1)) {
@@ -752,12 +752,7 @@ await openApp(page, baseUrl + "/?scene=docs&theme=ink&lang=en");
 await page.locator(".explorer-tree [data-rel]").first().waitFor();
 await page.evaluate(
   async (files) => {
-    const url =
-      performance
-        .getEntriesByType("resource")
-        .map((entry) => new URL(entry.name).pathname + new URL(entry.name).search)
-        .find((name) => name.startsWith("/src/mock/index.ts")) ?? "/src/mock/index.ts";
-    const { mockInvoke } = await import(url);
+    const { mockInvoke } = await window.__lumeE2e.module("mock");
     for (const [path, content] of files) {
       await mockInvoke("fs_create", { path, kind: "file" });
       await mockInvoke("fs_write", { path, content });

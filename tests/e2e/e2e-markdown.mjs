@@ -110,12 +110,7 @@ await page.locator(".explorer-tree [data-rel]").first().waitFor();
 
 const report = await page.evaluate(
   async ({ samples, forbiddenTags, inspectSource }) => {
-    const url = (path) =>
-      performance
-        .getEntriesByType("resource")
-        .map((entry) => new URL(entry.name).pathname + new URL(entry.name).search)
-        .find((name) => name.startsWith(path)) ?? path;
-    const sanitize = await import(url("/src/features/viewer/markdown/sanitize.ts"));
+    const sanitize = await window.__lumeE2e.module("sanitize");
     const inspect = new Function("return (" + inspectSource + ")")();
     const out = {};
     for (const [group, list] of Object.entries(samples)) {
@@ -194,12 +189,7 @@ const HOSTILE = [
 await step("hostile Markdown renders inert in the viewer", async () => {
   await page.evaluate(
     async ([path, content]) => {
-      const url =
-        performance
-          .getEntriesByType("resource")
-          .map((entry) => new URL(entry.name).pathname + new URL(entry.name).search)
-          .find((name) => name.startsWith("/src/mock/index.ts")) ?? "/src/mock/index.ts";
-      const { mockInvoke } = await import(url);
+      const { mockInvoke } = await window.__lumeE2e.module("mock");
       await mockInvoke("fs_create", { path, kind: "file" });
       await mockInvoke("fs_write", { path, content });
     },
@@ -221,13 +211,8 @@ await step("hostile Markdown renders inert in the viewer", async () => {
 
 await step("renderMarkdown html getter matches the inserted tree", async () => {
   const same = await page.evaluate(async () => {
-    const url = (path) =>
-      performance
-        .getEntriesByType("resource")
-        .map((entry) => new URL(entry.name).pathname + new URL(entry.name).search)
-        .find((name) => name.startsWith(path)) ?? path;
-    const { renderMarkdown } = await import(url("/src/features/viewer/markdown/markdown.ts"));
-    const { sanitizeHtml } = await import(url("/src/features/viewer/markdown/sanitize.ts"));
+    const { renderMarkdown } = await window.__lumeE2e.module("markdown");
+    const { sanitizeHtml } = await window.__lumeE2e.module("sanitize");
     const result = renderMarkdown("# T\n\n- [x] done\n\nText[^1] $x^2$\n\n[^1]: note\n\n> [!NOTE]\n> alert\n", {
       lang: "en",
       basePath: "/Users/demo/atlas/docs/t.md",
@@ -528,11 +513,7 @@ const mode = (label) => page.locator(".md-toolbar:visible .md-toolbar__mode .lm-
 // rendered DOM hides markup in live preview, so text assertions use state).
 function editorState(target = page) {
   return target.evaluate(async () => {
-    const url = performance
-      .getEntriesByType("resource")
-      .map((entry) => entry.name)
-      .find((name) => name.includes("/@codemirror_view.js"));
-    const { EditorView } = await import(url);
+    const { EditorView } = await window.__lumeE2e.module("codemirrorView");
     const dom = [...document.querySelectorAll(".md-source-editor .cm-editor")].find((item) => item.getClientRects().length > 0);
     const view = EditorView.findFromDOM(dom);
     const head = view.state.selection.main.head;
@@ -845,8 +826,7 @@ async function step(name, fn) {
 
 const EDITOR = ".md-source-editor .cm-editor";
 const VIEW_OF = `async () => {
-  const url = performance.getEntriesByType("resource").map((e) => e.name).find((n) => n.includes("/.vite/deps/@codemirror_view.js"));
-  const { EditorView } = await import(url);
+  const { EditorView } = await window.__lumeE2e.module("codemirrorView");
   const dom = document.querySelector(${JSON.stringify(EDITOR)});
   return dom ? EditorView.findFromDOM(dom) : null;
 }`;

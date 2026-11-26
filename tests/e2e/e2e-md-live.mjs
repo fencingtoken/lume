@@ -53,7 +53,7 @@ export const SAMPLE = [
 async function mount(page, doc, options = {}) {
   await page.evaluate(
     async ({ doc, options }) => {
-      const mod = await import("/src/features/viewer/markdown/live/devHarness.ts");
+      const mod = await window.__lumeE2e.module("devHarness");
       mod.mountLiveHarness(doc, options);
     },
     { doc, options },
@@ -297,7 +297,7 @@ await step("ArrowDown/ArrowUp enter rendered blocks and keep the cursor line sti
 await step("Cmd+click on a hidden link calls openLink", async () => {
   await setCursor(page, SAMPLE.length);
   await page.evaluate(async () => {
-    const mod = await import("/src/features/viewer/markdown/live/devHarness.ts");
+    const mod = await window.__lumeE2e.module("devHarness");
     window.__mdLiveOpened = [];
     mod.mountLiveHarness(window.__mdLiveView.state.doc.toString(), {
       openLink: (href) => window.__mdLiveOpened.push(href),

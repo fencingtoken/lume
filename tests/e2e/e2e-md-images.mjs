@@ -2,7 +2,7 @@
 // editor (browser build: HTML5 drops become /Users/demo/Desktop/<name> paths),
 // workspace files linked in place, non-image copies behind a confirm, the
 // Undo toast, the toolbar picker and the read-only fallback. Browser mock.
-import { appStore, baseUrl, getBrowser, quiet, shot, until, gotoApp } from "./harness.mjs";
+import { appStore, baseUrl, getBrowser, quiet, setMockDelay, shot, until, gotoApp } from "./harness.mjs";
 
 const ATLAS = "/Users/demo/atlas";
 const README = ATLAS + "/README.md";
@@ -45,8 +45,7 @@ page.on("dialog", (dialog) => {
 const editor = ".md-source-editor .cm-editor";
 // The page's own @codemirror/view instance (Vite pre-bundled dep).
 const VIEW_OF = `async (sel) => {
-  const url = performance.getEntriesByType("resource").map((e) => e.name).find((n) => n.includes("/.vite/deps/@codemirror_view.js"));
-  const { EditorView } = await import(url);
+  const { EditorView } = await window.__lumeE2e.module("codemirrorView");
   const dom = document.querySelector(sel);
   return dom ? EditorView.findFromDOM(dom) : null;
 }`;
@@ -58,7 +57,7 @@ const doc = () => page.evaluate(`(${VIEW_OF})(${JSON.stringify(editor)}).then((v
 const listDir = (path) =>
   page.evaluate(
     async ({ workspace, rel }) => {
-      const { api } = await import("/src/lib/ipc.ts");
+      const { api } = await window.__lumeE2e.module("ipc");
       try {
         return (await api.listDir(workspace, rel, [], true)).map((node) => node.name);
       } catch {
@@ -186,41 +185,54 @@ await step("a second paste in the same second gets a numeric suffix", async () =
   // Names carry the wall-clock second, and a loaded machine can let a second
   // tick between the two pastes. Hold the page clock on one instant (Date
   // only; timers and performance.now keep running) so both land in it.
-  await page.evaluate(() => {
-    const Real = Date;
-    const fixed = Real.now();
-    window.__realDate = Real;
-    window.Date = class extends Real {
-      constructor(...args) {
-        super(...(args.length ? args : [fixed]));
-      }
-      static now() {
-        return fixed;
-      }
-    };
-  });
+  // This case also needs the mock's answers in a known order: with the default
+  // random 0-5 ms latency WebKit could list assets/ between the two writes and
+  // read a folder that was not settled yet (fast-tier flake). A fixed 25 ms
+  // for this one case only; every other case keeps the random latency.
+  await setMockDelay(page, 25);
   try {
-    await sendFiles("paste", [{ name: "a.png", type: "image/png" }]);
-    await waitTrue(async () => (await doc()).includes("](assets/image-"), "timed out: async () => (await doc()).includes(\"](assets/image-\")", 4000);
-    await sendFiles("paste", [{ name: "b.png", type: "image/png" }]);
-    await waitTrue(async () => ((await doc()).match(/\(assets\/image-/g) ?? []).length === 2, "timed out: async () => ((await doc()).match(/\\(assets\\/image-/g) ?? []).length ==", 4000);
+    await page.evaluate(() => {
+      const Real = Date;
+      // One minute ahead: the earlier paste steps write assets/image-<second>.png
+      // too, and landing on their second would make the first paste here start
+      // at -2 and the second at -3, which the suffix assertion rightly rejects.
+      // Freezing on an unused second keeps the two-pastes-in-one-second premise.
+      const fixed = Real.now() + 60_000;
+      window.__realDate = Real;
+      window.Date = class extends Real {
+        constructor(...args) {
+          super(...(args.length ? args : [fixed]));
+        }
+        static now() {
+          return fixed;
+        }
+      };
+    });
+    try {
+      await sendFiles("paste", [{ name: "a.png", type: "image/png" }]);
+      await waitTrue(async () => (await doc()).includes("](assets/image-"), "timed out: async () => (await doc()).includes(\"](assets/image-\")", 4000);
+      await sendFiles("paste", [{ name: "b.png", type: "image/png" }]);
+      await waitTrue(async () => ((await doc()).match(/\(assets\/image-/g) ?? []).length === 2, "timed out: async () => ((await doc()).match(/\\(assets\\/image-/g) ?? []).length ==", 4000);
+    } finally {
+      await page.evaluate(() => (window.Date = window.__realDate));
+    }
+    // The fs write and the editor link are not the same await: wait until both
+    // pasted assets are listed before reading the suffix, or a fast paste can
+    // list the folder before the mock has the second file.
+    let names = [];
+    await waitTrue(
+      async () => {
+        const listed = (await listDir(ATLAS + "/assets")) ?? [];
+        names = listed.filter((name) => /^image-\d{8}-\d{6}(-2)?\.png$/.test(name));
+        return names.length === 2;
+      },
+      "timed out: pasted assets not listed",
+      4000,
+    );
+    assert(names.some((name) => name.endsWith("-2.png")), "assets=" + JSON.stringify(names));
   } finally {
-    await page.evaluate(() => (window.Date = window.__realDate));
+    await setMockDelay(page, null);
   }
-  // The fs write and the editor link are not the same await: wait until both
-  // pasted assets are listed before reading the suffix, or a fast paste can
-  // list the folder before the mock has the second file.
-  let names = [];
-  await waitTrue(
-    async () => {
-      const listed = (await listDir(ATLAS + "/assets")) ?? [];
-      names = listed.filter((name) => /^image-\d{8}-\d{6}(-2)?\.png$/.test(name));
-      return names.length === 2;
-    },
-    "timed out: pasted assets not listed",
-    4000,
-  );
-  assert(names.some((name) => name.endsWith("-2.png")), "assets=" + JSON.stringify(names));
 });
 
 await step("an image dropped from outside the workspace is copied into assets/ (spaces -> <...>)", async () => {
@@ -245,7 +257,7 @@ await step("a workspace file dropped on the editor is linked in place, without a
   for (const close of await page.locator(".md-asset-toast .app-toast__close").all()) await close.click();
   await waitTrue(async () => (await page.locator(".md-asset-toast").count()) === 0, "asset toasts stayed after closing", 3000);
   await page.evaluate(async (sel) => {
-    const { nativeDrop } = await import("/src/features/explorer/nativeDrop.ts");
+    const { nativeDrop } = await window.__lumeE2e.module("nativeDrop");
     const content = document.querySelector(sel + " .cm-content");
     const scroller = content.closest(".cm-scroller").getBoundingClientRect();
       const visible = [...content.querySelectorAll(".cm-line")].filter((node) => {
