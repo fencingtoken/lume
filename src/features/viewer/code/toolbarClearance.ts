@@ -7,8 +7,9 @@ import { EditorView, ViewPlugin, type ViewUpdate } from "@codemirror/view";
  * plugin checks whether the first rows, laid out with the normal 14px top
  * padding and scrolled to the top, would reach into the toolbar's rectangle.
  * Only then does .code-root get data-toolbar-clear="true" and code.css moves
- * the text below the toolbar. The JSON tree header gets the same check
- * (data-json-toolbar-clear, json.css).
+ * the text below the toolbar. The JSON tree header gets the same check from
+ * watchJsonHeadClearance (data-json-toolbar-clear, json.css), driven by its
+ * own ResizeObserver so it never depends on the editor being measured.
  *
  * Geometry is read only inside CodeMirror's measure cycle. The decision never
  * depends on hover (the faded-out toolbar keeps its layout box), it is made
@@ -50,7 +51,6 @@ interface Measured {
   root: HTMLElement;
   key: string;
   clear: boolean;
-  json: JsonHead | null;
 }
 
 /** The toolbar's box relative to .code-root, or null when it is not shown. */
@@ -111,9 +111,7 @@ function editorCovered(view: EditorView, rootRect: DOMRect, box: ToolbarBox, lin
  * The JSON tree header row. reserve keeps its right end clear of the toolbar;
  * clear means the row does not fit beside the toolbar and moves below it.
  */
-function jsonHead(root: HTMLElement, rootRect: DOMRect, box: ToolbarBox | null): JsonHead | null {
-  const head = root.querySelector<HTMLElement>(".code-json-tree__head");
-  if (!head) return null;
+function jsonHead(head: HTMLElement, rootRect: DOMRect, box: ToolbarBox | null): JsonHead {
   if (!box) return { clear: false, reserve: BASE_PADDING };
   const headRect = head.getBoundingClientRect();
   const headLeft = headRect.left - rootRect.left;
@@ -136,23 +134,62 @@ function jsonHead(root: HTMLElement, rootRect: DOMRect, box: ToolbarBox | null):
   return { clear: overlaps && need > box.left - GAP - headLeft, reserve };
 }
 
+/**
+ * Keeps the JSON tree header clear of the floating toolbar. Observes the tree
+ * box (width), the toolbar (its width; a notice hides it) and the header's
+ * items. ResizeObserver callbacks run after layout and before paint, so the
+ * first frame is already right and reading geometry forces no extra layout.
+ * Only elements deeper than or beside the header are observed: the header's
+ * own height changes with the padding written here.
+ */
+export function watchJsonHeadClearance(head: HTMLElement): () => void {
+  const root = head.closest<HTMLElement>(".code-root");
+  const tree = head.parentElement;
+  if (!root || !tree || typeof ResizeObserver === "undefined") return () => {};
+  const toolbar = root.querySelector<HTMLElement>(":scope > .code-toolbar");
+  const apply = () => {
+    const rootRect = root.getBoundingClientRect();
+    // A hidden cached viewer keeps its last state until it is shown again.
+    if (rootRect.width === 0 || !head.isConnected) return;
+    const box = root.dataset.notice === "true" ? null : toolbarBox(toolbar, rootRect);
+    const next = jsonHead(head, rootRect, box);
+    const clear = String(next.clear);
+    if (root.dataset.jsonToolbarClear !== clear) root.dataset.jsonToolbarClear = clear;
+    const reserve = next.reserve + "px";
+    if (root.style.getPropertyValue("--code-toolbar-reserve") !== reserve) {
+      root.style.setProperty("--code-toolbar-reserve", reserve);
+    }
+  };
+  const observer = new ResizeObserver(apply);
+  observer.observe(tree);
+  if (toolbar) observer.observe(toolbar);
+  for (const child of head.children) observer.observe(child);
+  return () => {
+    observer.disconnect();
+    delete root.dataset.jsonToolbarClear;
+    root.style.removeProperty("--code-toolbar-reserve");
+  };
+}
+
 class ToolbarClearance {
   private mode: Mode | null = null;
   private key = "";
   private clear = false;
-  private json: JsonHead | null = null;
   private toolbar: HTMLElement | null = null;
-  private main: Element | null = null;
   private readonly resize: ResizeObserver | null;
-  private readonly mutation: MutationObserver | null;
+  // One keyed request: CodeMirror replaces a pending one instead of queueing
+  // a second, and a dropped request never blocks the next schedule.
+  private readonly request = {
+    key: this,
+    read: (view: EditorView) => this.read(view),
+    write: (measured: Measured | null, view: EditorView) => this.write(measured, view),
+  };
 
   constructor(private readonly view: EditorView) {
-    // Toolbar width (Save, JSON tools, notice hides it), the tree mounting and
-    // the content box: CodeMirror only watches the scroller's size, so a code
-    // font change (a CSS variable on .code-root) shows up only here.
-    const refresh = () => this.schedule("key");
-    this.resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(refresh);
-    this.mutation = typeof MutationObserver === "undefined" ? null : new MutationObserver(refresh);
+    // Toolbar width (Save, JSON tools, notice hides it) and the content box:
+    // CodeMirror only watches the scroller's size, so a code font change (a
+    // CSS variable on .code-root) shows up only here.
+    this.resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => this.schedule("key"));
     this.resize?.observe(view.contentDOM);
     this.schedule("full");
   }
@@ -168,18 +205,13 @@ class ToolbarClearance {
 
   destroy() {
     this.resize?.disconnect();
-    this.mutation?.disconnect();
     this.mode = null;
   }
 
   private schedule(mode: Mode) {
     const pending = this.mode;
     this.mode = pending && RANK[pending] >= RANK[mode] ? pending : mode;
-    if (pending) return;
-    this.view.requestMeasure({
-      read: (view) => this.read(view),
-      write: (measured, view) => this.write(measured, view),
-    });
+    this.view.requestMeasure(this.request);
   }
 
   private read(view: EditorView): Measured | null {
@@ -187,9 +219,8 @@ class ToolbarClearance {
     if (!root) return null;
     const rootRect = root.getBoundingClientRect();
     const toolbar = root.querySelector<HTMLElement>(":scope > .code-toolbar");
-    this.observe(toolbar, root.querySelector(":scope > .code-main"));
+    this.observe(toolbar);
     const box = root.dataset.notice === "true" ? null : toolbarBox(toolbar, rootRect);
-    const json = jsonHead(root, rootRect, box);
     // CodeMirror's text metrics can lag a font change; the computed font cannot.
     const font = getComputedStyle(view.contentDOM);
     const key = [
@@ -198,29 +229,25 @@ class ToolbarClearance {
       font.fontFamily,
       view.lineWrapping,
       box ? Math.round(box.left) : "none",
-      json ? "tree" : "",
     ].join("|");
     const lineHeight = parseFloat(font.lineHeight) || view.defaultLineHeight;
     const clear = box ? editorCovered(view, rootRect, box, lineHeight) : false;
-    return { root, key, clear, json };
+    return { root, key, clear };
   }
 
   private write(measured: Measured | null, view: EditorView) {
-    const mode = this.mode;
+    // A schedule() that landed between this read and write already consumed
+    // its mode here; treat a bare follow-up as a geometry check.
+    const mode = this.mode ?? "key";
     this.mode = null;
-    if (!measured || !mode) return;
+    if (!measured) return;
     const { root, key } = measured;
     const decide = mode === "full" || key !== this.key;
     this.key = key;
     if (decide) {
       this.clear = measured.clear;
-      this.json = measured.json;
     } else if (mode === "grow") {
       this.clear ||= measured.clear;
-    }
-    if (this.json) {
-      root.dataset.jsonToolbarClear = String(this.json.clear);
-      root.style.setProperty("--code-toolbar-reserve", this.json.reserve + "px");
     }
     const value = String(this.clear);
     if (root.dataset.toolbarClear === value) return;
@@ -230,17 +257,11 @@ class ToolbarClearance {
     view.requestMeasure({ read: () => null });
   }
 
-  private observe(toolbar: HTMLElement | null, main: Element | null) {
-    if (toolbar !== this.toolbar) {
-      if (this.toolbar) this.resize?.unobserve(this.toolbar);
-      if (toolbar) this.resize?.observe(toolbar);
-      this.toolbar = toolbar;
-    }
-    if (main !== this.main) {
-      this.mutation?.disconnect();
-      if (main) this.mutation?.observe(main, { childList: true });
-      this.main = main;
-    }
+  private observe(toolbar: HTMLElement | null) {
+    if (toolbar === this.toolbar) return;
+    if (this.toolbar) this.resize?.unobserve(this.toolbar);
+    if (toolbar) this.resize?.observe(toolbar);
+    this.toolbar = toolbar;
   }
 }
 

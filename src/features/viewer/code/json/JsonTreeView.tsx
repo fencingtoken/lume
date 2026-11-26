@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -14,6 +15,7 @@ import { IconButton } from "@/ui/IconButton";
 import { TextField } from "@/ui/TextField";
 import type { JsonFlavor } from "./jsonFlavor";
 import { jsonTextForValue } from "./jsonUtils";
+import { watchJsonHeadClearance } from "../toolbarClearance";
 import {
   collectExpandableIds,
   defaultExpandedIds,
@@ -51,6 +53,10 @@ export function JsonTree({ model, flavor, onNotify }: JsonTreeProps) {
   const [expanded, setExpanded] = useState<Set<string>>(() => defaultExpandedIds(model.root));
   const [query, setQuery] = useState("");
   const bodyRef = useRef<HTMLDivElement>(null);
+  const headRef = useRef<HTMLDivElement>(null);
+
+  // Before paint, so the header never shows a frame under the code toolbar.
+  useLayoutEffect(() => (headRef.current ? watchJsonHeadClearance(headRef.current) : undefined), []);
 
   useEffect(() => {
     setExpanded(defaultExpandedIds(model.root));
@@ -215,7 +221,7 @@ export function JsonTree({ model, flavor, onNotify }: JsonTreeProps) {
 
   return (
     <div className="code-json-tree" data-flavor={flavor}>
-      <div className="code-json-tree__head">
+      <div className="code-json-tree__head" ref={headRef}>
         <TextField
           inputSize="sm"
           className="code-json-tree__search"
