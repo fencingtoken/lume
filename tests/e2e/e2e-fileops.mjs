@@ -6,7 +6,7 @@
 // screenshots of the dialogs.
 //
 // Run with the shared dev server: node scripts/e2e-fileops.mjs
-import { baseUrl, getBrowser, quiet, shot } from "./harness.mjs";
+import { baseUrl, getBrowser, quiet, shot, gotoApp, resetApp } from "./harness.mjs";
 
 const base = baseUrl;
 const results = [];
@@ -37,13 +37,11 @@ async function step(name, fn) {
 }
 
 async function goto(path) {
-  await page.goto(base + path, { waitUntil: "networkidle" });
+  await gotoApp(page, base + path);
 }
 
 async function resetOverlay() {
-  await goto("/?scene=docs&theme=ink&lang=zh");
-  await page.evaluate(() => sessionStorage.clear());
-  await goto("/?scene=docs&theme=ink&lang=zh");
+  await resetApp(page, base + "/?scene=docs&theme=ink&lang=zh", () => sessionStorage.clear());
   await page.locator("[data-rel]").first().waitFor();
 }
 

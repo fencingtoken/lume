@@ -58,8 +58,8 @@ src/
   assets/               static app assets
   types.ts             cross-domain domain types
 tests/
-  e2e/                 Playwright suites, one file per feature
-  motion-check.mjs     frame-level motion assertions
+  e2e/                 Playwright suites, one file per feature area
+                       (e2e-motion-check.mjs: frame-level motion assertions)
 scripts/
   assets/              demo/icon generators
   dev/                 screenshot helpers
@@ -155,6 +155,6 @@ src-tauri/src/
 
 - `tests/e2e/e2e-*.mjs` are browser flows against the dev server (default
   `http://127.0.0.1:5183`).
-- `tests/motion-check.mjs` validates animation timing, not static snapshots.
+- `tests/e2e/e2e-motion-check.mjs` validates animation timing, not static snapshots.
 - Rust unit tests live beside the module they test.
 - Add a feature test when changing behavior, not just when adding a screen.

@@ -13,8 +13,12 @@ import "../styles/settings.css";
 import "../styles/overlays.css";
 import App from "./App";
 import { installMotionPause } from "@/lib/motion";
+import { isTauri } from "@/lib/platform";
 
 installMotionPause();
+
+// Readiness probe for the e2e harness; dev-server browser mock only.
+if (import.meta.env.DEV && !isTauri) void import("./e2eReady").then((module) => module.installE2eReady());
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>

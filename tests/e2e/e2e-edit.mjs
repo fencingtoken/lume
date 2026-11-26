@@ -7,7 +7,7 @@
 // read-only fallback when text editing is disabled.
 //
 // Run with the shared dev server: node scripts/e2e-edit.mjs
-import { appStore, baseUrl as base, clipboardPermissions, frames, getBrowser, shot, until } from "./harness.mjs";
+import { appStore, baseUrl as base, clipboardPermissions, frames, getBrowser, shot, until, gotoApp } from "./harness.mjs";
 
 const ATLAS = "/Users/demo/atlas";
 const CODE_FILE = ATLAS + "/src/main.rs";
@@ -40,7 +40,7 @@ async function step(name, fn) {
 }
 
 async function goto(path) {
-  await page.goto(base + path, { waitUntil: "networkidle" });
+  await gotoApp(page, base + path);
 }
 
 // The editor mounts before the file text arrives; wait for the text itself.
@@ -427,7 +427,7 @@ narrow.on("console", (message) => {
   if (message.type() === "error") errors.push("console(narrow): " + message.text());
 });
 
-await narrow.goto(base + "/?scene=docs&theme=ink&lang=zh", { waitUntil: "networkidle" });
+await gotoApp(narrow, base + "/?scene=docs&theme=ink&lang=zh");
 await narrow.locator(".md-content h1").first().waitFor({ timeout: 15000 });
 
 await step("source/edit pane fills the viewer at 980px with horizontal scrolling", async () => {
@@ -549,7 +549,7 @@ await step("turning text editing off restores read-only code and source views", 
   }
   await shot(narrow, { path: ".screenshots/edit-source-readonly-980-ink.png" });
   // Scenes force default settings, so toggle the setting again on the code scene.
-  await narrow.goto(base + "/?scene=code&theme=ink&lang=zh", { waitUntil: "networkidle" });
+  await gotoApp(narrow, base + "/?scene=code&theme=ink&lang=zh");
   await waitCodeEditor(narrow);
   await toggleTextEditing();
   await until(async () => {
@@ -566,7 +566,7 @@ await step("turning text editing off restores read-only code and source views", 
 /* 9. Unsaved drafts survive a tab switch                             */
 /* ------------------------------------------------------------------ */
 await step("switching tabs keeps unsaved edits in the editor", async () => {
-  await narrow.goto(base + "/?scene=code&theme=ink&lang=zh", { waitUntil: "networkidle" });
+  await gotoApp(narrow, base + "/?scene=code&theme=ink&lang=zh");
   await waitCodeEditor(narrow);
   await narrow.locator(".cm-content").first().click();
   await narrow.keyboard.press("Control+End");

@@ -10,7 +10,7 @@
 // path -> error, no workspace -> standalone file.
 //
 // Run against a dev server: LUME_URL=http://127.0.0.1:5201 node tests/e2e/e2e-open-with.mjs
-import { appStore, baseUrl, getBrowser, shot, until } from "./harness.mjs";
+import { appStore, baseUrl, getBrowser, shot, until, gotoApp } from "./harness.mjs";
 
 const results = [];
 const errors = [];
@@ -76,7 +76,7 @@ async function activeTab() {
 // Cold launch: the request is queued before the renderer is ready and handed
 // over once the session is restored, after the restored tabs.
 page = await freshPage([ATLAS + "/docs/architecture.md", DESK + "/report.md"]);
-await page.goto(baseUrl + "/?scene=docs&theme=ink&lang=zh", { waitUntil: "networkidle" });
+await gotoApp(page, baseUrl + "/?scene=docs&theme=ink&lang=zh");
 
 await step("cold launch: queued paths open once the renderer is ready", async () => {
   await until(async () => {
@@ -156,7 +156,7 @@ await step("cold launch with a saved session: the request wins over the restored
   });
   await state("return s.persistNow(true)");
   await page.evaluate((paths) => sessionStorage.setItem("e2e-open-with-queue", JSON.stringify(paths)), [DESK + "/report.md", ATLAS + "/docs/architecture.md"]);
-  await page.goto(baseUrl + "/?theme=ink&lang=zh", { waitUntil: "networkidle" });
+  await gotoApp(page, baseUrl + "/?theme=ink&lang=zh");
   await until(async () => {
     const tab = await activeTab();
     if (tab?.id !== "file:" + ATLAS + "/docs/architecture.md") throw new Error("active tab " + tab?.id);
@@ -174,7 +174,7 @@ await page.context().close();
 // No workspace at all: an outside file opens as a standalone file, both on a
 // cold launch and when the app is already running.
 page = await freshPage([DESK + "/b.md"]);
-await page.goto(baseUrl + "/?scene=welcome&theme=ink&lang=zh", { waitUntil: "networkidle" });
+await gotoApp(page, baseUrl + "/?scene=welcome&theme=ink&lang=zh");
 
 await step("welcome, cold launch: an outside file opens as a standalone file", async () => {
   await until(async () => {
@@ -194,7 +194,7 @@ await step("standalone file current: another outside file opens as an outside ta
 await page.context().close();
 
 page = await freshPage(null);
-await page.goto(baseUrl + "/?scene=welcome&theme=ink&lang=zh", { waitUntil: "networkidle" });
+await gotoApp(page, baseUrl + "/?scene=welcome&theme=ink&lang=zh");
 
 await step("welcome, running app: a folder becomes a workspace and leaves the welcome page", async () => {
   await until(async () => {

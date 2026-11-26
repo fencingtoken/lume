@@ -7,7 +7,7 @@
 // ink/linen screenshots.
 //
 // Run with the shared dev server: node tests/e2e/e2e-file-compare.mjs
-import { animationsDone, baseUrl, frames, getBrowser, quiet, shot } from "./harness.mjs";
+import { animationsDone, baseUrl, frames, getBrowser, quiet, shot, gotoApp, resetApp, persisted, until } from "./harness.mjs";
 
 const base = baseUrl;
 const results = [];
@@ -42,14 +42,12 @@ function assert(condition, message) {
 }
 
 async function goto(path) {
-  await page.goto(base + path, { waitUntil: "networkidle" });
+  await gotoApp(page, base + path);
 }
 
 /** Clear the mock overlays, then hydrate a deterministic scene. */
 async function reset(scene = "docs", theme = "ink") {
-  await goto("/?scene=" + scene + "&theme=" + theme + "&lang=zh");
-  await page.evaluate(() => sessionStorage.clear());
-  await goto("/?scene=" + scene + "&theme=" + theme + "&lang=zh");
+  await resetApp(page, base + "/?scene=" + scene + "&theme=" + theme + "&lang=zh", () => sessionStorage.clear());
   await page.locator("[data-rel]").first().waitFor();
   // Tree rows play a short entrance stagger; right-clicking mid-reveal can land
   // on the neighbouring row, so let the stagger finish.
@@ -286,7 +284,7 @@ await step("switching workspace clears the pending comparison", async () => {
 /* 4. Persistence: file-diff tab survives a reload                    */
 /* ------------------------------------------------------------------ */
 await step("file-diff tab hydrates after a reload (saved session)", async () => {
-  await page.waitForTimeout(1400); // the session is persisted on a 700 ms debounce
+  await persisted(page); // the session is persisted on a 700 ms debounce
   await goto("/");
   await compareView().waitFor();
   await page.locator(".file-compare .diff-surface").waitFor();
@@ -303,9 +301,13 @@ await step("multi-chunk comparison enables prev/next across several changes", as
   await goto("/?scene=compare&theme=ink&lang=zh");
   await compareView().waitFor();
   await page.locator(".file-compare .diff-surface").waitFor();
-  const start = await navCount();
+  // The surface mounts before the diff is computed; the counter then reads 0/0.
+  const start = await until(async () => {
+    const value = await navCount();
+    assert(Number(value.split("/")[1]) >= 2, "fixture should produce at least two change chunks, got " + value);
+    return value;
+  });
   const total = Number(start.split("/")[1]);
-  assert(total >= 2, "fixture should produce at least two change chunks, got " + start);
   assert(start === "0/" + total, "expected 0/N before navigating: " + start);
 
   const next = page.locator('.file-compare button[aria-label="下一处变更"]');

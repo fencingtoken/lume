@@ -74,10 +74,10 @@ const failures = [];
 async function step(name, fn) {
   try {
     await fn();
-    console.log("ok  " + name);
+    console.log("PASS " + name);
   } catch (error) {
     failures.push(name);
-    console.log("FAIL " + name + "\n  " + (error?.stack ?? error));
+    console.log("FAIL " + name + " :: " + String(error).split("\n")[0] + "\n  " + (error?.stack ?? error));
   }
 }
 

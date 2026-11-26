@@ -8,7 +8,7 @@
 // and ink/linen screenshots.
 //
 // Run with the shared dev server: node tests/e2e/e2e-file-clipboard.mjs
-import { appStore, baseUrl, frames, getBrowser, quiet, shot, until } from "./harness.mjs";
+import { appStore, baseUrl, frames, getBrowser, quiet, shot, until, gotoApp, resetApp } from "./harness.mjs";
 
 const base = baseUrl;
 const results = [];
@@ -55,16 +55,14 @@ async function step(name, fn) {
 }
 
 async function goto(path) {
-  await page.goto(base + path, { waitUntil: "networkidle" });
+  await gotoApp(page, base + path);
 }
 
 async function resetOverlay(path = "/?scene=docs&theme=ink&lang=zh") {
-  await goto(path);
-  await page.evaluate(() => {
+  await resetApp(page, base + path, () => {
     sessionStorage.clear();
     localStorage.removeItem("lume.mock.state.v1");
   });
-  await goto(path);
   await page.locator("[data-rel]").first().waitFor();
 }
 
@@ -121,8 +119,14 @@ async function tabCount() {
   return page.locator(".tabbar__tab").count();
 }
 
+// Clears the previous file-op toast instead of waiting out its 2.4 s / 4.2 s
+// dismiss timer; checks read the recorded toast history, not the live node.
 async function waitForNoToast() {
-  await toast().waitFor({ state: "detached", timeout: 6000 }).catch(() => undefined);
+  await appStore(page, "s.dismissFileOpNotice()");
+  await toast().waitFor({ state: "detached", timeout: 6000 });
+  // The previous step's tree refresh may still be landing; start the next
+  // step on a settled tree, as the 2.4 s toast wait used to guarantee.
+  await quiet(page, { idleMs: 150 });
 }
 
 /** Forget the toasts shown so far; call it before the action under test. */

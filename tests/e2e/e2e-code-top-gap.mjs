@@ -1,4 +1,4 @@
-// Code viewer top gap: line 1 keeps the plain 14px top padding unless the
+// Code viewer top gap: line 1 keeps the plain 6px top padding unless the
 // floating toolbar would actually cover the first rows; then (and only then)
 // .code-root gets data-toolbar-clear and line 1 moves below the toolbar.
 //
@@ -8,7 +8,7 @@
 //
 // Run against the shared dev server: node tests/e2e/e2e-code-top-gap.mjs
 import { mkdirSync } from "node:fs";
-import { appStore, baseUrl as base, frames, getBrowser, quiet, shot, until } from "./harness.mjs";
+import { appStore, baseUrl as base, frames, getBrowser, quiet, shot, until, gotoApp } from "./harness.mjs";
 
 const ATLAS = "/Users/demo/atlas";
 const CODE_FILE = ATLAS + "/src/main.rs";
@@ -53,7 +53,7 @@ async function open({ width = 1440, theme = "ink", content = SHORT_DOC, scene = 
   page.on("console", (message) => {
     if (message.type() === "error") errors.push("console: " + message.text());
   });
-  await page.goto(base + "/?scene=" + scene + "&theme=" + theme + "&lang=zh", { waitUntil: "networkidle" });
+  await gotoApp(page, base + "/?scene=" + scene + "&theme=" + theme + "&lang=zh");
   await quiet(page);
   if (scene === "code") await waitText(page, content.split("\n")[0].slice(0, 20));
   return page;
@@ -122,9 +122,10 @@ async function hoverOverlaps(page, lines = 2) {
 /* ------------------------------------------------------------------ */
 /* 1. Code viewer                                                     */
 /* ------------------------------------------------------------------ */
-await step("short line 1: padding-top stays 14px and the toolbar covers nothing", async () => {
+await step("short line 1: padding-top stays 6px and the toolbar covers nothing", async () => {
   const page = await open({ content: SHORT_DOC });
-  await expectPad(page, "14px", "short line 1");
+  await expectPad(page, "6px", "short line 1");
+  await shot(page, { path: SHOTS + "/code-top-gap-short-ink-1440.png" });
   const hits = await hoverOverlaps(page);
   if (hits.length) throw new Error("toolbar overlaps: " + JSON.stringify(hits));
   await page.context().close();
@@ -136,6 +137,7 @@ await step("long line 1, wrap off: 50px and hover leaves line 1 uncovered", asyn
   await expectPad(page, "50px", "long line 1, no wrap");
   const hits = await hoverOverlaps(page);
   if (hits.length) throw new Error("toolbar overlaps: " + JSON.stringify(hits));
+  await shot(page, { path: SHOTS + "/code-top-gap-long-ink-1440.png" });
   await page.context().close();
 });
 
@@ -163,15 +165,15 @@ await step("long line 2 under a short line 1 also gets the strip", async () => {
 await step("a larger code font is re-measured without a reload", async () => {
   const page = await open({ content: "// " + "x".repeat(47) + "\n" + BODY, width: 1440 });
   await appStore(page, "s.updateSettings({ codeFontSize: 13 })");
-  await expectPad(page, "14px", "font 13px");
+  await expectPad(page, "6px", "font 13px");
   await appStore(page, "s.updateSettings({ codeFontSize: 20 })");
   await expectPad(page, "50px", "font 20px");
   await appStore(page, "s.updateSettings({ codeFontSize: 13 })");
-  await expectPad(page, "14px", "back to 13px");
+  await expectPad(page, "6px", "back to 13px");
   await page.context().close();
 });
 
-await step("notice banner: 14px even with a long line 1", async () => {
+await step("notice banner: 6px even with a long line 1", async () => {
   const page = await open({ content: LONG_DOC });
   await expectPad(page, "50px", "before the conflict");
   await page.evaluate((path) => window.__lumeMockTouch?.(path), CODE_FILE);
@@ -180,19 +182,20 @@ await step("notice banner: 14px even with a long line 1", async () => {
   await page.keyboard.insertText("// conflict");
   await page.keyboard.press("Meta+s");
   await page.locator(".code-banner.is-conflict").waitFor({ timeout: 6000 });
-  await expectPad(page, "14px", "with a notice");
+  await expectPad(page, "6px", "with a notice");
   await shot(page, { path: SHOTS + "/code-top-gap-notice-ink-1440.png" });
   await page.context().close();
 });
 
 /* ------------------------------------------------------------------ */
-/* 2. Screenshots: linen / ink at 980 and 1440                         */
+/* 2. Other themes and widths (ink at 1440 is section 1)              */
 /* ------------------------------------------------------------------ */
 for (const theme of ["linen", "ink"]) {
   for (const width of [980, 1440]) {
-    await step("screenshots " + theme + " " + width, async () => {
+    if (theme === "ink" && width === 1440) continue;
+    await step("toolbar clearance in " + theme + " at " + width + ": 6px short, 50px long, nothing covered", async () => {
       const page = await open({ theme, width, content: SHORT_DOC });
-      await expectPad(page, "14px", "short line 1 at " + width);
+      await expectPad(page, "6px", "short line 1 at " + width);
       await shot(page, { path: SHOTS + "/code-top-gap-short-" + theme + "-" + width + ".png" });
       await page.context().close();
       const long = await open({ theme, width, content: LONG_DOC });
@@ -240,7 +243,7 @@ for (const width of [980, 1440]) {
 /* ------------------------------------------------------------------ */
 /* 4. Markdown plain editing: no fixed strip                           */
 /* ------------------------------------------------------------------ */
-await step("Markdown plain edit keeps the 14px top padding", async () => {
+await step("Markdown plain edit keeps the 6px top padding", async () => {
   const page = await open({ scene: "docs" });
   await appStore(page, "s.updateSettings({ markdownEditStyle: 'plain' })");
   await page.locator(".md-toolbar:visible .md-toolbar__mode .lm-segmented__item", { hasText: "编辑" }).click();
@@ -253,7 +256,7 @@ await step("Markdown plain edit keeps the 14px top padding", async () => {
     return { pad: getComputedStyle(content).paddingTop, gap: Math.round(line.top - host.top), live: content.closest(".cm-md-live") !== null };
   });
   if (value.live) throw new Error("editor is still in live style");
-  if (value.pad !== "14px" || value.gap > 16) throw new Error("markdown top: " + JSON.stringify(value));
+  if (value.pad !== "6px" || value.gap > 8) throw new Error("markdown top: " + JSON.stringify(value));
   await shot(page, { path: SHOTS + "/code-top-gap-md-plain-ink-1440.png" });
   await appStore(page, "s.updateSettings({ markdownEditStyle: 'live' })");
   await page.context().close();

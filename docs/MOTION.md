@@ -470,7 +470,7 @@ pnpm typecheck
 pnpm check:structure          # includes scripts/check-motion.mjs
 pnpm test:unit                # src/lib/motion/motion.test.ts: kit + token sync + guard
 node tests/e2e/e2e-reduced-motion.mjs
-node tests/motion-check.mjs
+node tests/e2e/e2e-motion-check.mjs
 ```
 
 The script drives the shared dev server (`http://127.0.0.1:5183`), pauses

@@ -7,7 +7,7 @@
 // entries, and 980 px responsive layout. Ink + Linen screenshots.
 //
 // Run with the shared dev server: node tests/e2e/e2e-split-view.mjs
-import { animationsDone, baseUrl, frames, getBrowser, quiet, shot, until } from "./harness.mjs";
+import { animationsDone, baseUrl, frames, getBrowser, quiet, shot, until, gotoApp, reloadApp, resetApp } from "./harness.mjs";
 
 const base = baseUrl;
 const RATIO_KEY = "lume.split.ratio";
@@ -48,21 +48,21 @@ function assert(condition, message) {
 }
 
 async function goto(path) {
-  await page.goto(base + path, { waitUntil: "networkidle" });
+  await gotoApp(page, base + path);
 }
 
 /** Deterministic scene: clear overlays + the persisted divider, then rehydrate. */
 async function reset(scene = "docs", theme = "ink", width = 1440, height = 900) {
   await page.setViewportSize({ width, height });
-  await goto("/?scene=" + scene + "&theme=" + theme + "&lang=zh");
-  await page.evaluate(
+  await resetApp(
+    page,
+    base + "/?scene=" + scene + "&theme=" + theme + "&lang=zh",
     (key) => {
       sessionStorage.clear();
       localStorage.removeItem(key);
     },
     RATIO_KEY,
   );
-  await goto("/?scene=" + scene + "&theme=" + theme + "&lang=zh");
   await page.locator("[data-rel]").first().waitFor();
   // Let the tree entrance stagger settle before clicking rows.
   await animationsDone(page);
@@ -346,7 +346,7 @@ await step("the divider ratio survives a reload (localStorage)", async () => {
   await frames(page);
   const ratio = await splitRatio();
   assert(ratio > 0.55, "setup: ratio did not change: " + ratio);
-  await page.reload({ waitUntil: "networkidle" });
+  await reloadApp(page);
   await page.locator("[data-rel]").first().waitFor();
   // Absence check: give a wrongly restored split time to reappear.
   await page.waitForTimeout(500);

@@ -97,6 +97,30 @@ export async function frames(page, count = 2) {
   );
 }
 
+// Resolves once the scrollTop of the first visible element matching selector
+// (a CSS selector) has held still for
+// stableFrames consecutive frames (wheel and smooth scrolls included).
+export async function scrollSettled(page, selector, { stableFrames = 4, timeout = 3000 } = {}) {
+  await page.evaluate(
+    ([sel, want, limit]) =>
+      new Promise((done) => {
+        const started = performance.now();
+        let last = null;
+        let still = 0;
+        const tick = () => {
+          const visible = [...document.querySelectorAll(sel)].find((element) => element.getClientRects().length > 0);
+          const top = visible?.scrollTop ?? 0;
+          still = top === last ? still + 1 : 0;
+          last = top;
+          if (still >= want || performance.now() - started > limit) done();
+          else requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      }),
+    [selector, stableFrames, timeout],
+  );
+}
+
 // Waits until the DOM has stopped changing for idleMs (capped at timeout).
 // Scripts used to sleep ~2 s after navigation while the mock workspace, tree
 // and restored tabs loaded; this waits for exactly that burst to end.
@@ -122,10 +146,159 @@ export async function quiet(page, { idleMs = 250, timeout = 6000 } = {}) {
     .catch(() => {});
 }
 
+// Resolves once the app reports itself ready: window.__lumeE2e.ready() is
+// true when the store has hydrated and the primary pane shows its first
+// viewer (src/app/e2eReady.ts, installed by the dev-server browser mock
+// only). Pages that pose as the desktop build (__TAURI_INTERNALS__) get no
+// probe; for them a rendered #root is the signal.
+export async function appReady(page, { timeout = NAVIGATION_TIMEOUT_MS } = {}) {
+  await page.waitForFunction(
+    () => {
+      const probe = window.__lumeE2e;
+      if (probe) return probe.ready();
+      return "__TAURI_INTERNALS__" in window && document.querySelector("#root")?.childElementCount > 0;
+    },
+    null,
+    { timeout, polling: 25 },
+  );
+}
+
+// Navigation for app pages. "networkidle" waited for 500 ms without a request
+// after every load (~1 s per navigation on the dev server); the load event
+// plus the app's own readiness probe replace it (~0.3 s). Pass quietMs to
+// also wait for the startup burst (tree entrance, restored tabs) to end, as
+// openApp does; most scripts wait for the element they need instead.
+export async function gotoApp(page, url, { quietMs = 0 } = {}) {
+  await page.goto(url, { waitUntil: "load" });
+  await appReady(page);
+  if (quietMs) await quiet(page, { idleMs: quietMs });
+}
+
+export async function reloadApp(page, { quietMs = 0 } = {}) {
+  await page.reload({ waitUntil: "load" });
+  await appReady(page);
+  if (quietMs) await quiet(page, { idleMs: quietMs });
+}
+
+// Clears the app origin's storage and then loads the app once. The clear runs
+// on a blank same-origin page that Playwright serves itself (the dev server
+// never sees it), so a reset no longer boots the app twice (load, clear, load
+// again). clear is a page function called with arg; the default empties
+// sessionStorage (mock disk edits) and localStorage.
+const RESET_PAGE = "/__lume_e2e_reset__";
+export async function resetApp(page, url, clear, arg) {
+  const blank = new URL(RESET_PAGE, url).href;
+  const serve = (route) => route.fulfill({ contentType: "text/html", body: '<!doctype html><link rel="icon" href="data:,">' });
+  await page.route(blank, serve);
+  try {
+    await page.goto(blank, { waitUntil: "load" });
+  } finally {
+    await page.unroute(blank, serve);
+  }
+  await page.evaluate(
+    clear ??
+      (() => {
+        sessionStorage.clear();
+        localStorage.clear();
+      }),
+    arg,
+  );
+  await gotoApp(page, url);
+}
+
 // Navigates and waits for the app to finish its startup burst.
 export async function openApp(page, url) {
-  await page.goto(url, { waitUntil: "networkidle" });
-  await quiet(page);
+  await gotoApp(page, url, { quietMs: 250 });
+}
+
+/* ------------------------------------------------------------------ */
+/* Steps, suites and LUME_E2E_GREP                                     */
+/* ------------------------------------------------------------------ */
+
+// LUME_E2E_GREP selects suites by name (case-insensitive substring; several
+// filters separated by commas). A script without suite() is one suite named
+// after its file, so the filter also works on unmerged scripts.
+const grep = (process.env.LUME_E2E_GREP ?? "")
+  .split(",")
+  .map((value) => value.trim().toLowerCase())
+  .filter(Boolean);
+export const suiteSelected = (name) => !grep.length || grep.some((filter) => name.toLowerCase().includes(filter));
+
+let failures = 0;
+let ran = 0;
+
+const firstLine = (error) => String(error?.stack ?? error).split("\n")[0];
+
+/**
+ * One result collector: step() prints PASS/FAIL lines (what run-all counts),
+ * watch() records page errors, done() prints the summary and returns the
+ * number of failed steps plus page errors.
+ */
+export function createRunner(label = "") {
+  const results = [];
+  const errors = [];
+  const prefix = label ? label + ": " : "";
+  async function step(name, fn) {
+    try {
+      await fn();
+      results.push({ name, ok: true });
+      console.log("PASS " + prefix + name);
+    } catch (error) {
+      results.push({ name, ok: false, error: firstLine(error) });
+      console.log("FAIL " + prefix + name + " :: " + firstLine(error));
+    }
+  }
+  function watch(page, tag = "") {
+    const where = tag ? "(" + tag + ")" : "";
+    page.on("pageerror", (error) => errors.push("pageerror" + where + ": " + error));
+    page.on("console", (message) => {
+      if (message.type() === "error") errors.push("console" + where + ": " + message.text());
+    });
+    return page;
+  }
+  function done() {
+    const failed = results.filter((result) => !result.ok).length;
+    if (errors.length) console.log("page errors" + (label ? " in " + label : "") + ":\n  " + errors.slice(0, 12).join("\n  "));
+    console.log(prefix + (results.length - failed) + "/" + results.length + " passed");
+    failures += failed + errors.length;
+    ran += 1;
+    return failed + errors.length;
+  }
+  return { results, errors, step, watch, done };
+}
+
+/**
+ * Runs body as one independently selectable suite. A merged script is a
+ * sequence of suites, each with its own context, so any one of them runs
+ * alone with LUME_E2E_GREP=<name> (run-all <name> does that).
+ */
+export async function suite(name, body) {
+  if (!suiteSelected(name)) return;
+  ran += 1;
+  console.log("SUITE " + name);
+  const started = Date.now();
+  try {
+    await body();
+  } catch (error) {
+    failures += 1;
+    console.log("FAIL " + name + ": suite aborted :: " + firstLine(error));
+  }
+  console.log("SUITE-END " + name + " " + ((Date.now() - started) / 1000).toFixed(1) + " s");
+}
+
+/** Counts a failure reported outside createRunner (a merged script's own tally). */
+export function markFailed(count = 1) {
+  failures += count;
+}
+
+/** Sets the exit code from every runner and suite of this process. */
+export function finish() {
+  if (grep.length && ran === 0 && failures === 0) {
+    console.log("no suite matches LUME_E2E_GREP=" + process.env.LUME_E2E_GREP);
+    process.exitCode = 2;
+    return;
+  }
+  process.exitCode = failures ? 1 : 0;
 }
 
 // Takes a page or locator screenshot unless LUME_E2E_SHOTS=0.
@@ -142,6 +315,40 @@ export async function shot(target, options) {
 // import("/src/store/appStore.ts") would then return a second, unused store.
 export const storeImport =
   "(performance.getEntriesByType('resource').map((e) => e.name).find((n) => n.includes('/src/store/appStore.ts')) ?? '/src/store/appStore.ts')";
+
+const persistenceImport =
+  "(performance.getEntriesByType('resource').map((e) => e.name).find((n) => n.includes('/src/store/persistence.ts')) ?? '/src/store/persistence.ts')";
+
+// Resolves once the app's own debounced state write (700 ms after a change,
+// 60-400 ms for drafts) has fired and finished: nothing is scheduled and the
+// save chain has settled. Use it before a reload that must see the saved
+// state instead of sleeping past the debounce.
+export async function persisted(page, { timeout = 8000 } = {}) {
+  await page.waitForFunction(
+    "(async () => { const { persistState } = await import(" + persistenceImport + ");" +
+      " if (persistState.pending || persistState.timer !== null) return false;" +
+      " await persistState.saveChain; return !persistState.pending && persistState.timer === null; })()",
+    null,
+    { timeout, polling: 50 },
+  );
+}
+
+// Resolves once the viewer of the tab whose id ends with tabIdSuffix has saved
+// its reading position (code: 200 ms, Markdown: 280 ms debounce after scroll)
+// within tolerance of scrollTop.
+export async function readingSaved(page, tabIdSuffix, scrollTop, { tolerance = 3, timeout = 3000 } = {}) {
+  await until(
+    async () => {
+      const saved = await appStore(
+        page,
+        "return Object.entries(s.reading).find(([key]) => key.startsWith('reading:') && key.endsWith(a))?.[1] ?? null",
+        tabIdSuffix,
+      );
+      if (saved === null || Math.abs(saved - scrollTop) > tolerance) throw new Error("reading position not saved: " + saved + " vs " + scrollTop);
+    },
+    { timeout },
+  );
+}
 
 // Runs body (a function body with s = useAppStore.getState() and a = arg) in
 // the page against the app's own store instance and returns its result.

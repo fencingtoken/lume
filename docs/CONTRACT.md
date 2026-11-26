@@ -13,7 +13,7 @@ pnpm dev               # Vite dev server on http://127.0.0.1:5183 (a shared one 
 pnpm exec playwright ... # Chromium is installed for screenshots
 node scripts/dev/shots.mjs # capture all mock scenes into .screenshots/
 node scripts/dev/shots.mjs code-ink   # capture one scene
-node tests/e2e/e2e-multiroot.mjs    # multi-root .code-workspace group coverage
+LUME_E2E_GREP=multiroot node tests/e2e/e2e-workspace.mjs    # multi-root .code-workspace group coverage
 node tests/e2e/e2e-edit.mjs         # editing: dirty/save/conflict/markdown edit/width modes
 node tests/e2e/e2e-git-write.mjs    # Git tree/flat, stage/unstage/discard/commit, context menu
 node tests/e2e/e2e-fileops.mjs      # create/rename/move/trash, tab remap, dialog validation

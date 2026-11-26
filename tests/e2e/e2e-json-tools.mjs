@@ -7,7 +7,7 @@
 // navigation, theme/i18n and the 980px minimum width.
 //
 // Run against the shared dev server: node tests/e2e/e2e-json-tools.mjs
-import { baseUrl, clipboardPermissions, frames, getBrowser, quiet, shot, until } from "./harness.mjs";
+import { baseUrl, clipboardPermissions, frames, getBrowser, quiet, shot, until, gotoApp } from "./harness.mjs";
 
 const base = baseUrl;
 const ATLAS = "/Users/demo/atlas";
@@ -40,7 +40,7 @@ async function step(name, fn) {
 }
 
 async function goto(query) {
-  await page.goto(base + "/?" + query, { waitUntil: "networkidle" });
+  await gotoApp(page, base + "/?" + query);
   await page.locator(".cm-content").first().waitFor({ timeout: 15000 });
   await quiet(page, { idleMs: 150 });
 }
@@ -408,7 +408,7 @@ await step("Read-only JSON disables format/minify but keeps validation and tree"
 /* 8. Linen theme / English labels at 1440                            */
 /* ------------------------------------------------------------------ */
 await step("Linen theme and English labels render at 1440", async () => {
-  await page.goto(base + "/?scene=code&theme=linen&lang=en", { waitUntil: "networkidle" });
+  await gotoApp(page, base + "/?scene=code&theme=linen&lang=en");
   await page.locator(".cm-content").first().waitFor({ timeout: 15000 });
   await quiet(page, { idleMs: 150 });
   await openFile("app.json", "app.json");

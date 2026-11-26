@@ -4,28 +4,32 @@ This document covers verification that the browser mock suite cannot reach. The
 automated suite (Playwright) runs against the mock backend:
 
 ```bash
-pnpm test:e2e:all             # every tests/e2e/e2e*.mjs: own vite on a free port, one shared
-                              # Chromium, 4 jobs, PASS/FAIL table, non-zero exit on any failure
-pnpm test:e2e:all git json    # only scripts whose name contains "git" or "json"
+pnpm test:e2e:all             # every tests/e2e/e2e*.mjs: own vite (free port, private dep
+                              # cache, no watcher/HMR), one shared browser, 4 jobs,
+                              # PASS/FAIL table, non-zero exit on any failure
+pnpm test:e2e:all git json    # scripts whose name contains "git" or "json"
+pnpm test:e2e:all zip-tree    # one suite of a merged script (LUME_E2E_GREP=zip-tree)
 node tests/e2e/run-all.mjs --jobs 1 --shots   # serial, keep .screenshots/ artefacts
+LUME_E2E_BROWSER=webkit pnpm test:e2e:all     # the same suite in Playwright's WebKit
+LUME_E2E_PORT=5209 pnpm test:e2e:all          # private server on a fixed port
 LUME_URL=http://127.0.0.1:5183 pnpm test:e2e:all  # reuse a running dev server
 
 pnpm dev                      # http://127.0.0.1:5183 (single scripts read LUME_URL)
-pnpm test:ui                  # e2e.mjs + e2e-extras.mjs
+pnpm test:ui                  # e2e.mjs: smoke + extras suites
 node tests/e2e/e2e-edit.mjs     # editing/save/conflict/markdown edit/width modes
 node tests/e2e/e2e-git-write.mjs # Git tree/flat, stage/unstage/discard/commit, context menu
 node tests/e2e/e2e-fileops.mjs  # create/rename/move/trash, tab remap, validation errors, ink/paper
 node tests/e2e/e2e-file-clipboard.mjs # copy/cut/paste/duplicate, conflict naming,
                                    # recursive folder copy, cut-tab remap, keyboard,
                                    # background/root paste, cross-root, errors, ink/linen
-node tests/e2e/e2e-workspace-manage.mjs # add/remove root + reload .code-workspace, last root -> Welcome
+LUME_E2E_GREP=workspace-manage node tests/e2e/e2e-workspace.mjs # add/remove root + reload .code-workspace, last root -> Welcome
 node tests/e2e/e2e-file-compare.mjs # Select for Compare / Compare with…, file-diff tab,
                                    # split/unified, swap, prev/next, multi-root,
                                    # persistence, binary/error, ink/linen screenshots
 node tests/e2e/e2e-split-view.mjs # open-to-side, two panes, divider ratio/persistence,
                                    # swap/focus/close, edit+save on the side, cleanup,
                                    # multi-root cross-root, palette, 980 px, ink/linen
-node tests/e2e/e2e-zip-tree.mjs # ZIP folder tree, counts, keyboard, large-archive cap, ink/paper 1440+980
+LUME_E2E_GREP=zip-tree node tests/e2e/e2e-office.mjs # ZIP folder tree, counts, keyboard, large-archive cap, ink/paper 1440+980
 node tests/e2e/e2e-json-tools.mjs # JSON toolbar, format/minify/validate/error jump, read-only tree, ink/linen 1440+980
 node tests/e2e/e2e-search-replace.mjs # search replace current/all, regex groups, case/word, dirty skip, CONFLICT, ink/linen 980
 node tests/e2e/e2e-draft-recovery.mjs # unsaved drafts: persist/reload/restore, save clears,
@@ -35,6 +39,14 @@ pnpm shots                    # all mock scenes -> .screenshots/
 
 Every script exits non-zero when a step fails or the page logged an error, and
 still runs standalone (`node tests/e2e/x.mjs` launches its own Chromium).
+Related small scripts are merged into one file of `suite()`s (e2e-code,
+e2e-markdown, e2e-settings, e2e-workspace, e2e-git-read, e2e-office, e2e.mjs);
+each suite has its own browser context and runs alone with
+`LUME_E2E_GREP=<suite> node tests/e2e/<file>.mjs`. Navigation uses
+`gotoApp()`: the load event plus the app's readiness probe
+(`window.__lumeE2e.ready()`, dev-server mock only) instead of "networkidle";
+`resetApp()` clears storage without booting the app twice and `persisted()`
+waits for the debounced state write instead of sleeping past it.
 `tests/e2e/harness.mjs` holds the shared pieces: `getBrowser()` attaches to
 `LUME_E2E_WS` when run-all provides it, `shot()` is a no-op under
 `LUME_E2E_SHOTS=0` (run-all's default; pass `--shots` to keep them), and

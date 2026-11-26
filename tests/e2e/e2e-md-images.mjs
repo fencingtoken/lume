@@ -2,7 +2,7 @@
 // editor (browser build: HTML5 drops become /Users/demo/Desktop/<name> paths),
 // workspace files linked in place, non-image copies behind a confirm, the
 // Undo toast, the toolbar picker and the read-only fallback. Browser mock.
-import { appStore, baseUrl, getBrowser, quiet, shot, until } from "./harness.mjs";
+import { appStore, baseUrl, getBrowser, quiet, shot, until, gotoApp } from "./harness.mjs";
 
 const ATLAS = "/Users/demo/atlas";
 const README = ATLAS + "/README.md";
@@ -51,18 +51,25 @@ const VIEW_OF = `async (sel) => {
   return dom ? EditorView.findFromDOM(dom) : null;
 }`;
 const doc = () => page.evaluate(`(${VIEW_OF})(${JSON.stringify(editor)}).then((view) => view?.state.doc.toString() ?? "")`);
+// Names in an ATLAS folder. api.listDir takes the workspace and a path
+// relative to it; passing the folder itself as the workspace listed the mock
+// inventory relative to the wrong root, which only sometimes contained the
+// new assets (the "second paste gets a numeric suffix" flake).
 const listDir = (path) =>
-  page.evaluate(async (dir) => {
-    const { api } = await import("/src/lib/ipc.ts");
-    try {
-      return (await api.listDir(dir)).map((node) => node.name);
-    } catch {
-      return null;
-    }
-  }, path);
+  page.evaluate(
+    async ({ workspace, rel }) => {
+      const { api } = await import("/src/lib/ipc.ts");
+      try {
+        return (await api.listDir(workspace, rel, [], true)).map((node) => node.name);
+      } catch {
+        return null;
+      }
+    },
+    { workspace: ATLAS, rel: path === ATLAS ? "" : path.slice(ATLAS.length + 1) },
+  );
 
 async function openEditor(theme) {
-  await page.goto(baseUrl + "/?lang=en&theme=" + theme, { waitUntil: "networkidle" });
+  await gotoApp(page, baseUrl + "/?lang=en&theme=" + theme);
   await page.waitForSelector(".explorer-tree [data-rel]");
   await appStore(page, "return s.openFile(a)", README);
   await page.locator(".md-toolbar .lm-segmented__item", { hasText: "Edit" }).first().click();
@@ -137,13 +144,16 @@ for (const theme of ["linen", "ink"]) {
       return box ? { inSlot: true, above: box.bottom <= editorBox.top + 0.5, height: box.height } : { inSlot: false };
     }, editor);
     assert(placement.inSlot && placement.above, "toast placement " + JSON.stringify(placement));
-    await page.waitForTimeout(120);
-    const linkVisible = await page.evaluate(`(${VIEW_OF})(${JSON.stringify(editor)}).then((view) => {
-      const coords = view.coordsAtPos(view.state.selection.main.head);
-      const box = view.scrollDOM.getBoundingClientRect();
-      return !!coords && coords.top >= box.top && coords.bottom <= box.bottom;
-    })`);
-    assert(linkVisible, "inserted link scrolled out of view");
+    await waitTrue(
+      () =>
+        page.evaluate(`(${VIEW_OF})(${JSON.stringify(editor)}).then((view) => {
+          const coords = view.coordsAtPos(view.state.selection.main.head);
+          const box = view.scrollDOM.getBoundingClientRect();
+          return !!coords && coords.top >= box.top && coords.bottom <= box.bottom;
+        })`),
+      "inserted link scrolled out of view",
+      2000,
+    );
     // The watcher event makes the new file show up in the tree (assets/ expanded).
     const folder = page.locator(".explorer-tree [data-rel='assets']").first();
     if ((await folder.getAttribute("aria-expanded")) === "false") await folder.click();
@@ -197,8 +207,20 @@ await step("a second paste in the same second gets a numeric suffix", async () =
   } finally {
     await page.evaluate(() => (window.Date = window.__realDate));
   }
-  const names = ((await listDir(ATLAS + "/assets")) ?? []).filter((name) => /^image-\d{8}-\d{6}(-2)?\.png$/.test(name));
-  assert(names.length === 2 && names.some((name) => name.endsWith("-2.png")), "assets=" + JSON.stringify(names));
+  // The fs write and the editor link are not the same await: wait until both
+  // pasted assets are listed before reading the suffix, or a fast paste can
+  // list the folder before the mock has the second file.
+  let names = [];
+  await waitTrue(
+    async () => {
+      const listed = (await listDir(ATLAS + "/assets")) ?? [];
+      names = listed.filter((name) => /^image-\d{8}-\d{6}(-2)?\.png$/.test(name));
+      return names.length === 2;
+    },
+    "timed out: pasted assets not listed",
+    4000,
+  );
+  assert(names.some((name) => name.endsWith("-2.png")), "assets=" + JSON.stringify(names));
 });
 
 await step("an image dropped from outside the workspace is copied into assets/ (spaces -> <...>)", async () => {
@@ -221,7 +243,7 @@ await step("a non-image from outside asks before copying, then links the copy", 
 await step("a workspace file dropped on the editor is linked in place, without a copy", async () => {
   const before = (await listDir(ATLAS + "/assets")) ?? [];
   for (const close of await page.locator(".md-asset-toast .app-toast__close").all()) await close.click();
-  await page.waitForTimeout(300);
+  await waitTrue(async () => (await page.locator(".md-asset-toast").count()) === 0, "asset toasts stayed after closing", 3000);
   await page.evaluate(async (sel) => {
     const { nativeDrop } = await import("/src/features/explorer/nativeDrop.ts");
     const content = document.querySelector(sel + " .cm-content");

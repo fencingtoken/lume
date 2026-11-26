@@ -10,7 +10,7 @@
 // standalone fallback, several files, overlay titles).
 //
 // Run against a dev server: LUME_URL=http://127.0.0.1:5174 node tests/e2e/e2e-os-clipboard.mjs
-import { appStore, baseUrl, getBrowser, shot, until } from "./harness.mjs";
+import { appStore, baseUrl, getBrowser, shot, until, gotoApp, resetApp } from "./harness.mjs";
 
 const results = [];
 const errors = [];
@@ -42,12 +42,10 @@ const menuItem = (label) =>
   page.locator(".lm-menu__label").filter({ hasText: new RegExp("^" + label.replace(/[.*+?^$()|[\]\\]/g, "\\$&") + "$") }).first().locator("xpath=..");
 
 async function reset(path = "/?scene=docs&theme=ink&lang=zh") {
-  await page.goto(baseUrl + path, { waitUntil: "networkidle" });
-  await page.evaluate(() => {
+  await resetApp(page, baseUrl + path, () => {
     sessionStorage.clear();
     localStorage.removeItem("lume.mock.state.v1");
   });
-  await page.goto(baseUrl + path, { waitUntil: "networkidle" });
   if (!path.includes("welcome")) await page.locator("[data-rel]").first().waitFor();
 }
 
@@ -300,12 +298,11 @@ await step("preview drop: an outside file opens read-only with a marker and pers
   await page.getByText("Report body").first().waitFor();
   await shot(page, { path: ".screenshots/os-clipboard-outside-tab.png" });
   await state("s.updateSettings({ theme: 'linen' })");
-  await page.waitForTimeout(400);
   await shot(page, { path: ".screenshots/os-clipboard-outside-tab-linen.png" });
   await state("s.updateSettings({ theme: 'ink' })");
   await state("return s.persistNow(true)");
   // Without ?scene the mock restores the saved session (an interactive relaunch).
-  await page.goto(baseUrl + "/?theme=ink&lang=zh", { waitUntil: "networkidle" });
+  await gotoApp(page, baseUrl + "/?theme=ink&lang=zh");
   await setDropFiles(DROP_FILES);
   await until(async () => {
     const restored = await state("return s.tabs.find((t) => t.target.path === '/Users/demo/Desktop/report.md')");

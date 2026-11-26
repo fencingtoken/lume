@@ -101,10 +101,10 @@ pnpm dev              # 纯浏览器 + Mock 数据，便于 UI 调试
 pnpm typecheck        # TypeScript 检查
 pnpm check:structure  # 目录边界检查（ui/lib/features 依赖方向）
 pnpm test:ui          # 浏览器 e2e
-node tests/e2e/e2e-office-pdf.mjs && node tests/e2e/e2e-office-archive.mjs
+LUME_E2E_GREP=office-pdf node tests/e2e/e2e-office.mjs && LUME_E2E_GREP=office-archive node tests/e2e/e2e-office.mjs
 node tests/e2e/e2e-media.mjs && node tests/e2e/e2e-terminal.mjs
 node tests/e2e/e2e-open.mjs     # 打开文件 / 打开工作区文件 / 单文件侧栏
-node tests/e2e/e2e-multiroot.mjs # 多根工作区：3 个 root、统一标签、跨根搜索/快速打开/Git、水合
+LUME_E2E_GREP=multiroot node tests/e2e/e2e-workspace.mjs # 多根工作区：3 个 root、统一标签、跨根搜索/快速打开/Git、水合
 node tests/e2e/e2e-edit.mjs      # 编辑与保存：脏标记、⌘S、冲突、Markdown 编辑/预览、文档宽度
 node tests/e2e/e2e-fileops.mjs   # 文件操作：新建/重命名/移动/废纸篓、标签同步、校验错误、双主题截图
 cd src-tauri && cargo test   # Rust 测试（含 PTY）
@@ -148,8 +148,7 @@ src/
 ├── assets/             # 静态资源
 └── types.ts            # 跨域类型
 tests/
-├── e2e/                # Playwright 流程测试
-└── motion-check.mjs    # 动效帧检查
+└── e2e/                # Playwright 流程测试（含动效帧检查 e2e-motion-check.mjs）
 scripts/
 ├── assets/             # 图标 / 演示素材生成
 ├── dev/                # 截图辅助

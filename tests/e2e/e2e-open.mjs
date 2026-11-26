@@ -7,7 +7,7 @@
 // The native macOS menu is not available in Chromium, so App.tsx exposes the
 // same handler on a `lume:menu` CustomEvent. Dialog/spec results are overridden
 // through `window.__lumeMockOpen` (the browser-only seam in src/lib/ipc.ts).
-import { baseUrl, frames, getBrowser, quiet, shot, until } from "./harness.mjs";
+import { baseUrl, frames, getBrowser, quiet, shot, until, gotoApp, persisted } from "./harness.mjs";
 
 const base = baseUrl;
 const results = [];
@@ -96,7 +96,7 @@ async function openStandaloneFromSwitcher() {
   await quiet(page, { idleMs: 150 });
 }
 
-await page.goto(base + "/?scene=docs&theme=ink&lang=zh", { waitUntil: "networkidle" });
+await gotoApp(page, base + "/?scene=docs&theme=ink&lang=zh");
 await page.locator(".md-scroll").first().waitFor({ timeout: 15000 });
 await quiet(page);
 
@@ -278,8 +278,8 @@ await step("standalone workspace and its tab survive a relaunch", async () => {
   await setMockOpen(undefined);
   await openStandaloneFromSwitcher();
   await page.locator(".explorer-filecard").waitFor({ timeout: 4000 });
-  await page.waitForTimeout(1400); // debounced persist (700 ms) + margin
-  await page.goto(base + "/?theme=ink&lang=zh", { waitUntil: "networkidle" });
+  await persisted(page); // debounced persist (700 ms)
+  await gotoApp(page, base + "/?theme=ink&lang=zh");
   await page.locator(".explorer-filecard").waitFor({ timeout: 10000 });
   if ((await activeWorkspaceName()) !== "architecture.md") throw new Error("standalone workspace was not restored");
   await page.locator('.tabbar__tab[aria-selected="true"]', { hasText: "architecture.md" }).first().waitFor({ timeout: 6000 });

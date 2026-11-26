@@ -7,7 +7,7 @@
 // layout and console/page errors.
 //
 // Run with the shared dev server: node tests/e2e/e2e-search-replace.mjs
-import { baseUrl, frames, getBrowser, quiet, shot, until } from "./harness.mjs";
+import { baseUrl, frames, getBrowser, quiet, shot, until, gotoApp, reloadApp } from "./harness.mjs";
 
 const base = baseUrl;
 const ATLAS = "/Users/demo/atlas";
@@ -43,7 +43,7 @@ async function open(path, viewport) {
   page.on("console", (message) => {
     if (message.type() === "error") errors.push("console: " + message.text());
   });
-  await page.goto(base + path, { waitUntil: "networkidle" });
+  await gotoApp(page, base + path);
   await quiet(page);
 }
 
@@ -54,16 +54,14 @@ async function setQuery(value) {
   await settleSearch();
 }
 
-// SearchPanel debounces every query change by 220 ms and renders nothing
-// during that window, so the debounce itself has to elapse before
-// aria-busy can tell whether the new search finished.
+// SearchPanel marks .search-body aria-busy from the moment a query changes
+// (through its 220 ms debounce) until the scan's result is committed. A few
+// frames let the change reach that flag, then the flag says when it is done.
 async function settleSearch() {
-  await page.waitForTimeout(300);
-  await page
-    .waitForFunction(() => document.querySelector(".search-results")?.getAttribute("aria-busy") !== "true", null, {
-      timeout: 9000,
-    })
-    .catch(() => {});
+  await frames(page, 3);
+  await page.waitForFunction(() => document.querySelector(".search-body")?.getAttribute("aria-busy") !== "true", null, {
+    timeout: 9000,
+  });
   await frames(page);
 }
 
@@ -194,7 +192,7 @@ await step("replace all rewrites every occurrence and restores cleanly", async (
 
   // The fixture is restored by the mock reset seam; the page re-reads it.
   await page.evaluate(() => window.__lumeMockResetEdits?.());
-  await page.reload({ waitUntil: "networkidle" });
+  await reloadApp(page);
   await quiet(page);
   await setQuery("reading");
   await setInclude("examples/compare-left.txt");

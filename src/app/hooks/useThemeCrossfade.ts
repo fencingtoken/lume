@@ -15,13 +15,22 @@ export function useThemeCrossfade(reducedMotion: boolean): void {
       const current = new AbortController();
       controller = current;
       root.classList.add("lm-theme-transition");
-      // getAnimations flushes style, so the transitions this class starts are seen.
       const probe = document.querySelector(".app") ?? document.body;
-      void waitForAnimations(probe, { subtree: true, timeoutMs: MOTION.slow, signal: current.signal }).then((result) => {
-        if (result === "aborted") return;
-        root.classList.remove("lm-theme-transition");
-        if (controller === current) controller = null;
-      });
+      const settle = (retries: number): void => {
+        void waitForAnimations(probe, { subtree: true, timeoutMs: MOTION.slow, signal: current.signal }).then((result) => {
+          if (result === "aborted") return;
+          // WebKit can report no transitions on the tick the class is added; the
+          // colour transitions it starts only appear on the next frame. Checking
+          // again then keeps the crossfade from being cancelled before it paints.
+          if (result === "none" && retries > 0) {
+            requestAnimationFrame(() => settle(retries - 1));
+            return;
+          }
+          root.classList.remove("lm-theme-transition");
+          if (controller === current) controller = null;
+        });
+      };
+      settle(1);
     });
     observer.observe(root, { attributes: true, attributeFilter: ["data-theme"] });
     return () => {

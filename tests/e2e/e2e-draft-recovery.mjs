@@ -7,7 +7,7 @@
 // is gone, and reports drafts that hit the 512 KiB / 2 MiB caps.
 //
 // Run with the shared dev server: node tests/e2e/e2e-draft-recovery.mjs
-import { baseUrl, clipboardPermissions, frames, getBrowser, quiet, shot, until } from "./harness.mjs";
+import { baseUrl, clipboardPermissions, frames, getBrowser, gotoApp, quiet, shot, until, reloadApp, resetApp, persisted } from "./harness.mjs";
 
 const base = baseUrl;
 const ATLAS = "/Users/demo/atlas";
@@ -49,8 +49,8 @@ async function step(name, fn) {
   }
 }
 
-async function goto(path, wait = "networkidle") {
-  await page.goto(base + path, { waitUntil: wait });
+async function goto(path) {
+  await gotoApp(page, base + path);
 }
 
 async function waitCodeEditor() {
@@ -143,12 +143,7 @@ async function renameOpenFile(oldRel, newName) {
 /* ------------------------------------------------------------------ */
 /* 0. Clean slate: fresh mock state + mock filesystem                 */
 /* ------------------------------------------------------------------ */
-await goto(CODE_URL);
-await page.evaluate(() => {
-  localStorage.clear();
-  sessionStorage.clear();
-});
-await goto(CODE_URL);
+await resetApp(page, base + CODE_URL);
 await waitCodeEditor();
 
 /* ------------------------------------------------------------------ */
@@ -175,7 +170,7 @@ await step("an unsaved code edit is written to the persisted state blob", async 
 /* 2. A full reload restores the draft as a dirty tab                */
 /* ------------------------------------------------------------------ */
 await step("reloading restores the draft as a dirty tab with the exact text", async () => {
-  await page.reload({ waitUntil: "networkidle" });
+  await reloadApp(page);
   await waitCodeEditor();
   if ((await dirtyDots()) !== 1) throw new Error("restored tab is not dirty");
   const text = await codeText();
@@ -192,7 +187,7 @@ await step("saving clears the persisted draft and reload shows clean disk text",
   await saveWithShortcut();
   if ((await dirtyDots()) !== 0) throw new Error("tab stayed dirty after save");
   await waitForNoDraft(CODE_FILE);
-  await page.reload({ waitUntil: "networkidle" });
+  await reloadApp(page);
   await waitCodeEditor();
   if ((await dirtyDots()) !== 0) throw new Error("saved tab came back dirty");
   const text = await codeText();
@@ -213,7 +208,7 @@ await step("a restored draft keeps the mtime so Save reports a conflict", async 
   // filesystem survives the reload in sessionStorage (the file was saved above).
   // The mock touch is synchronous and bumps the mtime by at least 1 s.
   await page.evaluate((path) => window.__lumeMockTouch?.(path), CODE_FILE);
-  await page.reload({ waitUntil: "networkidle" });
+  await reloadApp(page);
   await waitCodeEditor();
   if ((await dirtyDots()) !== 1) throw new Error("draft was not restored after the external change");
   if (!(await codeText()).includes("e2e-draft-conflict")) throw new Error("restored text is missing");
@@ -243,7 +238,7 @@ await step("Markdown drafts restore into edit mode after a reload", async () => 
   await page.locator(".tabbar__dirty").first().waitFor({ timeout: 5000 }).catch(() => {});
   await waitForDraft(README, "Draft survives a restart");
   if ((await dirtyDots()) !== 1) throw new Error("Markdown tab is not dirty");
-  await page.reload({ waitUntil: "networkidle" });
+  await reloadApp(page);
   await page.locator(".md-source-editor .cm-content").waitFor({ timeout: 15000 });
   await until(async () => {
     if ((await dirtyDots()) !== 1) throw new Error("restored Markdown tab is not dirty");
@@ -254,7 +249,7 @@ await step("Markdown drafts restore into edit mode after a reload", async () => 
   await page.keyboard.press("Meta+s");
   await page.locator(".tabbar__dirty").first().waitFor({ state: "detached", timeout: 5000 }).catch(() => {});
   await waitForNoDraft(README);
-  await page.reload({ waitUntil: "networkidle" });
+  await reloadApp(page);
   await page.locator(".md-content h1").first().waitFor({ timeout: 15000 });
   await until(async () => {
     if ((await dirtyDots()) !== 0) throw new Error("saved Markdown tab is still dirty");
@@ -296,7 +291,7 @@ await step("drafts for a closed tab are dropped and pruned on launch", async () 
   // come back and the ghost must be removed from the state file.
   // The session state is written on a debounce timer; let any pending write
   // land first so it cannot overwrite the record injected below.
-  await page.waitForTimeout(1200);
+  await persisted(page);
   await page.evaluate((key) => {
     const state = JSON.parse(localStorage.getItem(key));
     const drafts = Array.isArray(state.session.drafts) ? state.session.drafts : [];
@@ -313,7 +308,7 @@ await step("drafts for a closed tab are dropped and pruned on launch", async () 
     state.session.drafts = drafts;
     localStorage.setItem(key, JSON.stringify(state));
   }, STATE_KEY);
-  await page.reload({ waitUntil: "networkidle" });
+  await reloadApp(page);
   await waitCodeEditor();
   if ((await dirtyDots()) !== 1) throw new Error("live draft was not restored next to the ghost");
   const deadline = Date.now() + 6000;
@@ -329,7 +324,7 @@ await step("drafts for a closed tab are dropped and pruned on launch", async () 
 
 await step("dropping the tab removes its draft from the persisted state", async () => {
   // Same debounce as above: let the pending session write land first.
-  await page.waitForTimeout(1000);
+  await persisted(page);
   // Simulate "the tab was closed before the crash": keep the draft record but
   // remove the tab from the persisted session, then reload.
   await page.evaluate(({ key, path }) => {
@@ -339,7 +334,7 @@ await step("dropping the tab removes its draft from the persisted state", async 
     );
     localStorage.setItem(key, JSON.stringify(state));
   }, { key: STATE_KEY, path: RENAMED_FILE });
-  await page.reload({ waitUntil: "networkidle" });
+  await reloadApp(page);
   await quiet(page);
   if ((await dirtyDots()) !== 0) throw new Error("a draft without a tab was restored as dirty");
   const deadline = Date.now() + 6000;
@@ -369,7 +364,7 @@ await step("a 512 KiB+ draft is skipped and reported instead of persisted", asyn
   await shot(page, { path: ".screenshots/draft-recovery-oversize-linen.png" });
   const drafts = await savedDrafts();
   if (drafts.some((item) => item?.path === README)) throw new Error("oversize draft was persisted anyway");
-  await page.reload({ waitUntil: "networkidle" });
+  await reloadApp(page);
   await page.locator(".md-content h1").first().waitFor({ timeout: 15000 });
   await until(async () => {
     if ((await dirtyDots()) !== 0) throw new Error("skipped oversize draft came back dirty");

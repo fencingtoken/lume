@@ -1,5 +1,6 @@
 // Pins the native adapter's request and response mapping so a correct native
-// answer can never be scored as a miss. Run: node --test tests/go-eval/
+// answer can never be scored as a miss. Part of pnpm run test:unit; alone:
+// node --test tests/go-eval/adapters.test.mjs
 // (no go, gopls or CLI binary needed; the CLI is faked).
 import { test } from "node:test";
 import assert from "node:assert/strict";

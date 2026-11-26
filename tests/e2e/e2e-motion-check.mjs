@@ -1,4 +1,4 @@
-import { chromium } from "playwright";
+import { baseUrl, getBrowser, shotsEnabled } from "./harness.mjs";
 import { mkdir, writeFile } from "node:fs/promises";
 import process from "node:process";
 
@@ -20,17 +20,18 @@ import process from "node:process";
  * enlarged UI metrics at 1440x900 / 980x620, absence of layout shift and
  * console errors.
  *
- * Usage: node tests/motion-check.mjs
- * Env:   LUME_URL (default http://127.0.0.1:5183)
- *        LUME_MOTION_SHOTS (default .screenshots/motion)
+ * Usage: node tests/e2e/e2e-motion-check.mjs (also part of run-all.mjs)
+ * Env:   LUME_URL (default http://127.0.0.1:5183), LUME_E2E_BROWSER
+ *        LUME_MOTION_SHOTS (default .screenshots/motion); frame screenshots
+ *        and report.json are review artefacts, skipped with LUME_E2E_SHOTS=0
  */
 
-const base = process.env.LUME_URL ?? "http://127.0.0.1:5183";
+const base = baseUrl;
 const outDir = process.env.LUME_MOTION_SHOTS ?? ".screenshots/motion";
 const scenePath = "/?scene=docs&theme=ink&lang=en";
 const FRAME_TIMES = [0, 60, 120, 200];
 
-await mkdir(outDir, { recursive: true });
+if (shotsEnabled) await mkdir(outDir, { recursive: true });
 
 const failures = [];
 const checks = [];
@@ -86,6 +87,47 @@ async function setScopeTime(page, selectors, time, subtree) {
   );
 }
 
+// Holds every animation that starts on the captured surface (CSS animations,
+// transitions, element.animate) at its first frame until setScopeTime seeks
+// it. Without the hold a loaded machine can let a 180-260 ms animation run to
+// completion on the real timeline (and be dropped) before the first seek, and
+// the frozen frames then read the finished state.
+async function holdScope(page, selectors, subtree) {
+  await page.evaluate(
+    ({ selectors, subtree }) => {
+      const inScope = (node) =>
+        node instanceof Element && selectors.some((selector) => (subtree ? node.closest(selector) : node.matches(selector)));
+      const pause = (animation) => {
+        if (animation.playState !== "running" || !inScope(animation.effect?.target)) return;
+        try {
+          animation.pause();
+        } catch {
+          // Infinite or detached animations cannot be paused; ignore.
+        }
+      };
+      const onEvent = () => document.getAnimations().forEach(pause);
+      const animate = Element.prototype.animate;
+      Element.prototype.animate = function (...args) {
+        const animation = animate.apply(this, args);
+        pause(animation);
+        return animation;
+      };
+      const types = ["transitionrun", "transitionstart", "animationstart"];
+      for (const type of types) document.addEventListener(type, onEvent, true);
+      window.__motionRelease = () => {
+        Element.prototype.animate = animate;
+        for (const type of types) document.removeEventListener(type, onEvent, true);
+        delete window.__motionRelease;
+      };
+    },
+    { selectors, subtree },
+  );
+}
+
+async function releaseScope(page) {
+  await page.evaluate(() => window.__motionRelease?.());
+}
+
 async function finishAnimations(page) {
   await page.evaluate(() => {
     for (const animation of document.getAnimations()) {
@@ -112,7 +154,17 @@ async function captureFrozen(page, name, options) {
   // Pause at the page's own now: the fake clock lags Node's Date after earlier
   // pauses (pauseAt would fast-forward through pending timers) and can lead it
   // by a millisecond ("Cannot fast-forward to the past").
-  await page.clock.pauseAt(await page.evaluate(() => Date.now()));
+  // A small lead covers the round trip between reading the page clock and
+  // pausing it, when the clock can move past the value read; grow it if not.
+  for (const lead of [2, 20, 200]) {
+    try {
+      await page.clock.pauseAt((await page.evaluate(() => Date.now())) + lead);
+      break;
+    } catch (error) {
+      if (lead === 200 || !String(error).includes("fast-forward to the past")) throw error;
+    }
+  }
+  await holdScope(page, selectors, subtree);
   await trigger();
   // React commits event handlers/effects on MessageChannel, not the faked clock.
   await page.waitForTimeout(30);
@@ -129,9 +181,10 @@ async function captureFrozen(page, name, options) {
     }
     const animations = await setScopeTime(page, selectors, frame, subtree);
     const data = probe ? await probe(page) : null;
-    await page.screenshot({ path: outDir + "/" + name + "-" + String(frame).padStart(3, "0") + "ms.png" });
+    if (shotsEnabled) await page.screenshot({ path: outDir + "/" + name + "-" + String(frame).padStart(3, "0") + "ms.png" });
     frames.push({ frame, wallClock: Date.now() - started, animations, data });
   }
+  await releaseScope(page);
   await finishAnimations(page);
   await page.clock.resume();
   await page.waitForTimeout(480);
@@ -144,7 +197,7 @@ async function boxOf(page, selector) {
   return box ? { x: Math.round(box.x), y: Math.round(box.y), w: Math.round(box.width), h: Math.round(box.height) } : null;
 }
 
-const browser = await chromium.launch();
+const browser = await getBrowser();
 
 /* -------------------------------------------------------------------------
    1. Enlarged UI metrics + responsive layout (1440x900, 980x620)
@@ -173,7 +226,7 @@ const browser = await chromium.launch();
       };
     });
     report.viewport[name] = metrics;
-    await page.screenshot({ path: outDir + "/" + name + ".png" });
+    if (shotsEnabled) await page.screenshot({ path: outDir + "/" + name + ".png" });
     // Type scale and shell metrics from tokens.css: --tree-row-h 30px, --fs-13
     // row labels, --fs-11 header, --rail-w 62px with 40px buttons.
     check(
@@ -417,7 +470,9 @@ const browser = await chromium.launch();
     selectors: [".sidebar-pane.is-enter-forward"],
   });
   const search60 = searchFrames.find((frame) => frame.frame === 60);
-  check("sidebar switch: search pane animates", search60.animations > 0 && search60.wallClock >= 60, JSON.stringify({ animations: search60.animations, wallClock: search60.wallClock }));
+  // Frames are seeked, not waited for, so wall-clock time between captures
+  // says nothing about the app (it only measured screenshot latency).
+  check("sidebar switch: search pane animates", search60.animations > 0, JSON.stringify({ animations: search60.animations, wallClock: search60.wallClock }));
   const filesFrames = await captureFrozen(page, "sidebar-files", {
     trigger: () => railTop.nth(0).click(),
     selectors: [".sidebar-pane.is-enter-back"],
@@ -596,16 +651,28 @@ const browser = await chromium.launch();
   check("outline open: full width at once, layer slides in from the edge", outlineOpen[0].width > 100 && outlineOpen[0].slide > 0.9 && outlineOpen[2].slide < outlineOpen[0].slide && outlineOpen[3].slide === 0, JSON.stringify(outlineOpen));
 
   // 2j. Theme crossfade class is applied to chrome, then removed.
-  const themeBefore = await page.evaluate(() => document.documentElement.dataset.theme);
+  // A class observer records when the crossfade class comes and goes, so the
+  // check does not depend on sampling inside its short life.
+  const themeBefore = await page.evaluate(() => {
+    const root = document.documentElement;
+    const log = (window.__crossfade = { added: null, removed: null, theme: null, rowTransition: null });
+    const started = performance.now();
+    new MutationObserver(() => {
+      const on = root.classList.contains("lm-theme-transition");
+      if (on && log.added === null) {
+        log.added = performance.now() - started;
+        log.theme = root.dataset.theme;
+        log.rowTransition = getComputedStyle(document.querySelector(".explorer-row")).transitionDuration;
+      } else if (!on && log.added !== null && log.removed === null) log.removed = performance.now() - started;
+    }).observe(root, { attributes: true, attributeFilter: ["class", "data-theme"] });
+    return root.dataset.theme;
+  });
   await page.locator(".activity-rail__group--bottom .lm-icon-btn").nth(2).click();
-  await page.waitForTimeout(120);
-  const crossfadeActive = await page.evaluate(() => ({
-    theme: document.documentElement.dataset.theme,
-    crossfade: document.documentElement.classList.contains("lm-theme-transition"),
-    rowTransition: getComputedStyle(document.querySelector(".explorer-row")).transitionDuration,
-  }));
-  await page.waitForTimeout(420);
-  const crossfadeDone = await page.evaluate(() => document.documentElement.classList.contains("lm-theme-transition"));
+  await page.waitForFunction(() => window.__crossfade.removed !== null, null, { timeout: 3000 }).catch(() => {});
+  const log = await page.evaluate(() => ({ ...window.__crossfade, themeNow: document.documentElement.dataset.theme }));
+  const crossfadeActive = { theme: log.themeNow, crossfade: log.added !== null, rowTransition: log.rowTransition, addedMs: log.added, removedMs: log.removed };
+  // Still on 540 ms after the click was the old failure condition; keep it.
+  const crossfadeDone = log.removed === null || log.removed - log.added > 540;
   check("theme switch: short crossfade class on chrome, then cleared", crossfadeActive.crossfade && crossfadeActive.theme !== themeBefore && !crossfadeDone, JSON.stringify({ themeBefore, crossfadeActive, crossfadeDone }));
 
   // 2k. Resize drags never animate the sidebar/tree.
@@ -664,7 +731,7 @@ const browser = await chromium.launch();
       eyebrow: style(".welcome-eyebrow"),
     };
   });
-  await page.screenshot({ path: outDir + "/welcome-stagger.png" });
+  if (shotsEnabled) await page.screenshot({ path: outDir + "/welcome-stagger.png" });
   check(
     "welcome: content reveals in a top-down stagger",
     // n x --motion-stagger-step (12ms): eyebrow 0, title 1, sub 2, first recent item 4.
@@ -781,11 +848,11 @@ await browser.close();
 
 report.checks = checks;
 report.failures = failures;
-await writeFile(outDir + "/report.json", JSON.stringify({ generatedAt: new Date().toISOString(), checks, frames: report.frames, viewport: report.viewport }, null, 2));
+if (shotsEnabled) await writeFile(outDir + "/report.json", JSON.stringify({ generatedAt: new Date().toISOString(), checks, frames: report.frames, viewport: report.viewport }, null, 2));
 
 console.log("");
 console.log("checks: " + (checks.length - failures.length) + "/" + checks.length + " passed");
-console.log("frames + screenshots: " + outDir + "/ (report.json included)");
+if (shotsEnabled) console.log("frames + screenshots: " + outDir + "/ (report.json included)");
 if (failures.length) {
   console.log("");
   console.log("FAILURES:");

@@ -3,7 +3,7 @@
 // The desktop app receives debounced native events on `lume://fs-change`. The
 // browser mock has no filesystem, so App.tsx listens on the same payload through
 // a `lume:fs-change` CustomEvent. That seam is what this suite drives.
-import { baseUrl, getBrowser, quiet, shot, until } from "./harness.mjs";
+import { baseUrl, getBrowser, quiet, shot, until, gotoApp, appStore, readingSaved } from "./harness.mjs";
 
 const base = baseUrl;
 const WORKSPACE = "/Users/demo/atlas";
@@ -71,7 +71,7 @@ async function toggleAutoRefresh(expected) {
   await page.locator(".lm-modal").waitFor({ state: "detached", timeout: 3000 });
 }
 
-await page.goto(base + "/?scene=docs&theme=ink&lang=en", { waitUntil: "networkidle" });
+await gotoApp(page, base + "/?scene=docs&theme=ink&lang=en");
 await page.locator(".md-scroll").first().waitFor({ timeout: 15000 });
 await quiet(page);
 
@@ -99,7 +99,8 @@ await step("reading position is seeded before the external change", async () => 
     return target;
   });
   if (expectedScroll <= 0) throw new Error("document is not scrollable");
-  await page.waitForTimeout(400); // MarkdownViewer debounces reading saves by 280ms.
+  // MarkdownViewer saves the reading position on a 280 ms debounce.
+  await readingSaved(page, "/README.md", expectedScroll, { tolerance: 10 });
 });
 
 await step("external change shows the 'File updated' notice", async () => {

@@ -330,4 +330,4 @@ Rust 核心
 | M5 | 真实 App 构建、冒烟测试、独立评审、文档 | 进行中 |
 | M6 | Windows 适配、P1 增强 | 待启动 |
 
-> 统一多根工作区（`.code-workspace` 分组、统一标签、跨根搜索/快速打开/Git、逐 root watcher）已在 M5 期间实现，验收见 `docs/WORKSPACE.md` §10 与 `tests/e2e/e2e-multiroot.mjs`。
+> 统一多根工作区（`.code-workspace` 分组、统一标签、跨根搜索/快速打开/Git、逐 root watcher）已在 M5 期间实现，验收见 `docs/WORKSPACE.md` §10 与 `tests/e2e/e2e-workspace.mjs` (suite `multiroot`)。

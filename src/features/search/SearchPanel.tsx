@@ -823,7 +823,7 @@ export function SearchPanel() {
           </div>
         ) : null}
       </div>
-      <div className="search-body" ref={bodyRef}>
+      <div className="search-body" ref={bodyRef} aria-busy={pending}>
         {body}
       </div>
       {hasResult ? (

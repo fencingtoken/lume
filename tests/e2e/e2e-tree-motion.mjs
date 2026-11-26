@@ -5,7 +5,7 @@
 // commit, a re-click mid-collapse re-opens, and reduced motion is instant.
 // Virtualization: the DOM holds a bounded window of rows, scroll anchoring
 // keeps the reader's row in place, keyboard and ARIA work through the data.
-import { animationsDone, baseUrl, frames, getBrowser, quiet, until } from "./harness.mjs";
+import { animationsDone, baseUrl, frames, getBrowser, quiet, until, gotoApp } from "./harness.mjs";
 
 const results = [];
 const errors = [];
@@ -86,7 +86,8 @@ function smooth(ys, direction, minPositions = 4) {
   return values;
 }
 
-await page.goto(baseUrl + "/?bigtree=1&lang=en", { waitUntil: "networkidle" });
+// Motion budgets are measured: let the startup burst end first.
+await gotoApp(page, baseUrl + "/?bigtree=1&lang=en", { quietMs: 250 });
 await quiet(page);
 await page.waitForSelector('.explorer-tree [data-rel="examples"]');
 await setOpen("examples", true);

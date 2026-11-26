@@ -1,0 +1,1398 @@
+// Git reading: history refs, commit/diff menus and the branch switcher.
+// Each suite is one former script with its own context; run one alone with
+// LUME_E2E_GREP=<suite> node tests/e2e/e2e-git-read.mjs or node tests/e2e/run-all.mjs <suite>.
+import * as harness from "./harness.mjs";
+
+await harness.suite("git-refs", async () => {
+const { animationsDone, baseUrl, frames, getBrowser, quiet, shot: takeShot, until, gotoApp } = harness;
+/**
+ * Git history decorations e2e (task-32).
+ *
+ * Covers:
+ *  - history rows render HEAD/local-branch, remote-branch, tag and local-only chips
+ *  - HEAD marker is only on the branch that points at history[0]
+ *  - the refs row sits between the summary and the author/time/hash metadata and
+ *    truncates with ellipsis instead of colliding with it
+ *  - rows stay clickable and the commit detail header shows the same refs
+ *  - mock commit flow: after committing, the new HEAD row shows the local badge
+ *    and the branch chip without reopening the app
+ *  - ink + paper/zh at 1440 and 980, no horizontal overflow, zero console errors
+ */
+
+const base = baseUrl;
+const results = [];
+const errors = [];
+
+const browser = await getBrowser();
+const page = await browser.newPage({
+  viewport: { width: 1440, height: 900 },
+  deviceScaleFactor: 2,
+});
+page.on("pageerror", (error) => errors.push("pageerror: " + error));
+page.on("console", (message) => {
+  if (message.type() === "error") errors.push("console: " + message.text());
+});
+
+async function step(name, fn) {
+  try {
+    await fn();
+    results.push({ name, ok: true });
+    console.log("PASS " + name);
+  } catch (error) {
+    results.push({ name, ok: false, error: String(error).split("\n")[0] });
+    console.log("FAIL " + name + " :: " + String(error).split("\n")[0]);
+  }
+}
+
+function assert(condition, message) {
+  if (!condition) throw new Error(message);
+}
+
+async function expandCommitBox() {
+  const box = page.locator(".git-commit-box");
+  if ((await box.getAttribute("data-commit-collapsed")) === "true") {
+    await box.locator(".git-commit-box__collapse").click();
+    await until(async () => assert((await box.getAttribute("data-commit-collapsed")) !== "true", "commit box did not expand"));
+    await animationsDone(page);
+  }
+}
+
+async function open(theme, lang) {
+  await gotoApp(page, base + "/?scene=diff&theme=" + theme + "&lang=" + lang);
+  await quiet(page);
+}
+
+async function shot(name) {
+  await takeShot(page, { path: ".screenshots/" + name + ".png" });
+}
+
+async function openHistory() {
+  await page.locator(".git-tabs .lm-segmented__item").nth(1).click();
+  await page.locator(".git-commit").first().waitFor({ timeout: 9000 });
+  await quiet(page, { idleMs: 150 });
+}
+
+async function noOverflow(label) {
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
+  assert(overflow <= 2, label + " has horizontal overflow: " + overflow);
+  const clipped = await page.locator(".git-commit__refs").evaluateAll((rows) =>
+    rows
+      .map((row) => row.scrollWidth - row.clientWidth)
+      .filter((delta) => delta > 2),
+  );
+  assert(clipped.length === 0, label + " clips ref rows: " + JSON.stringify(clipped));
+}
+
+const firstRow = () => page.locator(".git-commits .git-commit").first();
+
+async function rowAction(sectionId, rel, action) {
+  const row = page.locator('.git-section[data-section="' + sectionId + '"] [data-rel-path="' + rel + '"]');
+  await row.first().waitFor({ state: "visible", timeout: 9000 });
+  await row.first().hover();
+  await animationsDone(page);
+  const button = row.first().locator('[data-action="' + action + '"]');
+  await button.waitFor({ state: "visible", timeout: 4000 });
+  await button.click();
+}
+
+// ---------------------------------------------------------------------------
+// 1. Ink / English: seeded decorations and layout
+// ---------------------------------------------------------------------------
+
+await open("ink", "en");
+await openHistory();
+
+await step("history shows branch, remote, tag and local-only decorations", async () => {
+  const rows = page.locator(".git-commits .git-commit");
+  assert((await rows.count()) >= 4, "expected the seeded commits, got " + (await rows.count()));
+
+  const headBranch = firstRow().locator('[data-ref-kind="branch"]');
+  assert((await headBranch.count()) === 1, "HEAD commit should have one local branch chip");
+  assert(
+    (await headBranch.getAttribute("data-ref-name")) === "feat/lume-v1",
+    "branch chip name: " + (await headBranch.getAttribute("data-ref-name")),
+  );
+  assert(
+    (await headBranch.getAttribute("class")).includes("git-ref--branch"),
+    "branch chip lost its branch styling",
+  );
+  assert(
+    (await headBranch.locator(".git-ref__head").innerText()).trim() === "HEAD",
+    "HEAD marker missing from the branch chip",
+  );
+  assert((await headBranch.locator("svg").count()) === 1, "branch chip has no icon");
+
+  const local = firstRow().locator("[data-ref-local]");
+  assert((await local.count()) === 1, "HEAD commit should carry the Local badge");
+  assert((await local.innerText()).trim() === "Local", "Local badge text: " + (await local.innerText()));
+  assert(
+    (await local.getAttribute("data-tip")) === "Not pushed to the remote yet",
+    "Local badge tooltip: " + (await local.getAttribute("data-tip")),
+  );
+  assert((await local.locator("svg").count()) === 1, "Local badge has no icon");
+  assert(
+    (await page.locator(".git-commits [data-ref-local]").count()) === 2,
+    "two seeded commits are ahead of the mock upstream",
+  );
+
+  const remote = page.locator('.git-commits [data-ref-kind="remote"]').first();
+  await remote.waitFor({ state: "visible", timeout: 5000 });
+  assert(
+    (await remote.getAttribute("data-ref-name")) === "origin/feat/lume-v1",
+    "remote chip name: " + (await remote.getAttribute("data-ref-name")),
+  );
+  assert((await remote.locator("svg").count()) === 1, "remote chip has no icon");
+  assert(
+    (await firstRow().locator('[data-ref-kind="remote"]').count()) === 0,
+    "an unpushed HEAD commit must not carry a remote chip",
+  );
+
+  const tags = page.locator('.git-commits [data-ref-kind="tag"]');
+  const tagNames = await tags.evaluateAll((chips) =>
+    chips.map((chip) => chip.getAttribute("data-ref-name")),
+  );
+  assert(tagNames.includes("v1.2.0"), "tag chips: " + JSON.stringify(tagNames));
+  assert(tagNames.includes("v1.0.0"), "tag chips: " + JSON.stringify(tagNames));
+  assert((await tags.first().locator("svg").count()) === 1, "tag chip has no icon");
+});
+
+await step("ref chips truncate and never collide with author, time or hash", async () => {
+  const metrics = await firstRow().evaluate((row) => {
+    const box = (selector) => {
+      const target = row.querySelector(selector);
+      if (!target) return null;
+      const rect = target.getBoundingClientRect();
+      return { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right, width: rect.width };
+    };
+    return {
+      summary: box(".git-commit__summary"),
+      refs: box(".git-commit__refs"),
+      meta: box(".git-commit__meta"),
+      author: box(".git-commit__author"),
+      hash: box(".git-commit__hash"),
+      row: { left: row.getBoundingClientRect().left, right: row.getBoundingClientRect().right },
+    };
+  });
+  assert(metrics.refs, "HEAD row has no refs row");
+  assert(metrics.refs.top >= metrics.summary.bottom - 1, "refs overlap the summary");
+  assert(metrics.meta.top >= metrics.refs.bottom - 1, "refs overlap the author/time/hash meta");
+  assert(metrics.author && metrics.hash, "author or short hash disappeared");
+  assert(metrics.author.right <= metrics.meta.right + 0.5, "author overflows the meta row");
+  assert(metrics.refs.right <= metrics.row.right + 0.5, "refs overflow the commit row");
+
+  const nameStyle = await page
+    .locator(".git-ref__name")
+    .first()
+    .evaluate((element) => {
+      const style = getComputedStyle(element);
+      return {
+        overflow: style.overflow,
+        textOverflow: style.textOverflow,
+        whiteSpace: style.whiteSpace,
+      };
+    });
+  assert(nameStyle.overflow === "hidden", "ref name overflow: " + nameStyle.overflow);
+  assert(nameStyle.textOverflow === "ellipsis", "ref name text-overflow: " + nameStyle.textOverflow);
+  assert(nameStyle.whiteSpace === "nowrap", "ref name wraps: " + nameStyle.whiteSpace);
+  const chipMax = await page
+    .locator(".git-ref")
+    .first()
+    .evaluate((element) => getComputedStyle(element).maxWidth);
+  assert(chipMax === "128px", "ref chip max-width: " + chipMax);
+});
+
+await step("history screenshots at 1440 and 980 in ink", async () => {
+  await noOverflow("ink history at 1440px");
+  await shot("e2e-git-refs-history-ink-1440");
+  await page.setViewportSize({ width: 980, height: 620 });
+  await until(() => noOverflow("ink history at 980px"));
+  await shot("e2e-git-refs-history-ink-980");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await frames(page);
+});
+
+await step("history rows stay clickable and the commit detail repeats the refs", async () => {
+  const summary = (await firstRow().locator(".git-commit__summary").innerText()).trim();
+  await firstRow().click();
+  await page.locator(".commit-root").waitFor({ state: "visible", timeout: 9000 });
+  assert(
+    (await page.locator(".commit-head__summary").innerText()).trim() === summary,
+    "clicking a history row did not open its commit",
+  );
+  const headRefs = page.locator(".commit-head__refs");
+  assert((await headRefs.count()) === 1, "commit detail header has no refs");
+  assert(
+    (await headRefs.locator('[data-ref-kind="branch"]').count()) === 1,
+    "commit detail is missing its branch chip",
+  );
+  assert(
+    (await headRefs.locator("[data-ref-local]").count()) === 1,
+    "commit detail is missing the Local badge",
+  );
+  await shot("e2e-git-refs-detail-ink");
+});
+
+// ---------------------------------------------------------------------------
+// 2. Mock commit flow: the new HEAD is local-only and marked
+// ---------------------------------------------------------------------------
+
+await step("a new local commit appears in history with branch + Local chips", async () => {
+  await page.locator(".git-tabs .lm-segmented__item").first().click();
+  await quiet(page, { idleMs: 150 });
+  await rowAction("changes", "README.md", "stage");
+  await expandCommitBox();
+  await page.locator(".git-commit-box__input").fill("test: refs e2e");
+  await frames(page);
+  await page.locator('[data-action="commit"]').click();
+  await page
+    .locator('.git-section[data-section="staged"]')
+    .waitFor({ state: "detached", timeout: 12000 });
+
+  await page.locator(".git-tabs .lm-segmented__item").nth(1).click();
+  await page.waitForFunction(
+    () => document.querySelector(".git-commit__summary")?.textContent?.trim() === "test: refs e2e",
+    null,
+    { timeout: 12000 },
+  );
+  const first = firstRow();
+  assert(
+    (await first.locator(".git-commit__summary").innerText()).trim() === "test: refs e2e",
+    "new commit is not first in history",
+  );
+  assert((await first.locator("[data-ref-local]").count()) === 1, "new commit has no Local badge");
+  const branch = first.locator('[data-ref-kind="branch"]');
+  assert((await branch.count()) === 1, "new commit has no branch chip");
+  assert(
+    (await branch.getAttribute("data-ref-name")) === "feat/lume-v1",
+    "branch chip name: " + (await branch.getAttribute("data-ref-name")),
+  );
+  assert(
+    (await branch.locator(".git-ref__head").innerText()).trim() === "HEAD",
+    "branch chip lost the HEAD marker after commit",
+  );
+  assert(
+    (await first.locator('[data-ref-kind="remote"]').count()) === 0,
+    "new local commit should not carry a remote chip",
+  );
+  // The local branch moved to the new HEAD; the old commit keeps its tags but
+  // must not keep a second branch chip.
+  const branchChips = await page.locator('.git-commits [data-ref-kind="branch"]').count();
+  assert(
+    branchChips === 1,
+    "the local branch chip should only decorate the new HEAD, saw " + branchChips,
+  );
+  await shot("e2e-git-refs-after-commit-ink");
+});
+
+await step("no horizontal overflow after the commit at 980px", async () => {
+  await page.setViewportSize({ width: 980, height: 620 });
+  await until(() => noOverflow("ink history after commit at 980px"));
+  await shot("e2e-git-refs-after-commit-ink-980");
+  await page.setViewportSize({ width: 1440, height: 900 });
+});
+
+// ---------------------------------------------------------------------------
+// 3. Paper / Chinese: localized chips + 980px layout
+// ---------------------------------------------------------------------------
+
+await open("paper", "zh");
+await openHistory();
+
+await step("paper/zh history localizes refs and the local-only hint", async () => {
+  const branch = firstRow().locator('[data-ref-kind="branch"]');
+  assert((await branch.count()) === 1, "zh history is missing the branch chip");
+  assert(
+    (await branch.getAttribute("title")) === "HEAD · feat/lume-v1",
+    "zh HEAD branch tooltip: " + (await branch.getAttribute("title")),
+  );
+  const local = firstRow().locator("[data-ref-local]");
+  assert((await local.innerText()).trim() === "本地", "zh Local badge: " + (await local.innerText()));
+  assert(
+    (await local.getAttribute("data-tip")) === "尚未推送到远端",
+    "zh Local tooltip: " + (await local.getAttribute("data-tip")),
+  );
+  const remote = page.locator('.git-commits [data-ref-kind="remote"]').first();
+  assert(
+    (await remote.getAttribute("title")) === "远端分支 · origin/feat/lume-v1",
+    "zh remote tooltip: " + (await remote.getAttribute("title")),
+  );
+  const tag = page.locator('.git-commits [data-ref-kind="tag"]').first();
+  assert(
+    (await tag.getAttribute("title")) === "标签 · v1.2.0",
+    "zh tag tooltip: " + (await tag.getAttribute("title")),
+  );
+  await noOverflow("paper history at 1440px");
+  await shot("e2e-git-refs-history-paper-1440");
+});
+
+await step("paper history at 980px has no overflow and keeps chips readable", async () => {
+  await page.setViewportSize({ width: 980, height: 620 });
+  await until(() => noOverflow("paper history at 980px"));
+  await animationsDone(page);
+  const chip = firstRow().locator(".git-ref").first();
+  const metrics = await chip.evaluate((element) => {
+    const rect = element.getBoundingClientRect();
+    return { width: rect.width, height: rect.height, text: element.textContent ?? "" };
+  });
+  assert(metrics.width >= 28 && metrics.height >= 15, "chip collapsed at 980px: " + JSON.stringify(metrics));
+  assert(metrics.text.includes("HEAD"), "HEAD marker disappeared at 980px: " + metrics.text);
+  await shot("e2e-git-refs-history-paper-980");
+});
+
+await step("zero console errors", async () => {
+  assert(errors.length === 0, "console errors: " + JSON.stringify(errors.slice(0, 8)));
+});
+
+console.log("\nSUMMARY " + JSON.stringify({ results, errors: errors.slice(0, 12) }, null, 2));
+const failed = results.filter((result) => !result.ok);
+await browser.close();
+if (failed.length > 0 || errors.length > 0) harness.markFailed();
+});
+
+await harness.suite("git-menu", async () => {
+const { baseUrl, frames, getBrowser, openApp, quiet, shot, until, reloadApp } = harness;
+/**
+ * Git history commit menu + diff navigation e2e.
+ *
+ * Covers:
+ *  - history commit rows suppress the native menu and open the Lume Menu
+ *  - right-click and hover kebab share the same menu
+ *  - clipboard copy for hash / short hash / message / author+date / unified diff
+ *  - commit detail header copy actions
+ *  - diff split divider drag, reset and persisted ratio
+ *  - previous/next change navigation (buttons + Alt+Arrow) in split and unified
+ *  - ink + paper screenshots, zero console errors
+ */
+
+const base = baseUrl;
+const results = [];
+const errors = [];
+
+const browser = await getBrowser();
+const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+page.on("pageerror", (error) => errors.push("pageerror: " + error));
+page.on("console", (message) => {
+  if (message.type() === "error") errors.push("console: " + message.text());
+});
+
+async function step(name, fn) {
+  try {
+    await fn();
+    results.push({ name, ok: true });
+    console.log("PASS " + name);
+  } catch (error) {
+    results.push({ name, ok: false, error: String(error).split("\n")[0] });
+    console.log("FAIL " + name + " :: " + String(error).split("\n")[0]);
+  }
+}
+
+function assert(condition, message) {
+  if (!condition) throw new Error(message);
+}
+
+async function open(scene, theme, lang) {
+  await openApp(page, `${base}/?scene=${scene}&theme=${theme}&lang=${lang}`);
+}
+
+async function clipboard() {
+  return page.evaluate(() => window.__lumeClipboard ?? []);
+}
+
+async function lastClipboard() {
+  const items = await clipboard();
+  return items.length ? items[items.length - 1] : null;
+}
+
+async function menuText() {
+  return page.locator(".lm-menu").first().innerText();
+}
+
+async function closeMenu() {
+  if (await page.locator(".lm-menu").count()) {
+    await page.keyboard.press("Escape");
+    await page.locator(".lm-menu").first().waitFor({ state: "detached", timeout: 3000 });
+  }
+}
+
+async function historyPanel() {
+  await page.locator(".git-tabs .lm-segmented__item", { hasText: /History|历史/ }).first().click();
+  await page.locator(".git-commit").first().waitFor({ timeout: 6000 });
+  await frames(page);
+}
+
+async function openCommitMenu(row) {
+  await row.click({ button: "right" });
+  await page.locator(".lm-menu").first().waitFor({ timeout: 3000 });
+}
+
+// Every menu action used here copies text; wait for the write to land.
+async function clickMenu(label) {
+  const before = (await clipboard()).length;
+  await page.locator(".lm-menu__item", { hasText: label }).first().click();
+  await waitClipboardGrowth(before);
+}
+
+async function waitClipboardGrowth(before) {
+  await page
+    .waitForFunction((count) => (window.__lumeClipboard?.length ?? 0) > count, before, { timeout: 4000 })
+    .catch(() => {});
+}
+
+async function waitForDiff() {
+  await page.locator(".diff-surface .cm-editor").first().waitFor({ timeout: 8000 });
+  await quiet(page, { idleMs: 150 });
+}
+
+// Pane widths settle a few frames after a drag or reset; wait until two
+// readings a frame apart agree.
+async function stableWidths() {
+  await until(async () => {
+    const now = JSON.stringify(await paneWidths());
+    await frames(page);
+    if (now !== JSON.stringify(await paneWidths())) throw new Error("pane widths still moving");
+  });
+}
+
+async function expectNavCount(expected, message) {
+  await until(async () =>
+    assert((await page.locator(".diff-nav__count").first().innerText()) === expected, message),
+  );
+}
+
+async function paneWidths() {
+  return page.evaluate(() =>
+    Array.from(document.querySelectorAll(".diff-surface.is-split .cm-mergeViewEditor")).map((el) =>
+      Math.round(el.getBoundingClientRect().width),
+    ),
+  );
+}
+
+async function dragSplit(deltaX) {
+  const handle = page.locator(".diff-split-handle").first();
+  const box = await handle.boundingBox();
+  assert(box, "split handle has no box");
+  const startX = box.x + box.width / 2;
+  const y = box.y + Math.min(box.height / 2, 160);
+  await page.mouse.move(startX, y);
+  await page.mouse.down();
+  await page.mouse.move(startX + deltaX, y, { steps: 8 });
+  await page.mouse.up();
+  await stableWidths();
+}
+
+// ---------------------------------------------------------------------------
+// 1. Commit history menu, ink theme, English
+// ---------------------------------------------------------------------------
+
+await page.addInitScript(() => {
+  window.__lumeClipboard = [];
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: {
+      writeText: async (text) => {
+        window.__lumeClipboard.push(String(text));
+      },
+    },
+  });
+});
+
+await open("commit", "ink", "en");
+
+await step("history tab lists commit rows with a hidden hover kebab", async () => {
+  await historyPanel();
+  const count = await page.locator(".git-commit").count();
+  assert(count >= 2, "expected several commits, got " + count);
+  const more = page.locator(".git-commit__more").first();
+  const before = await more.evaluate((el) => getComputedStyle(el).opacity);
+  assert(before === "0", "kebab should be hidden until hover, opacity=" + before);
+  await page.locator(".git-commit").first().hover();
+  // Opacity fades in through a CSS transition.
+  await until(async () => {
+    const after = await more.evaluate((el) => getComputedStyle(el).opacity);
+    assert(after === "1", "kebab should appear on hover, opacity=" + after);
+  });
+});
+
+let firstCommitId = "";
+
+await step("right-click opens the Lume commit menu and suppresses the native one", async () => {
+  const row = page.locator(".git-commit").first();
+  firstCommitId = await row.getAttribute("data-commit-id");
+  assert(firstCommitId && firstCommitId.length === 40, "bad commit id: " + firstCommitId);
+
+  await openCommitMenu(row);
+  const prevented = await page.evaluate(() => {
+    const target = document.querySelector(".git-commit");
+    const event = new MouseEvent("contextmenu", {
+      bubbles: true,
+      cancelable: true,
+      clientX: 220,
+      clientY: 260,
+    });
+    target.dispatchEvent(event);
+    return event.defaultPrevented;
+  });
+  assert(prevented, "commit row did not preventDefault the contextmenu event");
+  await page.locator(".lm-menu").first().waitFor({ timeout: 3000 });
+
+  const text = await menuText();
+  for (const label of [
+    "Open commit",
+    "Copy commit hash",
+    "Copy short hash",
+    "Copy commit message",
+    "Copy author and date",
+    "Copy unified diff",
+  ]) {
+    assert(text.includes(label), "menu is missing '" + label + "': " + text.replace(/\n/g, " | "));
+  }
+  await shot(page, { path: ".screenshots/e2e-git-menu-ink.png" });
+  await closeMenu();
+});
+
+await step("menu is keyboard accessible (ArrowDown highlights, Escape closes)", async () => {
+  await openCommitMenu(page.locator(".git-commit").first());
+  await page.keyboard.press("ArrowDown");
+  await until(async () => {
+    const active = await page.locator(".lm-menu__item.is-active").count();
+    assert(active === 1, "expected one highlighted menu item, got " + active);
+  });
+  await page.keyboard.press("Escape");
+  await page.locator(".lm-menu").first().waitFor({ state: "detached", timeout: 3000 }).catch(() => {});
+  assert((await page.locator(".lm-menu").count()) === 0, "Escape did not close the menu");
+});
+
+await step("copies the full commit hash", async () => {
+  await openCommitMenu(page.locator(".git-commit").first());
+  await clickMenu("Copy commit hash");
+  assert((await lastClipboard()) === firstCommitId, "clipboard hash mismatch");
+  const toast = await page.locator(".git-toast").first().innerText();
+  assert(/hash/i.test(toast), "expected hash toast, got " + toast);
+});
+
+await step("copies the 7-character short hash", async () => {
+  await openCommitMenu(page.locator(".git-commit").first());
+  await clickMenu("Copy short hash");
+  assert((await lastClipboard()) === firstCommitId.slice(0, 7), "clipboard short hash mismatch");
+});
+
+await step("copies the commit message", async () => {
+  const row = page.locator(".git-commit").first();
+  const summary = (await row.locator(".git-commit__summary").innerText()).trim();
+  await openCommitMenu(row);
+  await clickMenu("Copy commit message");
+  assert((await lastClipboard()) === summary, "clipboard message mismatch: " + (await lastClipboard()));
+});
+
+await step("copies author and date", async () => {
+  await openCommitMenu(page.locator(".git-commit").first());
+  await clickMenu("Copy author and date");
+  const text = await lastClipboard();
+  assert(text.includes("Mira Chen"), "missing author: " + text);
+  assert(text.includes("<mira@lume.local>"), "missing email: " + text);
+  assert(text.includes(" · "), "missing date separator: " + text);
+});
+
+await step("copies a unified diff from the mocked commit", async () => {
+  const before = (await clipboard()).length;
+  await openCommitMenu(page.locator(".git-commit").first());
+  await page.locator(".lm-menu__item", { hasText: "Copy unified diff" }).first().click();
+  await page.waitForFunction(
+    (count) => (window.__lumeClipboard?.length ?? 0) > count,
+    before,
+    { timeout: 8000 },
+  );
+  const patch = await lastClipboard();
+  assert(patch, "clipboard is empty");
+  assert(patch.startsWith("commit " + firstCommitId), "patch header mismatch: " + patch.slice(0, 80));
+  assert(patch.includes("diff --git a/"), "patch has no diff --git header");
+  assert(/@@ -\d+,\d+ \+\d+,\d+ @@/.test(patch), "patch has no hunk header");
+  const toast = await page.locator(".git-toast").first().innerText();
+  assert(toast === "Copied", "expected Copied toast, got " + toast);
+});
+
+await step("hover kebab opens the same menu", async () => {
+  const row = page.locator(".git-commit").first();
+  await row.hover();
+  await page.locator(".git-commit__more").first().click();
+  await page.locator(".lm-menu").first().waitFor({ timeout: 3000 });
+  const text = await menuText();
+  assert(text.includes("Open commit") && text.includes("Copy unified diff"), "kebab menu items missing");
+  await closeMenu();
+});
+
+await step("row click still opens the commit and filter still narrows rows", async () => {
+  const filter = page.locator(".git-history__filter input");
+  await filter.fill("perf");
+  await until(async () => assert((await page.locator(".git-commit").count()) === 1, "filter did not narrow the list"));
+  await filter.fill("");
+  await until(async () => assert((await page.locator(".git-commit").count()) > 1, "filter did not reset"));
+
+  const second = page.locator(".git-commit").nth(1);
+  const secondId = await second.getAttribute("data-commit-id");
+  await second.click();
+  await until(async () => {
+    const labels = await page.locator(".tabbar__label").allInnerTexts();
+    assert(labels.some((label) => label.includes(secondId.slice(0, 7))), "commit tab not opened: " + JSON.stringify(labels));
+  });
+});
+
+await step("ArrowDown moves focus between commit rows", async () => {
+  const first = page.locator(".git-commit").first();
+  await first.focus();
+  await page.keyboard.press("ArrowDown");
+  const expected = await page.locator(".git-commit").nth(1).getAttribute("data-commit-id");
+  await until(async () => {
+    const activeId = await page.evaluate(() => document.activeElement?.getAttribute("data-commit-id") ?? "");
+    assert(activeId === expected, "ArrowDown focus mismatch");
+  });
+});
+
+await step("existing changes-row context menu still works", async () => {
+  await page.locator(".git-tabs .lm-segmented__item", { hasText: /Changes|变更/ }).first().click();
+  await page.locator(".git-row").first().waitFor({ timeout: 5000 });
+  const prevented = await page.evaluate(() => {
+    const target = document.querySelector(".git-row");
+    const event = new MouseEvent("contextmenu", {
+      bubbles: true,
+      cancelable: true,
+      clientX: 200,
+      clientY: 240,
+    });
+    target.dispatchEvent(event);
+    return event.defaultPrevented;
+  });
+  assert(prevented, "changes row did not preventDefault the contextmenu event");
+  await page.locator(".lm-menu").first().waitFor({ timeout: 3000 });
+  const text = await menuText();
+  assert(text.includes("Open diff"), "changes menu lost Open diff: " + text.replace(/\n/g, " | "));
+  assert(text.includes("Copy relative path"), "changes menu lost Copy relative path");
+  await closeMenu();
+});
+
+// ---------------------------------------------------------------------------
+// 2. Commit detail header copy actions
+// ---------------------------------------------------------------------------
+
+await step("commit detail header copies hash, message and diff", async () => {
+  await page.locator(".tabbar__tab", { hasText: firstCommitId.slice(0, 7) }).first().click();
+  const actions = page.locator(".commit-head__actions button");
+  await until(async () => assert((await actions.count()) === 3, "expected 3 header copy actions"));
+
+  let before = (await clipboard()).length;
+  await actions.nth(0).click();
+  await waitClipboardGrowth(before);
+  assert((await lastClipboard()) === firstCommitId, "header hash copy mismatch");
+
+  before = (await clipboard()).length;
+  await actions.nth(1).click();
+  await waitClipboardGrowth(before);
+  const message = await lastClipboard();
+  assert(message.startsWith("feat:"), "header message copy mismatch: " + message);
+
+  before = (await clipboard()).length;
+  await actions.nth(2).click();
+  await page.waitForFunction(
+    (count) => (window.__lumeClipboard?.length ?? 0) > count,
+    before,
+    { timeout: 8000 },
+  );
+  const patch = await lastClipboard();
+  assert(patch.includes("diff --git a/"), "header diff copy missing diff header");
+  assert((await page.locator(".commit-diff__actions .diff-nav__count").innerText()).match(/\d+\/\d+/), "commit nav count missing");
+});
+
+// ---------------------------------------------------------------------------
+// 3. Diff split divider and change navigation (ink, 980px)
+// ---------------------------------------------------------------------------
+
+await open("diff", "ink", "en");
+await page.setViewportSize({ width: 980, height: 620 });
+await waitForDiff();
+await stableWidths();
+
+await step("split divider drags to a custom width and persists it", async () => {
+  const before = await paneWidths();
+  assert(before.length === 2, "expected two split panes, got " + before.length);
+  await dragSplit(150);
+  const after = await paneWidths();
+  assert(after[0] - before[0] > 80, "left pane did not grow: " + JSON.stringify({ before, after }));
+  const ratio = Number(await page.evaluate(() => localStorage.getItem("lume.git.splitRatio")));
+  assert(ratio > 0.55 && ratio <= 0.75, "unexpected stored ratio " + ratio);
+  const selection = await page.evaluate(() => String(window.getSelection()));
+  assert(selection === "", "dragging selected text: " + selection);
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
+  assert(overflow <= 2, "horizontal overflow at 980px: " + overflow);
+});
+
+await step("double-click resets the split to 50/50", async () => {
+  await page.locator(".diff-split-handle").first().dblclick();
+  await until(async () => {
+    const reset = await paneWidths();
+    assert(Math.abs(reset[0] - reset[1]) <= 3, "reset is not 50/50: " + JSON.stringify(reset));
+  });
+  const widths = await paneWidths();
+  assert(Math.abs(widths[0] - widths[1]) <= 3, "reset is not 50/50: " + JSON.stringify(widths));
+  const ratio = Number(await page.evaluate(() => localStorage.getItem("lume.git.splitRatio")));
+  assert(Math.abs(ratio - 0.5) < 0.001, "stored ratio after reset: " + ratio);
+});
+
+await step("split divider clamps between 25% and 75%", async () => {
+  await dragSplit(650);
+  const wide = await paneWidths();
+  const wideShare = wide[0] / (wide[0] + wide[1]);
+  assert(wideShare <= 0.7505 && wideShare > 0.73, "max clamp failed: " + wideShare);
+  await dragSplit(-900);
+  const narrow = await paneWidths();
+  const narrowShare = narrow[0] / (narrow[0] + narrow[1]);
+  assert(narrowShare >= 0.2495 && narrowShare < 0.27, "min clamp failed: " + narrowShare);
+  await page.locator(".diff-split-handle").first().dblclick();
+  await until(async () => {
+    const reset = await paneWidths();
+    assert(Math.abs(reset[0] - reset[1]) <= 3, "reset is not 50/50: " + JSON.stringify(reset));
+  });
+});
+
+await step("split ratio survives a tab switch", async () => {
+  await dragSplit(110);
+  const dragged = await paneWidths();
+  const share = dragged[0] / (dragged[0] + dragged[1]);
+  assert(share > 0.55, "drag did not widen the left pane: " + share);
+
+  await page.locator(".tabbar__tab", { hasText: "architecture.md" }).first().click();
+  await page.locator('.tabbar__tab[aria-selected="true"]', { hasText: "architecture.md" }).first().waitFor({ timeout: 8000 });
+  await frames(page);
+  await page.locator(".tabbar__tab", { hasText: "README.md" }).first().click();
+  await waitForDiff();
+  await until(async () => {
+    const restored = await paneWidths();
+    const restoredShare = restored[0] / (restored[0] + restored[1]);
+    assert(Math.abs(restoredShare - share) < 0.03, "ratio changed across tabs: " + share + " -> " + restoredShare);
+  });
+});
+
+await step("split ratio is restored after a reload", async () => {
+  const stored = Number(await page.evaluate(() => localStorage.getItem("lume.git.splitRatio")));
+  await reloadApp(page);
+  await waitForDiff();
+  await until(async () => {
+    const restored = await paneWidths();
+    const share = restored[0] / (restored[0] + restored[1]);
+    assert(Math.abs(share - stored) < 0.03, "ratio not restored after reload: " + stored + " -> " + share);
+  });
+});
+
+await step("next/previous change buttons update the count and scroll the diff", async () => {
+  const countText = await page.locator(".diff-nav__count").first().innerText();
+  const total = Number(countText.split("/")[1]);
+  assert(total >= 2, "expected at least two changes, got " + countText);
+  const prev = page.locator(".diff-nav button").first();
+  const next = page.locator(".diff-nav button").last();
+  assert(await prev.isDisabled(), "prev should start disabled");
+
+  await next.click();
+  await expectNavCount("1/" + total, "count after first next");
+  await next.click();
+  await expectNavCount(total + "/" + total, "count at end");
+  assert(await next.isDisabled(), "next should be disabled at the last change");
+  await until(async () => {
+    const scrollTop = await page
+      .locator(".diff-surface .cm-mergeView")
+      .first()
+      .evaluate((el) => el.scrollTop);
+    assert(scrollTop > 0, "diff did not scroll to the last change: " + scrollTop);
+  });
+
+  await prev.click();
+  await expectNavCount(total - 1 + "/" + total, "count after prev");
+});
+
+await step("Alt+Arrow navigates changes without scrolling the page", async () => {
+  const total = Number((await page.locator(".diff-nav__count").first().innerText()).split("/")[1]);
+  await page.keyboard.press("Alt+ArrowDown");
+  await expectNavCount(total + "/" + total, "Alt+ArrowDown count");
+  await page.keyboard.press("Alt+ArrowUp");
+  await expectNavCount(total - 1 + "/" + total, "Alt+ArrowUp count");
+  const pageScroll = await page.evaluate(() => window.scrollY);
+  assert(pageScroll <= 4, "page scrolled unexpectedly: " + pageScroll);
+  await shot(page, { path: ".screenshots/e2e-git-diff-nav-ink.png" });
+});
+
+await step("unified mode navigation scrolls its own scroller", async () => {
+  await page.locator(".diff-head__actions .lm-segmented__item", { hasText: "Unified" }).click();
+  await page.locator(".diff-surface:not(.is-split) .cm-editor").first().waitFor({ timeout: 8000 });
+  await quiet(page, { idleMs: 150 });
+  const total = await until(async () => {
+    const countText = await page.locator(".diff-nav__count").first().innerText();
+    const value = Number(countText.split("/")[1]);
+    assert(value >= 2, "unified changes missing: " + countText);
+    return value;
+  });
+  const next = page.locator(".diff-nav button").last();
+  await next.click();
+  await expectNavCount("1/" + total, "unified count after first next");
+  await next.click();
+  await until(async () => {
+    const scrollTop = await page.locator(".diff-surface .cm-scroller").first().evaluate((el) => el.scrollTop);
+    assert(scrollTop > 0, "unified diff did not scroll: " + scrollTop);
+  });
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
+  assert(overflow <= 2, "unified horizontal overflow at 980px: " + overflow);
+  await shot(page, { path: ".screenshots/e2e-git-diff-unified-ink.png" });
+});
+
+// ---------------------------------------------------------------------------
+// 4. Paper theme + zh labels
+// ---------------------------------------------------------------------------
+
+await open("commit", "paper", "zh");
+await page.setViewportSize({ width: 980, height: 620 });
+
+await step("paper theme commit menu renders with zh labels", async () => {
+  await historyPanel();
+  await openCommitMenu(page.locator(".git-commit").first());
+  const text = await menuText();
+  for (const label of ["打开提交", "复制提交哈希", "复制短哈希", "复制提交信息", "复制作者与时间", "复制统一 Diff"]) {
+    assert(text.includes(label), "zh menu missing '" + label + "': " + text.replace(/\n/g, " | "));
+  }
+  const box = await page.locator(".lm-menu").first().boundingBox();
+  const viewport = page.viewportSize();
+  assert(box && viewport && box.x >= 0 && box.y >= 0, "menu is off-screen");
+  assert(box.x + box.width <= viewport.width + 1, "menu overflows horizontally at 980px");
+  assert(box.y + box.height <= viewport.height + 1, "menu overflows vertically at 980px");
+  await shot(page, { path: ".screenshots/e2e-git-menu-paper.png" });
+  await closeMenu();
+});
+
+await step("paper theme diff navigation works at 980px", async () => {
+  await open("diff", "paper", "zh");
+  await page.setViewportSize({ width: 980, height: 620 });
+  // The previous step switched the persisted mode to unified; go back to split
+  // so the scroll target is the merge view.
+  await page.locator(".diff-head__actions .lm-segmented__item").first().click();
+  await page.locator(".diff-surface.is-split .cm-mergeView").first().waitFor({ timeout: 8000 });
+  await waitForDiff();
+  const next = page.locator(".diff-nav button").last();
+  const total = await until(async () => {
+    const value = Number((await page.locator(".diff-nav__count").first().innerText()).split("/")[1]);
+    assert(value >= 2, "paper diff has too few changes: " + value);
+    return value;
+  });
+  await next.click();
+  await expectNavCount("1/" + total, "paper count after first next");
+  await next.click();
+  await until(async () => {
+    const scrollTop = await page
+      .locator(".diff-surface .cm-mergeView")
+      .first()
+      .evaluate((el) => el.scrollTop);
+    assert(scrollTop > 0, "paper diff did not scroll: " + scrollTop);
+  });
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
+  assert(overflow <= 2, "paper diff horizontal overflow at 980px: " + overflow);
+  await shot(page, { path: ".screenshots/e2e-git-diff-nav-paper.png" });
+});
+
+console.log("\nSUMMARY " + JSON.stringify({ results, errors: errors.slice(0, 12) }, null, 2));
+const failed = results.filter((result) => !result.ok);
+await browser.close();
+if (failed.length > 0 || errors.length > 0) harness.markFailed();
+});
+
+await harness.suite("branch", async () => {
+const { baseUrl: base, getBrowser, shot: takeShot, until, gotoApp } = harness;
+/**
+ * Title-bar branch switcher e2e (task-33 + task-34 lazy remote branches).
+ *
+ * Covers:
+ *  - the existing branch chip opens the switcher popover (not the Git panel)
+ *  - the popover opens with Recent / Local only: no remote rows in the default
+ *    payload, but a "Remote branches (N)" toggle backed by remoteCount
+ *  - clicking the toggle shows a spinner and lazily reveals the Remote section
+ *  - search filters the already-loaded set and never auto-fetches remote refs
+ *  - dirty worktree rejection with an inline error, popover stays open
+ *  - successful local checkout, remote checkout through a created local
+ *    tracking branch, chip updates and the localized toast
+ *  - keyboard ArrowUp/Down/Enter/Escape and click-outside closing
+ *  - multi-root group note (first git root)
+ *  - ink + paper, 1440 + 980, no horizontal overflow, zero console errors
+ */
+
+const results = [];
+const errors = [];
+
+const browser = await getBrowser();
+const page = await browser.newPage({
+  viewport: { width: 1440, height: 900 },
+  deviceScaleFactor: 2,
+});
+page.on("pageerror", (error) => errors.push("pageerror: " + error));
+page.on("console", (message) => {
+  if (message.type() === "error") errors.push("console: " + message.text());
+});
+
+async function step(name, fn) {
+  try {
+    await fn();
+    results.push({ name, ok: true });
+    console.log("PASS " + name);
+  } catch (error) {
+    results.push({ name, ok: false, error: String(error).split("\n")[0] });
+    console.log("FAIL " + name + " :: " + String(error).split("\n")[0]);
+  }
+}
+
+function assert(condition, message) {
+  if (!condition) throw new Error(message);
+}
+
+async function open(theme, lang, scene) {
+  const url = base + "/?theme=" + theme + "&lang=" + lang + (scene ? "&scene=" + scene : "");
+  await gotoApp(page, url);
+  // The chip appears once the mock workspace and its git status loaded; a
+  // missing chip is reported by the step that needs it.
+  await chip().waitFor({ state: "visible", timeout: 8000 }).catch(() => {});
+}
+
+async function shot(name) {
+  await takeShot(page, { path: ".screenshots/" + name + ".png" });
+}
+
+// The popover renders its rows and then focuses the search field.
+async function popoverReady() {
+  await page.locator(".branch-row").first().waitFor({ state: "visible", timeout: 6000 });
+  await until(async () => {
+    const focused = await page.locator(".branch-pop__input").evaluate((element) => document.activeElement === element);
+    if (!focused) throw new Error("search not focused yet");
+  }, { timeout: 2000 }).catch(() => {});
+}
+
+const chip = () => page.locator(".ws-branch-chip");
+const pop = () => page.locator(".branch-pop");
+const chipName = async () => (await chip().innerText()).trim();
+const remoteToggle = () => page.locator("[data-branch-remote-toggle]");
+const remoteRows = () => page.locator('.branch-row[data-branch-section="remote"]');
+
+async function openPopover() {
+  if ((await pop().count()) > 0) return;
+  await chip().click();
+  await pop().waitFor({ state: "visible", timeout: 6000 });
+  await popoverReady();
+}
+
+async function closePopover() {
+  if ((await pop().count()) === 0) return;
+  await page.keyboard.press("Escape");
+  await pop().waitFor({ state: "detached", timeout: 4000 });
+}
+
+/** Watch for the lazy-load spinner while the toggle click is in flight. */
+function watchRemoteSpinner() {
+  return page.evaluate(
+    () =>
+      new Promise((resolve) => {
+        const found = () =>
+          Boolean(
+            document.querySelector(
+              '[data-branch-remote-toggle][data-branch-remote-loading="true"] .branch-pop__spinner',
+            ),
+          );
+        if (found()) {
+          resolve(true);
+          return;
+        }
+        const observer = new MutationObserver(() => {
+          if (found()) {
+            observer.disconnect();
+            resolve(true);
+          }
+        });
+        observer.observe(document.body, { childList: true, subtree: true, attributes: true });
+        setTimeout(() => {
+          observer.disconnect();
+          resolve(false);
+        }, 2000);
+      }),
+  );
+}
+
+/** Click the footer toggle and wait for the lazily loaded Remote section. */
+async function loadRemoteBranches() {
+  const toggle = remoteToggle();
+  await toggle.waitFor({ state: "visible", timeout: 4000 });
+  const count = Number(await toggle.getAttribute("data-branch-remote-count"));
+  const spinnerSeen = watchRemoteSpinner();
+  await toggle.click();
+  await remoteRows().first().waitFor({ state: "visible", timeout: 6000 });
+  assert(await spinnerSeen, "remote load spinner was never rendered");
+  assert((await remoteToggle().count()) === 0, "remote toggle is still visible after loading");
+  return count;
+}
+
+async function noOverflow(label) {
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
+  assert(overflow <= 2, label + " has horizontal overflow: " + overflow);
+  const box = await pop().evaluate((element) => {
+    const rect = element.getBoundingClientRect();
+    return {
+      left: rect.left,
+      top: rect.top,
+      right: rect.right,
+      bottom: rect.bottom,
+      width: rect.width,
+      height: rect.height,
+      vw: window.innerWidth,
+      vh: window.innerHeight,
+    };
+  });
+  assert(box.left >= 0 && box.right <= box.vw + 1, label + " popover overflows sideways: " + JSON.stringify(box));
+  assert(box.top >= 0 && box.bottom <= box.vh + 1, label + " popover overflows vertically: " + JSON.stringify(box));
+  const clipped = await page.locator(".branch-row__label").evaluateAll((labels) =>
+    labels.map((label) => label.scrollWidth - label.clientWidth).filter((delta) => delta > 2),
+  );
+  assert(clipped.length === 0, label + " clips branch names: " + JSON.stringify(clipped));
+}
+
+// ---------------------------------------------------------------------------
+// 1. Ink / English: local-only default, lazy remote, search
+// ---------------------------------------------------------------------------
+
+await open("ink", "en", "docs");
+
+await step("branch chip opens the branch switcher popover instead of the Git panel", async () => {
+  assert((await chip().count()) === 1, "branch chip is missing from the title bar");
+  assert((await chipName()).includes("feat/lume-v1"), "chip branch: " + (await chipName()));
+  assert(
+    (await page.locator('.titlebar .ws-branch-chip [aria-expanded="true"]').count()) === 0,
+    "chip claims to be expanded before the click",
+  );
+  await chip().click();
+  await pop().waitFor({ state: "visible", timeout: 6000 });
+  await popoverReady();
+  assert((await pop().getAttribute("role")) === "dialog", "popover is not a dialog");
+  // The chip must no longer jump to the Git sidebar view.
+  const gitPaneHidden = await page.evaluate(() => {
+    const panes = document.querySelectorAll(".sidebar-stack > div");
+    return panes[1] ? panes[1].hasAttribute("hidden") : true;
+  });
+  assert(gitPaneHidden, "branch chip opened the Git panel instead of the popover");
+  assert((await chip().getAttribute("aria-expanded")) === "true", "chip is not marked expanded");
+});
+
+await step("popover opens with Recent / Local only and a lazy Remote branches toggle", async () => {
+  const sections = await page
+    .locator(".branch-pop__section-title span:first-child")
+    .evaluateAll((nodes) => nodes.map((node) => (node.textContent ?? "").trim()));
+  assert(sections.includes("Recent"), "Recent section missing: " + JSON.stringify(sections));
+  assert(sections.includes("Local"), "Local section missing: " + JSON.stringify(sections));
+  assert(!sections.includes("Remote"), "Remote section rendered before it was requested: " + JSON.stringify(sections));
+  assert((await remoteRows().count()) === 0, "default payload rendered remote branch rows");
+  assert(
+    (await page.locator(".branch-row[data-branch-remote]").count()) === 0,
+    "default payload contains remote-flagged rows",
+  );
+
+  const toggle = remoteToggle();
+  assert((await toggle.count()) === 1, "lazy Remote branches toggle is missing");
+  assert(
+    (await toggle.getAttribute("data-branch-remote-count")) === "5",
+    "remote count attribute: " + (await toggle.getAttribute("data-branch-remote-count")),
+  );
+  const label = (await toggle.innerText()).trim();
+  assert(label === "Remote branches (5)", "remote toggle label: " + label);
+
+  const current = page.locator(
+    '.branch-row[data-branch-section="local"][data-branch-name="feat/lume-v1"]',
+  );
+  assert((await current.count()) === 1, "current branch row missing");
+  assert((await current.getAttribute("data-branch-current")) === "true", "current flag missing");
+  assert((await current.getAttribute("aria-selected")) === "true", "current row not selected");
+  assert(
+    (await current.locator(".branch-row__current").innerText()).trim() === "Current",
+    "Current badge text: " + (await current.innerText()),
+  );
+  assert((await current.locator(".branch-row__check svg").count()) === 1, "current row has no check");
+  assert(
+    (await current.locator(".branch-row__meta").innerText()).includes("origin/feat/lume-v1"),
+    "upstream hint missing: " + (await current.locator(".branch-row__meta").innerText()),
+  );
+  assert(
+    (await current.locator(".branch-row__counts").innerText()).includes("2"),
+    "ahead hint missing: " + (await current.locator(".branch-row__counts").innerText()),
+  );
+
+  const searchFocused = await page
+    .locator(".branch-pop__input")
+    .evaluate((element) => document.activeElement === element);
+  assert(searchFocused, "search field is not focused when the popover opens");
+});
+
+await step("clicking the toggle shows a spinner then the lazily loaded Remote section", async () => {
+  const count = await loadRemoteBranches();
+  assert(count === 5, "remote count before loading: " + count);
+
+  const sections = await page
+    .locator(".branch-pop__section-title span:first-child")
+    .evaluateAll((nodes) => nodes.map((node) => (node.textContent ?? "").trim()));
+  assert(sections.includes("Remote"), "Remote section missing after loading: " + JSON.stringify(sections));
+  assert((await remoteRows().count()) === 5, "remote row count: " + (await remoteRows().count()));
+
+  const remote = page.locator(
+    '.branch-row[data-branch-section="remote"][data-branch-name="origin/release/1.2"]',
+  );
+  assert((await remote.count()) === 1, "remote branch row missing");
+  assert((await remote.getAttribute("data-branch-remote")) === "true", "remote flag missing");
+  assert((await remote.locator(".branch-row__icon svg").count()) === 1, "remote row has no icon");
+});
+
+await step("search filters the loaded local and remote branches", async () => {
+  const search = page.locator(".branch-pop__input");
+  await search.fill("main");
+  await until(async () => {
+    const names = await page
+      .locator(".branch-row")
+      .evaluateAll((rows) => rows.map((row) => row.getAttribute("data-branch-name")));
+    assert(names.length > 0, "search returned no rows");
+    assert(names.every((name) => (name ?? "").toLowerCase().includes("main")), "search leaked other rows: " + JSON.stringify(names));
+    assert(names.includes("main"), "local main missing from search: " + JSON.stringify(names));
+    assert(names.includes("origin/main"), "remote origin/main missing from search: " + JSON.stringify(names));
+  });
+
+  await search.fill("release");
+  await until(async () =>
+    assert((await page.locator(".branch-row").count()) === 1, "release search should match exactly one branch"),
+  );
+
+  await search.fill("zzz-no-branch");
+  await until(async () => {
+    const state = page.locator(".branch-pop__state");
+    assert((await state.count()) > 0 && (await state.innerText()).trim().length > 0, "empty search state is missing");
+  });
+  await search.fill("");
+});
+
+await step("searching a remote-only name does not auto-load remote branches", async () => {
+  await closePopover();
+  await openPopover();
+  assert((await remoteRows().count()) === 0, "reopened popover rendered remote rows before loading");
+  await page.locator(".branch-pop__input").fill("release");
+  // Absence check: give a wrongly triggered remote fetch time to land.
+  await page.waitForTimeout(400);
+  assert((await remoteRows().count()) === 0, "search auto-loaded the remote branch rows");
+  assert(
+    (await page.locator(".branch-pop__state").innerText()).trim().length > 0,
+    "remote-only search should show the empty state",
+  );
+  assert((await remoteToggle().count()) === 1, "lazy Remote toggle disappeared during search");
+  await page.locator(".branch-pop__input").fill("");
+});
+
+await step("dirty worktree keeps the popover open with a friendly inline error", async () => {
+  await page
+    .locator('.branch-row[data-branch-section="local"][data-branch-name="main"]')
+    .click();
+  const error = page.locator("[data-branch-error]");
+  await error.waitFor({ state: "visible", timeout: 6000 });
+  const text = (await error.innerText()).trim();
+  assert(text.includes("uncommitted changes"), "dirty error text: " + text);
+  assert((await pop().count()) === 1, "popover closed after the dirty rejection");
+  assert(
+    (await chipName()).includes("feat/lume-v1"),
+    "chip changed despite the dirty rejection: " + (await chipName()),
+  );
+  await shot("e2e-branch-dirty-ink");
+  await error.waitFor({ state: "detached", timeout: 2000 }).catch(() => {});
+});
+
+await step("keyboard ArrowDown / ArrowUp moves the active row", async () => {
+  await page.locator(".branch-pop__input").focus();
+  const before = await page.locator(".branch-row.is-active").getAttribute("data-branch-name");
+  await page.keyboard.press("ArrowDown");
+  await until(async () => {
+    const afterDown = await page.locator(".branch-row.is-active").getAttribute("data-branch-name");
+    assert(before !== afterDown, "ArrowDown did not move the active row");
+  });
+  await page.keyboard.press("ArrowUp");
+  await until(async () => {
+    const afterUp = await page.locator(".branch-row.is-active").getAttribute("data-branch-name");
+    assert(afterUp === before, "ArrowUp did not return to the previous row");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 2. Checkout a local branch, then a remote branch
+// ---------------------------------------------------------------------------
+
+await step("local checkout updates the chip and shows the switched toast", async () => {
+  await page.evaluate(() => window.__lumeMockCleanWorktree?.());
+  await page.locator(".branch-pop__input").fill("main");
+  await page
+    .locator('.branch-row[data-branch-section="local"][data-branch-name="main"]')
+    .click();
+  await pop().waitFor({ state: "detached", timeout: 6000 });
+  const toast = page.locator("[data-branch-toast]");
+  await toast.waitFor({ state: "visible", timeout: 6000 });
+  assert(
+    (await toast.innerText()).trim() === "Switched to main",
+    "toast text: " + (await toast.innerText()),
+  );
+  await page.waitForFunction(
+    () => document.querySelector(".ws-branch-chip__name")?.textContent?.trim() === "main",
+    null,
+    { timeout: 8000 },
+  );
+  assert((await chipName()).includes("main"), "chip did not update: " + (await chipName()));
+  await shot("e2e-branch-switched-ink");
+});
+
+await step("remote branch checkout creates a local tracking branch", async () => {
+  await openPopover();
+  await loadRemoteBranches();
+  await page.locator(".branch-pop__input").fill("release");
+  await page
+    .locator('.branch-row[data-branch-section="remote"][data-branch-name="origin/release/1.2"]')
+    .click();
+  await pop().waitFor({ state: "detached", timeout: 6000 });
+  await page.waitForFunction(
+    () => document.querySelector(".ws-branch-chip__name")?.textContent?.trim() === "release/1.2",
+    null,
+    { timeout: 8000 },
+  );
+  await openPopover();
+  const local = page.locator(
+    '.branch-row[data-branch-section="local"][data-branch-name="release/1.2"]',
+  );
+  // The popover may first show the cached list and then the refreshed one.
+  await until(async () => {
+    assert((await local.count()) === 1, "local tracking branch was not created");
+    assert((await local.getAttribute("data-branch-current")) === "true", "new local branch is not current");
+  });
+  assert(
+    (await local.locator(".branch-row__meta").innerText()).includes("origin/release/1.2"),
+    "upstream hint missing on the tracking branch",
+  );
+});
+
+await step("keyboard Enter checks out the searched branch", async () => {
+  await page.locator(".branch-pop__input").fill("hotfix");
+  await until(async () => {
+    const names = await page.locator(".branch-row").evaluateAll((rows) => rows.map((row) => row.getAttribute("data-branch-name")));
+    assert(names.length > 0 && names.every((name) => (name ?? "").includes("hotfix")), "filter not applied: " + names);
+  });
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await pop().waitFor({ state: "detached", timeout: 6000 });
+  await page.waitForFunction(
+    () => document.querySelector(".ws-branch-chip__name")?.textContent?.trim() === "hotfix/titlebar",
+    null,
+    { timeout: 8000 },
+  );
+});
+
+await step("Escape and a click outside close the popover", async () => {
+  await openPopover();
+  await page.keyboard.press("Escape");
+  await pop().waitFor({ state: "detached", timeout: 4000 });
+  assert(await chip().evaluate((element) => document.activeElement === element), "chip did not regain focus");
+  await openPopover();
+  await page.locator(".titlebar__search").click();
+  await pop().waitFor({ state: "detached", timeout: 4000 });
+});
+
+// ---------------------------------------------------------------------------
+// 3. Multi-root note
+// ---------------------------------------------------------------------------
+
+await step("multi-root groups report the first git root in the status bar", async () => {
+  await open("ink", "en", "multiroot");
+  // A multi-root group has no single branch, so the title-bar chip is absent by
+  // design; the status bar names the first git root's branch, root count and
+  // change count instead.
+  assert((await page.locator(".ws-branch-chip").count()) === 0, "multi-root group still shows a title-bar branch chip");
+  const status = page.locator(".statusbar");
+  const branch = page.locator(".statusbar__branch-name");
+  assert((await branch.innerText()).trim() === "feat/lume-v1", "status bar branch: " + (await branch.innerText()));
+  assert((await status.innerText()).includes("3 folders"), "root count missing: " + (await status.innerText()));
+  assert((await page.locator(".statusbar__changes").count()) >= 0, "changes indicator missing");
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
+  assert(overflow <= 2, "multiroot layout has horizontal overflow: " + overflow);
+  await shot("e2e-branch-multiroot-ink");
+});
+
+// ---------------------------------------------------------------------------
+// 4. Screenshots: ink/paper at 1440 and 980 (lazy + loaded remote)
+// ---------------------------------------------------------------------------
+
+await step("ink screenshots at 1440 and 980 have no overflow", async () => {
+  await open("ink", "en", "docs");
+  await openPopover();
+  assert((await remoteRows().count()) === 0, "ink screenshot should start local-only");
+  await noOverflow("ink popover at 1440px");
+  await shot("e2e-branch-open-ink-1440");
+  await loadRemoteBranches();
+  await noOverflow("ink popover with remote rows at 1440px");
+  await shot("e2e-branch-remote-ink-1440");
+  await page.setViewportSize({ width: 980, height: 620 });
+  await until(() => noOverflow("ink popover with remote rows at 980px"));
+  await shot("e2e-branch-remote-ink-980");
+  await closePopover();
+  await page.setViewportSize({ width: 1440, height: 900 });
+});
+
+await step("paper/zh popover localizes the lazy remote toggle and stays inside 980px", async () => {
+  await open("paper", "zh", "docs");
+  await openPopover();
+  const current = page.locator(".branch-row.is-current").first();
+  assert(
+    (await current.locator(".branch-row__current").innerText()).trim() === "当前",
+    "zh Current badge: " + (await current.innerText()),
+  );
+  const labels = await page
+    .locator(".branch-pop__section-title span:first-child")
+    .evaluateAll((nodes) => nodes.map((node) => (node.textContent ?? "").trim()));
+  assert(labels.includes("最近"), "zh Recent section missing: " + JSON.stringify(labels));
+  assert(labels.includes("本地"), "zh Local section missing: " + JSON.stringify(labels));
+  assert(!labels.includes("远端"), "zh Remote section rendered before it was requested: " + JSON.stringify(labels));
+  const toggleLabel = (await remoteToggle().innerText()).trim();
+  assert(
+    toggleLabel === "远程分支（5）",
+    "zh lazy remote toggle: " + toggleLabel,
+  );
+  await noOverflow("paper popover at 1440px");
+  await shot("e2e-branch-open-paper-1440");
+  await loadRemoteBranches();
+  const loadedLabels = await page
+    .locator(".branch-pop__section-title span:first-child")
+    .evaluateAll((nodes) => nodes.map((node) => (node.textContent ?? "").trim()));
+  assert(loadedLabels.includes("远端"), "zh Remote section missing after loading: " + JSON.stringify(loadedLabels));
+  await noOverflow("paper popover with remote rows at 1440px");
+  await shot("e2e-branch-remote-paper-1440");
+  await page.setViewportSize({ width: 980, height: 620 });
+  await until(() => noOverflow("paper popover with remote rows at 980px"));
+  await shot("e2e-branch-remote-paper-980");
+  await page.setViewportSize({ width: 1440, height: 900 });
+});
+
+await step("zero console errors", async () => {
+  assert(errors.length === 0, "console errors: " + JSON.stringify(errors.slice(0, 8)));
+});
+
+console.log("\nSUMMARY " + JSON.stringify({ results, errors: errors.slice(0, 12) }, null, 2));
+const failed = results.filter((result) => !result.ok);
+await browser.close();
+if (failed.length > 0 || errors.length > 0) harness.markFailed();
+});
+
+harness.finish();

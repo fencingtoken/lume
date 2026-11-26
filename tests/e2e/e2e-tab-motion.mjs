@@ -6,7 +6,7 @@
 // enter/exit). Reduced motion draws none of it.
 //
 // Run with a dev server: LUME_URL=http://127.0.0.1:5189 node tests/e2e/e2e-tab-motion.mjs
-import { animationsDone, baseUrl, getBrowser, quiet, until } from "./harness.mjs";
+import { animationsDone, baseUrl, getBrowser, quiet, until, gotoApp } from "./harness.mjs";
 
 const ATLAS = "/Users/demo/atlas";
 const results = [];
@@ -42,7 +42,8 @@ function assert(condition, message) {
 }
 
 async function setup(count = 12) {
-  await page.goto(baseUrl + "/?scene=docs&theme=ink&lang=en", { waitUntil: "networkidle" });
+  // Motion budgets are measured: let the startup burst end first.
+  await gotoApp(page, baseUrl + "/?scene=docs&theme=ink&lang=en", { quietMs: 250 });
   await page.locator("[data-rel]").first().waitFor();
   await page.evaluate(
     async ({ count, atlas }) => {

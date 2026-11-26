@@ -3,7 +3,7 @@
 // The mock backend has no watcher: the suite rewrites a file through the mock
 // fs_write and then fires the same lume:fs-change payload the native watcher
 // sends, so the viewer takes its real auto-refresh path (reloadToken remount).
-import { baseUrl as base, getBrowser, shot, until } from "./harness.mjs";
+import { baseUrl as base, getBrowser, shot, until, gotoApp, frames, quiet, readingSaved } from "./harness.mjs";
 
 const results = [];
 const errors = [];
@@ -107,17 +107,17 @@ await page.addInitScript(() => {
     return import(new URL(url ?? "/src/store/appStore.ts", location.href).href);
   };
 });
-await page.goto(base + "/?scene=code&theme=paper&lang=en", { waitUntil: "networkidle" });
+await gotoApp(page, base + "/?scene=code&theme=paper&lang=en");
 await page.locator(".code-editor .cm-line").first().waitFor({ timeout: 15000 });
 await external(BASE.join("\n") + "\n");
 await waitText("fn line_1()");
-await wait(300);
+await quiet(page, { idleMs: 150 });
 const lineHeight = await page.evaluate(() => document.querySelector(".code-editor .cm-line").getBoundingClientRect().height);
 
 let edited;
 await step("external change marks the changed lines and keeps the reading anchor", async () => {
   await setScroll(Math.round(90 * lineHeight + 7));
-  await wait(200);
+  await frames(page, 3);
   const before = await topLine();
   edited = BASE.slice();
   edited.splice(19, 0, "// added A", "// added B", "// added C");
@@ -185,7 +185,7 @@ await step("external change marks the changed lines and keeps the reading anchor
   assert((await ticks()) === 3, "expected 3 ticks (added, changed 113, changed 253), got " + (await ticks()));
   metrics.anchor = { before, after };
   metrics.reloadLongTasks = await page.evaluate(() => window.__lt);
-  await page.locator(".code-editor").screenshot({ path: "/tmp/motion/motion-code/e2e-wash-start.png" });
+  await shot(page.locator(".code-editor"), { path: "/tmp/motion/motion-code/e2e-wash-start.png" });
 });
 
 await step("the wash fades within ~2.5 s on cheap frames; gutter marks and ticks stay", async () => {
@@ -210,6 +210,7 @@ await step("the wash fades within ~2.5 s on cheap frames; gutter marks and ticks
 
 await step("identical rewrite (own save echo) adds no wash", async () => {
   await external(edited.join("\n") + "\n");
+  // Absence check: give the watcher event and the re-read time to (wrongly) wash.
   await wait(500);
   assert((await washState()).count === 0, "wash appeared for unchanged text");
 });
@@ -220,13 +221,14 @@ await step("leaving the tab clears the marks", async () => {
     useAppStore.getState().openFile("/Users/demo/atlas/Cargo.toml");
   });
   await page.locator('.tabbar__tab[aria-selected="true"]', { hasText: "Cargo.toml" }).waitFor({ timeout: 5000 });
-  await wait(300);
+  await quiet(page, { idleMs: 120 });
   await page.evaluate(async () => {
     const { useAppStore } = await window.__lumeStore();
     useAppStore.getState().openFile("/Users/demo/atlas/src/main.rs");
   });
   await page.locator('.tabbar__tab[aria-selected="true"]', { hasText: "main.rs" }).waitFor({ timeout: 5000 });
-  await wait(300);
+  await waitText("fn line_1()");
+  await quiet(page, { idleMs: 120 });
   assert((await markedLines()).length === 0, "marks survived leaving the tab");
   assert((await ticks()) === 0, "ticks survived leaving the tab");
 });
@@ -236,7 +238,7 @@ await step("capped watcher batch: the recheck reload still marks the change", as
   // only the capped recheck finds the new mtime, and it records that mtime
   // before the viewer remounts. The change must still read as external.
   await setScroll(Math.round(140 * lineHeight));
-  await wait(200);
+  await frames(page, 3);
   const capped = edited.slice();
   capped[149] = "fn line_147() -> u32 { 147 + 1 }";
   await page.evaluate(
@@ -249,10 +251,11 @@ await step("capped watcher batch: the recheck reload still marks the change", as
     { FILE, WS, text: capped.join("\n") + "\n" },
   );
   await waitText("147 + 1");
-  await wait(150);
-  const marked = await markedLines();
-  assert(marked.includes(150), "recheck reload marked nothing (looked like an own write): " + marked);
-  assert((await washState()).count >= 1, "recheck reload drew no wash");
+  await until(async () => {
+    const marked = await markedLines();
+    assert(marked.includes(150), "recheck reload marked nothing (looked like an own write): " + marked);
+    assert((await washState()).count >= 1, "recheck reload drew no wash");
+  }, { timeout: 3000 });
   edited = capped;
 });
 
@@ -285,7 +288,7 @@ const jumpTo = (line) =>
 
 await step("near same-file jump glides, then settles centred", async () => {
   await setScroll(0);
-  await wait(250);
+  await frames(page, 3);
   const run = await jumpTo(45);
   const distinct = new Set(run.samples.map((v) => Math.round(v))).size;
   assert(run.kind === "smooth", "expected smooth, got " + run.kind);
@@ -319,18 +322,19 @@ await step("reduced motion: static wash that clears after scrolling away; jumps 
     useAppStore.getState().updateSettings({ reduceMotion: true });
   });
   await setScroll(0);
-  await wait(250);
+  await frames(page, 3);
   const next = edited.slice();
   next[4] = "fn line_5() -> u32 { 5 + 5 }";
   await external(next.join("\n") + "\n");
   await waitText("5 + 5");
-  await wait(2900);
+  // The wash must still be there, static, after the 2.4 s fade would have ended.
+  await wait(2400 + 500);
   const wash = await washState();
   assert(wash.count >= 1 && /is-static/.test(wash.className) && wash.opacity === 1, "no static wash: " + JSON.stringify(wash));
   await setScroll(Math.round(80 * lineHeight));
   await page.waitForFunction(() => document.querySelectorAll(".code-editor .cm-change-wash").length === 0, null, { timeout: 2000 });
   await setScroll(0);
-  await wait(200);
+  await frames(page, 3);
   const run = await jumpTo(30);
   assert(run.kind === "instant", "reduced-motion jump was " + run.kind);
   await page.evaluate(async () => {
@@ -368,26 +372,29 @@ await step("markdown preview: changed blocks wash once, reading anchor holds", a
   await page.locator(".md-content").first().waitFor({ timeout: 6000 });
   await externalMd(SECTIONS.join("\n"));
   await page.waitForFunction(() => document.querySelector(".md-content")?.textContent.includes("Section 60"), null, { timeout: 6000 });
-  await wait(400);
-  await page.evaluate(() => {
+  await quiet(page, { idleMs: 150 });
+  const scrolled = await page.evaluate(() => {
     const scroller = document.querySelector(".md-scroll");
     const heading = [...document.querySelectorAll(".md-content h2")][20];
     scroller.scrollTop += heading.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 10;
+    return scroller.scrollTop;
   });
-  await wait(500);
+  // The re-render restores the saved reading position (280 ms debounce).
+  await readingSaved(page, "/README.md", scrolled);
+  await frames(page, 2);
   const before = await mdTop();
   const next = SECTIONS.slice();
   next.splice(2, 0, "## Inserted\n\nNew paragraph above.\n");
   next[23] = "## Section 23\n\nParagraph 23 was rewritten by another program.\n";
   await externalMd(next.join("\n"));
   await page.waitForFunction(() => document.querySelector(".md-content")?.textContent.includes("rewritten"), null, { timeout: 6000 });
-  await wait(120);
+  await frames(page, 3);
   const after = await mdTop();
   assert(after.text === before.text && Math.abs(after.offset - before.offset) <= 2, "preview anchor moved: " + JSON.stringify({ before, after }));
   const marked = await page.evaluate(() => [...document.querySelectorAll(".md-changed")].map((item) => item.textContent));
   assert(marked.some((text) => text.includes("rewritten")), "rewritten paragraph not marked: " + marked);
   assert(!marked.some((text) => text.includes("Paragraph 22 ")), "unchanged block marked");
-  await page.screenshot({ path: "/tmp/motion/motion-code/e2e-md-preview-wash.png" });
+  await shot(page, { path: "/tmp/motion/motion-code/e2e-md-preview-wash.png" });
   await page.waitForFunction(() => document.querySelectorAll(".md-changed").length === 0, null, { timeout: 3200 });
 });
 
@@ -398,7 +405,7 @@ await step("markdown edit view: reload keeps the editor, marks the line in the g
   });
   await page.locator(".md-toolbar button, .md-toolbar [role=radio]", { hasText: "Edit" }).first().click();
   await page.locator(".md-source-editor .cm-content").waitFor({ timeout: 6000 });
-  await wait(300);
+  await quiet(page, { idleMs: 150 });
   const next = SECTIONS.slice();
   next.splice(2, 0, "## Inserted\n\nNew paragraph above.\n");
   next[23] = "## Section 23\n\nParagraph 23 was rewritten by another program.\n";
@@ -417,13 +424,14 @@ await step("markdown edit view: reload keeps the editor, marks the line in the g
       await page.screenshot({ path: "/tmp/motion/motion-code/e2e-md-edit-fail.png" });
       throw error;
     });
-  await wait(150);
-  const before = await page.evaluate(() => document.querySelector(".md-source-editor .cm-scroller").scrollTop);
-  const marks = await page.evaluate(() => document.querySelectorAll(".md-source-editor .cm-change-mark").length);
-  assert(marks >= 1, "no gutter marks in the Markdown editor");
-  assert(before > 200, "edit view lost its scroll position: " + before);
-  assert((await page.evaluate(() => document.querySelectorAll(".md-source-editor .cm-change-wash").length)) >= 1, "no wash in the Markdown editor");
-  await page.screenshot({ path: "/tmp/motion/motion-code/e2e-md-edit-marks.png" });
+  await until(async () => {
+    const before = await page.evaluate(() => document.querySelector(".md-source-editor .cm-scroller").scrollTop);
+    const marks = await page.evaluate(() => document.querySelectorAll(".md-source-editor .cm-change-mark").length);
+    assert(marks >= 1, "no gutter marks in the Markdown editor");
+    assert(before > 200, "edit view lost its scroll position: " + before);
+    assert((await page.evaluate(() => document.querySelectorAll(".md-source-editor .cm-change-wash").length)) >= 1, "no wash in the Markdown editor");
+  }, { timeout: 3000 });
+  await shot(page, { path: "/tmp/motion/motion-code/e2e-md-edit-marks.png" });
 });
 
 await shot(page, { path: "/tmp/motion/motion-code/e2e-change-highlight-end.png" });

@@ -1,4 +1,4 @@
-import { animationsDone, baseUrl, frames, getBrowser, quiet, shot as takeShot, storeImport, until } from "./harness.mjs";
+import { animationsDone, baseUrl, frames, getBrowser, quiet, shot as takeShot, storeImport, until, gotoApp, reloadApp } from "./harness.mjs";
 
 /**
  * Git working-tree write workflow e2e (task-31).
@@ -69,9 +69,7 @@ async function expandCommitBox() {
 }
 
 async function open(scene, theme, lang) {
-  await page.goto(base + "/?scene=" + scene + "&theme=" + theme + "&lang=" + lang, {
-    waitUntil: "networkidle",
-  });
+  await gotoApp(page, base + "/?scene=" + scene + "&theme=" + theme + "&lang=" + lang);
   await quiet(page);
 }
 
@@ -297,7 +295,7 @@ await step("flat list toggle keeps sections, icons, badges and actions", async (
 await step("view toggle choice survives a reload", async () => {
   const stored = await page.evaluate(() => localStorage.getItem("lume.git.changesView"));
   assert(stored === "flat", "view preference not stored: " + stored);
-  await page.reload({ waitUntil: "networkidle" });
+  await reloadApp(page);
   await quiet(page);
   await waitVisible(section("changes"));
   await waitMode("flat");

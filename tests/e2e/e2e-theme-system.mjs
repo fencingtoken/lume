@@ -3,7 +3,7 @@
 // the pairing "Follow system" shows, contrast: "more" sets :root[data-contrast].
 // Runs on the browser mock. Screenshots go to /tmp/theme-system/ (LUME_SHOT_DIR).
 import fs from "node:fs";
-import { appStore, baseUrl, getBrowser, quiet, shot, until } from "./harness.mjs";
+import { appStore, baseUrl, getBrowser, quiet, shot, until, gotoApp, frames } from "./harness.mjs";
 
 const shotDir = process.env.LUME_SHOT_DIR ?? "/tmp/theme-system";
 fs.mkdirSync(shotDir, { recursive: true });
@@ -44,7 +44,7 @@ const expectTheme = (want) =>
 const settingsOf = () => appStore(page, "return { theme: s.settings.theme, light: s.settings.systemLightTheme, dark: s.settings.systemDarkTheme };");
 
 async function load(query) {
-  await page.goto(baseUrl + "/?" + query, { waitUntil: "networkidle" });
+  await gotoApp(page, baseUrl + "/?" + query);
   await page.waitForSelector(".explorer-tree [data-rel]");
   await quiet(page);
 }
@@ -145,7 +145,8 @@ await step("an explicit theme ignores the system appearance and hides the pairin
   await page.emulateMedia({ colorScheme: "light" });
   await expectTheme("linen");
   await page.emulateMedia({ colorScheme: "dark" });
-  await page.waitForTimeout(150);
+  // Absence check: the change event would have applied within a few frames.
+  await frames(page, 4);
   await expectTheme("linen");
   await closeSettings();
 });
@@ -154,11 +155,17 @@ await step("the pairing persists; invalid saved values fall back to Linen / Slat
   // Without ?scene the mock restores the saved state, through sanitizeSettings.
   await load("lang=en");
   await appStore(page, "s.updateSettings({ theme: 'system', systemLightTheme: 'paper', systemDarkTheme: 'ink' });");
+  // The save is debounced (~700 ms): wait for the state the reload must restore,
+  // not for a pairing value an earlier save already wrote, or the reload races
+  // the pending write and restores the previous theme.
   await until(
     () =>
       page.evaluate(() => {
         const saved = JSON.parse(localStorage.getItem("lume.mock.state.v1") ?? "null");
-        if (saved?.settings?.systemLightTheme !== "paper") throw new Error("not saved yet");
+        const settings = saved?.settings;
+        if (settings?.theme !== "system" || settings.systemLightTheme !== "paper" || settings.systemDarkTheme !== "ink") {
+          throw new Error("the system pairing is not saved yet");
+        }
       }),
     { timeout: 4000 },
   );

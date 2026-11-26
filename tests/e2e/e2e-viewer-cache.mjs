@@ -8,7 +8,7 @@
 // hidden layers with no layout impact, 980 px and the Linen theme.
 //
 // Run with the shared dev server: node tests/e2e/e2e-viewer-cache.mjs
-import { animationsDone, baseUrl, getBrowser, quiet, shot, until } from "./harness.mjs";
+import { animationsDone, baseUrl, getBrowser, quiet, shot, until, gotoApp, resetApp, readingSaved } from "./harness.mjs";
 
 const base = baseUrl;
 const ATLAS = "/Users/demo/atlas";
@@ -46,16 +46,14 @@ function assert(condition, message) {
 }
 
 async function goto(path) {
-  await page.goto(base + path, { waitUntil: "networkidle" });
+  await gotoApp(page, base + path);
 }
 
 /** Deterministic scene: clear drafts/edits and rehydrate. */
 async function reset(scene = "docs", theme = "ink", width = 1440, height = 900) {
   await page.setViewportSize({ width, height });
   const url = "/?scene=" + scene + "&theme=" + theme + "&lang=en";
-  await goto(url);
-  await page.evaluate(() => sessionStorage.clear());
-  await goto(url);
+  await resetApp(page, base + url, () => sessionStorage.clear());
   await page.locator("[data-rel]").first().waitFor();
   await quiet(page);
 }
@@ -208,8 +206,8 @@ await step("code scroll position survives a tab switch", async () => {
     return { top: el.scrollTop, max: el.scrollHeight - el.clientHeight };
   });
   assert(before.max > 2000, "JSON file is too short for a scroll test: " + before.max);
-  // Let the scroll event settle into the viewer's saved position before switching.
-  await page.waitForTimeout(500);
+  // The viewer saves its position on a 200 ms debounce; switch once it has.
+  await readingSaved(page, "/config/inventory.json", before.top);
   await activate("README.md");
   await activate("config/inventory.json");
   const after = await page.evaluate(() => {
@@ -230,8 +228,8 @@ await step("Markdown reading position survives a tab switch", async () => {
     return el.scrollTop;
   });
   assert(before > 0, "Markdown document is not scrollable");
-  // Let the scroll event settle into the viewer's saved position before switching.
-  await page.waitForTimeout(450);
+  // The viewer saves its position on a 280 ms debounce; switch once it has.
+  await readingSaved(page, "/README.md", before);
   await activate("config/inventory.json");
   await activate("README.md");
   const after = await page.evaluate(() => {

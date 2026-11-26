@@ -1,4 +1,4 @@
-import { baseUrl, frames, getBrowser, quiet, shot, until } from "./harness.mjs";
+import { baseUrl, frames, getBrowser, quiet, shot, until, gotoApp } from "./harness.mjs";
 import { mkdir } from "node:fs/promises";
 
 const base = baseUrl;
@@ -36,7 +36,7 @@ async function step(name, fn) {
 }
 
 async function openScene(query) {
-  await page.goto(base + "/?" + query, { waitUntil: "networkidle" });
+  await gotoApp(page, base + "/?" + query);
   await quiet(page);
 }
 
@@ -145,9 +145,32 @@ await step("Meta+J reopens the same mounted panel", async () => {
   if (state.xtermNodes !== 0) throw new Error("browser mock mounted a fake shell after reopen");
 });
 
-await step("ink theme screenshot", async () => {
+await step("ink theme: the drawer is dark and its copy stays readable", async () => {
   await page.mouse.move(720, 420);
   await frames(page);
+  const colors = await page.evaluate(() => {
+    const parse = (value) => (value.match(/[\d.]+/g) ?? []).map(Number);
+    const opaque = (element) => {
+      for (let node = element; node; node = node.parentElement) {
+        const rgba = parse(getComputedStyle(node).backgroundColor);
+        if (rgba.length >= 3 && (rgba[3] ?? 1) > 0.5) return rgba;
+      }
+      return [255, 255, 255];
+    };
+    const luminance = ([r, g, b]) => {
+      const lin = (c) => ((c /= 255) <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+      return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+    };
+    const card = document.querySelector(".terminal-desktop-only");
+    const title = card?.querySelector("h1, h2, h3, strong, p") ?? card;
+    const bg = luminance(opaque(document.querySelector(".app-terminal")));
+    const fg = luminance(parse(getComputedStyle(title).color));
+    const [hi, lo] = fg > bg ? [fg, bg] : [bg, fg];
+    return { theme: document.documentElement.dataset.theme, bg, contrast: (hi + 0.05) / (lo + 0.05) };
+  });
+  if (colors.theme !== "ink") throw new Error("theme=" + colors.theme);
+  if (colors.bg > 0.1) throw new Error("ink drawer background is not dark: luminance " + colors.bg.toFixed(3));
+  if (colors.contrast < 4.5) throw new Error("desktop-only copy contrast " + colors.contrast.toFixed(2) + " < 4.5");
   await shot(page, { path: shots + "/terminal-ink.png" });
 });
 
@@ -410,9 +433,6 @@ async function ptyStep(name, fn) {
   }
 }
 
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 async function ptyCalls(command) {
   return ptyPage.evaluate((cmd) => {
@@ -461,7 +481,7 @@ async function waitForCallCount(command, count) {
   );
 }
 
-await ptyPage.goto(base + "/", { waitUntil: "networkidle" });
+await gotoApp(ptyPage, base + "/");
 
 await ptyStep("drawer restores with one live session", async () => {
   await ptyPage.waitForSelector(".terminal-root", { timeout: 8000 });
@@ -618,7 +638,7 @@ await ptyStep("resizing the window forwards terminal_resize", async () => {
   const after = (await ptyCalls("terminal_resize")).length;
   if (after <= before) throw new Error("no terminal_resize after viewport change");
   await ptyPage.setViewportSize({ width: 1440, height: 900 });
-  await sleep(400);
+  await waitForCallCount("terminal_resize", after + 1);
 });
 
 await ptyStep("exit event shows the banner and restart respawns", async () => {
