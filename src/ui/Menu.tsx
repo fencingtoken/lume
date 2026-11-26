@@ -138,7 +138,7 @@ export function Menu({ x, y, items, onClose, minWidth = 208, className, containe
             className={clsx(
               "lm-menu__item",
               item.danger && "is-danger",
-              activeIndex === index && "is-active",
+              activeIndex >= 0 && activeIndex === index && "is-active",
             )}
             disabled={item.disabled}
             title={item.title}

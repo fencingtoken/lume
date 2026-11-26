@@ -60,7 +60,7 @@
   color: var(--text);
   font-size: var(--fs-12);
   transform: translateX(-50%);
-  animation: md-toast-in 160ms var(--ease-out);
+  animation: md-toast-in var(--motion-base) var(--ease-out);
 }
 
 @keyframes md-toast-in {

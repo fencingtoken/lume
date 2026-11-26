@@ -51,7 +51,7 @@
   height: 23px;
   border-radius: var(--radius-xs);
   color: var(--text-3);
-  transition: color 120ms var(--ease), background 120ms var(--ease);
+  transition: color var(--motion-fast) var(--ease), background var(--motion-fast) var(--ease);
 }
 
 .md-copy:hover {
@@ -227,7 +227,7 @@
 
 .md-figure--tappable .md-figure__img {
   cursor: zoom-in;
-  transition: border-color 140ms var(--ease);
+  transition: border-color var(--motion-fast) var(--ease);
 }
 
 .md-figure--tappable .md-figure__img:hover {
@@ -318,7 +318,7 @@
   border-radius: 50%;
   border: 1.5px solid var(--border-strong);
   border-top-color: var(--accent);
-  animation: lm-spin 700ms linear infinite;
+  animation: lm-spin var(--motion-loop-spin) linear infinite;
 }
 
 .md-mermaid__error {

@@ -1,4 +1,11 @@
 export const en = {
+  "markdown.images.saved": "Saved to {path}",
+  "markdown.images.savedMany": "Saved {count} files to {path}",
+  "markdown.images.undo": "Undo",
+  "markdown.images.failed": "Could not insert the file: {message}",
+  "markdown.images.copyConfirm": "“{name}” is outside the opened workspaces. Copy it into {folder} and link to the copy?",
+  "markdown.images.copyConfirmMany": "{count} files are outside the opened workspaces. Copy them into {folder} and link to the copies?",
+  "markdown.images.pickTitle": "Insert image",
   "markdown.rendered": "Rendered",
   "markdown.source": "Source",
   "markdown.toc": "On this page",
@@ -34,4 +41,7 @@ export const en = {
   "markdown.truncated": "This document is large — showing a partial view",
   "markdown.imageOpen": "Open image",
   "markdown.footnotes": "Footnotes",
+  "markdown.mode.split": "Split",
+  "markdown.splitDivider": "Resize editor and preview",
+  "markdown.readOnly": "Read-only",
 } as const;

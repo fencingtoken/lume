@@ -7,7 +7,7 @@
 // read-only fallback when text editing is disabled.
 //
 // Run with the shared dev server: node scripts/e2e-edit.mjs
-import { baseUrl as base, frames, getBrowser, shot, until } from "./harness.mjs";
+import { appStore, baseUrl as base, frames, getBrowser, shot, until } from "./harness.mjs";
 
 const ATLAS = "/Users/demo/atlas";
 const CODE_FILE = ATLAS + "/src/main.rs";
@@ -441,13 +441,22 @@ await step("source/edit pane fills the viewer at 980px with horizontal scrolling
   await narrow.locator(".md-source-editor .cm-content").click();
   await narrow.keyboard.press("Control+End");
   await narrow.keyboard.insertText("\nWIDE_SOURCE_LINE_" + "x".repeat(260));
-  await until(async () => {
-    const scroller = await narrow.locator(".md-source-editor .cm-scroller").evaluate((element) => ({
+  const scrollerSize = () =>
+    narrow.locator(".md-source-editor .cm-scroller").evaluate((element) => ({
       client: element.clientWidth,
       scroll: element.scrollWidth,
     }));
+  // Live preview (the default style) reads as prose: long lines wrap.
+  await until(async () => {
+    const scroller = await scrollerSize();
+    if (scroller.scroll > scroller.client + 2) throw new Error("live preview does not wrap: " + JSON.stringify(scroller));
+  });
+  // Plain text keeps the source view's behaviour: no wrap, horizontal scroll.
+  await appStore(narrow, "s.updateSettings({ markdownEditStyle: 'plain' });");
+  await until(async () => {
+    const scroller = await scrollerSize();
     if (scroller.scroll <= scroller.client + 40) {
-      throw new Error("long source line does not scroll: " + JSON.stringify(scroller));
+      throw new Error("long source line does not scroll in plain text: " + JSON.stringify(scroller));
     }
   });
   await shot(narrow, { path: ".screenshots/edit-source-980-ink.png" });
@@ -528,19 +537,16 @@ async function toggleTextEditing() {
 
 await step("turning text editing off restores read-only code and source views", async () => {
   await toggleTextEditing();
+  // The read-only source view merged into Edit: the editor stays, read-only.
+  await narrow.locator(".md-toolbar .lm-segmented__item", { hasText: "编辑" }).click();
   await until(async () => {
-    if ((await narrow.locator(".md-toolbar .lm-segmented__item", { hasText: "编辑" }).count()) !== 0) {
-      throw new Error("Edit toggle is still offered after disabling editing");
-    }
+    const contenteditable = await narrow.locator(".md-source-editor .cm-content").getAttribute("contenteditable");
+    if (contenteditable !== "false") throw new Error("Markdown editor is still editable: " + contenteditable);
+    if ((await narrow.locator(".md-toolbar__readonly").count()) !== 1) throw new Error("no read-only badge");
   });
-  await narrow.locator(".md-toolbar .lm-segmented__item", { hasText: "源码" }).click();
-  await until(async () => {
-    const source = await narrow.locator(".md-source__pre").evaluate((element) => ({
-      client: element.clientWidth,
-      scroll: element.scrollWidth,
-    }));
-    if (source.scroll <= source.client + 40) throw new Error("read-only source does not scroll: " + JSON.stringify(source));
-  });
+  if ((await narrow.locator('.md-toolbar button[aria-label="保存"]').count()) !== 0) {
+    throw new Error("save button still shown in the read-only Markdown editor");
+  }
   await shot(narrow, { path: ".screenshots/edit-source-readonly-980-ink.png" });
   // Scenes force default settings, so toggle the setting again on the code scene.
   await narrow.goto(base + "/?scene=code&theme=ink&lang=zh", { waitUntil: "networkidle" });

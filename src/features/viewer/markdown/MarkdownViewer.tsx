@@ -10,10 +10,12 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
+import { MOTION, waitForAnimations } from "@/lib/motion";
 import {
   AlertTriangle,
   Check,
   Code,
+  Columns2,
   ExternalLink,
   FileText,
   FileWarning,
@@ -28,18 +30,10 @@ import {
 import type { DocWidth, FileContent, ViewerProps } from "@/types";
 import { api, copyText, openPath, revealPath } from "@/lib/ipc";
 import { takePrefetchedFile } from "@/lib/filePrefetch";
-import { Compartment, EditorState } from "@codemirror/state";
-import { EditorView, drawSelection, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from "@codemirror/view";
-import { bracketMatching, foldGutter } from "@codemirror/language";
-import { defaultKeymap, history, historyKeymap, indentWithTab, redo, undo } from "@codemirror/commands";
-import { openSearchPanel, search } from "@codemirror/search";
-import {
-  codeFontStack,
-  codeHighlightExtension,
-  codeTheme,
-  multiCursorExtensions,
-  loadLanguageForPath,
-} from "@/features/viewer/code/editor";
+import type { StateEffect } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
+import { openSearchPanel } from "@codemirror/search";
+import { codeFontStack } from "@/features/viewer/code/editor";
 import { useDraftPersistence, useFileSave } from "@/features/viewer/code/useFileSave";
 import { readClipboard, viewerMenuItems } from "@/features/viewer/code/contextMenu";
 import { formatTime } from "@/lib/format";
@@ -51,7 +45,6 @@ import { IconButton } from "@/ui/IconButton";
 import { Menu } from "@/ui/Menu";
 import { Segmented } from "@/ui/Segmented";
 import { Spinner } from "@/ui/Spinner";
-import { highlightMarkdownSource } from "./highlight";
 import { renderMarkdown } from "./markdown";
 import { attachMermaid } from "./mermaid";
 import {
@@ -63,210 +56,39 @@ import {
 } from "./outlineStore";
 import { matchAnchor } from "./slug";
 import { useMarkdownDom } from "./useMarkdownDom";
+import { reloadedMode, rememberMarkdown, takeMarkdownPlan, type MarkdownReloadPlan } from "./reloadMemory";
+import { isOwnWrite } from "@/features/viewer/code/hooks/useChangeHighlight";
+import { markChangedBlocks, whenVisible } from "./changeBlocks";
 import "./markdown.css";
 import { LineIcon } from "@/ui/icon";
 import { ACTION_ICON } from "@/ui/actionIcons";
+import { MarkdownEditor } from "./split/MarkdownEditor";
+import { normalizeMode, showsEditor, showsPreview, type MarkdownViewMode } from "./split/modes";
+import { headingAtLine, headingLinesFromHtml, lineOfHeading } from "./split/headingLines";
+import {
+  editorTopLine,
+  lineForTop,
+  previewAnchors,
+  revealEditorLine,
+  scrollEditorToLine,
+  topForLine,
+  withBounds,
+} from "./split/scrollSync";
+import { useScrollSync } from "./split/useScrollSync";
+import { useMarkdownSplit } from "./split/useMarkdownSplit";
+import { useEditorFeatures } from "./split/useEditorFeatures";
+import { useDocumentDark } from "./split/useDocumentDark";
+import { MarkdownInsertToolbar } from "./toolbar";
+import { insertImageFromPicker } from "./images";
 
-type Mode = "rendered" | "source" | "edit";
+type Mode = MarkdownViewMode;
 
-interface SourceEditorProps {
-  filePath: string;
-  initialText: string;
-  dark: boolean;
-  lineNumbers: boolean;
-  wordWrap: boolean;
-  onChange: (text: string) => void;
-  onSave: () => void;
-  onViewReady?: (view: EditorView | null) => void;
-  /** Source line to reveal when the editor mounts (preview -> edit). */
-  initialLine?: number;
-}
+/** Preview text follows the editor after this pause in typing (ms). */
+const PREVIEW_COMMIT_SPLIT = 160;
+const PREVIEW_COMMIT_EDIT = 600;
 
-/**
- * Editable CodeMirror source for Markdown. The viewer owns saving; this is only
- * the document surface, so it stays small and reuses the code viewer's theme,
- * highlight style and language loader.
- */
-function MarkdownSourceEditor({
-  filePath,
-  initialText,
-  dark,
-  lineNumbers: showLineNumbers,
-  wordWrap,
-  onChange,
-  onSave,
-  onViewReady,
-  initialLine,
-}: SourceEditorProps) {
-  const t = useT();
-  const hostRef = useRef<HTMLDivElement | null>(null);
-  const viewRef = useRef<EditorView | null>(null);
-  const compartmentsRef = useRef<{
-    theme: Compartment;
-    wrap: Compartment;
-    lineNumbers: Compartment;
-    language: Compartment;
-  } | null>(null);
-  const onChangeRef = useRef(onChange);
-  onChangeRef.current = onChange;
-  const onSaveRef = useRef(onSave);
-  onSaveRef.current = onSave;
-  const onViewReadyRef = useRef(onViewReady);
-  onViewReadyRef.current = onViewReady;
-
-  useEffect(() => {
-    const host = hostRef.current;
-    if (!host) return;
-    const compartments = {
-      theme: new Compartment(),
-      wrap: new Compartment(),
-      lineNumbers: new Compartment(),
-      language: new Compartment(),
-    };
-    compartmentsRef.current = compartments;
-    const state = EditorState.create({
-      doc: initialText,
-      extensions: [
-        compartments.lineNumbers.of(showLineNumbers ? lineNumbers() : []),
-        compartments.wrap.of(wordWrap ? EditorView.lineWrapping : []),
-        compartments.theme.of(codeTheme(dark)),
-        compartments.language.of([]),
-        multiCursorExtensions,
-        history(),
-        search({ top: true }),
-        EditorState.phrases.of({
-          Find: t("viewer.find"),
-          Replace: t("viewer.replace"),
-          next: t("viewer.next"),
-          previous: t("viewer.previous"),
-          all: t("viewer.findAll"),
-          "match case": t("viewer.matchCase"),
-          regexp: t("viewer.regexp"),
-          "by word": t("viewer.byWord"),
-          replace: t("viewer.replace"),
-          "replace all": t("viewer.replaceAll"),
-          close: t("common.close"),
-          "current match": t("viewer.currentMatch"),
-        }),
-        codeHighlightExtension,
-        highlightActiveLine(),
-        highlightActiveLineGutter(),
-        drawSelection(),
-        bracketMatching(),
-        foldGutter(),
-        EditorView.contentAttributes.of({
-          "aria-label": filePath.split("/").pop() ?? filePath,
-          spellcheck: "false",
-          autocorrect: "off",
-          autocapitalize: "off",
-        }),
-        EditorView.updateListener.of((update) => {
-          if (update.docChanged) onChangeRef.current(update.state.doc.toString());
-        }),
-        keymap.of([
-          {
-            key: "Mod-s",
-            run: () => {
-              onSaveRef.current();
-              return true;
-            },
-          },
-          {
-            key: "Mod-f",
-            run: (view) => {
-              openSearchPanel(view);
-              return true;
-            },
-          },
-          ...historyKeymap,
-          ...defaultKeymap,
-          indentWithTab,
-        ]),
-      ],
-    });
-    const view = new EditorView({ state, parent: host });
-    viewRef.current = view;
-    onViewReadyRef.current?.(view);
-    if (initialLine && initialLine > 1) {
-      const line = view.state.doc.line(
-        Math.min(view.state.doc.lines, Math.max(1, Math.trunc(initialLine))),
-      );
-      view.dispatch({
-        selection: { anchor: line.from },
-        effects: EditorView.scrollIntoView(line.from, { y: "start", yMargin: 28 }),
-      });
-    }
-    view.focus();
-    void loadLanguageForPath(filePath).then((language) => {
-      if (language && viewRef.current === view) {
-        view.dispatch({ effects: compartments.language.reconfigure(language) });
-      }
-    });
-    return () => {
-      view.destroy();
-      if (viewRef.current === view) viewRef.current = null;
-      compartmentsRef.current = null;
-      onViewReadyRef.current?.(null);
-    };
-    // The editor is created once per mount; theme/options reconfigure below.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filePath]);
-
-  useEffect(() => {
-    const view = viewRef.current;
-    const compartments = compartmentsRef.current;
-    if (!view || !compartments) return;
-    view.dispatch({ effects: compartments.theme.reconfigure(codeTheme(dark)) });
-  }, [dark]);
-
-  useEffect(() => {
-    const view = viewRef.current;
-    const compartments = compartmentsRef.current;
-    if (!view || !compartments) return;
-    view.dispatch({
-      effects: compartments.lineNumbers.reconfigure(showLineNumbers ? lineNumbers() : []),
-    });
-  }, [showLineNumbers]);
-
-  useEffect(() => {
-    const view = viewRef.current;
-    const compartments = compartmentsRef.current;
-    if (!view || !compartments) return;
-    view.dispatch({
-      effects: compartments.wrap.reconfigure(wordWrap ? EditorView.lineWrapping : []),
-    });
-  }, [wordWrap]);
-
-  useEffect(() => {
-    const handler = (event: Event) => {
-      const command = (event as CustomEvent<string>).detail;
-      if (command !== "undo" && command !== "redo") return;
-      const view = viewRef.current;
-      if (!view || !hostRef.current?.contains(document.activeElement)) return;
-      (command === "undo" ? undo : redo)(view);
-    };
-    window.addEventListener("lume:editor-command", handler);
-    return () => window.removeEventListener("lume:editor-command", handler);
-  }, []);
-
-  return <div className="md-source-editor" ref={hostRef} />;
-}
-
-/** Follows the resolved theme mode written by the shell's theme hook. */
-function useDocumentDark(): boolean {
-  const [dark, setDark] = useState<boolean>(
-    () => typeof document === "undefined" || document.documentElement.dataset.mode !== "light",
-  );
-  useEffect(() => {
-    const root = document.documentElement;
-    const read = () => setDark(root.dataset.mode !== "light");
-    read();
-    const observer = new MutationObserver(read);
-    observer.observe(root, { attributes: true, attributeFilter: ["data-mode"] });
-    return () => observer.disconnect();
-  }, []);
-  return dark;
-}
+/** Interactive preview elements keep their own click behaviour in Split. */
+const LOCATE_SKIP = "a, button, input, select, textarea, summary, label, img, video, audio, [role='button'], [data-copy-code]";
 
 type LoadState =
   | { status: "loading" }
@@ -304,7 +126,18 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
   const [load, setLoad] = useState<LoadState>({ status: "loading" });
   const [reloadToken, setReloadToken] = useState(0);
   const markdownDefaultMode = useAppStore((state) => state.settings.markdownDefaultMode);
-  const initialMode: Mode = markdownDefaultMode === "edit" ? "edit" : "rendered";
+  // External reload (the viewer is keyed by reloadToken): come back in the
+  // mode the reader was in, keep their place and mark what changed.
+  const reloadTokenRef = useRef(tab.reloadToken ?? 0);
+  const mountSavedMtimeRef = useRef(tab.savedMtime);
+  const [reloadPlan, setReloadPlan] = useState<MarkdownReloadPlan | null>(null);
+  const editScrollRef = useRef<StateEffect<unknown> | null>(null);
+  const previewAnchorRef = useRef<{ line: number; offset: number } | null>(null);
+  // Change marks shown once per surface: the preview blocks and the editor.
+  const marksShownRef = useRef<Set<"rendered" | "edit">>(new Set());
+  const [initialMode] = useState<Mode>(
+    () => normalizeMode(reloadedMode(tab.id, reloadTokenRef.current)) ?? normalizeMode(markdownDefaultMode) ?? "rendered",
+  );
   const [mode, setMode] = useState<Mode>(initialMode);
   const modeRef = useRef<Mode>(initialMode);
   const [linkCopied, setLinkCopied] = useState(false);
@@ -314,6 +147,9 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
   const contentRef = useRef<string | null>(null);
   const draft = useDraftPersistence(tab.id);
   const sourceViewRef = useRef<EditorView | null>(null);
+  // The same view as state, for the hooks that attach to it (scroll sync).
+  const [editorView, setEditorView] = useState<EditorView | null>(null);
+  const editStyle = useAppStore((state) => state.settings.markdownEditStyle);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   // Compact toolbar: the document-width group collapses into this menu.
   const [widthMenu, setWidthMenu] = useState<{ x: number; y: number } | null>(null);
@@ -336,6 +172,8 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
   }, [menuToast]);
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  // Split's preview scroller (Preview mode uses scrollRef).
+  const [splitScroll, setSplitScroll] = useState<HTMLDivElement | null>(null);
   const [contentNode, setContentNode] = useState<HTMLDivElement | null>(null);
   const setContentNodeRef = useCallback((node: HTMLDivElement | null) => {
     setContentNode(node);
@@ -361,6 +199,11 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
       const initialText = typeof storedDraft === "string" ? storedDraft : prefetched.content;
       latestTextRef.current = initialText;
       contentRef.current = prefetched.content;
+      if (typeof storedDraft !== "string" && typeof prefetched.content === "string") {
+        setReloadPlan(
+          takeMarkdownPlan(tab.id, reloadTokenRef.current, prefetched.content, isOwnWrite(prefetched.mtime, mountSavedMtimeRef.current, tab)),
+        );
+      }
       setEditorText(initialText);
       setLoad({ status: "ready", file: prefetched });
       return () => {
@@ -382,6 +225,9 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
         const initialText = typeof storedDraft === "string" ? storedDraft : file.content;
         latestTextRef.current = initialText;
         contentRef.current = file.content;
+        if (typeof storedDraft !== "string") {
+          setReloadPlan(takeMarkdownPlan(tab.id, reloadTokenRef.current, file.content, isOwnWrite(file.mtime, mountSavedMtimeRef.current, tab)));
+        }
         setEditorText(initialText);
         setLoad({ status: "ready", file });
       })
@@ -398,7 +244,10 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
   const displayText = editorText ?? content;
   const isEmpty = displayText !== null && displayText.trim().length === 0;
   const truncated = load.status === "ready" && load.file.truncated;
+  // External/outside-workspace tabs and disabled text editing are read-only:
+  // Edit and Split still show the editor, without the insert toolbar.
   const editable =
+    !tab.external &&
     settings.editableText &&
     load.status === "ready" &&
     load.file.encoding === "UTF-8" &&
@@ -413,13 +262,12 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
     });
   }, [displayText, isEmpty, lang, filePath, workspace.path]);
 
-  // Highlighting the whole file costs ~100 ms per 500 KB, so it waits until the
-  // read-only source view is first shown; edit mode never shows it.
-  const [sourceViewed, setSourceViewed] = useState(false);
-  const sourceHtml = useMemo(() => {
-    if (!sourceViewed || !displayText || isEmpty) return "";
-    return highlightMarkdownSource(displayText);
-  }, [sourceViewed, displayText, isEmpty]);
+  const headingLines = useMemo(
+    () => (rendered ? headingLinesFromHtml(rendered.html, rendered.headings) : []),
+    [rendered],
+  );
+  const headingLinesRef = useRef(headingLines);
+  headingLinesRef.current = headingLines;
 
   const handleReloaded = useCallback(
     (file: FileContent) => {
@@ -441,13 +289,30 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
     onReload: handleReloaded,
   });
 
+  // The preview (Split) and the outline follow the editor after a short pause,
+  // so Markdown is not re-rendered on every keystroke.
+  const commitTimer = useRef<number | null>(null);
   const handleEditorChange = useCallback(
     (text: string) => {
       latestTextRef.current = text;
       useAppStore.getState().setTabDirty(tab.id, true);
       draft.schedule(text);
+      if (commitTimer.current !== null) window.clearTimeout(commitTimer.current);
+      commitTimer.current = window.setTimeout(
+        () => {
+          commitTimer.current = null;
+          if (latestTextRef.current !== null) setEditorText(latestTextRef.current);
+        },
+        modeRef.current === "split" ? PREVIEW_COMMIT_SPLIT : PREVIEW_COMMIT_EDIT,
+      );
     },
     [tab.id, draft],
+  );
+  useEffect(
+    () => () => {
+      if (commitTimer.current !== null) window.clearTimeout(commitTimer.current);
+    },
+    [],
   );
 
   const handleEditorSave = useCallback(() => {
@@ -480,14 +345,22 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
     return from === to ? "" : view.state.sliceDoc(from, to);
   }, []);
 
-  const selectionText = mode === "edit" && sourceViewRef.current ? editorSelection() : domSelection();
+  // In Split the preview's DOM selection wins unless the editor has focus.
+  const currentSelection = useCallback(() => {
+    const view = sourceViewRef.current;
+    if (showsEditor(modeRef.current) && view && (modeRef.current === "edit" || view.hasFocus || !domSelection())) {
+      return editorSelection();
+    }
+    return domSelection();
+  }, [editorSelection, domSelection]);
+
+  const selectionText = currentSelection();
 
   const copySelection = useCallback(() => {
-    const text =
-      mode === "edit" && sourceViewRef.current ? editorSelection() : domSelection();
+    const text = currentSelection();
     if (!text) return;
     void copyText(text).then(() => setMenuToast(t("common.copied")));
-  }, [mode, editorSelection, domSelection, t]);
+  }, [currentSelection, t]);
 
   const cutSelection = useCallback(() => {
     const view = sourceViewRef.current;
@@ -514,16 +387,13 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
   }, [t]);
 
   const selectAllText = useCallback(() => {
-    const view = mode === "edit" ? sourceViewRef.current : null;
+    const view = showsEditor(mode) ? sourceViewRef.current : null;
     if (view) {
       view.focus();
       view.dispatch({ selection: { anchor: 0, head: view.state.doc.length } });
       return;
     }
-    const root =
-      contentNode ??
-      scrollRef.current?.querySelector<HTMLElement>(".md-source__pre") ??
-      null;
+    const root = contentNode;
     if (!root) return;
     const range = document.createRange();
     range.selectNodeContents(root);
@@ -543,7 +413,7 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
       y={menu.y}
       onClose={() => setMenu(null)}
       items={viewerMenuItems(t, {
-        canEdit: mode === "edit" && editable,
+        canEdit: showsEditor(mode) && editable,
         selectionText,
         copy: copySelection,
         cut: cutSelection,
@@ -561,7 +431,7 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
         openExternal: () => {
           if (filePath) void openPath(filePath).catch(() => undefined);
         },
-        find: mode === "edit" && editable ? menuFind : undefined,
+        find: showsEditor(mode) ? menuFind : undefined,
       })}
     />
   ) : null;
@@ -580,32 +450,34 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
     const scroll = scrollRef.current;
     const content = contentNode;
     if (!scroll || !content) return 1;
-    const threshold =
-      scroll.getBoundingClientRect().top + Math.min(120, Math.max(48, scroll.clientHeight * 0.18));
-    let line = 1;
-    for (const block of content.querySelectorAll<HTMLElement>("[data-source-line]")) {
-      const value = Number(block.dataset.sourceLine);
-      if (!Number.isFinite(value)) continue;
-      if (block.getBoundingClientRect().top <= threshold) line = value;
-      else break;
-    }
-    return line;
+    const total = (latestTextRef.current ?? contentRef.current ?? "").split("\n").length;
+    const anchors = withBounds(previewAnchors(scroll, content), total, scroll.scrollHeight);
+    return lineForTop(anchors, scroll.scrollTop);
   }, [contentNode]);
+
+  // Editor -> preview: the source line the preview should open at.
+  const previewLineRef = useRef<number | null>(null);
 
   const switchMode = useCallback((next: Mode) => {
     const previous = modeRef.current;
-    // Preview -> source/edit: keep the reader on the same paragraph instead of
-    // dropping them at line 1.
-    if (previous === "rendered" && next !== "rendered") {
+    if (previous === next) return;
+    // Every switch keeps the reader on the same source line instead of
+    // dropping them at line 1. Edit <-> Split keeps the mounted editor.
+    if (previous === "rendered") {
       const line = renderedLineAtViewport();
       sourceStartLineRef.current = line;
       setSourceStartLine(line);
+    } else if (next === "rendered") {
+      const view = sourceViewRef.current;
+      previewLineRef.current = view && view.scrollDOM.clientHeight > 0 ? editorTopLine(view) : null;
     }
     modeRef.current = next;
-    // Leaving the editor commits the text for the preview/source view (and for
-    // the outline) without re-rendering Markdown on every keystroke.
-    if (previous === "edit" && latestTextRef.current !== null) setEditorText(latestTextRef.current);
-    if (next === "source") setSourceViewed(true);
+    // Leaving the editor commits the text for the preview (and the outline).
+    if (showsEditor(previous) && latestTextRef.current !== null) {
+      if (commitTimer.current !== null) window.clearTimeout(commitTimer.current);
+      commitTimer.current = null;
+      setEditorText(latestTextRef.current);
+    }
     setMode(next);
   }, [renderedLineAtViewport]);
   const switchModeRef = useRef(switchMode);
@@ -620,10 +492,6 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
     if (tab.dirty && tab.target.kind === "file") switchMode("edit");
   }, [load.status, editable, tab.dirty, tab.target.kind, switchMode]);
 
-  // Turning the setting off while editing falls back to the read-only source.
-  useEffect(() => {
-    if (!settings.editableText && modeRef.current === "edit") switchMode("source");
-  }, [settings.editableText, editable, switchMode]);
 
   // Flush unflushed text when the viewer unmounts (tab switch); closing the tab
   // removes it first, so the store ignores the draft in that case.
@@ -655,8 +523,22 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
       return;
     }
     useOutlineStore.getState().setOutline(rendered.headings);
-    useOutlineStore.getState().setActiveId(rendered.headings[0]?.id ?? null);
+    // Edit/Split: the outline follows the cursor's heading; Preview starts at
+    // the top and the scroll tracker below takes over.
+    if (showsEditor(modeRef.current) && cursorLineRef.current !== null) {
+      useOutlineStore.getState().setActiveId(headingAtLine(headingLinesRef.current, cursorLineRef.current));
+    } else {
+      useOutlineStore.getState().setActiveId(rendered.headings[0]?.id ?? null);
+    }
   }, [rendered, active]);
+
+  const cursorLineRef = useRef<number | null>(null);
+  const followCursor = useCallback((line: number) => {
+    cursorLineRef.current = line;
+    if (!activeRef.current || !showsEditor(modeRef.current)) return;
+    const id = headingAtLine(headingLinesRef.current, line);
+    if (id && useOutlineStore.getState().activeId !== id) useOutlineStore.getState().setActiveId(id);
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -673,12 +555,14 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
 
   const scrollToHeadingLocal = useCallback(
     (id: string) => {
-      // Jumping from the outline while reading source should return to the
-      // rendered document first. switchMode also commits unsaved edits, which
-      // a bare setMode would leave out of the preview.
-      if (modeRef.current !== "rendered") {
-        switchModeRef.current("rendered");
-        window.setTimeout(() => scrollToHeadingLocalRef.current(id), 120);
+      // Edit/Split: jump in the editor (Split's preview follows by sync).
+      const view = sourceViewRef.current;
+      if (showsEditor(modeRef.current) && view) {
+        const line = lineOfHeading(headingLinesRef.current, id);
+        if (line === null) return;
+        syncRef.current.claim("editor");
+        revealEditorLine(view, line);
+        useOutlineStore.getState().setActiveId(id);
         return;
       }
       const container = scrollRef.current;
@@ -697,7 +581,9 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
         behavior: reduceMotion ? "auto" : "smooth",
       });
       target.classList.add("is-target");
-      window.setTimeout(() => target.classList.remove("is-target"), 1200);
+      // The flash (--motion-heading-target) owns its length; drop the class
+      // when it ends. Reduced motion: "none"/instant, so it goes at once.
+      void waitForAnimations(target, { timeoutMs: MOTION.fast }).then(() => target.classList.remove("is-target"));
     },
     [reduceMotion],
   );
@@ -730,8 +616,40 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
       saveTimer.current = null;
       pendingScrollTopRef.current = null;
       useAppStore.getState().setReading("reading:" + tab.id, scrollTop);
+      // The block at the top of the view, for an external reload's anchor.
+      const top = element.getBoundingClientRect().top;
+      const block = Array.from(element.querySelectorAll<HTMLElement>("[data-source-line]")).find(
+        (item) => item.getBoundingClientRect().bottom > top + 1,
+      );
+      const line = block ? Number(block.dataset.sourceLine) : NaN;
+      previewAnchorRef.current = Number.isFinite(line)
+        ? { line, offset: block!.getBoundingClientRect().top - top }
+        : null;
+      rememberNowRef.current();
     }, 280);
   }, [tab.id]);
+
+  // Remember this instance for the next external reload of the tab. Kept
+  // current (not only on unmount): the next instance reads the mode while it
+  // renders, before this one's cleanup runs.
+  const rememberNow = useCallback(() => {
+    const text = latestTextRef.current ?? contentRef.current;
+    if (text === null) return;
+    rememberMarkdown(tab.id, {
+      text,
+      token: reloadTokenRef.current,
+      mode: modeRef.current,
+      editScroll: showsEditor(modeRef.current) ? editScrollRef.current : null,
+      previewLine: previewAnchorRef.current?.line ?? null,
+      previewOffset: previewAnchorRef.current?.offset ?? 0,
+    });
+  }, [tab.id]);
+  const rememberNowRef = useRef(rememberNow);
+  rememberNowRef.current = rememberNow;
+  useEffect(() => {
+    if (load.status === "ready") rememberNow();
+  }, [load.status, mode, rememberNow]);
+  useEffect(() => () => rememberNowRef.current(), []);
 
   useEffect(() => {
     return () => {
@@ -753,16 +671,78 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
     restoredRef.current = tab.id;
     const pending = consumePendingAnchor(filePath);
     const saved = useAppStore.getState().reading["reading:" + tab.id] ?? 0;
+    const anchorLine = reloadPlan?.previewLine ?? null;
+    const anchorOffset = reloadPlan?.previewOffset ?? 0;
     const frame = requestAnimationFrame(() => {
       if (pending) {
         scrollToHeadingLocal(pending);
         return;
       }
       if (saved > 0) element.scrollTop = saved;
+      if (anchorLine !== null) {
+        // External reload: put the block the reader was on back where it was.
+        let target: HTMLElement | null = null;
+        for (const block of element.querySelectorAll<HTMLElement>("[data-source-line]")) {
+          const line = Number(block.dataset.sourceLine);
+          if (line > anchorLine) break;
+          target = block;
+        }
+        if (target) {
+          element.scrollTop += target.getBoundingClientRect().top - element.getBoundingClientRect().top - anchorOffset;
+        }
+      }
       onScroll();
     });
     return () => cancelAnimationFrame(frame);
-  }, [load.status, mode, tab.id, filePath, scrollToHeadingLocal, onScroll]);
+  }, [load.status, mode, tab.id, filePath, scrollToHeadingLocal, onScroll, reloadPlan]);
+
+  // Editor -> Preview: open the preview at the editor's top source line.
+  useEffect(() => {
+    if (mode !== "rendered" || !contentNode || !rendered || previewLineRef.current === null) return;
+    const line = previewLineRef.current;
+    const scroll = scrollRef.current;
+    previewLineRef.current = null;
+    if (!scroll) return;
+    const total = (latestTextRef.current ?? contentRef.current ?? "").split("\n").length;
+    const align = () => {
+      const anchors = withBounds(previewAnchors(scroll, contentNode), total, scroll.scrollHeight);
+      scroll.scrollTop = Math.round(topForLine(anchors, line));
+      onScroll();
+    };
+    let frame = requestAnimationFrame(align);
+    // Diagrams, math and images settle after the first layout: keep the line
+    // in place while they do, until the reader scrolls (or 2.5 s pass).
+    const resize = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(align);
+    });
+    resize.observe(contentNode);
+    const stop = () => {
+      resize.disconnect();
+      for (const type of ["wheel", "pointerdown", "keydown", "touchstart"]) scroll.removeEventListener(type, stop);
+    };
+    for (const type of ["wheel", "pointerdown", "keydown", "touchstart"]) scroll.addEventListener(type, stop, { passive: true });
+    const timer = window.setTimeout(stop, 2500);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
+      stop();
+    };
+  }, [mode, contentNode, rendered, onScroll]);
+
+  // External reload: briefly mark the changed blocks in the preview once
+  // (Preview or Split), starting when it is on screen; the editor marks its
+  // gutter itself (reload prop).
+  const reloadHunks = reloadPlan?.hunks ?? null;
+  useEffect(() => {
+    if (!reloadHunks || reloadHunks.length === 0 || marksShownRef.current.has("rendered")) return;
+    if (showsPreview(mode) && contentNode && rendered) {
+      marksShownRef.current.add("rendered");
+      const scroller = mode === "rendered" ? scrollRef.current : splitScroll;
+      return whenVisible(contentNode, () => markChangedBlocks(contentNode, scroller, reloadHunks));
+    }
+    return undefined;
+  }, [reloadHunks, mode, contentNode, rendered, splitScroll]);
 
   // A link can also target this document while it is already mounted (a
   // cached tab, or a link to itself), which the one-time restore above misses.
@@ -794,10 +774,18 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
   const lineTargetKey =
     targetLine !== null ? tab.id + ":" + targetLine + ":" + (tab.revealToken ?? 0) : null;
   useEffect(() => {
-    if (!lineTargetKey || targetLine === null || !contentNode || load.status !== "ready" || mode !== "rendered") {
+    if (!lineTargetKey || targetLine === null || load.status !== "ready") return;
+    if (lineTargetRef.current === lineTargetKey) return;
+    // Edit/Split: put the editor's cursor on the hit.
+    if (showsEditor(mode)) {
+      if (!editorView) return;
+      lineTargetRef.current = lineTargetKey;
+      syncRef.current.claim("editor");
+      revealEditorLine(editorView, targetLine);
+      useAppStore.getState().consumeLineTarget(tab.id);
       return;
     }
-    if (lineTargetRef.current === lineTargetKey) return;
+    if (!contentNode) return;
     const frame = requestAnimationFrame(() => {
       const blocks = Array.from(
         contentNode.querySelectorAll<HTMLElement>("[data-source-line]"),
@@ -831,7 +819,7 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
       useAppStore.getState().consumeLineTarget(tab.id);
     });
     return () => cancelAnimationFrame(frame);
-  }, [contentNode, lineTargetKey, targetLine, load.status, mode]);
+  }, [contentNode, lineTargetKey, targetLine, load.status, mode, editorView, tab.id]);
 
   // Active heading ---------------------------------------------------------
   useEffect(() => {
@@ -881,13 +869,45 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
 
   // Mermaid ---------------------------------------------------------------
   useEffect(() => {
-    if (mode !== "rendered" || !rendered || !contentNode) return;
+    if (!showsPreview(mode) || !rendered || !contentNode) return;
     return attachMermaid(contentNode);
     // The document size re-runs the pass: diagram labels follow it.
   }, [mode, rendered, contentNode, settings.docFontSize]);
 
   // DOM behaviour (links, copy, images) ------------------------------------
   useMarkdownDom(contentNode, rendered?.html ?? "", { headingLink, onAnchor: scrollToHeadingLocal });
+
+  // Split layout, editor features and scroll sync ----------------------------
+  const split = useMarkdownSplit();
+  const previewVisible = mode === "split" && !split.narrow;
+  const features = useEditorFeatures({
+    filePath,
+    workspacePath: workspace.path,
+    editable,
+    style: editStyle,
+    onCursorLine: followCursor,
+  });
+  const syncRef = useScrollSync(previewVisible, editorView, splitScroll, contentNode, rendered?.html);
+
+  // Clicking a preview block moves the editor there, keeping the block's
+  // height on screen; links, buttons and selections keep their behaviour.
+  const locateFromPreview = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
+    const view = sourceViewRef.current;
+    const scroller = event.currentTarget;
+    if (!view || event.button !== 0 || event.defaultPrevented) return;
+    const target = event.target as Element | null;
+    if (!target || target.closest(LOCATE_SKIP)) return;
+    if ((window.getSelection()?.toString() ?? "") !== "") return;
+    const block = target.closest<HTMLElement>("[data-source-line]");
+    const line = block ? Number(block.dataset.sourceLine) : NaN;
+    if (!block || !Number.isFinite(line)) return;
+    const inset = block.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    syncRef.current.claim("preview");
+    view.focus();
+    const doc = view.state.doc;
+    view.dispatch({ selection: { anchor: doc.line(Math.min(doc.lines, Math.max(1, line))).from } });
+    scrollEditorToLine(view, line, inset);
+  }, [syncRef]);
 
   // Toolbar actions --------------------------------------------------------
   useEffect(() => {
@@ -914,11 +934,28 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
       "--md-code-size": settings.codeFontSize + "px",
       "--code-font-size": settings.codeFontSize + "px",
       "--code-font-family": codeFontStack(settings.codeFontFamily),
+      // Live preview matches the Preview's type size and measure.
+      "--md-live-font-size": settings.docFontSize + "px",
+      "--md-live-measure": settings.docWidth === "full" ? "none" : measure,
     };
     return style as unknown as CSSProperties;
   }, [measure, settings.docFontSize, settings.codeFontSize, settings.codeFontFamily]);
 
   const progressBar = <span ref={progressRef} className="md-progress__bar" />;
+
+  // Markdown insert toolbar (Edit and Split, text editing enabled).
+  const insertImage = useCallback(() => {
+    const view = sourceViewRef.current;
+    if (view) void insertImageFromPicker(view, { filePath, enabled: editable });
+  }, [filePath, editable]);
+  const insertToolbar: ReactNode = editable ? (
+    <MarkdownInsertToolbar
+      view={editorView}
+      onInsertImage={insertImage}
+      editStyle={editStyle}
+      onEditStyleChange={(markdownEditStyle) => updateSettings({ markdownEditStyle })}
+    />
+  ) : null;
 
   const toolbar = (
     <div className="md-toolbar">
@@ -927,17 +964,11 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
         size="sm"
         value={mode}
         onChange={switchMode}
-        options={
-          editable
-            ? [
-                { value: "rendered", label: t("edit.preview"), icon: FileText },
-                { value: "edit", label: t("edit.edit"), icon: Code },
-              ]
-            : [
-                { value: "rendered", label: t("markdown.rendered"), icon: FileText },
-                { value: "source", label: t("markdown.source"), icon: Code },
-              ]
-        }
+        options={[
+          { value: "rendered", label: t("edit.preview"), icon: FileText },
+          { value: "split", label: t("markdown.mode.split"), icon: Columns2 },
+          { value: "edit", label: t("edit.edit"), icon: Code },
+        ]}
       />
       {mode === "rendered" ? (
         <Segmented<DocWidth>
@@ -953,6 +984,25 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
         />
       ) : null}
       <span className="md-toolbar__spacer" />
+      {showsEditor(mode) ? (
+        <span className="md-toolbar__file" title={filePath}>
+          <span className="md-toolbar__path">{relPath}</span>
+          {!editable ? <span className="md-toolbar__readonly">{t("markdown.readOnly")}</span> : null}
+        </span>
+      ) : null}
+      {showsEditor(mode) && !editable ? (
+        // Without the insert toolbar the display style still has a switch.
+        <Segmented<"live" | "plain">
+          className="md-toolbar__style"
+          size="sm"
+          value={editStyle}
+          onChange={(markdownEditStyle) => updateSettings({ markdownEditStyle })}
+          options={[
+            { value: "live", label: t("settings.markdownEditStyle.live") },
+            { value: "plain", label: t("settings.markdownEditStyle.plain") },
+          ]}
+        />
+      ) : null}
       <div className="md-toolbar__actions">
         {mode === "rendered" ? (
           <IconButton
@@ -1095,7 +1145,7 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
 
   // The empty state must not replace the whole body while the user is in edit
   // mode: otherwise an empty Markdown file can never be filled in.
-  if (isEmpty && mode !== "edit") {
+  if (isEmpty && mode === "rendered") {
     return shell(
       <EmptyState icon={FileText} title={t("markdown.empty")} description={relPath} />,
     );
@@ -1209,14 +1259,12 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
     );
   }
 
-  // Source (read-only) and edit share a full-width pane: the old source view
-  // was squeezed into the prose measure, which cut long lines on both sides.
-  // The live text wins over the stored draft, which trails it by a 200 ms
-  // debounce: a quick preview round trip must not drop the last keystrokes.
+  // Edit and Split share one tree, so switching between them keeps the
+  // mounted editor (cursor, undo history, scroll). The live text wins over the
+  // stored draft, which trails it by a 200 ms debounce: a quick preview round
+  // trip must not drop the last keystrokes.
   const editorInitial =
-    mode === "edit"
-      ? latestTextRef.current ?? useAppStore.getState().drafts[tab.id] ?? displayText ?? ""
-      : "";
+    latestTextRef.current ?? useAppStore.getState().drafts[tab.id] ?? displayText ?? "";
   return shell(
     <div
       className="md-editor-pane"
@@ -1225,53 +1273,64 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
       onKeyDown={handleViewerMenuKey}
     >
       {saveNotice}
-      <div className="md-editor-bar">
-        <span className="md-editor-bar__path" title={filePath}>
-          {relPath}
-        </span>
-        {tab.dirty ? <span className="md-editor-bar__dirty">{t("edit.unsaved")}</span> : null}
-        <span className="md-toolbar__spacer" />
-        {editable && mode === "edit" ? (
+      <div
+        ref={split.containerRef}
+        className="md-split"
+        style={split.style as CSSProperties}
+        data-layout={previewVisible ? "split" : "single"}
+        data-dragging={split.dragging ? "true" : undefined}
+      >
+        <div className="md-split__editor">
+          {insertToolbar}
+          {/* In-flow strip for editor notices (image Undo toast), so they never cover text. */}
+          <div className="md-editor-notice" data-md-notice-slot="" />
+          <MarkdownEditor
+            key={editorEpoch}
+            filePath={filePath}
+            initialText={editorInitial}
+            initialLine={sourceStartLine}
+            dark={dark}
+            // Live preview reads as prose: it always wraps and drops line numbers.
+            lineNumbers={settings.lineNumbers && editStyle === "plain"}
+            wordWrap={editStyle === "live" || settings.wordWrap}
+            editable={editable}
+            language={features.language}
+            extensions={features.extensions}
+            onChange={handleEditorChange}
+            onSave={handleEditorSave}
+            onViewReady={(view) => {
+              sourceViewRef.current = view;
+              setEditorView(view);
+              if (view) marksShownRef.current.add("edit");
+            }}
+            reload={
+              reloadPlan && !marksShownRef.current.has("edit")
+                ? { hunks: reloadPlan.hunks, scroll: reloadPlan.editScroll }
+                : null
+            }
+            onScrollSnapshot={(snapshot) => {
+              editScrollRef.current = snapshot;
+              rememberNow();
+            }}
+          />
+        </div>
+        {previewVisible ? (
           <>
-            {save.phase === "saving" ? (
-              <span className="code-save-state" role="status">
-                {t("edit.saving")}
-              </span>
-            ) : save.phase === "saved" ? (
-              <span className="code-save-state is-saved" role="status">
-                <LineIcon icon={Check} size={12} />
-                {t("edit.saved")}
-              </span>
-            ) : null}
-            <Button size="sm" variant="soft" disabled={!tab.dirty} onClick={() => void save.save()}>
-              <LineIcon icon={Save} size={14} />
-              {t("edit.save")}
-            </Button>
+            <div className="md-split__divider" aria-label={t("markdown.splitDivider")} {...split.dividerProps} />
+            <div ref={setSplitScroll} className="md-scroll md-split__preview" onClick={locateFromPreview}>
+              <div className="md-doc" style={docStyle} data-width={settings.docWidth}>
+                {rendered ? (
+                  <div
+                    ref={setContentNodeRef}
+                    className="md-content"
+                    dangerouslySetInnerHTML={{ __html: rendered.html }}
+                  />
+                ) : null}
+              </div>
+            </div>
           </>
         ) : null}
       </div>
-      {mode === "edit" && editable ? (
-        <MarkdownSourceEditor
-          key={editorEpoch}
-          filePath={filePath}
-          initialText={editorInitial}
-          initialLine={sourceStartLine}
-          dark={dark}
-          lineNumbers={settings.lineNumbers}
-          wordWrap={settings.wordWrap}
-          onChange={handleEditorChange}
-          onSave={handleEditorSave}
-          onViewReady={(view) => {
-            sourceViewRef.current = view;
-          }}
-        />
-      ) : (
-        <div className="md-source md-source--full">
-          <pre className="md-source__pre">
-            <code className="hljs" dangerouslySetInnerHTML={{ __html: sourceHtml }} />
-          </pre>
-        </div>
-      )}
       {contextMenu}
       {menuToastNode}
     </div>,

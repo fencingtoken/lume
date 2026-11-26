@@ -1,0 +1,177 @@
+/* Markdown insert toolbar (md-toolbar). Placement belongs to MarkdownViewer. */
+
+.md-tb {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 34px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--hairline);
+  background: var(--surface);
+  color: var(--text-2);
+}
+
+.md-tb__actions {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.md-tb__sep {
+  flex: 0 0 auto;
+  width: 1px;
+  height: 15px;
+  margin: 0 4px;
+  background: var(--border);
+}
+
+.md-tb__item[aria-expanded="true"] {
+  color: var(--text);
+  background: rgb(var(--surface-rgb) / 0.72);
+}
+
+.md-tb__item:focus-visible {
+  outline: 2px solid rgb(var(--accent-rgb) / 0.55);
+  outline-offset: -1px;
+}
+
+.md-tb__style {
+  flex: 0 0 auto;
+}
+
+.md-tb__style.is-compact .md-tb__style-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.md-tb__style.is-compact .lm-segmented__item {
+  padding: 0 6px;
+}
+
+/* Popovers: table grid and code language */
+
+.md-tb-popover {
+  position: fixed;
+  z-index: 140;
+  padding: 8px;
+  background: var(--material-elevated);
+  border: 1px solid var(--hairline);
+  border-radius: 11px;
+  box-shadow: var(--shadow-3), inset 0 1px 0 rgb(255 255 255 / 0.06);
+  backdrop-filter: var(--material-blur);
+  -webkit-backdrop-filter: var(--material-blur);
+  animation: lm-pop-in var(--motion-base) var(--motion-ease-emphasized) both;
+  transform-origin: top left;
+  color: var(--text);
+}
+
+.md-tb-grid__cells {
+  display: grid;
+  grid-template-columns: repeat(8, 18px);
+  grid-auto-rows: 18px;
+  gap: 3px;
+  padding: 2px;
+  border-radius: 6px;
+  outline: none;
+}
+
+.md-tb-grid__cells:focus-visible {
+  box-shadow: 0 0 0 2px rgb(var(--accent-rgb) / 0.45);
+}
+
+.md-tb-grid__cell {
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: rgb(var(--bg-rgb) / 0.5);
+  cursor: pointer;
+  transition:
+    background var(--motion-fast) var(--motion-ease-standard),
+    border-color var(--motion-fast) var(--motion-ease-standard);
+}
+
+.md-tb-grid__cell.is-on {
+  border-color: rgb(var(--accent-rgb) / 0.6);
+  background: rgb(var(--accent-rgb) / 0.16);
+}
+
+.md-tb-grid__cell.is-on.is-header {
+  background: rgb(var(--accent-rgb) / 0.3);
+}
+
+.md-tb-grid__label {
+  margin-top: 7px;
+  text-align: center;
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  font-variant-numeric: tabular-nums;
+}
+
+.md-tb-lang {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 232px;
+}
+
+.md-tb-lang__list {
+  max-height: 264px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.md-tb-lang__group {
+  padding: 6px 8px 3px;
+  color: var(--text-3);
+  font-size: var(--fs-10);
+  font-weight: 600;
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+}
+
+.md-tb-lang__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: var(--fs-13);
+  cursor: pointer;
+}
+
+.md-tb-lang__row.is-active {
+  background: rgb(var(--accent-rgb) / 0.12);
+}
+
+.md-tb-lang__row.is-current .md-tb-lang__name {
+  color: var(--accent);
+  font-weight: 550;
+}
+
+.md-tb-lang__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.md-tb-lang__tag {
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+}
+
+.md-tb-lang__empty {
+  padding: 10px 8px;
+  color: var(--text-3);
+  font-size: var(--fs-12);
+}

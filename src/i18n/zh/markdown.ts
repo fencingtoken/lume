@@ -1,6 +1,13 @@
 import type { en } from "../en/markdown";
 
 export const zh: Record<keyof typeof en, string> = {
+  "markdown.images.saved": "已保存到 {path}",
+  "markdown.images.savedMany": "已将 {count} 个文件保存到 {path}",
+  "markdown.images.undo": "撤销",
+  "markdown.images.failed": "无法插入文件：{message}",
+  "markdown.images.copyConfirm": "“{name}”不在已打开的工作区内。要复制到 {folder} 并链接到副本吗？",
+  "markdown.images.copyConfirmMany": "{count} 个文件不在已打开的工作区内。要复制到 {folder} 并链接到副本吗？",
+  "markdown.images.pickTitle": "插入图片",
   "markdown.rendered": "渲染",
   "markdown.source": "源码",
   "markdown.toc": "本页内容",
@@ -36,4 +43,7 @@ export const zh: Record<keyof typeof en, string> = {
   "markdown.truncated": "文档较大，此处显示部分内容",
   "markdown.imageOpen": "打开图片",
   "markdown.footnotes": "脚注",
+  "markdown.mode.split": "分栏",
+  "markdown.splitDivider": "调整编辑与预览宽度",
+  "markdown.readOnly": "只读",
 };

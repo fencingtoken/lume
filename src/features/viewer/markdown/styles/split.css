@@ -1,0 +1,119 @@
+/* Split mode: editor left, live preview right (split/useMarkdownSplit.ts). */
+
+.md-split {
+  --md-split-editor: 50%;
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.md-split__editor {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.md-split[data-layout="split"] .md-split__editor {
+  flex: 0 0 var(--md-split-editor);
+}
+
+.md-split__divider {
+  position: relative;
+  flex: 0 0 5px;
+  width: 5px;
+  margin: 0 -2px;
+  z-index: 3;
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+}
+
+.md-split__divider::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  width: 1px;
+  background: var(--hairline);
+  transition: background var(--motion-fast) var(--motion-ease-standard);
+}
+
+.md-split__divider:hover::after,
+.md-split__divider:focus-visible::after,
+.md-split[data-dragging="true"] .md-split__divider::after {
+  background: rgb(var(--accent-rgb) / 0.6);
+}
+
+.md-split__divider:focus-visible {
+  border-radius: 2px;
+  box-shadow: inset 0 0 0 1px rgb(var(--accent-rgb) / 0.32);
+}
+
+.md-split[data-dragging="true"] {
+  cursor: col-resize;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* The preview keeps the reader's surface; only its scroller changes. */
+.md-split__preview {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  background: var(--bg);
+  overscroll-behavior: contain;
+}
+
+/* Click-to-locate: a block under the pointer hints that it can be clicked. */
+.md-split__preview .md-content [data-source-line] {
+  cursor: default;
+}
+
+.md-split__preview.is-locating .md-content [data-source-line]:hover {
+  cursor: text;
+}
+
+/* Edit / Split: the file name and read-only state share the mode row. */
+.md-toolbar > .md-toolbar__file {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 48px;
+  overflow: hidden;
+}
+
+.md-toolbar__path {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: var(--fs-12);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.md-toolbar__readonly {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text-3);
+  font-size: var(--fs-11);
+  font-weight: 600;
+}
+
+/* In-flow strip for editor notices (image Undo toast); empty = no space. */
+.md-editor-notice {
+  flex: 0 0 auto;
+  min-width: 0;
+}
+
+.md-editor-notice:empty {
+  display: none;
+}

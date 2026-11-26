@@ -1,0 +1,90 @@
+/* Markdown image/file insert: Undo toast and the drop caret. */
+
+.md-asset-toast-layer {
+  position: fixed;
+  z-index: 170;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.md-asset-toast {
+  gap: 8px;
+}
+
+.md-asset-toast__text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.md-asset-toast__undo {
+  flex: 0 0 auto;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  color: var(--accent);
+  font-size: var(--fs-12);
+  font-weight: 600;
+  transition: background-color var(--motion-fast) var(--motion-ease-standard);
+}
+
+.md-asset-toast__undo:hover,
+.md-asset-toast__undo:focus-visible {
+  background: var(--surface-2);
+}
+
+.md-asset-toast.is-leaving {
+  opacity: 0;
+  transition: opacity var(--motion-fast) var(--motion-ease-exit);
+}
+
+/* Where a Finder drop will insert: a caret-like bar at the target position. */
+.md-asset-drop-caret {
+  position: relative;
+  display: inline-block;
+  width: 0;
+  height: 1.2em;
+  vertical-align: text-bottom;
+}
+
+.md-asset-drop-caret::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -1px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+}
+
+.cm-editor.md-asset-dropping {
+  outline: 1px dashed var(--accent);
+  outline-offset: -4px;
+}
+
+/* In-flow strip in the editor's notice slot (between insert toolbar and editor). */
+.md-asset-strip {
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-2);
+}
+
+.md-asset-toast--strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 6px 0 12px;
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  animation: lm-fade-in var(--motion-base) var(--motion-ease-standard) both;
+}
+
+.md-asset-toast--strip.is-error {
+  color: var(--text);
+}
+
+.md-asset-toast--strip .md-asset-toast__undo:hover,
+.md-asset-toast--strip .md-asset-toast__undo:focus-visible {
+  background: var(--surface-3, var(--surface));
+}

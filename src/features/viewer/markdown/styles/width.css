@@ -132,12 +132,12 @@
   overflow: auto;
 }
 
-.md-source-editor .cm-line {
+.md-source-editor .cm-content:not(.cm-lineWrapping) .cm-line {
   white-space: pre;
 }
 
 .md-viewer[data-mode="edit"] .md-progress,
-.md-viewer[data-mode="source"] .md-progress {
+.md-viewer[data-mode="split"] .md-progress {
   opacity: 0;
 }
 

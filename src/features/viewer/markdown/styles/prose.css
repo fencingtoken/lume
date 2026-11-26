@@ -93,7 +93,7 @@
   color: var(--text-3);
   vertical-align: 0.06em;
   opacity: 0;
-  transition: opacity 120ms var(--ease), color 120ms var(--ease), background 120ms var(--ease);
+  transition: opacity var(--motion-fast) var(--ease), color var(--motion-fast) var(--ease), background var(--motion-fast) var(--ease);
   text-decoration: none;
 }
 
@@ -126,7 +126,7 @@
 }
 
 .md-h.is-target {
-  animation: md-heading-target 1.2s var(--ease-out) both;
+  animation: md-heading-target var(--motion-heading-target) var(--ease-out) both;
 }
 
 @keyframes md-heading-target {
@@ -168,7 +168,7 @@
   text-decoration-color: var(--border-strong);
   text-decoration-thickness: 1px;
   text-underline-offset: 3px;
-  transition: color 120ms var(--ease), text-decoration-color 120ms var(--ease);
+  transition: color var(--motion-fast) var(--ease), text-decoration-color var(--motion-fast) var(--ease);
 }
 
 .md-content a:hover {
