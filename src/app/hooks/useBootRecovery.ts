@@ -1,6 +1,23 @@
 import { useEffect, useRef } from "react";
 import { useAppStore } from "@/store/appStore";
 import { translate } from "@/i18n";
+import { preloadViewerFor } from "@/features/viewer/ViewerPane";
+
+/**
+ * Requests the viewer chunks of the restored visible tabs the moment the store
+ * hydrates. The store notifies subscribers synchronously, before React renders
+ * the shell, so the chunk download overlaps that first render.
+ */
+function preloadRestoredViewers(): void {
+  const unsubscribe = useAppStore.subscribe((state) => {
+    if (!state.hydrated) return;
+    unsubscribe();
+    for (const id of [state.activeTabId, state.secondaryTabId]) {
+      const tab = id ? state.tabs.find((item) => item.id === id) : undefined;
+      if (tab) preloadViewerFor(tab);
+    }
+  });
+}
 
 /** Starts the store once and turns a boot that never resolves into an error. */
 export function useBootRecovery(hydrated: boolean): void {
@@ -10,6 +27,7 @@ export function useBootRecovery(hydrated: boolean): void {
   useEffect(() => {
     if (booted.current) return;
     booted.current = true;
+    if (!useAppStore.getState().hydrated) preloadRestoredViewers();
     void init();
   }, [init]);
 

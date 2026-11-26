@@ -53,16 +53,39 @@ function splitViewerFor(tab: Tab): SplitViewer | null {
 let preloadScheduled = false;
 
 /**
- * Warms the split-out chunks once the app is idle, so the first Markdown file,
- * PDF or diff of a session opens without an empty frame. Failures are ignored
- * here: a mounting viewer requests its chunk again.
+ * Settle window after the first viewer's chunk is in. Warming every other
+ * chunk right away competed with the restored tab's own chunk, file read and
+ * first layout (a dozen script and stylesheet loads, each stylesheet a full
+ * style recalc). The window covers that first render and stays short, so the
+ * warm-up still lands inside the launch burst rather than after it.
  */
-function schedulePreload(): void {
+const PRELOAD_SETTLE_MS = 250;
+
+/**
+ * Warms the split-out chunks once the app is idle, so the first Markdown file,
+ * PDF or diff of a session opens without an empty frame. Waits for the
+ * mounting viewer's own chunk first. Failures are ignored here: a mounting
+ * viewer requests its chunk again.
+ */
+function schedulePreload(first: ModuleLoader<Viewer> | null): void {
   if (preloadScheduled) return;
   preloadScheduled = true;
-  whenIdle(() => {
-    for (const loader of Object.values(VIEWERS)) void loader.load().catch(() => undefined);
-  }, 4000);
+  const warm = () =>
+    whenIdle(() => {
+      for (const loader of Object.values(VIEWERS)) void loader.load().catch(() => undefined);
+    }, 4000);
+  const settled = first ? first.load().catch(() => undefined) : Promise.resolve();
+  void settled.then(() => window.setTimeout(warm, PRELOAD_SETTLE_MS));
+}
+
+/**
+ * Starts the chunk of the viewer a restored tab needs, before the shell has
+ * rendered. Called once at hydration so the chunk download overlaps the first
+ * shell render instead of starting from the pane's mount effect.
+ */
+export function preloadViewerFor(tab: Tab): void {
+  const split = splitViewerFor(tab);
+  if (split) void VIEWERS[split].load().catch(() => undefined);
 }
 
 interface LazyViewerProps extends ViewerProps {
@@ -132,8 +155,9 @@ interface ViewerPaneProps {
 }
 
 export function ViewerPane({ tab, workspace, active = true }: ViewerPaneProps) {
-  useEffect(schedulePreload, []);
   const split = splitViewerFor(tab);
+  // Only the first pane's viewer matters: preloadScheduled makes later calls no-ops.
+  useEffect(() => schedulePreload(split ? VIEWERS[split] : null), []);
   if (!split) return <CodeViewer tab={tab} workspace={workspace} active={active} />;
   // Keyed by viewer: a rename that changes the file kind must remount.
   return <LazyViewer key={split} loader={VIEWERS[split]} tab={tab} workspace={workspace} active={active} />;
