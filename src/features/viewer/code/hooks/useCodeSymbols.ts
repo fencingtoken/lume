@@ -3,6 +3,8 @@ import type { EditorView } from "@codemirror/view";
 import type { FileContent } from "@/types";
 import { useOutlineStore } from "@/features/viewer/markdown/outlineStore";
 import { extractCodeSymbols } from "@/features/codeintel/symbols";
+import { tsOutlineSymbols } from "@/features/codeintel/ts/tsProvider";
+import { isTsPath } from "@/features/codeintel/ts/tsResolve";
 
 interface CodeSymbolsOptions {
   path: string;
@@ -19,14 +21,24 @@ interface CodeSymbolsOptions {
  */
 export function useCodeSymbols({ path, tabId, status, content, docVersion, viewRef }: CodeSymbolsOptions) {
   const symbolTimerRef = useRef<number | null>(null);
+  // Bumped per publish and on unmount: a slower native outline must not
+  // replace a newer one or reach a closed tab.
+  const outlineSeqRef = useRef(0);
 
   const publishSymbols = useCallback(
     (text: string) => {
+      const seq = ++outlineSeqRef.current;
       if (!path) {
         useOutlineStore.getState().clearCodeSymbols(tabId);
         return;
       }
+      // The sync outline paints at once; for TS/JS the native scanner
+      // (members, object-literal members) replaces it when it answers.
       useOutlineStore.getState().setCodeSymbols(tabId, extractCodeSymbols(path, text));
+      if (!isTsPath(path)) return;
+      void tsOutlineSymbols(path, text).then((symbols) => {
+        if (symbols && seq === outlineSeqRef.current) useOutlineStore.getState().setCodeSymbols(tabId, symbols);
+      });
     },
     [path, tabId],
   );
@@ -51,6 +63,7 @@ export function useCodeSymbols({ path, tabId, status, content, docVersion, viewR
   useEffect(() => {
     return () => {
       if (symbolTimerRef.current !== null) window.clearTimeout(symbolTimerRef.current);
+      outlineSeqRef.current += 1;
       useOutlineStore.getState().clearCodeSymbols(tabId);
     };
   }, [tabId]);
