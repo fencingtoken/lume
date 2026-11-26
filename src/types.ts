@@ -779,6 +779,47 @@ export interface TsHover {
   approximate: boolean;
 }
 
+/** A Java declaration found by the native scanner (java_definition, java_hover). */
+export interface JavaLocation {
+  /** Absolute, canonical. */
+  path: string;
+  /** 1-based. */
+  line: number;
+  /** 1-based, in code points. */
+  column: number;
+  /** 1-based, in UTF-16 code units (the editor's unit). */
+  columnUtf16: number;
+  /** Outside the workspace. */
+  external: boolean;
+  /** class | interface | enum | method | field | constant | parameter | local */
+  kind: string;
+  name: string;
+  /** Declared signature, e.g. "public static Document parse(String html)". */
+  signature?: string | null;
+  /** First paragraph of the Javadoc, inline tags resolved. */
+  doc?: string | null;
+  /** e.g. "src/main/java/org/jsoup · Jsoup.java:29". */
+  detail: string;
+}
+
+export interface JavaDefinition {
+  /** Empty: unresolved (the viewer runs its generic declaration search). */
+  locations: JavaLocation[];
+  approximate: boolean;
+}
+
+export interface JavaHover {
+  name: string;
+  kind: string;
+  signature: string;
+  doc?: string | null;
+  location: JavaLocation | null;
+  approximate: boolean;
+}
+
+/** One outline entry from java_outline (same shape as ts_outline). */
+export type JavaOutlineSymbol = TsOutlineSymbol;
+
 /** One outline entry from ts_outline. */
 export interface TsOutlineSymbol {
   name: string;

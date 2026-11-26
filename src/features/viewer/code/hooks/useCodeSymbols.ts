@@ -5,6 +5,7 @@ import { useOutlineStore } from "@/features/viewer/markdown/outlineStore";
 import { extractCodeSymbols } from "@/features/codeintel/symbols";
 import { tsOutlineSymbols } from "@/features/codeintel/ts/tsProvider";
 import { isTsPath } from "@/features/codeintel/ts/tsResolve";
+import { isJavaPath, javaOutlineSymbols } from "@/features/codeintel/java/javaProvider";
 
 interface CodeSymbolsOptions {
   path: string;
@@ -35,8 +36,8 @@ export function useCodeSymbols({ path, tabId, status, content, docVersion, viewR
       // The sync outline paints at once; for TS/JS the native scanner
       // (members, object-literal members) replaces it when it answers.
       useOutlineStore.getState().setCodeSymbols(tabId, extractCodeSymbols(path, text));
-      if (!isTsPath(path)) return;
-      void tsOutlineSymbols(path, text).then((symbols) => {
+      if (!isTsPath(path) && !isJavaPath(path)) return;
+      void (isJavaPath(path) ? javaOutlineSymbols(path, text) : tsOutlineSymbols(path, text)).then((symbols) => {
         if (symbols && seq === outlineSeqRef.current) useOutlineStore.getState().setCodeSymbols(tabId, symbols);
       });
     },

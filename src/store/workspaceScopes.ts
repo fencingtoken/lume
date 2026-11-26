@@ -35,6 +35,7 @@ export function releaseWorkspaceScopes(
     void api.workspaceClose(path).catch(() => undefined);
     void api.goXrefClose(path).catch(() => undefined);
     void api.tsRelease(path).catch(() => undefined);
+    void api.javaRelease(path).catch(() => undefined);
   }
 }
 

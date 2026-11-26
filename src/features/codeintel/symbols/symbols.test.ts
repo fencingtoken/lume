@@ -611,3 +611,103 @@ test("the Go declaration pattern is a valid regex for funcs, methods and types",
   assert.ok(pattern.test("func (s *server) Handler() {}"));
   assert.ok(!pattern.test("func run(h Handler) error {"));
 });
+
+test("java: methods without modifiers, generic methods, records, @interface, constructors", () => {
+  const text = [
+    "package demo;",
+    "",
+    "@Retention(RUNTIME)",
+    "public @interface Marker {",
+    "  String value() default \"\";",
+    "}",
+    "",
+    "public record Point(int x, int y) {",
+    "  Point {",
+    "    check(x);",
+    "  }",
+    "}",
+    "",
+    "final class Box<T> extends Base implements Comparable<Box<T>> {",
+    "  private final T value;",
+    "",
+    "  Box(T value) {",
+    "    this.value = value;",
+    "  }",
+    "",
+    "  public Box() {",
+    "    this(null);",
+    "  }",
+    "",
+    "  T get() {",
+    "    return value;",
+    "  }",
+    "",
+    "  static <U> Box<U> of(U value) {",
+    "    return new Box<>(value);",
+    "  }",
+    "",
+    "  @Override",
+    "  public int compareTo(Box<T> other) {",
+    "    helper(other);",
+    "    return Integer.compare(1, 2);",
+    "  }",
+    "",
+    "  java.util.Map<String, List<T>> index() { return null; }",
+    "  int[] counts() { return null; }",
+    "}",
+    "",
+    "interface Shape {",
+    "  double area();",
+    "  enum Kind { ROUND, SQUARE }",
+    "}",
+  ].join("\n");
+  const symbols = extractCodeSymbols("/w/src/main/java/demo/Box.java", text);
+  const names = symbols.map((symbol) => symbol.kind + " " + symbol.name);
+  assert.deepEqual(names, [
+    "interface Marker",
+    "method value",
+    "class Point",
+    "class Box",
+    "method Box",
+    "method Box",
+    "method get",
+    "method of",
+    "method compareTo",
+    "method counts",
+    "interface Shape",
+    "method area",
+    "enum Kind",
+  ]);
+  assert.equal(find(symbols, "get").line, 25);
+  assert.equal(find(symbols, "of").column, 21);
+});
+
+test("java: declarationPattern finds declarations, not calls", () => {
+  const types = new RegExp(declarationPattern("/w/A.java", "Box"));
+  assert.ok(types.test("final class Box<T> extends Base {"));
+  assert.ok(types.test("  public Box(T value) {"));
+  assert.ok(types.test("public record Box(int x) {}"));
+  assert.ok(!types.test("    Box box = new Box(1);"));
+  assert.ok(!types.test("    return new Box<>(value);"));
+  const method = new RegExp(declarationPattern("/w/A.java", "get"));
+  assert.ok(method.test("  T get() {"));
+  assert.ok(method.test("  public static <U> List<U> get(int i) {"));
+  assert.ok(method.test("  @Override public String get();"));
+  assert.ok(!method.test("    return get();"));
+  assert.ok(!method.test("    get();"));
+  assert.ok(!method.test("    box.get();"));
+  const field = new RegExp(declarationPattern("/w/A.java", "value"));
+  assert.ok(field.test("  private final Map<String, Integer> value = new HashMap<>();"));
+  const annotation = new RegExp(declarationPattern("/w/A.java", "Marker"));
+  assert.ok(annotation.test("public @interface Marker {"));
+  const constant = new RegExp(declarationPattern("/w/A.java", "ROUND"));
+  assert.ok(constant.test("  ROUND,"));
+  assert.ok(constant.test("  ROUND(1.0) {"));
+});
+
+test("java: the cross-file declaration search stays in .java files", async () => {
+  const { declarationInclude } = await import("@/features/codeintel/symbols");
+  assert.equal(declarationInclude("/w/src/A.java"), "*.java");
+  assert.equal(declarationInclude("/w/main.go"), "*.go");
+  assert.equal(declarationInclude("/w/a.ts"), null);
+});

@@ -5,12 +5,13 @@ import { createGoNativeProvider } from "./goNative";
 import { pyNavDeps } from "./pyNavDeps";
 import { createPyResolver } from "../python/pyResolve";
 import { createTsProvider } from "../ts/tsProvider";
+import { createJavaProvider } from "../java/javaProvider";
 
 /**
  * Language-neutral seam between the code viewer and a static definition
  * resolver. The viewer owns the presentation (definition menu, column jump,
  * Go Back history, Cmd-hover card); a provider only answers requests for one
- * document. Go, Python and TS/JS have providers; other languages keep the viewer's
+ * document. Go, Python, TS/JS and Java have providers; other languages keep the viewer's
  * generic declaration search. The Go provider also answers implementations
  * and semantic references.
  */
@@ -109,6 +110,9 @@ export function providerFor(
     // viewer's generic declaration search.
     return createGoNativeProvider(goNativeDeps(getWorkspace, roots));
   }
+  // Native scanner; an empty answer falls back to the generic search.
+  const java = createJavaProvider(path, getWorkspace, roots);
+  if (java) return java;
   if (!isTauri) return null;
   if (path.endsWith(".py") || path.endsWith(".pyi")) return createPyResolver(pyNavDeps(getWorkspace, roots));
   // .ts .tsx .js .jsx .mjs .cjs .mts .cts (and .d.ts); null outside Tauri.

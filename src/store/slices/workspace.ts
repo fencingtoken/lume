@@ -220,6 +220,7 @@ export const createWorkspaceSlice: StateCreator<AppState, [], [], WorkspaceSlice
         void api.workspaceClose(path).catch(() => undefined);
         void api.goXrefClose(path).catch(() => undefined);
         void api.tsRelease(path).catch(() => undefined);
+        void api.javaRelease(path).catch(() => undefined);
       }
     }
     set((state) => {

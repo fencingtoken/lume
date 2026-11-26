@@ -1367,7 +1367,9 @@ function mockSearch(options: SearchOptions): SearchResult {
       .filter(Boolean)
       .map((pattern) => {
         const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&");
-        return new RegExp("^" + escaped.replace(/\*\*/g, ".*").replace(/\*/g, "[^/]*").replace(/\?/g, ".") + "$");
+        // Like ripgrep's globs: a pattern without "/" matches the file name at any depth.
+        const prefix = pattern.includes("/") ? "^" : "(?:^|/)";
+        return new RegExp(prefix + escaped.replace(/\*\*/g, ".*").replace(/\*/g, "[^/]*").replace(/\?/g, ".") + "$");
       });
   };
   const includeGlobs = globs(options.include);
@@ -1440,6 +1442,34 @@ const TS_NAV_EMPTY: Record<string, unknown> = {
   ts_prime: false,
   ts_release: null,
 };
+
+/** Native Java navigation commands with their empty answers (see javaNavMock). */
+const JAVA_NAV_EMPTY: Record<string, unknown> = {
+  java_definition: { locations: [], approximate: false },
+  java_hover: null,
+  java_outline: [],
+  java_prime: false,
+  java_release: null,
+};
+
+/**
+ * Java navigation stubs. e2e steers them with window.__lumeJavaMock[command]:
+ * a value, or a function of the invoke args ({ workspacePath, path, text,
+ * offset }) returning the answer. Unsteered commands answer empty.
+ */
+function javaNavMock(command: string, args: Record<string, unknown>): unknown {
+  const steer = typeof window === "undefined" ? undefined : window.__lumeJavaMock?.[command];
+  if (typeof steer === "function") return (steer as (a: Record<string, unknown>) => unknown)(args);
+  if (steer !== undefined) return steer;
+  return structuredClone(JAVA_NAV_EMPTY[command]);
+}
+
+declare global {
+  interface Window {
+    /** e2e helper: per-command answers for the native Java navigation commands. */
+    __lumeJavaMock?: Record<string, unknown>;
+  }
+}
 
 // Markdown assets (md_asset_*): images pasted or dropped into the editor land in
 // <doc dir>/assets/. Only the file tree is modelled; bytes are not kept.
@@ -1514,6 +1544,7 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
   const a = (args ?? {}) as Record<string, any>;
   if (command in TS_NAV_EMPTY) return structuredClone(TS_NAV_EMPTY[command]) as T;
   if (command in GO_XREF_EMPTY) return goXrefMock(command, a) as T;
+  if (command in JAVA_NAV_EMPTY) return javaNavMock(command, a) as T;
   switch (command) {
     case "state_load": {
       // Honor the scene query for deterministic screenshots, but persist interactive reloads.

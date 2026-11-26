@@ -54,7 +54,8 @@ function rulesFor(path: string): Rule[] {
       },
     ];
   }
-  if (["java", "kt", "kts", "cs", "swift"].includes(ext)) {
+  if (ext === "java") return JAVA_RULES;
+  if (["kt", "kts", "cs", "swift"].includes(ext)) {
     return [
       {
         regex: /^\s*(?:(?:public|private|protected|internal|static|final|abstract|open|override|async)\s+)*(?:class|interface|enum|struct|object)\s+([A-Za-z_]\w*)/,
@@ -85,6 +86,36 @@ function rulesFor(path: string): Rule[] {
     { regex: /^\s*def\s+([A-Za-z_]\w*)/, kind: "function" },
   ];
 }
+
+// Java: annotations and modifiers before the declaration.
+const JAVA_ANNOTATIONS = String.raw`(?:@[\w$.]+(?:\([^)]*\))?\s+)*`;
+const JAVA_MODIFIERS =
+  String.raw`(?:(?:public|private|protected|static|final|abstract|sealed|non-sealed|strictfp|synchronized|native|default|transient|volatile)\s+)*`;
+/** A Java type as written: primitive / void, or an uppercase (optionally qualified) name with arguments and dims. */
+const JAVA_TYPE = String.raw`(?:[A-Z][\w$]*(?:\.[A-Z][\w$]*)*(?:<[^()]*>)?|void|boolean|byte|char|short|int|long|float|double|var)(?:\[\])*`;
+const JAVA_TYPE_PARAMS = String.raw`(?:<[^()]*>\s*)?`;
+
+const JAVA_RULES: Rule[] = [
+  {
+    regex: new RegExp(
+      String.raw`^\s*` + JAVA_ANNOTATIONS + JAVA_MODIFIERS + String.raw`(class|interface|enum|record|@interface)\s+([A-Za-z_$][\w$]*)`,
+    ),
+    nameGroup: 2,
+    kind: (match) => (match[1] === "enum" ? "enum" : match[1] === "class" || match[1] === "record" ? "class" : "interface"),
+  },
+  {
+    // Methods with or without modifiers, generic methods (<T> T get()).
+    regex: new RegExp(
+      String.raw`^\s+` + JAVA_ANNOTATIONS + JAVA_MODIFIERS + JAVA_TYPE_PARAMS + JAVA_TYPE + String.raw`\s+([A-Za-z_$][\w$]*)\s*\(`,
+    ),
+    kind: "method",
+  },
+  {
+    // Constructors: an uppercase name right after the modifiers, not a call statement.
+    regex: new RegExp(String.raw`^\s+` + JAVA_ANNOTATIONS + JAVA_MODIFIERS + JAVA_TYPE_PARAMS + String.raw`([A-Z][\w$]*)\s*\([^;]*$`),
+    kind: "method",
+  },
+];
 
 function indentOf(line: string): number {
   return line.length - line.trimStart().length;
@@ -209,10 +240,29 @@ export function declarationPattern(path: string, name: string): string {
   if (ext === "py") {
     return "^\\s*(?:async\\s+)?(?:def|class)\\s+" + escaped + "\\b|^" + escaped + "\\s*(?::[^=]+)?=";
   }
+  if (ext === "java") {
+    // Rust regex syntax (the native search): no lookaround.
+    const head = "^\\s*" + JAVA_ANNOTATIONS + JAVA_MODIFIERS;
+    const alternatives = [
+      "(?:class|interface|enum|record|@interface)\\s+" + escaped + "\\b",
+      JAVA_TYPE_PARAMS + JAVA_TYPE + "\\s+" + escaped + "\\s*(?:\\(|=|;|,)",
+    ];
+    if (/^[A-Z]/.test(name)) alternatives.push(JAVA_TYPE_PARAMS + escaped + "\\s*\\([^;]*$");
+    if (/^[A-Z][A-Z0-9_]*$/.test(name)) alternatives.push(escaped + "\\s*(?:\\(|,|;|\\{|$)");
+    return head + "(?:" + alternatives.join("|") + ")";
+  }
   if (ext === "rs") {
     return "^\\s*(?:pub(?:\\([^)]*\\))?\\s+)?(?:async\\s+)?(?:fn|struct|enum|trait|type|const|static)\\s+" + escaped + "\\b";
   }
   return "\\b" + escaped + "\\b";
+}
+
+/** File filter for the cross-file declaration search: same-language files for Go and Java. */
+export function declarationInclude(path: string): string | null {
+  const ext = extOf(path);
+  if (ext === "go") return "*.go";
+  if (ext === "java") return "*.java";
+  return null;
 }
 
 export function isCodeSymbolPath(path: string): boolean {

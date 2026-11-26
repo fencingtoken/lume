@@ -29,6 +29,9 @@ import type {
   SearchOptions,
   SearchResult,
   TerminalInfo,
+  JavaDefinition,
+  JavaHover,
+  JavaOutlineSymbol,
   TsDefinition,
   TsHover,
   TsOutlineSymbol,
@@ -300,6 +303,18 @@ export const api = {
   tsPrime: (workspacePath: string) => invoke<boolean>("ts_prime", { workspacePath }),
   /** Drop a closed workspace's TS global index. */
   tsRelease: (workspacePath: string) => invoke<null>("ts_release", { workspacePath }),
+  /** Definition of the Java identifier at a UTF-16 offset; text overlays unsaved edits. */
+  javaDefinition: (workspacePath: string, path: string, text: string | null, offset: number) =>
+    invoke<JavaDefinition>("java_definition", { workspacePath, path, text, offset }),
+  /** Declared signature and Javadoc summary of the Java identifier at a UTF-16 offset. */
+  javaHover: (workspacePath: string, path: string, text: string | null, offset: number) =>
+    invoke<JavaHover | null>("java_hover", { workspacePath, path, text, offset }),
+  /** Outline symbols of a Java document from the native scanner. */
+  javaOutline: (path: string, text: string) => invoke<JavaOutlineSymbol[]>("java_outline", { path, text }),
+  /** Index and parse a workspace's Java files in the background. */
+  javaPrime: (workspacePath: string) => invoke<boolean>("java_prime", { workspacePath }),
+  /** Drop a closed workspace's Java index. */
+  javaRelease: (workspacePath: string) => invoke<null>("java_release", { workspacePath }),
   gitInfo: (workspacePath: string) => invoke<GitInfo | null>("git_info", { workspacePath }),
   gitStatus: (workspacePath: string, ignore: string[]) =>
     invoke<GitStatusEntry[]>("git_status", { workspacePath, ignore }),

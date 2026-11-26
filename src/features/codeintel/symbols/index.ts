@@ -1,5 +1,5 @@
 export type { CodeSymbol, CodeSymbolKind } from "./types";
-export { declarationPattern, findLocalDeclaration, isCodeSymbolPath } from "./generic";
+export { declarationInclude, declarationPattern, findLocalDeclaration, isCodeSymbolPath } from "./generic";
 
 import type { CodeSymbol } from "./types";
 import { extractGenericSymbols } from "./generic";

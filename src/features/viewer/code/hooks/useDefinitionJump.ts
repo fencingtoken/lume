@@ -9,6 +9,7 @@ import type { NavLocation } from "@/store/navigationHistory";
 import { providerFor } from "@/features/codeintel/provider/definitionProvider";
 import { recordJumpOrigin } from "@/features/navigation/navigation";
 import {
+  declarationInclude,
   declarationPattern,
   extractCodeSymbols,
   findLocalDeclaration,
@@ -239,7 +240,7 @@ export function useDefinitionJump({
               regex: true,
               caseSensitive: true,
               wholeWord: false,
-              include: path.endsWith(".go") ? "*.go" : null,
+              include: declarationInclude(path),
               exclude: null,
               ignore: workspace.ignore ?? [],
               maxResults: 20,
