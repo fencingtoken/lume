@@ -229,8 +229,10 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 15px;
-  height: 15px;
+  /* Even height that follows the text size (14 / 16 / 18px), matching the
+     segmented label line box, so the tab label stays on whole pixels. */
+  min-width: calc(2 * var(--fs-11) - 6px);
+  height: calc(2 * var(--fs-11) - 6px);
   padding: 0 4px;
   border-radius: 999px;
   background: var(--surface-3);
