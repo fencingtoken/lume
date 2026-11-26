@@ -20,8 +20,12 @@ import {
   Keyboard,
   Command,
   SquareStack,
+  SquareTerminal,
 } from "lucide-react";
 import type { TKey } from "@/i18n";
+import { translate } from "@/i18n";
+import { api } from "@/lib/ipc";
+import type { CliOutcome } from "@/lib/ipc";
 import { useAppStore } from "@/store/appStore";
 import { THEME_IDS, resolveTheme } from "@/lib/theme";
 import { isMac } from "@/lib/platform";
@@ -45,6 +49,42 @@ export interface CommandDef {
 const store = () => useAppStore.getState();
 
 const setTheme = (theme: ThemeId | "system") => store().updateSettings({ theme });
+
+function cliOutcomeMessage(outcome: CliOutcome, t: (key: TKey, params?: Record<string, string>) => string): string {
+  switch (outcome.kind) {
+    case "installed":
+      return t("cli.installed", { link: outcome.link });
+    case "uninstalled":
+      return t("cli.uninstalled", { link: outcome.link });
+    case "notInstalled":
+      return t("cli.notInstalled", { link: outcome.link });
+    case "foreign":
+      return outcome.target
+        ? t("cli.foreign", { link: outcome.link, target: outcome.target })
+        : t("cli.foreignFile", { link: outcome.link });
+    case "blocked":
+      return t("cli.blocked", { link: outcome.link });
+    case "notBundled":
+      return t("cli.notBundled");
+    case "cancelled":
+      return t("cli.cancelled");
+  }
+}
+
+/**
+ * Install or uninstall the `lume` shell command (menu Lume ▸ Install 'lume'
+ * Command… and the command palette) and report the outcome in the app toast.
+ */
+export async function runCliCommand(action: "install" | "uninstall"): Promise<void> {
+  const t = (key: TKey, params?: Record<string, string>) => translate(store().settings.language, key, params);
+  try {
+    const outcome = action === "install" ? await api.cliInstall() : await api.cliUninstall();
+    store().setWorkspaceError(cliOutcomeMessage(outcome, t));
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    store().setWorkspaceError(t("cli.failed", { message }));
+  }
+}
 
 export const COMMANDS: CommandDef[] = [
   {
@@ -241,7 +281,7 @@ export const COMMANDS: CommandDef[] = [
     icon: ACTION_ICON.cycleTheme,
     keywords: "appearance color dark light",
     run: () => {
-      const current = resolveTheme(store().settings.theme);
+      const current = resolveTheme(store().settings.theme, store().settings);
       const index = THEME_IDS.indexOf(current);
       setTheme(THEME_IDS[(index + 1) % THEME_IDS.length]);
     },
@@ -285,6 +325,22 @@ export const COMMANDS: CommandDef[] = [
     icon: Languages,
     keywords: "chinese english i18n",
     run: () => store().updateSettings({ language: store().settings.language === "zh" ? "en" : "zh" }),
+  },
+  {
+    id: "cli-install",
+    group: "help",
+    titleKey: "cmd.cliInstall",
+    icon: SquareTerminal,
+    keywords: "shell command terminal path code cli install",
+    run: () => void runCliCommand("install"),
+  },
+  {
+    id: "cli-uninstall",
+    group: "help",
+    titleKey: "cmd.cliUninstall",
+    icon: SquareTerminal,
+    keywords: "shell command terminal path code cli uninstall remove",
+    run: () => void runCliCommand("uninstall"),
   },
   {
     id: "shortcuts",

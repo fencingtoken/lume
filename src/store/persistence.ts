@@ -9,6 +9,7 @@ import type {
 import { DEFAULT_SESSION, DEFAULT_SETTINGS } from "@/lib/defaults";
 import { normalizeUiTextSize } from "@/lib/uiTextSize";
 import { normalizeUiZoom } from "@/lib/uiZoom";
+import { normalizeSystemDarkTheme, normalizeSystemLightTheme } from "@/lib/theme";
 import {
   DRAFT_MAX_BYTES,
   DRAFT_TOTAL_MAX_BYTES,
@@ -31,9 +32,13 @@ export function sanitizeSettings(settings: AppSettings): AppSettings {
     const number = typeof value === "number" && Number.isFinite(value) ? value : fallback;
     return Math.min(max, Math.max(min, Math.round(number)));
   };
+  // A damaged state file may hold any JSON; non-booleans fall back to defaults.
+  const flag = (value: unknown, fallback: boolean) => (typeof value === "boolean" ? value : fallback);
   return {
     ...settings,
     theme: themes.includes(settings.theme) ? settings.theme : DEFAULT_SETTINGS.theme,
+    systemLightTheme: normalizeSystemLightTheme(settings.systemLightTheme),
+    systemDarkTheme: normalizeSystemDarkTheme(settings.systemDarkTheme),
     language: settings.language === "en" ? "en" : "zh",
     codeFontSize: clamp(settings.codeFontSize, 11, 20, DEFAULT_SETTINGS.codeFontSize),
     docFontSize: clamp(settings.docFontSize, 13, 22, DEFAULT_SETTINGS.docFontSize),
@@ -60,6 +65,15 @@ export function sanitizeSettings(settings: AppSettings): AppSettings {
     uiZoom: normalizeUiZoom(settings.uiZoom),
     uiTextSize: normalizeUiTextSize(settings.uiTextSize),
     terminalFontSize: clamp(settings.terminalFontSize, 11, 20, DEFAULT_SETTINGS.terminalFontSize),
+    // Same limits as dragging the terminal panel edge (usePanelResize).
+    terminalHeight: clamp(settings.terminalHeight, 140, 620, DEFAULT_SETTINGS.terminalHeight),
+    wordWrap: flag(settings.wordWrap, DEFAULT_SETTINGS.wordWrap),
+    lineNumbers: flag(settings.lineNumbers, DEFAULT_SETTINGS.lineNumbers),
+    docTableWrap: flag(settings.docTableWrap, DEFAULT_SETTINGS.docTableWrap),
+    showOutline: flag(settings.showOutline, DEFAULT_SETTINGS.showOutline),
+    showIgnored: flag(settings.showIgnored, DEFAULT_SETTINGS.showIgnored),
+    reduceMotion: flag(settings.reduceMotion, DEFAULT_SETTINGS.reduceMotion),
+    autoRefresh: flag(settings.autoRefresh, DEFAULT_SETTINGS.autoRefresh),
   };
 }
 

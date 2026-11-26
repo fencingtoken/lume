@@ -222,4 +222,80 @@ mod pasteboard {
         assert_eq!(board.image_png().unwrap(), b"\x89PNG fake");
         assert!(board.file_paths().is_empty());
     }
+
+    #[test]
+    fn peek_reads_declared_types_and_reuses_an_unchanged_count() {
+        let Some(board) = Pasteboard::unique() else { return };
+        let mut last = None;
+        assert!(board.set_data("public.utf8-plain-text", b"words"));
+        let text = peek_board(&board, &mut last);
+        assert!(!text.files && !text.image);
+        assert_eq!(text.change_count, Some(board.change_count()));
+
+        let outside = outside_dir("peek");
+        fs::write(outside.join("a.txt"), "a").unwrap();
+        board.write_file_urls(&[outside.join("a.txt")]).unwrap();
+        let files = peek_board(&board, &mut last);
+        assert!(files.files && !files.image, "{files:?}");
+        assert!(files.change_count > text.change_count);
+        // Same changeCount: the cached answer, even if types were to differ.
+        last = Some(OsClipboardPeek { image: true, ..files });
+        assert!(peek_board(&board, &mut last).image);
+
+        assert!(board.set_data("public.tiff", b"II*\0"));
+        let image = peek_board(&board, &mut last);
+        assert!(image.image && !image.files);
+        let (_, paths, has_image) = snapshot(&board);
+        assert!(paths.is_empty() && has_image);
+    }
+
+    /// Main-thread cost of one pasteboard read, old (file paths, image check,
+    /// full text) against the new snapshot and peek. Prints numbers; run with
+    /// `cargo test --lib clipboard_timing -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn clipboard_timing() {
+        use std::time::Instant;
+        let Some(board) = Pasteboard::unique() else { return };
+        let text_1m = "a".repeat(1 << 20);
+        let text_10m = "a".repeat(10 << 20);
+        let image: Vec<u8> = (0..(48u32 << 20)).map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8).collect();
+        let cases: [(&str, &str, &[u8]); 3] = [
+            ("text 1 MB", "public.utf8-plain-text", text_1m.as_bytes()),
+            ("text 10 MB", "public.utf8-plain-text", text_10m.as_bytes()),
+            ("image 48 MB (tiff)", "public.tiff", &image),
+        ];
+        // Every run starts from freshly written contents (as after another
+        // app's Copy), so nothing is served from an earlier read.
+        let median = |kind: &str, bytes: &[u8], work: &dyn Fn()| {
+            let mut runs: Vec<f64> = (0..9)
+                .map(|_| {
+                    assert!(board.set_data(kind, bytes));
+                    let start = Instant::now();
+                    work();
+                    start.elapsed().as_secs_f64() * 1000.0
+                })
+                .collect();
+            runs.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            (runs[runs.len() / 2], runs[runs.len() - 1])
+        };
+        for (label, kind, bytes) in cases {
+            let legacy = median(kind, bytes, &|| {
+                let paths = board.file_paths();
+                let image = paths.is_empty() && board.has_image();
+                let text = if paths.is_empty() { board.text() } else { None };
+                std::hint::black_box((board.change_count(), paths, image, text));
+            });
+            let read = median(kind, bytes, &|| {
+                std::hint::black_box(snapshot(&board));
+            });
+            let peek_changed = median(kind, bytes, &|| {
+                std::hint::black_box(peek_board(&board, &mut None));
+            });
+            println!(
+                "CLIPBOARD_TIMING {label}: legacy read {:.3} ms (max {:.3}) | new read {:.3} (max {:.3}) | peek {:.3} (max {:.3})",
+                legacy.0, legacy.1, read.0, read.1, peek_changed.0, peek_changed.1
+            );
+        }
+    }
 }

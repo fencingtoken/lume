@@ -51,6 +51,7 @@ export function Modal({ open, onClose, title, subtitle, children, footer, size =
     // Cleared on close, so a late timer cannot pull focus back into a dialog
     // that is already animating out.
     const focusTimer = window.setTimeout(() => first?.focus(), 10);
+    let tabTimer = 0;
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -71,11 +72,21 @@ export function Modal({ open, onClose, title, subtitle, children, footer, size =
       } else if (!event.shiftKey && document.activeElement === lastItem) {
         event.preventDefault();
         firstItem.focus();
+      } else {
+        // WebKit (WKWebView with macOS "Keyboard navigation" off) skips plain
+        // buttons on Tab, so the last stop it reaches can be a text field
+        // before lastItem and the default move leaves the dialog. Catch that
+        // after the move and wrap like the boundary cases above.
+        window.clearTimeout(tabTimer);
+        tabTimer = window.setTimeout(() => {
+          if (panel.isConnected && !panel.contains(document.activeElement)) (event.shiftKey ? lastItem : firstItem).focus();
+        }, 0);
       }
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => {
       window.clearTimeout(focusTimer);
+      window.clearTimeout(tabTimer);
       window.removeEventListener("keydown", onKeyDown, true);
       previous?.focus?.();
     };

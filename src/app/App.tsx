@@ -9,6 +9,7 @@ import { useNoticeTimers, useWorkspaceErrorTimer } from "@/app/hooks/useToastTim
 import { useShellChrome } from "@/app/hooks/useShellChrome";
 import { useSidebarResize, useTerminalResize } from "@/app/hooks/usePanelResize";
 import { useNativeMenu } from "@/app/hooks/useNativeMenu";
+import { useOpenRequests } from "@/app/hooks/useOpenRequests";
 import { useUiZoomSync } from "@/app/hooks/useUiZoom";
 import { ZoomIndicator } from "@/app/layout/ZoomIndicator";
 import { useWindowCloseGuard } from "@/app/hooks/useWindowCloseGuard";
@@ -117,6 +118,7 @@ export default function App() {
     updateSettings,
   );
   useNativeMenu();
+  useOpenRequests(hydrated);
   useWorkspaceErrorTimer(workspaceError, setWorkspaceError);
   useWindowCloseGuard();
   const split = useSplitResize(splitRatio, setSplitRatio);

@@ -29,8 +29,11 @@ use serde::Serialize;
 use super::ops::{copy_into_workspace, node_for, path_has_git_component, validate_entry_name};
 use super::FileNode;
 
-/// Plain text larger than this is not reported (the tree never uses it).
-const TEXT_LIMIT: usize = 64 * 1024;
+/// Pasteboard type identifiers the snapshot and the peek look for.
+const FILE_URL: &str = "public.file-url";
+const FILENAMES: &str = "NSFilenamesPboardType";
+const PNG: &str = "public.png";
+const TIFF: &str = "public.tiff";
 /// Upper bound on remembered drop grants; a drop of more entries is truncated.
 const DROP_GRANT_LIMIT: usize = 4096;
 
@@ -51,7 +54,35 @@ pub struct OsClipboard {
     pub files: Vec<OsClipboardFile>,
     /// Raw image data (public.png / public.tiff) that can be saved as PNG.
     pub image: bool,
+    /// Never read (always null): reading the text materialises all of it on
+    /// the main thread, and no caller needs it. Kept for the IPC shape.
     pub text: Option<String>,
+}
+
+/// What the general pasteboard declares, from its changeCount and type list
+/// only (no item data is read). Cheap enough to ask on every window focus.
+#[derive(Serialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct OsClipboardPeek {
+    /// NSPasteboard changeCount; null where no system pasteboard is available.
+    pub change_count: Option<i64>,
+    /// File URLs (Finder Copy) are declared. Their paths are not resolved, so
+    /// they may name folders or entries that no longer exist.
+    pub files: bool,
+    /// Raw image data (PNG / TIFF) is declared and there are no file URLs
+    /// (Finder puts the icon next to them).
+    pub image: bool,
+}
+
+/// Classify a pasteboard by its declared types.
+pub(super) fn peek_types<S: AsRef<str>>(change_count: i64, types: &[S]) -> OsClipboardPeek {
+    let has = |kind: &str| types.iter().any(|item| item.as_ref() == kind);
+    let files = has(FILE_URL) || has(FILENAMES);
+    OsClipboardPeek {
+        change_count: Some(change_count),
+        files,
+        image: !files && (has(PNG) || has(TIFF)),
+    }
 }
 
 fn drop_grants() -> &'static Mutex<HashSet<PathBuf>> {
@@ -69,6 +100,42 @@ pub(crate) fn grant_dropped(paths: &[PathBuf]) {
         .collect();
     let mut grants = drop_grants().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     *grants = resolved;
+}
+
+fn opened_grants() -> &'static Mutex<Vec<PathBuf>> {
+    static OPENED: OnceLock<Mutex<Vec<PathBuf>>> = OnceLock::new();
+    OPENED.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+/// Remember entries the system asked Lume to open (Finder "Open With",
+/// `open -a`, the `lume` command) as if they had been dropped: they pass
+/// `is_drop_granted`, so describing them and the outside read grant follow
+/// the drop rules. Unlike a drop, earlier requests stay granted (several can
+/// queue before the renderer is ready); the oldest are forgotten past the
+/// limit. Not import sources: copying into a workspace still needs the
+/// pasteboard or a real drop. Returns the resolved, existing paths in order.
+pub(crate) fn grant_opened(paths: &[PathBuf]) -> Vec<PathBuf> {
+    let mut seen = HashSet::new();
+    let resolved: Vec<PathBuf> = paths
+        .iter()
+        .take(DROP_GRANT_LIMIT)
+        .filter_map(|path| resolve_source(path).ok())
+        .filter(|path| seen.insert(path.clone()))
+        .collect();
+    let mut grants = opened_grants().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    grants.retain(|path| !seen.contains(path));
+    grants.extend(resolved.iter().cloned());
+    let excess = grants.len().saturating_sub(DROP_GRANT_LIMIT);
+    grants.drain(..excess);
+    resolved
+}
+
+fn is_open_granted(resolved: &Path) -> bool {
+    opened_grants()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .iter()
+        .any(|path| path == resolved)
 }
 
 fn dragging_set() -> &'static Mutex<HashSet<PathBuf>> {
@@ -151,13 +218,17 @@ pub(super) fn describe_all(paths: &[PathBuf]) -> Vec<OsClipboardFile> {
         .collect()
 }
 /// True when `path` (resolved like the drop grants) was part of the last
-/// native drag-and-drop. Other importers (e.g. Markdown assets) reuse this.
+/// native drag-and-drop or of a system open request (`grant_opened`).
+/// Other importers (e.g. Markdown assets) reuse this.
 pub(crate) fn is_drop_granted(path: &Path) -> bool {
     let Ok(resolved) = resolve_source(path) else {
         return false;
     };
-    let grants = drop_grants().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    grants.contains(&resolved)
+    let dropped = drop_grants()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .contains(&resolved);
+    dropped || is_open_granted(&resolved)
 }
 
 /// Copy one external entry into a workspace folder when it is in `allowed`
@@ -249,27 +320,62 @@ where
         .ok_or_else(|| "系统剪贴板不可用".to_string())
 }
 
+/// The main-thread part of a snapshot: changeCount, file paths, image flag.
+/// Types decide what is read, so a text-only pasteboard costs two calls and
+/// no data is fetched (image data is only read when it is saved).
+#[cfg(target_os = "macos")]
+fn snapshot(board: &macos::Pasteboard) -> (i64, Vec<PathBuf>, bool) {
+    let change_count = board.change_count();
+    let types = board.types();
+    let declared = peek_types(change_count, &types);
+    let paths = if declared.files { board.file_paths() } else { Vec::new() };
+    // Finder also puts the icon (TIFF) and the name (text) next to file
+    // URLs; those are not separate content.
+    let image = paths.is_empty() && types.iter().any(|kind| kind == PNG || kind == TIFF);
+    (change_count, paths, image)
+}
+
 #[cfg(target_os = "macos")]
 fn read_sync(app: &tauri::AppHandle) -> Result<OsClipboard, String> {
-    let (change_count, paths, image, text) = with_pasteboard(app, |board| {
-        let paths = board.file_paths();
-        // Finder also puts the icon (TIFF) and the name (text) next to file
-        // URLs; those are not separate content.
-        let image = paths.is_empty() && board.has_image();
-        let text = if paths.is_empty() { board.text() } else { None };
-        (board.change_count(), paths, image, text)
-    })?;
+    let (change_count, paths, image) = with_pasteboard(app, snapshot)?;
     Ok(OsClipboard {
         change_count: Some(change_count),
         files: describe_all(&paths),
         image,
-        text: text.filter(|text| text.len() <= TEXT_LIMIT),
+        text: None,
     })
 }
 
 #[cfg(not(target_os = "macos"))]
 fn read_sync(_app: &tauri::AppHandle) -> Result<OsClipboard, String> {
     Ok(OsClipboard::default())
+}
+
+/// Peek at one pasteboard, reusing `last` while its changeCount is unchanged
+/// (then only the count is read).
+#[cfg(target_os = "macos")]
+fn peek_board(board: &macos::Pasteboard, last: &mut Option<OsClipboardPeek>) -> OsClipboardPeek {
+    let change_count = board.change_count();
+    if let Some(previous) = last.filter(|previous| previous.change_count == Some(change_count)) {
+        return previous;
+    }
+    let peek = peek_types(change_count, &board.types());
+    *last = Some(peek);
+    peek
+}
+
+#[cfg(target_os = "macos")]
+fn peek_sync(app: &tauri::AppHandle) -> Result<OsClipboardPeek, String> {
+    static LAST: Mutex<Option<OsClipboardPeek>> = Mutex::new(None);
+    with_pasteboard(app, |board| {
+        let mut last = LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        peek_board(board, &mut last)
+    })
+}
+
+#[cfg(not(target_os = "macos"))]
+fn peek_sync(_app: &tauri::AppHandle) -> Result<OsClipboardPeek, String> {
+    Ok(OsClipboardPeek::default())
 }
 
 fn allowed_sources(app: &tauri::AppHandle) -> Vec<PathBuf> {
@@ -312,10 +418,18 @@ pub(crate) fn is_import_granted(app: &tauri::AppHandle, path: &Path) -> bool {
         .any(|entry| entry == source)
 }
 
-/// Snapshot of the general pasteboard: file entries, raw image, plain text.
+/// Snapshot of the general pasteboard: file entries and whether it holds a
+/// raw image. For paste time; window focus uses `os_clipboard_peek`.
 #[tauri::command]
 pub async fn os_clipboard_read(app: tauri::AppHandle) -> Result<OsClipboard, String> {
     crate::blocking::run(move || read_sync(&app)).await
+}
+
+/// changeCount and declared types of the general pasteboard, without reading
+/// any data: whether a paste may carry Finder files or an image.
+#[tauri::command]
+pub async fn os_clipboard_peek(app: tauri::AppHandle) -> Result<OsClipboardPeek, String> {
+    crate::blocking::run(move || peek_sync(&app)).await
 }
 
 /// Copy a file or folder that is on the pasteboard (or was just dropped from

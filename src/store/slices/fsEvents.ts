@@ -6,6 +6,35 @@ import type { AppState } from "@/store/appState";
 import { scheduleCappedRecheck } from "@/store/cappedRecheck";
 import { pathKey, rootPathForFile, rootsOf } from "@/store/workspaceRoots";
 
+/**
+ * Watcher-driven git refreshes, one in flight per workspace: batches that land
+ * while a status pass runs ask for a single follow-up pass instead of one
+ * concurrent pass each (a backlog after the window comes back, a checkout).
+ */
+const gitRefreshes = new Map<string, { again: boolean }>();
+
+function refreshGitAfterChange(get: () => AppState, workspaceId: string): void {
+  const running = gitRefreshes.get(workspaceId);
+  if (running) {
+    running.again = true;
+    return;
+  }
+  const entry = { again: false };
+  gitRefreshes.set(workspaceId, entry);
+  void (async () => {
+    try {
+      do {
+        entry.again = false;
+        await get().refreshGit(workspaceId);
+      } while (entry.again);
+    } catch {
+      // A failed pass leaves the last status; the next batch tries again.
+    } finally {
+      gitRefreshes.delete(workspaceId);
+    }
+  })();
+}
+
 export interface FsEventsSlice {
   /** Monotonic per-workspace filesystem revision; tree/index reload when it changes. */
   fsRevision: Record<string, number>;
@@ -121,7 +150,7 @@ export const createFsEventsSlice: StateCreator<AppState, [], [], FsEventsSlice> 
 
     // The tree revision is enough for files; git needs a fresh status pass.
     for (const workspace of affected) {
-      if (workspace.isGit || workspace.kind === "workspace") void get().refreshGit(workspace.id);
+      if (workspace.isGit || workspace.kind === "workspace") refreshGitAfterChange(get, workspace.id);
     }
   },
 

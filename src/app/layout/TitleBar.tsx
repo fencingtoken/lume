@@ -25,7 +25,9 @@ export const TitleBar = memo(function TitleBar() {
   );
   const theme = useAppStore((state) => state.settings.theme);
   const updateSettings = useAppStore((state) => state.updateSettings);
-  const themeLabel = resolveTheme(theme);
+  const systemLightTheme = useAppStore((state) => state.settings.systemLightTheme);
+  const systemDarkTheme = useAppStore((state) => state.settings.systemDarkTheme);
+  const themeLabel = resolveTheme(theme, { systemLightTheme, systemDarkTheme });
 
   const dragStartRef = useRef<{ x: number; y: number } | null>(null);
   const dragListenersRef = useRef<(() => void) | null>(null);

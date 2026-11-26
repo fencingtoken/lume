@@ -19,6 +19,8 @@ import type {
   MdAssetResult,
   OsClipboard,
   OsClipboardFile,
+  OsClipboardPeek,
+  OpenRequest,
   PyFindSymbolsOptions,
   PyImportResolution,
   PyNameResolution,
@@ -62,6 +64,16 @@ function afterDiskChange(...paths: string[]) {
     return result;
   };
 }
+
+/** Result of the native `cli_install` / `cli_uninstall` commands (src-tauri/src/app/cli_install.rs). */
+export type CliOutcome =
+  | { kind: "installed"; link: string; script: string }
+  | { kind: "uninstalled"; link: string }
+  | { kind: "notInstalled"; link: string }
+  | { kind: "foreign"; link: string; target: string | null }
+  | { kind: "blocked"; link: string }
+  | { kind: "notBundled" }
+  | { kind: "cancelled" };
 
 export interface WorkspaceSpecFolder {
   path: string;
@@ -142,6 +154,12 @@ export const api = {
     isTauri ? invoke<void>("fs_watch_configure", { path, ignore, showIgnored, open }) : Promise.resolve(),
   fsWatchStop: (path: string) => (isTauri ? invoke<void>("fs_watch_stop", { path }) : Promise.resolve()),
   setAppLanguage: (language: Language) => invoke<void>("set_app_language", { language }),
+  /** Link /usr/local/bin/lume to the script in this app bundle (may ask for an admin password). */
+  cliInstall: () =>
+    isTauri ? invoke<CliOutcome>("cli_install") : Promise.resolve<CliOutcome>({ kind: "notBundled" }),
+  /** Remove /usr/local/bin/lume only when it points at this app bundle. */
+  cliUninstall: () =>
+    isTauri ? invoke<CliOutcome>("cli_uninstall") : Promise.resolve<CliOutcome>({ kind: "notBundled" }),
   terminalCreate: (cwd: string | null, cols: number, rows: number) =>
     invoke<TerminalInfo>("terminal_create", { cwd, cols, rows }),
   terminalWrite: (id: string, data: string) =>
@@ -199,8 +217,10 @@ export const api = {
   /** Move a file or folder to the system Trash (never a permanent delete). */
   deleteToTrash: (path: string) =>
     invoke<void>("fs_delete_to_trash", { path }).then(afterDiskChange(path)),
-  /** System pasteboard snapshot: Finder file entries, raw image, plain text. */
+  /** System pasteboard snapshot at paste time: Finder file entries and raw image (text is not read). */
   osClipboardRead: () => invoke<OsClipboard>("os_clipboard_read"),
+  /** changeCount and declared types only (files / image), without reading any data. */
+  osClipboardPeek: () => invoke<OsClipboardPeek>("os_clipboard_peek"),
   /**
    * Copy an entry that is on the system pasteboard (or was just dropped from
    * Finder) into a workspace folder; never moves or overwrites.
@@ -223,6 +243,11 @@ export const api = {
   grantReadDir: (path: string) => invoke<boolean>("fs_grant_read_dir", { path }),
   /** Outside files that still have a tab; every other outside grant is revoked. */
   outsideRetain: (paths: string[]) => invoke<void>("fs_outside_retain", { paths }),
+  /**
+   * The renderer has restored its session and listens for open requests
+   * (`onOpenRequest`): returns the requests queued before (cold launch).
+   */
+  openRequestsReady: () => invoke<OpenRequest>("open_requests_ready"),
   /** Current system pasteboard changeCount (null without one). */
   osClipboardChangeCount: () => invoke<number | null>("os_clipboard_change_count"),
   fileIndex: (workspacePath: string, ignore: string[], limit?: number) =>
@@ -476,6 +501,27 @@ export async function pickSaveFile(title: string, defaultPath: string): Promise<
   });
   return typeof result === "string" ? result : null;
 }
+/** Browser-mock event name for open requests (see `__lumeMockSystemOpen`). */
+export const MOCK_OPEN_REQUEST_EVENT = "lume:open-request";
+
+/**
+ * Subscribe to open requests that arrive while Lume runs (Finder "Open With",
+ * `open -a`, the lume command). Call `api.openRequestsReady` after this
+ * resolves to collect the ones queued before. Resolves to the unsubscribe.
+ */
+export async function onOpenRequest(handler: (request: OpenRequest) => void): Promise<() => void> {
+  if (!isTauri) {
+    const listener = (event: Event) => {
+      const detail = (event as CustomEvent<unknown>).detail as Partial<OpenRequest> | null;
+      if (detail && Array.isArray(detail.paths)) handler({ paths: detail.paths.map(String) });
+    };
+    window.addEventListener(MOCK_OPEN_REQUEST_EVENT, listener);
+    return () => window.removeEventListener(MOCK_OPEN_REQUEST_EVENT, listener);
+  }
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<OpenRequest>("lume://open-request", (event) => handler(event.payload));
+}
+
 export async function revealPath(path: string): Promise<void> {
   if (!isTauri) return;
   const { revealItemInDir } = await import("@tauri-apps/plugin-opener");

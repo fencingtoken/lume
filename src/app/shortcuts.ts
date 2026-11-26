@@ -194,7 +194,7 @@ export function useGlobalShortcuts(): void {
       }
       if (key === "l") {
         event.preventDefault();
-        const current = resolveTheme(state.settings.theme);
+        const current = resolveTheme(state.settings.theme, state.settings);
         const index = THEME_IDS.indexOf(current);
         state.updateSettings({ theme: THEME_IDS[(index + 1) % THEME_IDS.length] });
         return;

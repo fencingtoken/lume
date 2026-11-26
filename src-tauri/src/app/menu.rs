@@ -11,6 +11,39 @@ fn text(lang: &str, zh: &str, en: &str) -> String {
     }
 }
 
+/// UI language of the menu last built; the 'lume' command items rebuild the
+/// menu with it after an install or uninstall changes their label.
+static MENU_LANGUAGE: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+pub fn current_language() -> String {
+    MENU_LANGUAGE
+        .lock()
+        .map(|lang| lang.clone())
+        .unwrap_or_default()
+}
+
+/// Rebuild the menu in its current language (after 'lume' install/uninstall).
+pub fn refresh(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let lang = current_language();
+        let lang = if lang.is_empty() { "zh".to_string() } else { lang };
+        if let Ok(menu) = build(&handle, &lang) {
+            let _ = handle.set_menu(menu);
+            #[cfg(target_os = "macos")]
+            remove_system_edit_items();
+        }
+    });
+}
+
+fn cli_install_label(lang: &str, installed: bool) -> String {
+    if installed {
+        text(lang, "已安装 'lume' 命令，重新安装…", "Reinstall 'lume' Command… (Installed)")
+    } else {
+        text(lang, "安装 'lume' 命令…", "Install 'lume' Command…")
+    }
+}
+
 fn custom(
     app: &AppHandle,
     id: &str,
@@ -28,6 +61,10 @@ fn custom(
 /// only their titles are localized.
 pub fn build(app: &AppHandle, lang: &str) -> tauri::Result<Menu<Wry>> {
     let zh = lang == "zh";
+    if let Ok(mut current) = MENU_LANGUAGE.lock() {
+        *current = lang.to_string();
+    }
+    let cli_installed = super::cli_install::is_installed(app);
 
     let app_menu = SubmenuBuilder::new(app, "Lume")
         .item(&PredefinedMenuItem::about(
@@ -35,6 +72,15 @@ pub fn build(app: &AppHandle, lang: &str) -> tauri::Result<Menu<Wry>> {
             Some(if zh { "关于 Lume" } else { "About Lume" }),
             Some(AboutMetadata::default()),
         )?)
+        .separator()
+        .item(&MenuItemBuilder::with_id("cli-install", cli_install_label(lang, cli_installed)).build(app)?)
+        .item(
+            &MenuItemBuilder::with_id(
+                "cli-uninstall",
+                text(lang, "卸载 'lume' 命令…", "Uninstall 'lume' Command…"),
+            )
+            .build(app)?,
+        )
         .separator()
         .item(&PredefinedMenuItem::services(
             app,
@@ -404,7 +450,15 @@ fn prune_edit_submenu(menu: &objc2_app_kit::NSMenu) {
 
 #[cfg(test)]
 mod tests {
-    use super::reroute_terminate;
+    use super::{cli_install_label, reroute_terminate};
+
+    #[test]
+    fn cli_install_label_says_when_the_command_is_installed() {
+        assert_eq!(cli_install_label("zh", false), "安装 'lume' 命令…");
+        assert_eq!(cli_install_label("zh", true), "已安装 'lume' 命令，重新安装…");
+        assert_eq!(cli_install_label("en", false), "Install 'lume' Command…");
+        assert_eq!(cli_install_label("en", true), "Reinstall 'lume' Command… (Installed)");
+    }
 
     #[test]
     fn terminate_runs_the_close_flow_only_for_user_quits_with_windows() {

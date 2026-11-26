@@ -3,12 +3,19 @@ export type ThemeId = "paper" | "linen" | "ink" | "slate";
 /** Which split-view pane owns the focused context (outline, save commands). */
 export type PaneFocus = "primary" | "secondary";
 export type ThemePreference = "system" | ThemeId;
+/** Themes "Follow system" can use for a light / dark appearance. */
+export type LightThemeId = "paper" | "linen";
+export type DarkThemeId = "ink" | "slate";
 export type Language = "zh" | "en";
 export type CodeFontId = "jetbrains" | "system-mono" | "menlo";
 export type DocWidth = "narrow" | "wide" | "full";
 
 export interface AppSettings {
   theme: ThemePreference;
+  /** Theme "Follow system" uses while macOS is in light appearance. */
+  systemLightTheme: LightThemeId;
+  /** Theme "Follow system" uses while macOS is in dark appearance. */
+  systemDarkTheme: DarkThemeId;
   language: Language;
   codeFontSize: number;
   codeFontFamily: CodeFontId;
@@ -257,6 +264,30 @@ export interface OsClipboard {
   /** Raw image data (PNG/TIFF) that paste saves as a PNG file. */
   image: boolean;
   text: string | null;
+}
+
+/**
+ * What the system pasteboard declares (`os_clipboard_peek`): changeCount and
+ * type list only, no data read. Cheap enough for every window focus.
+ */
+export interface OsClipboardPeek {
+  /** NSPasteboard changeCount; null without a system pasteboard. */
+  changeCount: number | null;
+  /** File URLs are declared (not resolved: may be folders or missing entries). */
+  files: boolean;
+  /** PNG/TIFF data is declared and there are no file URLs. */
+  image: boolean;
+}
+
+/**
+ * Paths the system asked Lume to open: Finder "Open With", `open -a Lume`,
+ * the `lume` command. Returned by `open_requests_ready` (the cold-launch
+ * queue) and carried by the `lume://open-request` event afterwards. Paths
+ * are absolute with a canonical parent folder, and already granted like a
+ * Finder drop.
+ */
+export interface OpenRequest {
+  paths: string[];
 }
 
 export interface TerminalInfo {

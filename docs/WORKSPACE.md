@@ -10,6 +10,7 @@ workspace model (task-28) that replaced the first-slice behaviour where a
 | **Open Folder…** | File → Open Folder… · `cmd.openFolder` | `⌘O` | the chosen folder | one folder tree (unchanged) |
 | **Open File…** | File → Open File… · `cmd.openFile` | `⌘⇧O` | the file's **parent folder** | single-file card (unchanged) |
 | **Open Workspace File…** | File → Open Workspace File… · `cmd.openWorkspaceFile` | `⌘⌥O` | every folder in the spec | **one group**: N root sections, one tab set |
+| **Open With / `open -a`** | Finder → Open With → Lume · `lume <path>` | — | same as a Finder drop on the preview area (§13) | folder: added / switched to / revealed; file: tab |
 
 Menu labels are localized (`文件 → 打开文件…` / `打开工作区文件…` / `打开文件夹…`)
 and the native File menu items are rebuilt whenever the UI language changes.
@@ -433,3 +434,104 @@ root back to Welcome. Screenshots: `.screenshots/workspace-manage-menu-ink.png`,
     surviving tabs stay, and added roots appear. Delete or corrupt the spec and
     reload: an inline error appears above the roots and nothing is lost. Relaunch and
     confirm the group/roots/tabs restore.
+
+
+## 12. Command line (命令行)
+
+Lume ships a `lume` shell command, similar to VS Code's `code`. The script lives
+inside the app bundle at `Lume.app/Contents/Resources/bin/lume` (source:
+`src-tauri/resources/bin/lume`, bundled through `bundle.resources` in
+`src-tauri/tauri.conf.json`; the QA config inherits it).
+
+### Install
+
+Lume menu → **Install 'lume' Command…** (安装 'lume' 命令…), or the same command in
+the command palette (⌘K). It creates the symlink
+`/usr/local/bin/lume` → `<this app>/Contents/Resources/bin/lume`. When
+`/usr/local/bin` is not writable, macOS asks for an administrator password; the
+privileged step runs only `mkdir -p /usr/local/bin` and `ln -sfn <script> /usr/local/bin/lume`.
+Installing replaces an existing symlink (for example one left by Lume QA), but
+never a regular file. Once installed, the menu item reads **Reinstall 'lume'
+Command… (Installed)** (已安装 'lume' 命令，重新安装…). The result is shown in the app toast.
+
+### Usage
+
+```bash
+lume                 # bring Lume to the front
+lume .               # open the current directory
+lume README.md docs/ # open files and folders; relative paths use the current directory
+lume "my notes/笔记.md"
+lume -- -draft.md    # a name starting with -
+lume --help          # -h
+lume --version       # -v, CFBundleShortVersionString of the bundle
+```
+
+Every path must exist; otherwise `lume` prints an error (Chinese when
+`LC_ALL` / `LC_MESSAGES` / `LANG` starts with `zh`) and exits with status 1 without
+opening anything. Other options are rejected as unknown; there is no `--wait` or
+`--diff`. Paths are made absolute and handed to `/usr/bin/open -a <bundle>`, the
+same system open request Finder's "Open With" sends, so Lume routes them like a drop
+(see the open-with handling of `RunEvent::Opened`). The bundle is found from the
+script's own resolved location, so the release and QA apps each open themselves.
+
+### Uninstall
+
+Lume menu → **Uninstall 'lume' Command…** (卸载 'lume' 命令…). It removes
+`/usr/local/bin/lume` only when that symlink points at this bundle's script, asking
+for an administrator password if needed. A link to another app or a file not created
+by Lume is left alone and the toast says so. Removing it by hand also works:
+`rm /usr/local/bin/lume`.
+
+### Tests
+
+- `tests/cli/lume.test.mjs` (part of `pnpm run test:unit`) builds a fake `.app`
+  under `/tmp/lume-cli/` and replaces `/usr/bin/open` through the test-only
+  `LUME_OPEN` variable.
+- `src-tauri/src/app/cli_install.rs` unit tests cover the link-state checks, the
+  install/uninstall decisions and the quoting of the privileged command, using
+  links under `/tmp/lume-cli/` (never `/usr/local/bin`).
+
+## 13. Finder "Open With" and `open -a` (打开方式)
+
+Lume appears in Finder's **Open With** menu (右键 → 打开方式) for folders, plain
+text and source code, Markdown, JSON, images, PDF, Word/Excel/PowerPoint
+(docx/xlsx/pptx), zip, audio/video and Jupyter notebooks. Every declaration is
+role **Viewer** with `LSHandlerRank` **Alternate**: Lume is only offered as an
+alternative and never becomes the default app for any type. The list lives in
+`bundle.fileAssociations` of `src-tauri/tauri.conf.json` (Tauri writes it as
+`CFBundleDocumentTypes`); `tauri.qa.conf.json` inherits it unchanged. Entries are
+split by content type (`LSItemContentTypes`, e.g. `public.folder`,
+`public.plain-text`, `public.source-code`, `net.daringfireball.markdown`) and by
+extension (`.md`, `.markdown`, `.go`, `.rs`, `.ipynb`, …), because macOS ignores
+`CFBundleTypeExtensions` in an entry that also has content types.
+
+`/usr/bin/open -a Lume <paths…>` (or `-b com.lume.reader`; QA: `com.lume.reader.qa`)
+and the `lume` command (§12) send the same request. Opening a type Lume does not
+declare also works this way; Finder just does not list Lume for it.
+
+Handling (`src-tauri/src/app/open_request.rs`, `src/app/hooks/useOpenRequests.ts`):
+
+1. macOS delivers the paths through `application:openURLs:` → `RunEvent::Opened`.
+   Each `file://` URL is resolved (canonical parent folder) and granted like a
+   Finder drop (`clipboard::grant_opened`): `os_drop_describe` describes it and
+   `fs_grant_read_dir` grants an outside file, under the usual outside rules
+   (sensitive or too broad folders: the file only). Opened paths are not import
+   sources; copying them into a workspace still needs the pasteboard or a drop.
+2. **Cold launch**: the request is queued until the renderer has restored its
+   session and calls `open_requests_ready`, which returns the queue. A page
+   reload makes the renderer "not ready" again until it asks.
+3. **Running app**: the request is emitted as `lume://open-request` and the
+   window is brought to the front (unminimised, focused).
+4. The renderer routes each path exactly like a drop on the preview area
+   (`planDrop` / `openDroppedEntries`): a folder not open yet is added as a
+   workspace and switched to; an open workspace (or root of a group) is switched
+   to; a folder inside a workspace is revealed in the tree; a file inside a
+   workspace opens as a kept tab; a file outside every workspace opens as a
+   read-only outside tab in the current workspace, or as a standalone file when
+   none is current. Several paths open in turn and the last file is the active
+   tab. Paths that no longer exist are reported in the toast.
+
+Browser mock / e2e: `window.__lumeMockOpenQueue` (set in an init script) is a
+cold-launch request, `window.__lumeMockSystemOpen(paths)` one to the running app.
+`node tests/e2e/e2e-open-with.mjs` covers the queue and every routing rule;
+`cargo test --lib open_request` covers the queue, URL parsing and the grants.

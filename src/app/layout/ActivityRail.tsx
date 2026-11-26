@@ -28,8 +28,11 @@ export const ActivityRail = memo(function ActivityRail() {
   const theme = useAppStore((state) => state.settings.theme);
   const updateSettings = useAppStore((state) => state.updateSettings);
 
+  const systemLightTheme = useAppStore((state) => state.settings.systemLightTheme);
+  const systemDarkTheme = useAppStore((state) => state.settings.systemDarkTheme);
+
   const changes = gitStatus?.length ?? 0;
-  const themeId = resolveTheme(theme);
+  const themeId = resolveTheme(theme, { systemLightTheme, systemDarkTheme });
 
   const activate = (view: "files" | "git" | "search") => {
     const now = performance.now();

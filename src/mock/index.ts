@@ -796,6 +796,12 @@ function mockOsClipboardRead() {
   };
 }
 
+function mockOsClipboardPeek() {
+  const board = mockPasteboard();
+  const files = board.files.length > 0;
+  return { changeCount: board.changeCount, files, image: !files && Boolean(board.image) };
+}
+
 function mockImportTarget(destination: string, name: string): string {
   const dir = destination.replace(/\/+$/, "");
   if (mockNodeKind(dir) !== "dir") throw new Error("目标文件夹不存在");
@@ -859,6 +865,46 @@ function mockDropDescribe(paths: string[]) {
     if (kind) out.push({ path, name: nameOf(path), kind });
   }
   return out;
+}
+
+/**
+ * System open requests (Finder "Open With", `open -a`, the lume command).
+ * Cold launch: e2e seeds `window.__lumeMockOpenQueue` in an init script, and
+ * `open_requests_ready` hands it over like the Rust queue. Running app:
+ * `window.__lumeMockSystemOpen(paths)` queues until ready, then emits.
+ * Paths resolve like a drop: entries in __lumeMockDropFiles or fixture paths.
+ */
+let mockOpenReady = false;
+
+function mockOpenRequestsReady(): { paths: string[] } {
+  const win = window as Window;
+  mockOpenReady = true;
+  const paths = win.__lumeMockOpenQueue ?? [];
+  win.__lumeMockOpenQueue = [];
+  return { paths: [...paths] };
+}
+
+function exposeMockSystemOpen() {
+  if (typeof window === "undefined") return;
+  window.__lumeMockSystemOpen = (paths: string[]) => {
+    if (!mockOpenReady) {
+      const queue = (window.__lumeMockOpenQueue ??= []);
+      for (const path of paths) if (!queue.includes(path)) queue.push(path);
+      return "queued";
+    }
+    window.dispatchEvent(new CustomEvent("lume:open-request", { detail: { paths: [...paths] } }));
+    return "delivered";
+  };
+}
+exposeMockSystemOpen();
+
+declare global {
+  interface Window {
+    /** e2e: paths queued by a cold-launch open request (before the renderer is ready). */
+    __lumeMockOpenQueue?: string[];
+    /** e2e: simulate Finder "Open With" / `open -a` while the app runs. */
+    __lumeMockSystemOpen?: (paths: string[]) => "queued" | "delivered";
+  }
 }
 
 /** Content of a dropped outside file (read-only outside tab in the mock). */
@@ -1671,6 +1717,8 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
       mockTrash(String(a.path ?? ""));
       return delay(undefined as unknown as T);
     }
+    case "open_requests_ready":
+      return delay(mockOpenRequestsReady() as unknown as T);
     case "os_drop_describe":
       return delay(mockDropDescribe(Array.isArray(a.paths) ? a.paths.map(String) : []) as unknown as T);
     case "fs_grant_read_dir":
@@ -1682,6 +1730,8 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
       return delay(undefined as unknown as T);
     case "os_clipboard_read":
       return delay(mockOsClipboardRead() as unknown as T);
+    case "os_clipboard_peek":
+      return delay(mockOsClipboardPeek() as unknown as T);
     case "os_clipboard_change_count":
       return delay(mockPasteboard().changeCount as unknown as T);
     case "os_clipboard_write_files":

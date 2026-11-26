@@ -47,13 +47,210 @@
       "icons/icon.icns"
     ],
     "category": "DeveloperTool",
-    "shortDescription": "Code & docs reader",
-    "longDescription": "Lume is a quiet reader for code, markdown docs, diffs and AI artifacts.",
+    "shortDescription": "Read quietly, edit lightly",
+    "longDescription": "Lume: read quietly, edit lightly. A code viewer, doc browser and light Git review for macOS.",
     "resources": {
-      "zh-Hans.lproj/": "zh-Hans.lproj/"
+      "zh-Hans.lproj/": "zh-Hans.lproj/",
+      "resources/bin/lume": "bin/lume"
     },
     "macOS": {
       "minimumSystemVersion": "11.0"
-    }
+    },
+    "fileAssociations": [
+      {
+        "name": "Folder",
+        "ext": [],
+        "contentTypes": [
+          "public.folder"
+        ],
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "name": "Text and source code",
+        "ext": [],
+        "contentTypes": [
+          "public.plain-text",
+          "public.source-code",
+          "public.script",
+          "public.shell-script",
+          "public.xml",
+          "public.yaml",
+          "public.comma-separated-values-text",
+          "public.log",
+          "public.html",
+          "public.css"
+        ],
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "name": "Source file",
+        "ext": [
+          "go",
+          "rs",
+          "ts",
+          "tsx",
+          "jsx",
+          "mjs",
+          "cjs",
+          "py",
+          "rb",
+          "java",
+          "kt",
+          "kts",
+          "swift",
+          "c",
+          "h",
+          "cc",
+          "cpp",
+          "hpp",
+          "cs",
+          "php",
+          "sh",
+          "bash",
+          "zsh",
+          "fish",
+          "ps1",
+          "sql",
+          "toml",
+          "yaml",
+          "yml",
+          "ini",
+          "conf",
+          "cfg",
+          "env",
+          "lock",
+          "jsonc",
+          "jsonl",
+          "ndjson",
+          "vue",
+          "svelte",
+          "lua",
+          "dart",
+          "scala",
+          "proto",
+          "graphql",
+          "gradle",
+          "tf",
+          "patch",
+          "diff",
+          "log",
+          "tsv",
+          "css",
+          "scss",
+          "less"
+        ],
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "name": "Markdown document",
+        "ext": [],
+        "contentTypes": [
+          "net.daringfireball.markdown"
+        ],
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "name": "Markdown file",
+        "ext": [
+          "md",
+          "markdown",
+          "mdown",
+          "mkd",
+          "mdx"
+        ],
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "name": "JSON document",
+        "ext": [],
+        "contentTypes": [
+          "public.json"
+        ],
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "name": "Image",
+        "ext": [],
+        "contentTypes": [
+          "public.png",
+          "public.jpeg",
+          "com.compuserve.gif",
+          "org.webmproject.webp",
+          "public.avif",
+          "com.microsoft.bmp",
+          "com.microsoft.ico",
+          "public.svg-image",
+          "public.tiff"
+        ],
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "name": "PDF document",
+        "ext": [],
+        "contentTypes": [
+          "com.adobe.pdf"
+        ],
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "name": "Office document",
+        "ext": [],
+        "contentTypes": [
+          "org.openxmlformats.wordprocessingml.document",
+          "org.openxmlformats.spreadsheetml.sheet",
+          "org.openxmlformats.presentationml.presentation"
+        ],
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "name": "Zip archive",
+        "ext": [],
+        "contentTypes": [
+          "public.zip-archive"
+        ],
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "name": "Audio and video",
+        "ext": [],
+        "contentTypes": [
+          "public.mp3",
+          "com.apple.m4a-audio",
+          "public.mpeg-4-audio",
+          "com.microsoft.waveform-audio",
+          "public.aiff-audio",
+          "public.aac-audio",
+          "org.xiph.flac",
+          "org.xiph.ogg-audio",
+          "public.mpeg-4",
+          "com.apple.quicktime-movie",
+          "com.apple.m4v-video",
+          "org.webmproject.webm",
+          "public.avi",
+          "public.mpeg",
+          "public.3gpp"
+        ],
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "name": "Jupyter notebook",
+        "ext": [
+          "ipynb"
+        ],
+        "role": "Viewer",
+        "rank": "Alternate"
+      }
+    ]
   }
 }

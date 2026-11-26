@@ -1,4 +1,4 @@
-import type { ThemeId, ThemePreference } from "@/types";
+import type { DarkThemeId, LightThemeId, ThemeId, ThemePreference } from "@/types";
 
 export interface ThemeDefinition {
   id: ThemeId;
@@ -50,25 +50,62 @@ export const THEMES: ThemeDefinition[] = [
 
 export const THEME_IDS = THEMES.map((theme) => theme.id);
 
+/** Themes "Follow system" may use for a light / dark appearance. */
+export const LIGHT_THEME_IDS = THEMES.filter((theme) => theme.mode === "light").map((theme) => theme.id) as LightThemeId[];
+export const DARK_THEME_IDS = THEMES.filter((theme) => theme.mode === "dark").map((theme) => theme.id) as DarkThemeId[];
+
+/**
+ * "Follow system" defaults to the two neutral themes: linen for a light
+ * appearance and slate for a dark one. Paper / ink can be paired in Settings.
+ */
+export const DEFAULT_SYSTEM_LIGHT_THEME: LightThemeId = "linen";
+export const DEFAULT_SYSTEM_DARK_THEME: DarkThemeId = "slate";
+
+/** The light / dark pair "Follow system" switches between (AppSettings fields). */
+export interface SystemThemePairing {
+  systemLightTheme?: unknown;
+  systemDarkTheme?: unknown;
+}
+
+export function normalizeSystemLightTheme(value: unknown): LightThemeId {
+  return LIGHT_THEME_IDS.includes(value as LightThemeId) ? (value as LightThemeId) : DEFAULT_SYSTEM_LIGHT_THEME;
+}
+
+export function normalizeSystemDarkTheme(value: unknown): DarkThemeId {
+  return DARK_THEME_IDS.includes(value as DarkThemeId) ? (value as DarkThemeId) : DEFAULT_SYSTEM_DARK_THEME;
+}
+
 export function systemPrefersDark(): boolean {
   if (typeof window === "undefined" || !window.matchMedia) return true;
   return window.matchMedia("(prefers-color-scheme: dark)").matches;
 }
 
-export function resolveTheme(preference: ThemePreference): ThemeId {
-  // "Follow system" deliberately maps to the two neutral themes: linen for
-  // light appearance and slate for dark. Paper/ink stay available as manual
-  // choices but are not the system defaults.
-  if (preference === "system") return systemPrefersDark() ? "slate" : "linen";
-  return preference;
+/** Whether macOS "Increase contrast" (prefers-contrast: more) is on. */
+export function systemPrefersMoreContrast(): boolean {
+  if (typeof window === "undefined" || !window.matchMedia) return false;
+  return window.matchMedia("(prefers-contrast: more)").matches;
+}
+
+/**
+ * The theme to show. "Follow system" picks the pairing's light or dark theme
+ * (invalid or missing pairing values fall back to linen / slate); `prefersDark`
+ * defaults to the current system appearance.
+ */
+export function resolveTheme(
+  preference: ThemePreference,
+  pairing: SystemThemePairing = {},
+  prefersDark: boolean = systemPrefersDark(),
+): ThemeId {
+  if (preference !== "system") return preference;
+  return prefersDark ? normalizeSystemDarkTheme(pairing.systemDarkTheme) : normalizeSystemLightTheme(pairing.systemLightTheme);
 }
 
 export function themeMode(themeId: ThemeId): "light" | "dark" {
   return THEMES.find((theme) => theme.id === themeId)?.mode ?? "dark";
 }
 
-export function applyTheme(preference: ThemePreference): ThemeId {
-  const themeId = resolveTheme(preference);
+export function applyTheme(preference: ThemePreference, pairing: SystemThemePairing = {}): ThemeId {
+  const themeId = resolveTheme(preference, pairing);
   const root = document.documentElement;
   root.dataset.theme = themeId;
   root.dataset.mode = themeMode(themeId);
@@ -78,4 +115,11 @@ export function applyTheme(preference: ThemePreference): ThemeId {
     meta.setAttribute("content", THEMES.find((theme) => theme.id === themeId)?.background ?? "#f1f3f5");
   }
   return themeId;
+}
+
+/** Mirror "Increase contrast" onto :root[data-contrast="more"] (tokens.css). */
+export function applyContrast(more: boolean): void {
+  const root = document.documentElement;
+  if (more) root.dataset.contrast = "more";
+  else delete root.dataset.contrast;
 }

@@ -13,10 +13,9 @@ use objc2::msg_send;
 use objc2::rc::{autoreleasepool, Retained};
 use objc2::runtime::{AnyClass, AnyObject, Bool};
 
-const FILE_URL: &str = "public.file-url";
-const FILENAMES: &str = "NSFilenamesPboardType";
-const PNG: &str = "public.png";
-const TIFF: &str = "public.tiff";
+use super::{FILENAMES, FILE_URL, PNG, TIFF};
+
+#[cfg(test)]
 const TEXT: &str = "public.utf8-plain-text";
 /// NSBitmapImageFileTypePNG.
 const BITMAP_PNG: usize = 4;
@@ -105,7 +104,9 @@ impl Pasteboard {
         count as i64
     }
 
-    /// Type identifiers currently on the pasteboard.
+    /// Type identifiers currently on the pasteboard. Declared types only: no
+    /// item data is read, so a lazily provided (promised) pasteboard does not
+    /// make its owner produce the data.
     pub(super) fn types(&self) -> Vec<String> {
         autoreleasepool(|_| {
             let types: Object = unsafe { msg_send![&*self.board, types] };
@@ -146,6 +147,7 @@ impl Pasteboard {
         })
     }
 
+    #[cfg(test)]
     pub(super) fn has_image(&self) -> bool {
         self.types().iter().any(|kind| kind == PNG || kind == TIFF)
     }
@@ -167,6 +169,9 @@ impl Pasteboard {
         })
     }
 
+    /// The whole plain text (materialises it, however large). Only the
+    /// timing test uses it: Lume never needs the pasteboard text itself.
+    #[cfg(test)]
     pub(super) fn text(&self) -> Option<String> {
         autoreleasepool(|_| string_for(&self.board, TEXT))
     }

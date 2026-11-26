@@ -120,6 +120,8 @@ pub fn run() {
                     | "zoom-in"
                     | "zoom-out"
                     | "zoom-reset"
+                    | "cli-install"
+                    | "cli-uninstall"
             ) {
                 let _ = app.emit("lume://menu", id);
             }
@@ -134,6 +136,13 @@ pub fn run() {
         .on_webview_event(|_webview, event| {
             if let tauri::WebviewEvent::DragDrop(drag) = event {
                 files::clipboard::track_native_drag(drag);
+            }
+        })
+        // A (re)loading page is not listening for open requests yet; they
+        // queue until it calls open_requests_ready.
+        .on_page_load(|_webview, payload| {
+            if payload.event() == tauri::webview::PageLoadEvent::Started {
+                app::open_request::page_loading();
             }
         })
         .setup(|app| {
@@ -165,6 +174,8 @@ pub fn run() {
             app_info,
             macos_titlebar_double_click,
             set_app_language,
+            app::cli_install::cli_install,
+            app::cli_install::cli_uninstall,
             app::state::state_load,
             app::state::state_save,
             workspace::workspace_open,
@@ -192,6 +203,7 @@ pub fn run() {
             files::fs_rename,
             files::fs_delete_to_trash,
             files::clipboard::os_clipboard_read,
+            files::clipboard::os_clipboard_peek,
             files::clipboard::os_clipboard_copy_file,
             files::clipboard::os_clipboard_save_image,
             files::clipboard::os_clipboard_write_files,
@@ -199,6 +211,7 @@ pub fn run() {
             files::clipboard::os_drop_describe,
             files::outside::fs_grant_read_dir,
             files::outside::fs_outside_retain,
+            app::open_request::open_requests_ready,
             files::assets::md_asset_write,
             files::assets::md_asset_import,
             files::assets::md_asset_remove,
@@ -235,6 +248,12 @@ pub fn run() {
         .expect("error while building lume");
 
     app.run(|handle, event| {
+        // Finder "Open With", `open -a`, the lume command: queued until the
+        // renderer is ready on a cold launch, delivered at once afterwards.
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        if let tauri::RunEvent::Opened { urls } = &event {
+            app::open_request::handle_opened(handle, urls);
+        }
         // Stop every watcher thread before the process tears down, and give
         // the last saved state the full flush that per-save fsyncs skip.
         if let tauri::RunEvent::Exit = event {

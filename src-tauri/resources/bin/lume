@@ -1,0 +1,134 @@
+#!/bin/sh
+# lume: open files and folders in Lume from a terminal.
+#
+# Lives inside the app bundle (Contents/Resources/bin/lume); "Install 'lume'
+# Command" links /usr/local/bin/lume here. The bundle is found from this
+# script's own location, so every copy of Lume (release, QA) opens itself.
+# Opening goes through /usr/bin/open -a, i.e. the same system open request a
+# Finder "Open With" sends; Lume routes it like a drop.
+#
+# LUME_OPEN replaces /usr/bin/open; it exists for tests/cli only.
+
+unset CDPATH
+
+case "${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}" in
+  zh*) lume_zh=1 ;;
+  *) lume_zh=0 ;;
+esac
+
+msg() {
+  # msg <chinese> <english>
+  if [ "$lume_zh" = 1 ]; then printf '%s\n' "$1"; else printf '%s\n' "$2"; fi
+}
+
+fail() {
+  printf 'lume: ' >&2
+  msg "$1" "$2" >&2
+  exit 1
+}
+
+usage() {
+  if [ "$lume_zh" = 1 ]; then
+    cat <<'EOF'
+用法：lume [选项] [路径...]
+
+在 Lume 中打开文件或文件夹。相对路径按当前目录解析。
+
+  lume              把 Lume 带到前台
+  lume .            打开当前目录
+  lume a.md docs/   打开多个路径
+  lume -- -a.md     打开以 - 开头的文件
+
+选项：
+  -h, --help        显示本帮助
+  -v, --version     显示 Lume 版本
+EOF
+  else
+    cat <<'EOF'
+Usage: lume [options] [path...]
+
+Open files or folders in Lume. Relative paths resolve against the current
+directory.
+
+  lume              bring Lume to the front
+  lume .            open the current directory
+  lume a.md docs/   open several paths
+  lume -- -a.md     open a file whose name starts with -
+
+Options:
+  -h, --help        show this help
+  -v, --version     print the Lume version
+EOF
+  fi
+}
+
+# Follow symlinks from $0 to the real script, then climb
+# bin -> Resources -> Contents -> <Name>.app.
+self=$0
+case $self in
+  */*) ;;
+  *) self=$(command -v -- "$self") || fail "找不到脚本自身的位置" "cannot locate this script" ;;
+esac
+hops=0
+while [ -L "$self" ]; do
+  hops=$((hops + 1))
+  [ "$hops" -le 40 ] || fail "软链接层数过多：$0" "too many levels of symbolic links: $0"
+  target=$(readlink -- "$self") || fail "无法读取软链接：$self" "cannot read symbolic link: $self"
+  case $target in
+    /*) self=$target ;;
+    *) self=$(dirname -- "$self")/$target ;;
+  esac
+done
+bin_dir=$(cd -P -- "$(dirname -- "$self")" 2>/dev/null && pwd -P) \
+  || fail "找不到脚本所在目录：$self" "cannot locate the script directory: $self"
+app=$(cd -P -- "$bin_dir/../../.." 2>/dev/null && pwd -P) || app=
+case $app in
+  *.app) ;;
+  *) app= ;;
+esac
+if [ -z "$app" ] || [ ! -f "$app/Contents/Info.plist" ]; then
+  fail "脚本不在 Lume 应用包内（$bin_dir），请从 Lume 菜单重新安装 'lume' 命令" \
+    "this script is not inside a Lume app bundle ($bin_dir); reinstall the 'lume' command from the Lume menu"
+fi
+
+# Options come first; "--" ends them. "-" alone is a path.
+while [ $# -gt 0 ]; do
+  case $1 in
+    --) shift; break ;;
+    -h|--help) usage; exit 0 ;;
+    -v|--version)
+      version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist" 2>/dev/null) \
+        || fail "无法读取版本号：$app" "cannot read the version of $app"
+      printf '%s\n' "$version"
+      exit 0
+      ;;
+    -?*) fail "未知选项：$1（lume --help 查看用法）" "unknown option: $1 (see lume --help)" ;;
+    *) break ;;
+  esac
+done
+
+open_cmd=${LUME_OPEN:-/usr/bin/open}
+
+# Validate every path before opening any, then pass them as absolute paths.
+# Absolute paths start with /, so they can never be read as options by open.
+for p in "$@"; do
+  [ -n "$p" ] || fail "路径为空" "empty path"
+  [ -e "$p" ] || fail "路径不存在：$p" "no such file or directory: $p"
+done
+for p in "$@"; do
+  if [ -d "$p" ]; then
+    abs=$(cd -- "$p" 2>/dev/null && pwd) || fail "无法进入目录：$p" "cannot access directory: $p"
+  else
+    dir=$(cd -- "$(dirname -- "$p")" 2>/dev/null && pwd) || fail "无法访问：$p" "cannot access: $p"
+    base=$(basename -- "$p")
+    case $dir in
+      /) abs=/$base ;;
+      *) abs=$dir/$base ;;
+    esac
+  fi
+  # Rebuild "$@" in place as the absolute list.
+  set -- "$@" "$abs"
+  shift
+done
+
+exec "$open_cmd" -a "$app" "$@"

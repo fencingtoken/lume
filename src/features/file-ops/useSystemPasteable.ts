@@ -4,8 +4,10 @@ import { systemPasteable } from "@/store/pasteSource";
 
 /**
  * Whether the system pasteboard holds files or an image the explorer can
- * paste (Finder ⌘C, a screenshot copied to the clipboard). Read each time a
+ * paste (Finder ⌘C, a screenshot copied to the clipboard). Checked each time a
  * context menu opens, so its Paste item is enabled without Lume's own copy.
+ * A peek (declared types, no data) answers most menus; only declared file
+ * URLs are resolved, so a missing entry does not enable Paste.
  */
 export function useSystemPasteable(open: boolean): boolean {
   const [pasteable, setPasteable] = useState(false);
@@ -13,9 +15,13 @@ export function useSystemPasteable(open: boolean): boolean {
     if (!open) return;
     let alive = true;
     api
-      .osClipboardRead()
-      .then((os) => {
-        if (alive) setPasteable(systemPasteable(os));
+      .osClipboardPeek()
+      .then(async (peek) => {
+        if (!peek.files) return peek.image;
+        return systemPasteable(await api.osClipboardRead());
+      })
+      .then((value) => {
+        if (alive) setPasteable(value);
       })
       .catch(() => {
         if (alive) setPasteable(false);

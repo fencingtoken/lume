@@ -2,7 +2,9 @@
 //! drop on the preview area; see `openDroppedEntries` in the renderer).
 //!
 //! The renderer cannot choose what becomes readable: a grant starts only from
-//! a path of the current native drop (`clipboard::is_drop_granted`). Granted
+//! a path of the current native drop or of a system open request (Finder
+//! "Open With", `open -a`; see `app::open_request`), both checked by
+//! `clipboard::is_drop_granted`. Granted
 //! files are persisted in `outside-grants.json` in the app data folder, so a
 //! tab restored after a relaunch can be granted again, and only those files.
 //! The renderer reports the outside tabs it still has (`fs_outside_retain`);
@@ -274,6 +276,23 @@ mod tests {
         assert!(second.reads().0.is_empty());
         let mut third = Grants::load(Some(store), None);
         assert!(third.grant(&file, false).is_err());
+    }
+
+    #[test]
+    fn system_open_requests_authorize_outside_reads() {
+        let dir = temp("opened");
+        fs::write(dir.join("opened.md"), "o").unwrap();
+        fs::write(dir.join("sibling.md"), "s").unwrap();
+        let mut grants = Grants::load(None, Some(PathBuf::from("/nonexistent-home")));
+        let file = dir.join("opened.md");
+        assert!(!crate::files::clipboard::is_drop_granted(&file));
+        crate::files::clipboard::grant_opened(&[file.clone()]);
+        let dropped = crate::files::clipboard::is_drop_granted(&file);
+        assert!(dropped);
+        assert!(grants.grant(&file, dropped).unwrap());
+        let sibling = dir.join("sibling.md");
+        let sibling_dropped = crate::files::clipboard::is_drop_granted(&sibling);
+        assert!(grants.grant(&sibling, sibling_dropped).is_err());
     }
 
     #[test]

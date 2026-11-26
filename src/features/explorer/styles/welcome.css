@@ -125,6 +125,8 @@
   font-weight: 450;
   line-height: 1.06;
   letter-spacing: -0.022em;
+  /* Even line lengths when the title or subtitle wraps; ignored where unsupported. */
+  text-wrap: balance;
 }
 
 .welcome-sub {
@@ -133,6 +135,12 @@
   color: var(--text-2);
   font-size: var(--fs-15);
   line-height: 1.65;
+  text-wrap: balance;
+  /* Chinese has no spaces, so balance alone may split a word ("审变 / 更").
+     keep-all breaks CJK only at punctuation; break-word still wraps an
+     over-long run instead of overflowing. Latin text is unaffected. */
+  word-break: keep-all;
+  overflow-wrap: break-word;
 }
 
 .welcome-actions {

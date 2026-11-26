@@ -13,14 +13,14 @@ import {
   BookOpen,
   Check,
   Code2,
+  FolderSearch,
   Info,
   Minus,
+  PenLine,
   Plus,
   RotateCcw,
   Search,
   SearchX,
-  Shield,
-  ShieldCheck,
   SunMoon,
   X,
   type LucideIcon,
@@ -36,8 +36,8 @@ import { Button } from "@/ui/Button";
 import { IconButton } from "@/ui/IconButton";
 import { TextField } from "@/ui/TextField";
 import { useReducedMotion } from "@/hooks/useMotion";
-import { THEMES } from "@/lib/theme";
-import type { CodeFontId, DocWidth, Language, ThemePreference } from "@/types";
+import { DARK_THEME_IDS, LIGHT_THEME_IDS, THEMES } from "@/lib/theme";
+import type { CodeFontId, DarkThemeId, DocWidth, Language, LightThemeId, ThemeId, ThemePreference } from "@/types";
 import { APP_VERSION } from "@/lib/defaults";
 import { UI_ZOOM_DEFAULT, UI_ZOOM_LEVELS } from "@/lib/uiZoom";
 import { normalizeUiTextSize, UI_TEXT_SIZES, type UiTextSize } from "@/lib/uiTextSize";
@@ -50,7 +50,7 @@ const UI_TEXT_SIZE_LABELS: Record<UiTextSize, TKey> = {
   large: "settings.uiTextSize.large",
 };
 
-type SectionId = "appearance" | "reading" | "code" | "terminal" | "privacy" | "about";
+type SectionId = "appearance" | "code" | "reading" | "editing" | "terminal" | "files" | "about";
 
 interface SearchRow {
   key: string;
@@ -67,26 +67,46 @@ interface SettingsSectionModel {
   rows: SearchRow[];
 }
 
-const SECTION_IDS: SectionId[] = ["appearance", "reading", "code", "terminal", "privacy", "about"];
+const SECTION_IDS: SectionId[] = ["appearance", "code", "reading", "editing", "terminal", "files", "about"];
 
-function Row({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+/** Id of a row's hint; the row's control points at it with aria-describedby. */
+const hintId = (key: string) => "settings-hint-" + key;
+
+interface RowProps {
+  label: string;
+  hint?: string;
+  /** Row key; names the hint element so the control can reference it. */
+  hintKey?: string;
+  children: ReactNode;
+}
+
+function Hint({ hint, hintKey }: { hint?: string; hintKey?: string }) {
+  if (!hint) return null;
+  return (
+    <span className="settings-row__hint" id={hintKey ? hintId(hintKey) : undefined}>
+      {hint}
+    </span>
+  );
+}
+
+function Row({ label, hint, hintKey, children }: RowProps) {
   return (
     <div className="settings-row">
       <div className="settings-row__text">
         <span className="settings-row__label">{label}</span>
-        {hint ? <span className="settings-row__hint">{hint}</span> : null}
+        <Hint hint={hint} hintKey={hintKey} />
       </div>
       <div className="settings-row__control">{children}</div>
     </div>
   );
 }
 
-function Block({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+function Block({ label, hint, hintKey, children }: RowProps) {
   return (
     <div className="settings-block">
       <div className="settings-block__head">
         <span className="settings-row__label">{label}</span>
-        {hint ? <span className="settings-row__hint">{hint}</span> : null}
+        <Hint hint={hint} hintKey={hintKey} />
       </div>
       {children}
     </div>
@@ -101,6 +121,7 @@ function Stepper({
   onChange,
   suffix,
   label,
+  describedBy,
 }: {
   value: number;
   min: number;
@@ -109,10 +130,11 @@ function Stepper({
   onChange: (value: number) => void;
   suffix?: string;
   label: string;
+  describedBy?: string;
 }) {
   const t = useT();
   return (
-    <div className="settings-stepper" role="group" aria-label={label}>
+    <div className="settings-stepper" role="group" aria-label={label} aria-describedby={describedBy}>
       <button
         type="button"
         className="settings-stepper__btn"
@@ -137,10 +159,6 @@ function Stepper({
       </button>
     </div>
   );
-}
-
-function keywordsFor(keys: TKey[], t: (key: TKey, params?: Record<string, string | number>) => string): string[] {
-  return keys.map((key) => t(key));
 }
 
 // Memoized: the shell renders it permanently and would otherwise rebuild every
@@ -206,7 +224,31 @@ export const SettingsModal = memo(function SettingsModal() {
     t("settings.theme.system"),
     t("settings.theme.systemHint"),
     ...THEMES.flatMap((theme) => [t(theme.labelKey), t(theme.descKey)]),
+    t("settings.theme.systemLight"),
+    t("settings.theme.systemDark"),
+    t("settings.theme.systemPairing"),
+    "theme",
+    "dark",
+    "light",
+    "dark mode",
+    "appearance",
+    "color",
+    "主题",
+    "浅色",
+    "深色",
+    "暗色",
+    "亮色",
+    "夜间",
+    "外观",
+    "配色",
   ];
+  // The Follow system thumbnail shows the paired themes; an unknown id keeps
+  // the stylesheet colour.
+  const themeBackground = (id: ThemeId) => THEMES.find((item) => item.id === id)?.background;
+  const themeLabel = (id: ThemeId) => {
+    const theme = THEMES.find((item) => item.id === id);
+    return theme ? t(theme.labelKey) : id;
+  };
 
   const sections: SettingsSectionModel[] = [
     {
@@ -220,7 +262,7 @@ export const SettingsModal = memo(function SettingsModal() {
           hint: t("settings.theme.systemHint"),
           keywords: themeKeywords,
           content: (
-            <Block label={t("settings.theme")} hint={t("settings.theme.systemHint")}>
+            <Block label={t("settings.theme")}>
               <div className="theme-grid" role="group" aria-label={t("settings.theme")}>
                 <button
                   type="button"
@@ -230,8 +272,16 @@ export const SettingsModal = memo(function SettingsModal() {
                   onClick={() => updateSettings({ theme: "system" })}
                 >
                   <span className="theme-card__preview theme-card__preview--system">
-                    <span className="theme-card__half theme-card__half--light" />
-                    <span className="theme-card__half theme-card__half--dark" />
+                    <span
+                      className="theme-card__half theme-card__half--light"
+                      data-preview-theme={settings.systemLightTheme}
+                      style={{ background: themeBackground(settings.systemLightTheme) }}
+                    />
+                    <span
+                      className="theme-card__half theme-card__half--dark"
+                      data-preview-theme={settings.systemDarkTheme}
+                      style={{ background: themeBackground(settings.systemDarkTheme) }}
+                    />
                   </span>
                   <span className="theme-card__name">
                     {t("settings.theme.system")}
@@ -268,23 +318,49 @@ export const SettingsModal = memo(function SettingsModal() {
                   </button>
                 ))}
               </div>
+              {settings.theme === "system" ? (
+                <div className="theme-pairing" role="group" aria-label={t("settings.theme.systemPairing")} data-theme-pairing>
+                  <div className="theme-pairing__item" data-pairing="light">
+                    <span className="theme-pairing__label">{t("settings.theme.systemLight")}</span>
+                    <Segmented<LightThemeId>
+                      size="sm"
+                      aria-label={t("settings.theme.systemLight")}
+                      value={settings.systemLightTheme}
+                      onChange={(systemLightTheme) => updateSettings({ systemLightTheme })}
+                      options={LIGHT_THEME_IDS.map((id) => ({ value: id, label: themeLabel(id) }))}
+                    />
+                  </div>
+                  <div className="theme-pairing__item" data-pairing="dark">
+                    <span className="theme-pairing__label">{t("settings.theme.systemDark")}</span>
+                    <Segmented<DarkThemeId>
+                      size="sm"
+                      aria-label={t("settings.theme.systemDark")}
+                      value={settings.systemDarkTheme}
+                      onChange={(systemDarkTheme) => updateSettings({ systemDarkTheme })}
+                      options={DARK_THEME_IDS.map((id) => ({ value: id, label: themeLabel(id) }))}
+                    />
+                  </div>
+                </div>
+              ) : null}
             </Block>
           ),
         },
         {
-          key: "language",
-          label: t("settings.language"),
-          keywords: [t("settings.language.zh"), t("settings.language.en")],
+          key: "ui-text-size",
+          label: t("settings.uiTextSize"),
+          hint: t("settings.uiTextSize.desc"),
+          keywords: ["text", "font", "size", "small", "large", "文字", "字号", "字体", "大小"],
           content: (
-            <Row label={t("settings.language")}>
-              <Segmented<Language>
-                value={settings.language}
-                onChange={(language) => updateSettings({ language })}
-                options={[
-                  { value: "zh", label: t("settings.language.zh") },
-                  { value: "en", label: t("settings.language.en") },
-                ]}
-              />
+            <Row label={t("settings.uiTextSize")} hint={t("settings.uiTextSize.desc")} hintKey="ui-text-size">
+              <div data-ui-text-size-control>
+                <Segmented<UiTextSize>
+                  aria-label={t("settings.uiTextSize")}
+                  aria-describedby={hintId("ui-text-size")}
+                  value={normalizeUiTextSize(settings.uiTextSize)}
+                  onChange={(uiTextSize) => updateSettings({ uiTextSize })}
+                  options={UI_TEXT_SIZES.map((size) => ({ value: size, label: t(UI_TEXT_SIZE_LABELS[size]) }))}
+                />
+              </div>
             </Row>
           ),
         },
@@ -292,12 +368,14 @@ export const SettingsModal = memo(function SettingsModal() {
           key: "ui-zoom",
           label: t("settings.uiZoom"),
           hint: t("settings.uiZoom.desc"),
-          keywords: ["zoom", "scale", "size", "缩放", "放大", "缩小"],
+          keywords: ["zoom", "scale", "size", "缩放", "放大", "缩小", "比例"],
           content: (
-            <Block label={t("settings.uiZoom")} hint={t("settings.uiZoom.desc")}>
+            <Block label={t("settings.uiZoom")} hint={t("settings.uiZoom.desc")} hintKey="ui-zoom">
               <div className="settings-zoom" data-ui-zoom-control>
                 <Segmented<string>
                   size="sm"
+                  aria-label={t("settings.uiZoom")}
+                  aria-describedby={hintId("ui-zoom")}
                   value={String(settings.uiZoom)}
                   onChange={(value) => updateSettings({ uiZoom: Number(value) })}
                   options={UI_ZOOM_LEVELS.map((level) => ({ value: String(level), label: level + "%" }))}
@@ -314,32 +392,19 @@ export const SettingsModal = memo(function SettingsModal() {
           ),
         },
         {
-          key: "ui-text-size",
-          label: t("settings.uiTextSize"),
-          hint: t("settings.uiTextSize.desc"),
-          keywords: ["text", "font", "size", "small", "large", "文字", "字号", "大小"],
+          key: "language",
+          label: t("settings.language"),
+          keywords: [t("settings.language.zh"), t("settings.language.en"), "language", "语言", "中文", "English"],
           content: (
-            <Row label={t("settings.uiTextSize")} hint={t("settings.uiTextSize.desc")}>
-              <div data-ui-text-size-control>
-                <Segmented<UiTextSize>
-                  value={normalizeUiTextSize(settings.uiTextSize)}
-                  onChange={(uiTextSize) => updateSettings({ uiTextSize })}
-                  options={UI_TEXT_SIZES.map((size) => ({ value: size, label: t(UI_TEXT_SIZE_LABELS[size]) }))}
-                />
-              </div>
-            </Row>
-          ),
-        },
-        {
-          key: "reduce-motion",
-          label: t("settings.reduceMotion"),
-          keywords: keywordsFor(["settings.reduceMotion"], t),
-          content: (
-            <Row label={t("settings.reduceMotion")}>
-              <Switch
-                checked={settings.reduceMotion}
-                onChange={(reduceMotion) => updateSettings({ reduceMotion })}
-                label={t("settings.reduceMotion")}
+            <Row label={t("settings.language")}>
+              <Segmented<Language>
+                aria-label={t("settings.language")}
+                value={settings.language}
+                onChange={(language) => updateSettings({ language })}
+                options={[
+                  { value: "zh", label: t("settings.language.zh") },
+                  { value: "en", label: t("settings.language.en") },
+                ]}
               />
             </Row>
           ),
@@ -348,13 +413,14 @@ export const SettingsModal = memo(function SettingsModal() {
           key: "tab-bar-wrap",
           label: t("settings.tabBarWrap"),
           hint: t("settings.tabBarWrap.desc"),
-          keywords: ["tabs", "wrap", "多行", "换行", "标签"],
+          keywords: ["tabs", "tab bar", "wrap", "多行", "换行", "标签", "标签页", "标签栏"],
           content: (
-            <Row label={t("settings.tabBarWrap")} hint={t("settings.tabBarWrap.desc")}>
+            <Row label={t("settings.tabBarWrap")} hint={t("settings.tabBarWrap.desc")} hintKey="tab-bar-wrap">
               <Switch
                 checked={settings.tabBarMode === "wrap"}
                 onChange={(wrap) => updateSettings({ tabBarMode: wrap ? "wrap" : "scroll" })}
                 label={t("settings.tabBarWrap")}
+                aria-describedby={hintId("tab-bar-wrap")}
               />
             </Row>
           ),
@@ -363,9 +429,9 @@ export const SettingsModal = memo(function SettingsModal() {
           key: "material",
           label: t("settings.material"),
           hint: t("settings.material.desc"),
-          keywords: ["transparency", "opacity", "material"],
+          keywords: ["transparency", "opacity", "translucent", "material", "blur", "透明", "不透明", "半透明", "材质", "毛玻璃"],
           content: (
-            <Block label={t("settings.material")} hint={t("settings.material.desc")}>
+            <Block label={t("settings.material")} hint={t("settings.material.desc")} hintKey="material">
               <div className="settings-slider">
                 <span className="settings-slider__track-wrap">
                   <input
@@ -377,6 +443,7 @@ export const SettingsModal = memo(function SettingsModal() {
                     className="settings-slider__input"
                     style={{ "--settings-fill": materialFill + "%" } as CSSProperties}
                     aria-label={t("settings.material")}
+                    aria-describedby={hintId("material")}
                     aria-valuetext={t("settings.material.value", { value: materialPercent })}
                     onChange={(event) => updateSettings({ materialOpacity: Number(event.target.value) / 100 })}
                   />
@@ -384,6 +451,101 @@ export const SettingsModal = memo(function SettingsModal() {
                 <span className="settings-slider__value">{t("settings.material.value", { value: materialPercent })}</span>
               </div>
             </Block>
+          ),
+        },
+        {
+          key: "reduce-motion",
+          label: t("settings.reduceMotion"),
+          keywords: ["motion", "animation", "animations", "reduce", "动效", "动画", "过渡"],
+          content: (
+            <Row label={t("settings.reduceMotion")}>
+              <Switch
+                checked={settings.reduceMotion}
+                onChange={(reduceMotion) => updateSettings({ reduceMotion })}
+                label={t("settings.reduceMotion")}
+              />
+            </Row>
+          ),
+        },
+      ],
+    },
+    {
+      id: "code",
+      title: t("settings.nav.code"),
+      icon: Code2,
+      rows: [
+        {
+          key: "code-font-size",
+          label: t("settings.codeFontSize"),
+          keywords: ["code", "font", "size", "editor", "代码", "字号", "字体大小", "编辑器"],
+          content: (
+            <Row label={t("settings.codeFontSize")}>
+              <Stepper
+                label={t("settings.codeFontSize")}
+                value={settings.codeFontSize}
+                min={11}
+                max={20}
+                step={1}
+                suffix="px"
+                onChange={(codeFontSize) => updateSettings({ codeFontSize })}
+              />
+            </Row>
+          ),
+        },
+        {
+          key: "code-font-family",
+          label: t("settings.codeFontFamily"),
+          keywords: [
+            t("settings.codeFont.jetbrains"),
+            t("settings.codeFont.system-mono"),
+            t("settings.codeFont.menlo"),
+            "font",
+            "monospace",
+            "typeface",
+            "字体",
+            "等宽",
+          ],
+          content: (
+            <Row label={t("settings.codeFontFamily")}>
+              <Segmented<CodeFontId>
+                aria-label={t("settings.codeFontFamily")}
+                value={settings.codeFontFamily}
+                onChange={(codeFontFamily) => updateSettings({ codeFontFamily })}
+                options={[
+                  { value: "jetbrains", label: t("settings.codeFont.jetbrains") },
+                  { value: "system-mono", label: t("settings.codeFont.system-mono") },
+                  { value: "menlo", label: t("settings.codeFont.menlo") },
+                ]}
+              />
+            </Row>
+          ),
+        },
+        {
+          key: "word-wrap",
+          label: t("settings.wordWrap"),
+          keywords: ["wrap", "word wrap", "soft wrap", "long lines", "换行", "折行", "自动换行"],
+          content: (
+            <Row label={t("settings.wordWrap")}>
+              <Switch
+                checked={settings.wordWrap}
+                onChange={(wordWrap) => updateSettings({ wordWrap })}
+                label={t("settings.wordWrap")}
+              />
+            </Row>
+          ),
+        },
+        {
+          key: "line-numbers",
+          label: t("settings.lineNumbers"),
+          keywords: ["line numbers", "gutter", "行号"],
+          content: (
+            <Row label={t("settings.lineNumbers")}>
+              <Switch
+                checked={settings.lineNumbers}
+                onChange={(lineNumbers) => updateSettings({ lineNumbers })}
+                label={t("settings.lineNumbers")}
+              />
+            </Row>
           ),
         },
       ],
@@ -396,6 +558,7 @@ export const SettingsModal = memo(function SettingsModal() {
         {
           key: "doc-font-size",
           label: t("settings.docFontSize"),
+          keywords: ["document", "markdown", "font", "size", "文档", "字号", "字体大小"],
           content: (
             <Row label={t("settings.docFontSize")}>
               <Stepper
@@ -413,9 +576,11 @@ export const SettingsModal = memo(function SettingsModal() {
         {
           key: "doc-width",
           label: t("settings.docWidth"),
+          keywords: ["width", "narrow", "wide", "full width", "宽度", "窄", "宽", "通栏"],
           content: (
             <Row label={t("settings.docWidth")}>
               <Segmented<DocWidth>
+                aria-label={t("settings.docWidth")}
                 value={settings.docWidth}
                 onChange={(docWidth) => updateSettings({ docWidth })}
                 options={[
@@ -428,16 +593,72 @@ export const SettingsModal = memo(function SettingsModal() {
           ),
         },
         {
+          key: "doc-table-wrap",
+          label: t("settings.docTableWrap"),
+          hint: t("settings.docTableWrap.desc"),
+          keywords: ["wrap", "table", "code block", "scroll", "换行", "表格", "代码块", "横向滚动"],
+          content: (
+            <Row label={t("settings.docTableWrap")} hint={t("settings.docTableWrap.desc")} hintKey="doc-table-wrap">
+              <Switch
+                checked={settings.docTableWrap}
+                onChange={(docTableWrap) => updateSettings({ docTableWrap })}
+                label={t("settings.docTableWrap")}
+                aria-describedby={hintId("doc-table-wrap")}
+              />
+            </Row>
+          ),
+        },
+        {
+          key: "outline",
+          label: t("settings.outline"),
+          keywords: ["outline", "toc", "table of contents", "headings", "大纲", "目录", "标题"],
+          content: (
+            <Row label={t("settings.outline")}>
+              <Switch
+                checked={settings.showOutline}
+                onChange={(showOutline) => updateSettings({ showOutline })}
+                label={t("settings.outline")}
+              />
+            </Row>
+          ),
+        },
+      ],
+    },
+    {
+      id: "editing",
+      title: t("settings.nav.editing"),
+      icon: PenLine,
+      rows: [
+        {
+          key: "editable-text",
+          label: t("edit.editableText"),
+          hint: t("edit.editableTextDesc"),
+          keywords: ["edit", "editing", "editor", "write", "save", "read-only", "readonly", t("edit.save"), "编辑", "只读", "保存", "修改"],
+          content: (
+            <Row label={t("edit.editableText")} hint={t("edit.editableTextDesc")} hintKey="editable-text">
+              <Switch
+                checked={settings.editableText}
+                onChange={(editableText) => updateSettings({ editableText })}
+                label={t("edit.editableText")}
+                aria-describedby={hintId("editable-text")}
+              />
+            </Row>
+          ),
+        },
+        {
           key: "markdown-default-mode",
           label: t("settings.markdownDefaultMode"),
           hint: t("settings.markdownDefaultMode.desc"),
-          keywords: ["markdown", "preview", "edit", "source"],
+          keywords: ["markdown", "md", "preview", "split", "edit", "source", "view", "mode", "预览", "分栏", "编辑", "源码", "视图", "模式"],
           content: (
             <Row
               label={t("settings.markdownDefaultMode")}
               hint={t("settings.markdownDefaultMode.desc")}
+              hintKey="markdown-default-mode"
             >
               <Segmented<"preview" | "split" | "edit">
+                aria-label={t("settings.markdownDefaultMode")}
+                aria-describedby={hintId("markdown-default-mode")}
                 value={settings.markdownDefaultMode}
                 onChange={(markdownDefaultMode) => updateSettings({ markdownDefaultMode })}
                 options={[
@@ -453,112 +674,22 @@ export const SettingsModal = memo(function SettingsModal() {
           key: "markdown-edit-style",
           label: t("settings.markdownEditStyle"),
           hint: t("settings.markdownEditStyle.desc"),
-          keywords: ["markdown", "live", "preview", "plain", "wysiwyg", "obsidian"],
+          keywords: ["markdown", "md", "live", "preview", "plain", "source", "wysiwyg", "obsidian", "源码", "所见即所得", "标记"],
           content: (
-            <Row label={t("settings.markdownEditStyle")} hint={t("settings.markdownEditStyle.desc")}>
+            <Row
+              label={t("settings.markdownEditStyle")}
+              hint={t("settings.markdownEditStyle.desc")}
+              hintKey="markdown-edit-style"
+            >
               <Segmented<"live" | "plain">
+                aria-label={t("settings.markdownEditStyle")}
+                aria-describedby={hintId("markdown-edit-style")}
                 value={settings.markdownEditStyle}
                 onChange={(markdownEditStyle) => updateSettings({ markdownEditStyle })}
                 options={[
                   { value: "live", label: t("settings.markdownEditStyle.live") },
                   { value: "plain", label: t("settings.markdownEditStyle.plain") },
                 ]}
-              />
-            </Row>
-          ),
-        },
-        {
-          key: "outline",
-          label: t("settings.outline"),
-          content: (
-            <Row label={t("settings.outline")}>
-              <Switch
-                checked={settings.showOutline}
-                onChange={(showOutline) => updateSettings({ showOutline })}
-                label={t("settings.outline")}
-              />
-            </Row>
-          ),
-        },
-      ],
-    },
-    {
-      id: "code",
-      title: t("settings.nav.code"),
-      icon: Code2,
-      rows: [
-        {
-          key: "code-font-family",
-          label: t("settings.codeFontFamily"),
-          keywords: [t("settings.codeFont.jetbrains"), t("settings.codeFont.system-mono"), t("settings.codeFont.menlo")],
-          content: (
-            <Row label={t("settings.codeFontFamily")}>
-              <Segmented<CodeFontId>
-                value={settings.codeFontFamily}
-                onChange={(codeFontFamily) => updateSettings({ codeFontFamily })}
-                options={[
-                  { value: "jetbrains", label: t("settings.codeFont.jetbrains") },
-                  { value: "system-mono", label: t("settings.codeFont.system-mono") },
-                  { value: "menlo", label: t("settings.codeFont.menlo") },
-                ]}
-              />
-            </Row>
-          ),
-        },
-        {
-          key: "code-font-size",
-          label: t("settings.codeFontSize"),
-          content: (
-            <Row label={t("settings.codeFontSize")}>
-              <Stepper
-                label={t("settings.codeFontSize")}
-                value={settings.codeFontSize}
-                min={11}
-                max={20}
-                step={1}
-                suffix="px"
-                onChange={(codeFontSize) => updateSettings({ codeFontSize })}
-              />
-            </Row>
-          ),
-        },
-        {
-          key: "word-wrap",
-          label: t("settings.wordWrap"),
-          content: (
-            <Row label={t("settings.wordWrap")}>
-              <Switch
-                checked={settings.wordWrap}
-                onChange={(wordWrap) => updateSettings({ wordWrap })}
-                label={t("settings.wordWrap")}
-              />
-            </Row>
-          ),
-        },
-        {
-          key: "line-numbers",
-          label: t("settings.lineNumbers"),
-          content: (
-            <Row label={t("settings.lineNumbers")}>
-              <Switch
-                checked={settings.lineNumbers}
-                onChange={(lineNumbers) => updateSettings({ lineNumbers })}
-                label={t("settings.lineNumbers")}
-              />
-            </Row>
-          ),
-        },
-        {
-          key: "editable-text",
-          label: t("edit.editableText"),
-          hint: t("edit.editableTextDesc"),
-          keywords: ["edit", "write", "save", "read-only", "editing", t("edit.save")],
-          content: (
-            <Row label={t("edit.editableText")} hint={t("edit.editableTextDesc")}>
-              <Switch
-                checked={settings.editableText}
-                onChange={(editableText) => updateSettings({ editableText })}
-                label={t("edit.editableText")}
               />
             </Row>
           ),
@@ -571,37 +702,15 @@ export const SettingsModal = memo(function SettingsModal() {
       icon: TerminalGlyph,
       rows: [
         {
-          key: "terminal-height",
-          label: t("terminal.title"),
-          hint: t("settings.terminalHint"),
-          keywords: ["height", "resize", t("terminal.hide")],
-          content: (
-            <div className="settings-row">
-              <div className="settings-row__text">
-                <span className="settings-row__hint">{t("settings.terminalHint")}</span>
-              </div>
-              <div className="settings-row__control">
-                <Stepper
-                  label={t("terminal.title")}
-                  value={settings.terminalHeight}
-                  min={180}
-                  max={480}
-                  step={20}
-                  suffix="px"
-                  onChange={(terminalHeight) => updateSettings({ terminalHeight })}
-                />
-              </div>
-            </div>
-          ),
-        },
-        {
           key: "terminal-font-size",
           label: t("settings.terminalFontSize"),
-          keywords: ["font", "size", "字号", "字体"],
+          hint: t("settings.terminalFontSize.desc"),
+          keywords: ["terminal", "shell", "font", "size", "终端", "字号", "字体"],
           content: (
-            <Row label={t("settings.terminalFontSize")}>
+            <Row label={t("settings.terminalFontSize")} hint={t("settings.terminalFontSize.desc")} hintKey="terminal-font-size">
               <Stepper
                 label={t("settings.terminalFontSize")}
+                describedBy={hintId("terminal-font-size")}
                 value={settings.terminalFontSize}
                 min={11}
                 max={20}
@@ -612,20 +721,70 @@ export const SettingsModal = memo(function SettingsModal() {
             </Row>
           ),
         },
+        {
+          key: "terminal-height",
+          label: t("settings.terminalHeight"),
+          hint: t("settings.terminalHeight.desc"),
+          keywords: ["terminal", "height", "panel", "resize", t("terminal.hide"), "终端", "高度", "面板"],
+          content: (
+            <Row label={t("settings.terminalHeight")} hint={t("settings.terminalHeight.desc")} hintKey="terminal-height">
+              <Stepper
+                label={t("settings.terminalHeight")}
+                describedBy={hintId("terminal-height")}
+                value={settings.terminalHeight}
+                min={180}
+                max={480}
+                step={20}
+                suffix="px"
+                onChange={(terminalHeight) => updateSettings({ terminalHeight })}
+              />
+            </Row>
+          ),
+        },
       ],
     },
     {
-      id: "privacy",
-      title: t("settings.nav.privacy"),
-      icon: Shield,
+      id: "files",
+      title: t("settings.nav.files"),
+      icon: FolderSearch,
       rows: [
+        {
+          key: "auto-refresh",
+          label: t("settings.autoRefresh"),
+          hint: t("settings.autoRefresh.desc"),
+          keywords: [t("watch.updated"), "watch", "refresh", "reload", "external", "disk", "监听", "刷新", "重新加载", "外部"],
+          content: (
+            <Row label={t("settings.autoRefresh")} hint={t("settings.autoRefresh.desc")} hintKey="auto-refresh">
+              <Switch
+                checked={settings.autoRefresh}
+                onChange={(autoRefresh) => updateSettings({ autoRefresh })}
+                label={t("settings.autoRefresh")}
+                aria-describedby={hintId("auto-refresh")}
+              />
+            </Row>
+          ),
+        },
+        {
+          key: "show-ignored",
+          label: t("settings.showIgnored"),
+          keywords: [t("settings.ignored"), "ignored", "hidden", "show", "gitignore", "忽略", "隐藏", "显示"],
+          content: (
+            <Row label={t("settings.showIgnored")}>
+              <Switch
+                checked={settings.showIgnored}
+                onChange={(showIgnored) => updateSettings({ showIgnored })}
+                label={t("settings.showIgnored")}
+              />
+            </Row>
+          ),
+        },
         {
           key: "ignored",
           label: t("settings.ignored"),
           hint: t("settings.ignored.desc"),
-          keywords: [t("settings.showIgnored")],
+          keywords: [t("settings.showIgnored"), "ignore", "exclude", "hidden", "gitignore", "node_modules", "忽略", "排除", "隐藏"],
           content: (
-            <Block label={t("settings.ignored")} hint={t("settings.ignored.desc")}>
+            <Block label={t("settings.ignored")} hint={t("settings.ignored.desc")} hintKey="ignored">
               <textarea
                 id="ignore-patterns"
                 ref={ignoreRef}
@@ -633,8 +792,9 @@ export const SettingsModal = memo(function SettingsModal() {
                 value={ignoreText}
                 rows={3}
                 spellCheck={false}
-                placeholder={t("settings.ignored.desc")}
+                placeholder={t("settings.ignored.placeholder")}
                 aria-label={t("settings.ignored")}
+                aria-describedby={hintId("ignored")}
                 onChange={(event) => {
                   const value = event.target.value;
                   setIgnoreText(value);
@@ -655,48 +815,6 @@ export const SettingsModal = memo(function SettingsModal() {
             </Block>
           ),
         },
-        {
-          key: "show-ignored",
-          label: t("settings.showIgnored"),
-          keywords: [t("settings.ignored")],
-          content: (
-            <Row label={t("settings.showIgnored")}>
-              <Switch
-                checked={settings.showIgnored}
-                onChange={(showIgnored) => updateSettings({ showIgnored })}
-                label={t("settings.showIgnored")}
-              />
-            </Row>
-          ),
-        },
-        {
-          key: "auto-refresh",
-          label: t("settings.autoRefresh"),
-          hint: t("settings.autoRefresh.desc"),
-          keywords: [t("watch.updated"), "watch", "refresh", "external"],
-          content: (
-            <Row label={t("settings.autoRefresh")} hint={t("settings.autoRefresh.desc")}>
-              <Switch
-                checked={settings.autoRefresh}
-                onChange={(autoRefresh) => updateSettings({ autoRefresh })}
-                label={t("settings.autoRefresh")}
-              />
-            </Row>
-          ),
-        },
-        {
-          key: "read-only-note",
-          label: t("status.readOnly"),
-          keywords: [t("app.tagline")],
-          content: (
-            <div className="settings-note" role="note">
-              <LineIcon icon={ShieldCheck} size={14} aria-hidden="true" />
-              <span>
-                <strong>{t("status.readOnly")}</strong> · {t("app.tagline")}
-              </span>
-            </div>
-          ),
-        },
       ],
     },
     {
@@ -707,7 +825,7 @@ export const SettingsModal = memo(function SettingsModal() {
         {
           key: "about",
           label: t("settings.about"),
-          keywords: [APP_VERSION, t("settings.version"), t("settings.reset"), t("settings.resetDesc"), "Lume"],
+          keywords: [APP_VERSION, t("settings.version"), t("settings.reset"), t("settings.resetDesc"), "Lume", "version", "about", "reset", "defaults", "版本", "关于", "重置", "恢复默认"],
           content: (
             <div className="settings-about">
               <div className="settings-about__brand">
@@ -717,16 +835,19 @@ export const SettingsModal = memo(function SettingsModal() {
                 <div>
                   <div className="settings-about__name">Lume</div>
                   <div className="settings-about__meta">
-                    {t("settings.version")} {APP_VERSION} · {t("status.readOnly")}
+                    {t("settings.version")} {APP_VERSION}
                   </div>
                   <p className="settings-about__tagline">{t("app.tagline")}</p>
                 </div>
               </div>
               <div className="settings-about__footer">
-                <p className="settings-row__hint">{t("settings.resetDesc")}</p>
+                <p className="settings-row__hint" id={hintId("reset")}>
+                  {t("settings.resetDesc")}
+                </p>
                 <Button
                   variant="ghost"
                   size="sm"
+                  aria-describedby={hintId("reset")}
                   onClick={() => {
                     void (async () => {
                       if (await confirm(t("settings.resetConfirm"))) resetSettings();

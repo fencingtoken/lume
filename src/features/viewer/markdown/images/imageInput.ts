@@ -97,22 +97,37 @@ function hasFiles(event: DragEvent): boolean {
 }
 
 /**
- * Whether the system pasteboard held file entries when Lume last looked
+ * Whether the system pasteboard declared file URLs when Lume last looked
  * (window focus, i.e. right after a Finder ⌘C). It only decides whether a
  * paste asks the pasteboard; that answer is re-read at paste time, so a stale
- * hint costs one IPC round trip and the text is still pasted.
+ * hint (or file URLs of folders) costs one IPC round trip and the text is
+ * still pasted.
+ *
+ * The hint is a peek: changeCount and type list, never the pasteboard data.
+ * Reading the data on focus stalled the main thread (and WKWebView painting)
+ * when another app had just copied a lot of text or provides its data lazily.
  */
 let pasteboardHasFiles = false;
+let pasteboardChange: number | null = null;
+let peeking = false;
 let hintInstalled = false;
 
 function refreshPasteboardHint(): void {
+  if (peeking) return;
+  peeking = true;
   void api
-    .osClipboardRead()
-    .then((board) => {
-      pasteboardHasFiles = board.files.some((file) => file.kind === "file");
+    .osClipboardPeek()
+    .then((peek) => {
+      if (peek.changeCount !== null && peek.changeCount === pasteboardChange) return;
+      pasteboardChange = peek.changeCount;
+      pasteboardHasFiles = peek.files;
     })
     .catch(() => {
+      pasteboardChange = null;
       pasteboardHasFiles = false;
+    })
+    .finally(() => {
+      peeking = false;
     });
 }
 

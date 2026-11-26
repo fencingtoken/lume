@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { useAppStore } from "@/store/appStore";
 import { isTauri } from "@/lib/platform";
 import { zoomInterface } from "@/app/hooks/useUiZoom";
+import { runCliCommand } from "@/features/command/commands";
 
 /** Routes native macOS menu commands (and the browser mock's) to the store. */
 export function useNativeMenu(): void {
@@ -62,6 +63,12 @@ export function useNativeMenu(): void {
           break;
         case "zoom-reset":
           zoomInterface("reset");
+          break;
+        case "cli-install":
+          void runCliCommand("install");
+          break;
+        case "cli-uninstall":
+          void runCliCommand("uninstall");
           break;
         default:
           break;

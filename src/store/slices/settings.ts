@@ -18,8 +18,9 @@ export const createSettingsSlice: StateCreator<AppState, [], [], SettingsSlice> 
     schedulePersist();
   },
 
+  // Restores every setting except the interface language.
   resetSettings() {
-    set({ settings: DEFAULT_SETTINGS });
+    set((state) => ({ settings: { ...DEFAULT_SETTINGS, language: state.settings.language } }));
     schedulePersist();
   },
 });

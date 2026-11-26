@@ -420,6 +420,29 @@
   color: var(--text-3);
 }
 
+/* Follow-system pairing: shown under the theme cards while "Follow system" is chosen. */
+.theme-pairing {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 24px;
+  margin-top: 2px;
+}
+
+.theme-pairing__item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.theme-pairing__label {
+  font-size: var(--fs-12);
+  line-height: 1.5;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
 /* ---------- material transparency slider ---------- */
 
 .settings-zoom {
@@ -524,31 +547,6 @@
   border-color: var(--accent);
   outline: none;
   box-shadow: 0 0 0 3px var(--accent-soft);
-}
-
-.settings-note {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  margin-top: 4px;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: rgb(var(--bg-rgb) / 0.35);
-  color: var(--text-2);
-  font-size: var(--fs-12);
-  line-height: 1.5;
-}
-
-.settings-note svg {
-  flex: 0 0 auto;
-  margin-top: 1px;
-  color: var(--text-3);
-}
-
-.settings-note strong {
-  font-weight: 600;
-  color: var(--text);
 }
 
 /* ---------- about ---------- */
