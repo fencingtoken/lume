@@ -476,6 +476,10 @@
   border-radius: 6px;
   color: var(--text-2);
   font-size: var(--fs-12);
+  /* Whole-pixel line box (14 / 16 / 18px across interface text sizes) whose
+     parity matches the fixed 24px / 20px item, so the label is centered on a
+     whole pixel instead of inheriting body's 1.45 (17.4px / 15.95px). */
+  line-height: calc(2 * var(--fs-12) - 8px);
   font-weight: 500;
   transition:
     background var(--motion-base) var(--motion-ease-standard),
@@ -492,6 +496,7 @@
   height: 20px;
   padding: 0 7px;
   font-size: var(--fs-11);
+  line-height: calc(2 * var(--fs-11) - 6px);
 }
 
 .lm-segmented__item:hover {
