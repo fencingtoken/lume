@@ -12,6 +12,9 @@ import "../styles/shell.css";
 import "../styles/settings.css";
 import "../styles/overlays.css";
 import App from "./App";
+import { installMotionPause } from "@/lib/motion";
+
+installMotionPause();
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>

@@ -51,7 +51,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoRefresh: true,
   editableText: true,
   markdownDefaultMode: "preview",
+  markdownEditStyle: "live",
   uiZoom: 100,
+  uiTextSize: "standard",
   terminalFontSize: 13,
 };
 

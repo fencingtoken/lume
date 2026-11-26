@@ -40,8 +40,15 @@ import { THEMES } from "@/lib/theme";
 import type { CodeFontId, DocWidth, Language, ThemePreference } from "@/types";
 import { APP_VERSION } from "@/lib/defaults";
 import { UI_ZOOM_DEFAULT, UI_ZOOM_LEVELS } from "@/lib/uiZoom";
+import { normalizeUiTextSize, UI_TEXT_SIZES, type UiTextSize } from "@/lib/uiTextSize";
 import { LineIcon } from "@/ui/icon";
 import { TerminalGlyph } from "@/features/terminal/TerminalGlyph";
+
+const UI_TEXT_SIZE_LABELS: Record<UiTextSize, TKey> = {
+  small: "settings.uiTextSize.small",
+  standard: "settings.uiTextSize.standard",
+  large: "settings.uiTextSize.large",
+};
 
 type SectionId = "appearance" | "reading" | "code" | "terminal" | "privacy" | "about";
 
@@ -307,6 +314,23 @@ export const SettingsModal = memo(function SettingsModal() {
           ),
         },
         {
+          key: "ui-text-size",
+          label: t("settings.uiTextSize"),
+          hint: t("settings.uiTextSize.desc"),
+          keywords: ["text", "font", "size", "small", "large", "文字", "字号", "大小"],
+          content: (
+            <Row label={t("settings.uiTextSize")} hint={t("settings.uiTextSize.desc")}>
+              <div data-ui-text-size-control>
+                <Segmented<UiTextSize>
+                  value={normalizeUiTextSize(settings.uiTextSize)}
+                  onChange={(uiTextSize) => updateSettings({ uiTextSize })}
+                  options={UI_TEXT_SIZES.map((size) => ({ value: size, label: t(UI_TEXT_SIZE_LABELS[size]) }))}
+                />
+              </div>
+            </Row>
+          ),
+        },
+        {
           key: "reduce-motion",
           label: t("settings.reduceMotion"),
           keywords: keywordsFor(["settings.reduceMotion"], t),
@@ -413,12 +437,31 @@ export const SettingsModal = memo(function SettingsModal() {
               label={t("settings.markdownDefaultMode")}
               hint={t("settings.markdownDefaultMode.desc")}
             >
-              <Segmented<"preview" | "edit">
+              <Segmented<"preview" | "split" | "edit">
                 value={settings.markdownDefaultMode}
                 onChange={(markdownDefaultMode) => updateSettings({ markdownDefaultMode })}
                 options={[
                   { value: "preview", label: t("settings.markdownDefaultMode.preview") },
+                  { value: "split", label: t("settings.markdownDefaultMode.split") },
                   { value: "edit", label: t("settings.markdownDefaultMode.edit") },
+                ]}
+              />
+            </Row>
+          ),
+        },
+        {
+          key: "markdown-edit-style",
+          label: t("settings.markdownEditStyle"),
+          hint: t("settings.markdownEditStyle.desc"),
+          keywords: ["markdown", "live", "preview", "plain", "wysiwyg", "obsidian"],
+          content: (
+            <Row label={t("settings.markdownEditStyle")} hint={t("settings.markdownEditStyle.desc")}>
+              <Segmented<"live" | "plain">
+                value={settings.markdownEditStyle}
+                onChange={(markdownEditStyle) => updateSettings({ markdownEditStyle })}
+                options={[
+                  { value: "live", label: t("settings.markdownEditStyle.live") },
+                  { value: "plain", label: t("settings.markdownEditStyle.plain") },
                 ]}
               />
             </Row>

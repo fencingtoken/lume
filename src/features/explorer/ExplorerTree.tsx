@@ -11,6 +11,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
+import { flushSync } from "react-dom";
 import clsx from "clsx";
 import {
   Check,
@@ -35,12 +36,25 @@ import { translate, useT } from "@/i18n";
 import { api, copyText, revealPath } from "@/lib/ipc";
 import { baseName, dirName } from "@/lib/path";
 import { isModPressed, isTauri, shortcut } from "@/lib/platform";
+import { UI_TEXT_SIZE_EVENT } from "@/lib/uiTextSize";
+import { useSystemPasteable } from "@/features/file-ops/useSystemPasteable";
 import { clipboardItemFor, useAppStore } from "@/store/appStore";
 import { Button } from "@/ui/Button";
 import { EmptyState } from "@/ui/EmptyState";
 import { Menu, type MenuEntry } from "@/ui/Menu";
 import { FileTypeIcon } from "@/ui/FileTypeIcon";
-import { MOTION, useReducedMotion } from "@/hooks/useMotion";
+import { useReducedMotion } from "@/hooks/useMotion";
+import { EASE, MOTION, waitForAnimations } from "@/lib/motion";
+import {
+  anchorShift,
+  clampTo,
+  DEFAULT_ROW_HEIGHT,
+  parseRowHeight,
+  renderIndices,
+  rowWindow,
+  scrollWindow,
+  type RowWindow,
+} from "./virtualRows";
 import {
   buildGitStatusIndex,
   GIT_STATUS_BADGE,
@@ -61,54 +75,203 @@ import { LineIcon } from "@/ui/icon";
 import { ACTION_ICON } from "@/ui/actionIcons";
 
 const EMPTY_PATHS: string[] = [];
-const GUIDE_WIDTH = 14;
 
 type DirEntry =
   | { status: "loading" }
   | { status: "ready"; nodes: FileNode[] }
   | { status: "error"; message: string };
 
+type RowBase = { key: string; depth: number; index: number; setSize: number };
 type Row =
-  | { type: "node"; key: string; node: FileNode; depth: number; index: number }
-  | { type: "loading"; key: string; depth: number; rel: string; index: number }
-  | { type: "error"; key: string; depth: number; rel: string; message: string; index: number }
-  | { type: "empty"; key: string; depth: number; rel: string; index: number };
+  | (RowBase & { type: "node"; node: FileNode })
+  | (RowBase & { type: "loading"; rel: string })
+  | (RowBase & { type: "error"; rel: string; message: string })
+  | (RowBase & { type: "empty"; rel: string });
 
-/** The folder in `roots` that strictly contains `path`, if any. */
-function ancestorIn(path: string, roots: ReadonlyMap<string, unknown>): string | null {
-  if (roots.size === 0) return null;
-  for (const root of roots.keys()) {
-    if (path.startsWith(root + "/")) return root;
+/**
+ * Virtualization and motion model (docs/MOTION.md, "File tree"). Row i sits at
+ * y = i x rowHeight; a toggle is one store commit, and the motion is derived
+ * from how row indices change between the two lists:
+ * - rows that keep their key slide (WAAPI `translate`) from the old y to the new;
+ * - new rows on screen fade/rise in (top-down);
+ * - removed rows that were on screen stay in the render list, fade out
+ *   (bottom-up) and drop in one commit once their exit finishes.
+ */
+interface Transition {
+  id: number;
+  rows: Row[];
+  index: ReadonlyMap<string, number>;
+  prevIndex: ReadonlyMap<string, number>;
+  /** Tree-relative y of leaving rows in the previous commit. */
+  prevLeavingY: ReadonlyMap<string, number>;
+  /** Tree-relative viewport top before the change, and the anchoring shift. */
+  viewTop: number;
+  shift: number;
+  animated: boolean;
+  /** The change carried the user's toggle, so the intent is spent. */
+  consumed: boolean;
+  leaving: LeavingRow[];
+  /** Entering keys -> top-down stagger slot. */
+  entering: ReadonlyMap<string, number>;
+  /** Keys rendered outside the window because they slide on or off screen. */
+  keep: string[];
+}
+
+interface LeavingRow {
+  row: Row;
+  y: number;
+  /** Bottom-up stagger slot; -1 for a row already fading from an earlier toggle. */
+  slot: number;
+}
+
+/** A user toggle waiting for the rows it changes. */
+interface ToggleIntent {
+  path: string;
+  expires: number;
+}
+
+interface ViewMetrics {
+  /** Tree-relative y of the viewport's top edge (negative: tree starts below it). */
+  top: number;
+  height: number;
+  /** Scroller distance to its bottom: a removal larger than this clamps scrollTop. */
+  slack: number;
+}
+
+/** A listing can still be in flight when the folder opens; its rows animate if they land in time. */
+const INTENT_TTL_MS = 1500;
+const TYPEAHEAD_RESET_MS = 700;
+/** WAAPI ids: one slide (`translate`) and one presence (opacity/transform) per row. */
+const SLIDE_ID = "explorer-row-slide";
+const PRESENCE_ID = "explorer-row-presence";
+const slideSpans = new WeakMap<Animation, { from: number; to: number }>();
+/** Exit animations, so a row that turns around mid-exit can be found. */
+const leaveAnimations = new WeakSet<Animation>();
+
+function animationsOf(element: Element, id: string): Animation[] {
+  return element.getAnimations().filter((animation) => animation.id === id);
+}
+
+/** Current slide offset of a row, so a new slide continues from what is on screen. */
+function slideOffset(element: Element): number {
+  for (const animation of animationsOf(element, SLIDE_ID)) {
+    const span = slideSpans.get(animation);
+    const progress = animation.effect?.getComputedTiming().progress;
+    if (span && progress !== null && progress !== undefined) return span.from + (span.to - span.from) * progress;
   }
-  return null;
+  return 0;
 }
 
-/** WAAPI id of the FLIP slide, so the next toggle can cancel a running one. */
-const TREE_SLIDE_ID = "explorer-tree-slide";
-
-function rowElement(container: HTMLElement, rel: string): HTMLElement | null {
-  return container.querySelector<HTMLElement>('[data-rel="' + CSS.escape(rel) + '"]');
+function playSlide(element: HTMLElement, from: number, to: number): Animation | null {
+  for (const animation of animationsOf(element, SLIDE_ID)) animation.cancel();
+  if (Math.abs(from) < 0.5 && Math.abs(to) < 0.5) return null;
+  const animation = element.animate(
+    [{ translate: "0 " + from + "px" }, { translate: "0 " + to + "px" }],
+    { duration: MOTION.treeSlide, easing: EASE.emphasized, id: SLIDE_ID },
+  );
+  slideSpans.set(animation, { from, to });
+  return animation;
 }
 
-/** Row height and how many rows fit in the tree viewport (plus a partial one). */
-function viewportRows(container: HTMLElement | null): { rowHeight: number; count: number } | null {
-  const sample = container?.querySelector<HTMLElement>(".explorer-row[data-rel]");
-  if (!container || !sample || sample.offsetHeight === 0) return null;
-  return {
-    rowHeight: sample.offsetHeight,
-    count: Math.ceil(container.clientHeight / sample.offsetHeight) + 1,
+/**
+ * Entrance (open) or exit of one row. Interrupting turns around from the
+ * current opacity without a stagger delay, so a re-click reads at once.
+ */
+function playPresence(element: HTMLElement, open: boolean, slot: number): Animation | null {
+  let from = open ? 0 : 1;
+  let delaySlot = slot;
+  const running = animationsOf(element, PRESENCE_ID);
+  if (running.length > 0) {
+    from = Number.parseFloat(getComputedStyle(element).opacity) || 0;
+    delaySlot = 0;
+    for (const animation of running) animation.cancel();
+  }
+  const distance = open ? 1 - from : from;
+  if (distance < 0.02) return null;
+  const base = open ? MOTION.treeEnter : MOTION.treeLeave;
+  const step = open ? MOTION.treeEnterStep : MOTION.treeLeaveStep;
+  const keyframes = open
+    ? [{ opacity: from, transform: from === 0 ? "translateY(5px) scale(0.997)" : "none" }, { opacity: 1, transform: "none" }]
+    : [{ opacity: from, transform: "none" }, { opacity: 0, transform: "translateY(-4px)" }];
+  return element.animate(keyframes, {
+    duration: Math.max(MOTION.treeEnterStep, base * distance),
+    delay: Math.min(delaySlot, MOTION.staggerCap) * step,
+    easing: open ? EASE.emphasized : EASE.standard,
+    fill: open ? "backwards" : "both",
+    id: PRESENCE_ID,
+  });
+}
+
+/**
+ * The motion plan for `rows` replacing `previous.rows`, computed during render
+ * so the leaving rows are part of the very commit that removes them.
+ */
+function deriveTransition(
+  previous: Transition,
+  rows: Row[],
+  index: ReadonlyMap<string, number>,
+  intent: ToggleIntent | null,
+  view: ViewMetrics,
+  rowHeight: number,
+  reduced: boolean,
+): Transition {
+  const shift = anchorShift(previous.rows, index, rows.length, view.top, rowHeight);
+  const prevLeavingY = new Map(previous.leaving.map((item) => [item.row.key, item.y] as const));
+  const base: Transition = {
+    id: previous.id + 1,
+    rows,
+    index,
+    prevIndex: previous.index,
+    prevLeavingY,
+    viewTop: view.top,
+    shift,
+    animated: false,
+    consumed: false,
+    leaving: [],
+    entering: new Map(),
+    keep: [],
   };
-}
-
-/** Index of a folder row and the end (exclusive) of its visible subtree. */
-function subtreeRange(list: readonly Row[], path: string): { start: number; end: number } | null {
-  const key = "n:" + path;
-  const start = list.findIndex((row) => row.key === key);
-  if (start < 0) return null;
-  const depth = list[start].depth;
-  let end = start + 1;
-  while (end < list.length && list[end].depth > depth) end += 1;
-  return { start, end };
+  // Only a user toggle moves; refreshes, expand-all and reduced motion are instant.
+  // A list of the same length is the toggle's spinner commit, not its rows.
+  const live = intent !== null && intent.expires > performance.now();
+  if (reduced || !live || view.height <= 0 || rows.length === previous.rows.length) {
+    return { ...base, consumed: live && rows.length !== previous.rows.length };
+  }
+  const top = view.top;
+  const bottom = top + view.height;
+  const newTop = top + shift;
+  const newBottom = newTop + view.height;
+  // Removing more than the scroller can absorb clamps scrollTop: rows past the
+  // new end would hold the old scroll height and jump when they drop.
+  const clamps = (previous.rows.length - rows.length) * rowHeight > view.slack + 0.5;
+  const newEnd = rows.length * rowHeight;
+  const leaving: LeavingRow[] = [];
+  for (const item of previous.leaving) {
+    if (!index.has(item.row.key)) leaving.push({ row: item.row, y: item.y + shift, slot: -1 });
+  }
+  const keep = previous.keep.filter((key) => index.has(key));
+  const fresh: LeavingRow[] = [];
+  const firstOld = Math.max(0, Math.floor(top / rowHeight));
+  const lastOld = Math.min(previous.rows.length, Math.ceil(bottom / rowHeight));
+  for (let old = firstOld; old < lastOld; old += 1) {
+    const row = previous.rows[old];
+    const next = index.get(row.key);
+    if (next === undefined) {
+      const y = old * rowHeight + shift;
+      if (!clamps || y + rowHeight <= newEnd) fresh.push({ row, y, slot: 0 });
+    } else if ((next + 1) * rowHeight <= newTop || next * rowHeight >= newBottom) {
+      keep.push(row.key);
+    }
+  }
+  fresh.forEach((item, position) => (item.slot = fresh.length - 1 - position));
+  const entering = new Map<string, number>();
+  const firstNew = Math.max(0, Math.floor(newTop / rowHeight));
+  const lastNew = Math.min(rows.length, Math.ceil(newBottom / rowHeight));
+  for (let next = firstNew; next < lastNew; next += 1) {
+    const key = rows[next].key;
+    if (!previous.index.has(key)) entering.set(key, entering.size);
+  }
+  return { ...base, animated: true, consumed: true, leaving: [...leaving, ...fresh], entering, keep };
 }
 
 const ROOT_SKELETON = [
@@ -151,6 +314,11 @@ interface ExplorerTreeProps {
   onMove?: (target: FileOpTarget) => void;
   /** Move a file or folder to the system Trash. */
   onDelete?: (target: FileOpTarget) => void;
+  /**
+   * The tree sits in a scroller shared with other roots (multi-root groups):
+   * the closest [data-tree-scroller] ancestor scrolls it, not the tree itself.
+   */
+  sharedScroller?: boolean;
 }
 
 function fileOpTargetOf(node: FileNode): FileOpTarget {
@@ -172,7 +340,7 @@ function nodeKey(node: FileNode): string {
 
 /** Row callbacks; one stable object per tree so memoised rows never re-render for them. */
 interface NodeRowHandlers {
-  mouseDown: () => void;
+  mouseDown: (event: ReactMouseEvent<HTMLDivElement>) => void;
   click: (node: FileNode) => void;
   doubleClick: (node: FileNode) => void;
   contextMenu: (event: ReactMouseEvent<HTMLDivElement>, node: FileNode) => void;
@@ -182,16 +350,20 @@ interface NodeRowProps {
   node: FileNode;
   index: number;
   depth: number;
-  /** Stagger slot for the entrance (top-down) or the exit (bottom-up). */
-  motionIndex: number;
+  /** Tree-relative top in px (index x row height, or a leaving row's last place). */
+  y: number;
+  setSize: number;
+  /** 1-based position among the folder's children. */
+  posInSet: number;
   open: boolean;
   loading: boolean;
-  reveal: boolean;
   /**
-   * A leaving copy of a row whose folder just collapsed: drawn for the exit
-   * fade only, so it carries no id, index, path or treeitem role.
+   * A row whose folder just collapsed, kept for its exit only: no index,
+   * path or treeitem role, hidden from assistive tech and the pointer.
    */
-  ghost?: boolean;
+  leaving: boolean;
+  /** The roving tab stop: the one row with tabIndex 0. */
+  tabStop: boolean;
   selected: boolean;
   compareSelected: boolean;
   focused: boolean;
@@ -206,17 +378,19 @@ interface NodeRowProps {
 /**
  * One file or folder row. Every prop is a primitive or a stable reference, so a
  * tab switch, a git refresh or a silent listing refresh re-renders only the
- * rows whose state changed instead of every row of a large tree.
+ * rows whose state changed; a toggle re-renders only rows whose y changed.
  */
 const NodeRow = memo(function NodeRow({
   node,
   index,
   depth,
-  motionIndex,
+  y,
+  setSize,
+  posInSet,
   open,
   loading,
-  reveal,
-  ghost = false,
+  leaving,
+  tabStop,
   selected,
   compareSelected,
   focused,
@@ -229,13 +403,21 @@ const NodeRow = memo(function NodeRow({
   const isDir = node.kind === "dir";
   return (
     <div
-      id={ghost ? undefined : "explorer-row-" + index}
-      data-index={ghost ? undefined : index}
-      data-rel={ghost ? undefined : node.relPath}
-      role={ghost ? undefined : "treeitem"}
-      aria-level={depth + 1}
-      aria-expanded={isDir ? open : undefined}
-      aria-selected={selected}
+      data-key={nodeKey(node)}
+      data-y={y}
+      data-leaving={leaving ? "true" : undefined}
+      data-index={leaving ? undefined : index}
+      data-rel={leaving ? undefined : node.relPath}
+      data-path={leaving ? undefined : node.path}
+      data-kind={leaving ? undefined : node.kind}
+      role={leaving ? undefined : "treeitem"}
+      aria-hidden={leaving ? true : undefined}
+      aria-level={leaving ? undefined : depth + 1}
+      aria-setsize={leaving ? undefined : setSize}
+      aria-posinset={leaving ? undefined : posInSet}
+      aria-expanded={isDir && !leaving ? open : undefined}
+      aria-selected={leaving ? undefined : selected}
+      tabIndex={leaving ? undefined : tabStop ? 0 : -1}
       title={node.name}
       className={clsx(
         "explorer-row",
@@ -244,10 +426,9 @@ const NodeRow = memo(function NodeRow({
         compareSelected && "is-compare-selected",
         focused && "is-focused",
         node.hidden && "is-hidden-file",
-        reveal && "is-revealing",
-        ghost && "is-leaving",
+        leaving && "is-leaving",
       )}
-      style={{ "--motion-index": motionIndex } as CSSProperties}
+      style={{ top: y } as CSSProperties}
       onMouseDown={handlers.mouseDown}
       onClick={() => handlers.click(node)}
       onDoubleClick={() => handlers.doubleClick(node)}
@@ -328,6 +509,7 @@ export function ExplorerTree({
   onRename,
   onMove,
   onDelete,
+  sharedScroller = false,
 }: ExplorerTreeProps) {
   const t = useT();
   // Multi-root groups render one tree per root; each tree lists its own root.
@@ -378,41 +560,28 @@ export function ExplorerTree({
   const [keyboardFocus, setKeyboardFocus] = useState(false);
   // `node === null` is the tree background / root area: its menu only offers Paste.
   const [menu, setMenu] = useState<{ x: number; y: number; node: FileNode | null } | null>(null);
+  // Files or an image copied in another app (Finder ⌘C) also enable Paste.
+  const systemPaste = useSystemPasteable(menu !== null);
   const [copied, setCopied] = useState(false);
-  // Transient motion bookkeeping (docs/MOTION.md, "File tree"). The store is
-  // always updated at once, so keyboard navigation never waits on motion.
-  // `revealing`: folder -> how many rows below it are on screen; those rows
-  //   run the entrance, the rest mount still.
-  // `ghosts`: folder -> leaving copies of its on-screen descendants, drawn in a
-  //   zero-height layer under the folder until one commit drops them.
+  // Virtualization and motion (docs/MOTION.md, "File tree"). The store is
+  // always updated at once, so keyboard navigation never waits on motion;
+  // rows are placed from their index and motion is derived from index changes.
   const reducedMotion = useReducedMotion();
-  const [revealing, setRevealing] = useState<ReadonlyMap<string, number>>(() => new Map());
-  const [ghosts, setGhosts] = useState<ReadonlyMap<string, readonly Row[]>>(() => new Map());
-  const ghostTimers = useRef(new Map<string, number>());
-  // On-screen tops of the rows a toggle is about to move, keyed by relPath;
-  // the layout effect below plays them as one transform-only FLIP slide.
-  const pendingSlide = useRef(new Map<string, number>());
-
   const containerRef = useRef<HTMLDivElement>(null);
+  const spacerRef = useRef<HTMLDivElement>(null);
   const generation = useRef(0);
   const copiedTimer = useRef<number | null>(null);
-  const revealTimers = useRef(new Map<string, number>());
-  // Folders the user just expanded whose directory listing is still in flight.
-  // Their reveal and slide run once, in the commit that mounts the children.
-  const pendingReveals = useRef(new Set<string>());
-  const markRevealingRef = useRef<(path: string) => void>(() => {});
+  // A user toggle whose rows have not changed yet (its listing may be in flight).
+  const intentRef = useRef<ToggleIntent | null>(null);
+  // Ends the wait for the previous toggle's exits when a new one starts.
+  const settleRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     const current = generation.current;
-    const reveals = revealTimers.current;
-    const leaving = ghostTimers.current;
     return () => {
       if (generation.current === current) generation.current += 1;
       if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current);
-      for (const timer of reveals.values()) window.clearTimeout(timer);
-      for (const timer of leaving.values()) window.clearTimeout(timer);
-      reveals.clear();
-      leaving.clear();
+      settleRef.current?.abort();
     };
   }, []);
 
@@ -436,11 +605,6 @@ export function ExplorerTree({
         }
         return next ?? previous;
       });
-      for (const { rel } of updates) {
-        // A folder opened before its listing arrived: its rows mount in this
-        // commit, so the entrance and the slide of the rows below start here.
-        if (pendingReveals.current.delete(rel)) markRevealingRef.current(rel);
-      }
     },
     [],
   );
@@ -592,20 +756,20 @@ export function ExplorerTree({
       if (!entry || entry.status === "loading") {
         // Nested folders keep their row and show an inline spinner instead of
         // inserting skeleton rows that get replaced (which read as a flash).
-        if (rel === "") output.push({ type: "loading", key: "loading:" + rel, depth, rel, index: 0 });
+        if (rel === "") output.push({ type: "loading", key: "loading:" + rel, depth, rel, index: 0, setSize: 1 });
         return;
       }
       if (entry.status === "error") {
-        output.push({ type: "error", key: "error:" + rel, depth, rel, message: entry.message, index: 0 });
+        output.push({ type: "error", key: "error:" + rel, depth, rel, message: entry.message, index: 0, setSize: 1 });
         return;
       }
       if (entry.nodes.length === 0) {
-        if (rel !== "") output.push({ type: "empty", key: "empty:" + rel, depth, rel, index: 0 });
+        if (rel !== "") output.push({ type: "empty", key: "empty:" + rel, depth, rel, index: 0, setSize: 1 });
         return;
       }
       for (let index = 0; index < entry.nodes.length; index += 1) {
         const node = entry.nodes[index];
-        output.push({ type: "node", key: nodeKey(node), node, depth, index });
+        output.push({ type: "node", key: nodeKey(node), node, depth, index, setSize: entry.nodes.length });
         if (node.kind === "dir" && expandedSet.has(node.relPath)) visit(node.relPath, depth + 1);
       }
     };
@@ -651,15 +815,255 @@ export function ExplorerTree({
     setKeyboardFocus(true);
   }, [rows]);
 
+  // ---- Virtual window ---------------------------------------------------
+  // Rows are uniform; --tree-row-h is read on mount and on resize (an
+  // interface text size setting changes it).
+  const [rowHeight, setRowHeight] = useState(DEFAULT_ROW_HEIGHT);
+  const rowHeightRef = useRef(rowHeight);
+  rowHeightRef.current = rowHeight;
+  const [win, setWin] = useState<RowWindow>(() => ({ start: 0, end: 64 }));
+  const winRef = useRef(win);
+  winRef.current = win;
+  const viewRef = useRef<ViewMetrics>({ top: 0, height: 0, slack: Number.POSITIVE_INFINITY });
+
+  /** What scrolls this tree: itself, or the multi-root group's shared scroller. */
+  const scrollerOf = useCallback((): HTMLElement | null => {
+    const container = containerRef.current;
+    if (!container) return null;
+    return sharedScroller ? (container.closest<HTMLElement>("[data-tree-scroller]") ?? container) : container;
+  }, [sharedScroller]);
+
+  /**
+   * Reads the viewport against the spacer and moves the window when the rows
+   * needed soon are not rendered (`scrollWindow`). A scroll that uncovers
+   * rows which are not rendered commits synchronously, in the same frame;
+   * extending the lead renders right after the frame (a transition was tried:
+   * it lags behind a fling and lets rows go missing).
+   */
+  const lastTopRef = useRef<number | null>(null);
+  const measureView = useCallback(
+    (fromScroll = false): ViewMetrics | null => {
+      const scroller = scrollerOf();
+      const spacer = spacerRef.current;
+      if (!scroller || !spacer) return null;
+      const top = scroller.getBoundingClientRect().top + scroller.clientTop - spacer.getBoundingClientRect().top;
+      const view = {
+        top,
+        height: scroller.clientHeight,
+        slack: scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop,
+      };
+      viewRef.current = view;
+      const delta = fromScroll && lastTopRef.current !== null ? top - lastTopRef.current : 0;
+      lastTopRef.current = top;
+      const next = scrollWindow(winRef.current, top, view.height, rowHeightRef.current, delta, rowsRef.current.length);
+      if (next) {
+        winRef.current = next.window;
+        // Rows on screen are missing (a jump past the lead): render them in
+        // this frame. Otherwise the lead covers the next frames and the new
+        // window renders off the critical path.
+        if (fromScroll && next.urgent) flushSync(() => setWin(next.window));
+        else setWin(next.window);
+      }
+      return view;
+    },
+    [scrollerOf],
+  );
+
+  const treeReady = dirs[""]?.status === "ready" && rows.length > 0;
+  useLayoutEffect(() => {
+    if (!treeReady) return;
+    const container = containerRef.current;
+    const scroller = scrollerOf();
+    if (!container || !scroller) return;
+    const readRowHeight = (anchor = false) => {
+      const next = parseRowHeight(getComputedStyle(container).getPropertyValue("--tree-row-h"));
+      const previous = rowHeightRef.current;
+      if (next === previous) return;
+      // Keep the row at the top of the viewport in place: its fractional
+      // index under the old height maps to the same index under the new one.
+      const spacer = spacerRef.current;
+      const before = anchor && spacer ? viewRef.current.top : null;
+      rowHeightRef.current = next;
+      if (before === null || !spacer) {
+        setRowHeight(next);
+        return;
+      }
+      flushSync(() => setRowHeight(next));
+      const after = scroller.getBoundingClientRect().top + scroller.clientTop - spacer.getBoundingClientRect().top;
+      if (before > 0) scroller.scrollTop += (before / previous) * next - after;
+    };
+    readRowHeight();
+    measureView();
+    const onScroll = () => measureView(true);
+    scroller.addEventListener("scroll", onScroll, { passive: true });
+    // The interface text size setting changes --tree-row-h without a resize.
+    const onTextSize = () => {
+      measureView();
+      readRowHeight(true);
+      measureView();
+    };
+    window.addEventListener(UI_TEXT_SIZE_EVENT, onTextSize);
+    const resize = new ResizeObserver(() => {
+      readRowHeight();
+      measureView();
+    });
+    resize.observe(scroller);
+    // Multi-root: a section above this tree can move it without a scroll event.
+    if (scroller !== container) for (const child of Array.from(scroller.children)) resize.observe(child);
+    return () => {
+      scroller.removeEventListener("scroll", onScroll);
+      window.removeEventListener(UI_TEXT_SIZE_EVENT, onTextSize);
+      resize.disconnect();
+    };
+  }, [treeReady, measureView, scrollerOf]);
+
+  // ---- Transition: derived during render, so the commit that removes rows
+  // already holds their leaving copies (one commit per toggle).
+  const [transition, setTransition] = useState<Transition>(() => ({
+    id: 0,
+    rows,
+    index: rowIndexByKey,
+    prevIndex: rowIndexByKey,
+    prevLeavingY: new Map(),
+    viewTop: 0,
+    shift: 0,
+    animated: false,
+    consumed: false,
+    leaving: [],
+    entering: new Map(),
+    keep: [],
+  }));
+  let motion = transition;
+  if (transition.rows !== rows) {
+    const view = viewRef.current;
+    motion = deriveTransition(transition, rows, rowIndexByKey, intentRef.current, view, rowHeight, reducedMotion);
+    setTransition(motion);
+    // Anchoring moves the viewport: render the rows it will land on now.
+    if (motion.shift !== 0 && view.height > 0) setWin(rowWindow(view.top + motion.shift, view.height, rowHeight));
+  }
+
+  // Commit side of a transition: scroll anchoring, then one slide per moved
+  // row, entrances and exits, then one commit that drops the leaving rows.
+  const appliedRef = useRef(0);
+  useLayoutEffect(() => {
+    if (appliedRef.current === transition.id) return;
+    appliedRef.current = transition.id;
+    if (transition.consumed) intentRef.current = null;
+    const scroller = scrollerOf();
+    const spacer = spacerRef.current;
+    if (!scroller || !spacer) return;
+    if (transition.shift !== 0) {
+      const now = measureView();
+      if (now) scroller.scrollTop += transition.viewTop + transition.shift - now.top;
+    }
+    const view = measureView();
+    settleRef.current?.abort();
+    settleRef.current = null;
+    const elements = Array.from(spacer.children) as HTMLElement[];
+    if (!transition.animated || !view) {
+      for (const element of elements) {
+        for (const animation of element.getAnimations()) {
+          if (animation.id === SLIDE_ID || animation.id === PRESENCE_ID) animation.cancel();
+        }
+      }
+      return;
+    }
+    const height = rowHeight;
+    const visible = (y: number) => y > -height && y < view.height;
+    const leavingSlot = new Map(transition.leaving.map((item) => [item.row.key, item.slot] as const));
+    const moving: HTMLElement[] = [];
+    for (const element of elements) {
+      const key = element.dataset.key;
+      if (!key) continue;
+      const leaving = element.dataset.leaving === "true";
+      const screen = Number(element.dataset.y) - view.top;
+      const previous = transition.prevIndex.get(key);
+      const oldY = previous !== undefined ? previous * height : transition.prevLeavingY.get(key);
+      let moved = false;
+      if (oldY !== undefined) {
+        // Old place includes a running slide, so a reversal continues from
+        // what is on screen. Both ends are clamped to the viewport: a row
+        // coming from (or going to) far away enters or leaves at the edge.
+        const oldScreen = oldY - transition.viewTop + slideOffset(element);
+        const target = leaving ? oldScreen : screen;
+        if (visible(oldScreen) || visible(target)) {
+          const from = clampTo(oldScreen, -height, view.height) - screen;
+          const to = clampTo(target, -height, view.height) - screen;
+          moved = playSlide(element, from, to) !== null;
+        } else {
+          for (const animation of animationsOf(element, SLIDE_ID)) animation.cancel();
+        }
+      }
+      if (leaving) {
+        const slot = leavingSlot.get(key) ?? -1;
+        if (slot >= 0) {
+          const exit = playPresence(element, false, slot);
+          if (exit) leaveAnimations.add(exit);
+        }
+        moved = true;
+      } else {
+        const slot = transition.entering.get(key);
+        const wasLeaving = animationsOf(element, PRESENCE_ID).some((animation) => leaveAnimations.has(animation));
+        if (slot !== undefined || wasLeaving) moved = playPresence(element, true, slot ?? 0) !== null || moved;
+      }
+      if (moved) moving.push(element);
+    }
+    if (transition.leaving.length === 0 && transition.keep.length === 0) return;
+    const controller = new AbortController();
+    settleRef.current = controller;
+    const id = transition.id;
+    void Promise.all(
+      moving.map((element) =>
+        waitForAnimations(element, { timeoutMs: MOTION.treeCollapse, signal: controller.signal }),
+      ),
+    ).then(() => {
+      if (controller.signal.aborted) return;
+      settleRef.current = null;
+      setTransition((current) => (current.id === id ? { ...current, leaving: [], keep: [] } : current));
+    });
+  }, [transition, measureView, rowHeight, scrollerOf]);
+
+  // ---- Roving tabindex: DOM focus sits on the focused row, which is always
+  // rendered, so focus survives virtualization.
+  const focusOwnedRef = useRef(false);
+  const focusRow = useCallback((index: number) => {
+    spacerRef.current
+      ?.querySelector<HTMLElement>('[data-index="' + index + '"]')
+      ?.focus({ preventScroll: true });
+  }, []);
+  /** block: "nearest" from row data (the element may be mid-slide). */
+  const revealRow = useCallback(
+    (index: number) => {
+      const scroller = scrollerOf();
+      const spacer = spacerRef.current;
+      if (!scroller || !spacer || index < 0) return;
+      const height = rowHeightRef.current;
+      const top =
+        spacer.getBoundingClientRect().top + index * height - scroller.getBoundingClientRect().top - scroller.clientTop;
+      if (top < 0) scroller.scrollTop += top;
+      else if (top + height > scroller.clientHeight) scroller.scrollTop += top + height - scroller.clientHeight;
+    },
+    [scrollerOf],
+  );
+
   // Follow focus moves only. Rows shifting under a focused row (a silent
   // refresh above it) must not scroll the tree.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (focusedIndex < 0) return;
-    const element = containerRef.current?.querySelector<HTMLElement>(
-      '[data-index="' + focusedIndex + '"]',
-    );
-    element?.scrollIntoView({ block: "nearest" });
+    revealRow(focusedIndex);
+    if (containerRef.current?.contains(document.activeElement)) focusRow(focusedIndex);
   }, [focusedKey]);
+
+  // The focused row left the DOM (deleted, collapsed into a leaving row):
+  // hand DOM focus to the row that took its place.
+  useLayoutEffect(() => {
+    const container = containerRef.current;
+    if (!focusOwnedRef.current || focusedIndex < 0 || !container) return;
+    const active = document.activeElement as HTMLElement | null;
+    if (!active || active === document.body || (container.contains(active) && active.dataset.leaving === "true")) {
+      focusRow(focusedIndex);
+    }
+  });
 
   /** Collapses or expands `path` in the store; the one state change of a toggle. */
   const setFolderOpen = useCallback(
@@ -673,180 +1077,35 @@ export function ExplorerTree({
   );
 
   /**
-   * Records where the rows a toggle of `path` will move sit on screen now: the
-   * on-screen rows above the folder (a collapse can clamp scrollTop), the
-   * folder, and one viewport of rows after its subtree. Tops include any
-   * running slide, so a reversed toggle continues from what the user sees.
+   * Notes the user's toggle so the commit that changes its rows animates.
+   * The viewport is read now, so anchoring and the slide start from what the
+   * reader sees.
    */
-  const captureSlide = useCallback(
+  const noteToggle = useCallback(
     (path: string) => {
-      if (reducedMotion) return;
-      const container = containerRef.current;
-      const view = viewportRows(container);
-      const list = rowsRef.current;
-      const range = subtreeRange(list, path);
-      if (!container || !view || !range) return;
-      const firstOnScreen = Math.floor(container.scrollTop / view.rowHeight);
-      const from = Math.max(firstOnScreen, range.start - view.count);
-      const indices: number[] = [];
-      for (let index = from; index <= range.start; index += 1) indices.push(index);
-      for (let index = range.end; index < Math.min(list.length, range.end + view.count); index += 1) {
-        indices.push(index);
-      }
-      for (const index of indices) {
-        const row = list[index];
-        if (row.type !== "node" || pendingSlide.current.has(row.node.relPath)) continue;
-        const element = rowElement(container, row.node.relPath);
-        if (element) pendingSlide.current.set(row.node.relPath, element.getBoundingClientRect().top);
-      }
+      measureView();
+      intentRef.current = reducedMotion ? null : { path, expires: performance.now() + INTENT_TTL_MS };
     },
-    [reducedMotion],
+    [measureView, reducedMotion],
   );
 
-  // FLIP: after the commit, every captured row starts at its old top and
-  // slides to its new one with one WAAPI transform. Both ends are clamped to
-  // the viewport, so a row arriving from (or leaving to) thousands of pixels
-  // away enters at the edge instead of streaking across the tree.
-  useLayoutEffect(() => {
-    const queued = pendingSlide.current;
-    if (queued.size === 0) return;
-    pendingSlide.current = new Map();
-    const container = containerRef.current;
-    if (!container) return;
-    const moving: { element: HTMLElement; oldTop: number }[] = [];
-    for (const [rel, oldTop] of queued) {
-      const element = rowElement(container, rel);
-      if (!element) continue;
-      for (const animation of element.getAnimations()) {
-        if (animation.id === TREE_SLIDE_ID) animation.cancel();
-      }
-      moving.push({ element, oldTop });
-    }
-    const box = container.getBoundingClientRect();
-    const easing = getComputedStyle(container).getPropertyValue("--motion-ease-emphasized").trim() || "ease-out";
-    const slides = moving.map(({ element, oldTop }) => {
-      const rect = element.getBoundingClientRect();
-      const clamp = (top: number) => Math.min(box.bottom, Math.max(box.top - rect.height, top));
-      return { element, from: clamp(oldTop) - rect.top, to: clamp(rect.top) - rect.top };
-    });
-    for (const { element, from, to } of slides) {
-      if (from === to) continue;
-      element.animate(
-        [{ transform: "translateY(" + from + "px)" }, { transform: "translateY(" + to + "px)" }],
-        { duration: MOTION.treeSlide, easing, id: TREE_SLIDE_ID },
-      );
-    }
-  });
-
-  const markRevealing = useCallback(
-    (path: string) => {
-      if (reducedMotion) return;
-      const container = containerRef.current;
-      const view = viewportRows(container);
-      const folder = container ? rowElement(container, path) : null;
-      if (!container || !view || !folder) return;
-      // Rows that will land on screen below the folder; deeper rows mount still.
-      const below = container.getBoundingClientRect().bottom - folder.getBoundingClientRect().bottom;
-      const budget = Math.max(0, Math.ceil(below / view.rowHeight));
-      if (budget === 0) return;
-      captureSlide(path);
-      setRevealing((previous) => new Map(previous).set(path, budget));
-      const existing = revealTimers.current.get(path);
-      if (existing !== undefined) window.clearTimeout(existing);
-      const timer = window.setTimeout(() => {
-        revealTimers.current.delete(path);
-        setRevealing((previous) => {
-          if (!previous.has(path)) return previous;
-          const next = new Map(previous);
-          next.delete(path);
-          return next;
-        });
-      }, MOTION.treeReveal);
-      revealTimers.current.set(path, timer);
-    },
-    [captureSlide, reducedMotion],
-  );
-  markRevealingRef.current = markRevealing;
-
-  const dropGhosts = useCallback((path: string) => {
-    const timer = ghostTimers.current.get(path);
-    if (timer === undefined) return;
-    window.clearTimeout(timer);
-    ghostTimers.current.delete(path);
-    setGhosts((previous) => {
-      if (!previous.has(path)) return previous;
-      const next = new Map(previous);
-      next.delete(path);
-      return next;
-    });
-  }, []);
-
-  /**
-   * The on-screen descendants of `path`, copied for the exit fade. Empty when
-   * nothing would be seen leaving, or when removing the rows clamps scrollTop
-   * (the zero-height layer would hold the old scroll height and jump at the
-   * end; the slide alone carries that case).
-   */
-  const leavingRowsOf = useCallback(
-    (path: string): Row[] => {
-      const container = containerRef.current;
-      const view = viewportRows(container);
-      const list = rowsRef.current;
-      const range = subtreeRange(list, path);
-      const folder = container ? rowElement(container, path) : null;
-      if (!container || !view || !range || !folder || range.end === range.start + 1) return [];
-      const box = container.getBoundingClientRect();
-      const folderBottom = folder.getBoundingClientRect().bottom;
-      if (folderBottom < box.top || folderBottom >= box.bottom) return [];
-      const removed = (range.end - range.start - 1) * view.rowHeight;
-      const maxScroll = container.scrollHeight - removed - container.clientHeight;
-      if (container.scrollTop > 0 && maxScroll < container.scrollTop) return [];
-      const onScreen = Math.ceil((box.bottom - folderBottom) / view.rowHeight);
-      return list.slice(range.start + 1, Math.min(range.end, range.start + 1 + onScreen));
-    },
-    [],
-  );
-
-  // Collapse: one commit removes the subtree from the store and adds the
-  // leaving copies; one timed commit drops the copies. No per-row timers.
   const collapse = useCallback(
     (path: string) => {
-      pendingReveals.current.delete(path);
-      if (!reducedMotion) {
-        const leaving = leavingRowsOf(path);
-        captureSlide(path);
-        dropGhosts(path);
-        if (leaving.length > 0) {
-          setGhosts((previous) => new Map(previous).set(path, leaving));
-          ghostTimers.current.set(
-            path,
-            window.setTimeout(() => {
-              ghostTimers.current.delete(path);
-              setGhosts((previous) => {
-                const next = new Map(previous);
-                next.delete(path);
-                return next;
-              });
-            }, MOTION.treeCollapse),
-          );
-        }
-      }
+      noteToggle(path);
       setFolderOpen(path, false);
     },
-    [captureSlide, dropGhosts, leavingRowsOf, reducedMotion, setFolderOpen],
+    [noteToggle, setFolderOpen],
   );
 
-  // Expand (also mid-collapse: the leaving copies go and the rows re-enter).
+  // Expand (also mid-collapse: the leaving rows turn around and re-enter).
   const expand = useCallback(
     (path: string) => {
       const state = useAppStore.getState();
       if ((state.expanded[stateKey] ?? []).includes(path)) return;
-      dropGhosts(path);
-      if (dirsRef.current[path]?.status === "ready") markRevealing(path);
-      else pendingReveals.current.add(path);
+      noteToggle(path);
       setFolderOpen(path, true);
     },
-    [dropGhosts, markRevealing, setFolderOpen, stateKey],
+    [noteToggle, setFolderOpen, stateKey],
   );
 
   const toggle = useCallback(
@@ -897,7 +1156,7 @@ export function ExplorerTree({
       // preventScroll: focusing a long tree otherwise scrolls it into view
       // between mousedown and contextmenu, which makes a right-click open
       // the menu for a neighbouring row.
-      mouseDown: () => containerRef.current?.focus({ preventScroll: true }),
+      mouseDown: (event) => event.currentTarget.focus({ preventScroll: true }),
       click: (node) => {
         setFocusedKey(nodeKey(node));
         activateRef.current(node, false);
@@ -922,6 +1181,26 @@ export function ExplorerTree({
   const pasteDirFor = (current: Row | null): string => {
     if (!current || current.type !== "node") return treePath;
     return current.node.kind === "dir" ? current.node.path : dirName(current.node.path);
+  };
+
+  // Type-ahead: printable keys jump to the next row whose name starts with
+  // what was typed; searching the row data reaches rows that are not rendered.
+  const typed = useRef({ text: "", at: 0 });
+  const typeAhead = (key: string) => {
+    const now = performance.now();
+    const buffer = typed.current;
+    buffer.text = now - buffer.at > TYPEAHEAD_RESET_MS ? key : buffer.text + key;
+    buffer.at = now;
+    const needle = buffer.text.toLowerCase();
+    // A fresh letter moves past the current row; a longer prefix may stay on it.
+    const from = Math.max(0, focusedIndex) + (buffer.text.length === 1 ? 1 : 0);
+    for (let step = 0; step < rows.length; step += 1) {
+      const row = rows[(from + step) % rows.length];
+      if (row.type === "node" && row.node.name.toLowerCase().startsWith(needle)) {
+        setFocusedIndex((from + step) % rows.length);
+        return;
+      }
+    }
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -1000,6 +1279,10 @@ export function ExplorerTree({
         if (current?.type === "node") activate(current.node, false);
         break;
       default:
+        if (event.key.length === 1 && !event.altKey && !isModPressed(event)) {
+          event.preventDefault();
+          typeAhead(event.key);
+        }
         break;
     }
   };
@@ -1007,7 +1290,7 @@ export function ExplorerTree({
   const menuItems = useMemo<MenuEntry[]>(() => {
     if (!menu) return [];
     const items: MenuEntry[] = [];
-    const hasClipboard = (clipboard?.items.length ?? 0) > 0;
+    const hasClipboard = (clipboard?.items.length ?? 0) > 0 || systemPaste;
     // Background / root area: VS Code's "Paste" for the folder being viewed.
     if (!menu.node) {
       items.push({
@@ -1182,6 +1465,7 @@ export function ExplorerTree({
     clearCompareSelection,
     openFileCompare,
     clipboard,
+    systemPaste,
     copySelection,
     cutSelection,
     pasteClipboard,
@@ -1251,29 +1535,20 @@ export function ExplorerTree({
     );
   }
 
-  /**
-   * One tree row. `ghost` draws a leaving copy (bottom-up slot in `motionIndex`);
-   * otherwise the row runs the entrance when it lands on screen under a
-   * revealing folder, staggered top-down by its distance from that folder.
-   */
-  const renderTreeRow = (row: Row, index: number, ghost: boolean, leaveSlot = 0): ReactNode => {
-    const key = ghost ? "ghost:" + row.key : row.key;
-    const rel = row.type === "node" ? row.node.relPath : row.rel;
-    let reveal = false;
-    let motionIndex = ghost ? leaveSlot : 0;
-    if (!ghost && revealing.size > 0) {
-      const folder = revealing.has(rel) && row.type !== "node" ? rel : ancestorIn(rel, revealing);
-      const folderIndex = folder === null ? undefined : rowIndexByKey.get("n:" + folder);
-      const offset = folderIndex === undefined ? 0 : index - folderIndex;
-      if (folder !== null && offset > 0 && offset <= (revealing.get(folder) ?? 0)) {
-        reveal = true;
-        motionIndex = offset - 1;
-      }
-    }
-    const motionStyle = { "--motion-index": motionIndex } as CSSProperties;
+  // Window rows, plus the roving tab stop and rows a running slide still shows.
+  const extraIndices = [focusedIndex];
+  for (const key of motion.keep) {
+    const index = rowIndexByKey.get(key);
+    if (index !== undefined) extraIndices.push(index);
+  }
+  const renderedIndices = renderIndices(win, rows.length, extraIndices);
+
+  /** One positioned row; `leaving` draws a row kept only for its exit. */
+  const renderTreeRow = (row: Row, index: number, y: number, leaving: boolean): ReactNode => {
+    const place = { top: y } as CSSProperties;
     if (row.type === "loading") {
       return (
-        <div key={key} className="explorer-skeleton-row">
+        <div key={row.key} data-key={row.key} data-y={y} className="explorer-skeleton-row" style={place}>
           <span className="explorer-skeleton-bar" style={{ width: skeletonWidth(row.depth) }} />
         </div>
       );
@@ -1282,19 +1557,22 @@ export function ExplorerTree({
       const error = row.type === "error";
       return (
         <div
-          key={key}
+          key={row.key}
+          data-key={row.key}
+          data-y={y}
+          data-leaving={leaving ? "true" : undefined}
+          aria-hidden={leaving ? true : undefined}
           className={clsx(
             "explorer-row",
             error ? "explorer-row--error" : "explorer-row--empty",
-            reveal && "is-revealing",
-            ghost && "is-leaving",
+            leaving && "is-leaving",
           )}
-          style={motionStyle}
+          style={place}
         >
           <span className="explorer-row__chevron" />
           {error ? <LineIcon icon={TriangleAlert} size={14} /> : null}
           <span className="explorer-row__label">{t(error ? "explorer.error" : "explorer.empty")}</span>
-          {error && !ghost ? (
+          {error && !leaving ? (
             <button type="button" className="explorer-row__retry" onClick={() => retry(row.rel)}>
               {t("common.retry")}
             </button>
@@ -1304,23 +1582,25 @@ export function ExplorerTree({
     }
     const node = row.node;
     const isDir = node.kind === "dir";
-    const expanded = isDir && expandedSet.has(node.relPath);
+    const expanded = !leaving && isDir && expandedSet.has(node.relPath);
     const fileStatus = statusIndex.files.get(node.relPath);
     const dirStatus = fileStatus ? undefined : statusIndex.dirs.get(node.relPath);
     return (
       <NodeRow
-        key={key}
+        key={row.key}
         node={node}
         index={index}
         depth={row.depth}
-        motionIndex={motionIndex}
+        y={y}
+        setSize={row.setSize}
+        posInSet={row.index + 1}
         open={expanded}
         loading={expanded && dirs[node.relPath]?.status === "loading"}
-        reveal={reveal}
-        ghost={ghost}
+        leaving={leaving}
+        tabStop={!leaving && index === focusedIndex}
         selected={node.path === activePath}
         compareSelected={!isDir && compareSelection?.path === node.path}
-        focused={!ghost && index === focusedIndex}
+        focused={!leaving && index === focusedIndex}
         fileStatus={fileStatus?.status ?? null}
         dirStatus={dirStatus?.status ?? null}
         dirCount={dirStatus?.count ?? 0}
@@ -1330,18 +1610,38 @@ export function ExplorerTree({
     );
   };
 
+  // The focused row is the tab stop; the tree itself only while none is.
   return (
     <div className="explorer-tree-host">
       <div
         ref={containerRef}
         className={"explorer-tree" + (keyboardFocus ? " is-keyboard" : "")}
         data-tree-root={treePath}
+        data-workspace-id={openIn}
+        data-lume-drop="explorer-tree"
         role="tree"
         aria-label={rootLabel ? t("explorer.treeLabel") + " · " + rootLabel : t("explorer.treeLabel")}
-        aria-activedescendant={focusedIndex >= 0 ? "explorer-row-" + focusedIndex : undefined}
-        tabIndex={0}
+        tabIndex={focusedIndex >= 0 ? -1 : 0}
         onKeyDown={handleKeyDown}
         onPointerDown={() => setKeyboardFocus(false)}
+        onFocus={(event) => {
+          focusOwnedRef.current = true;
+          if (event.target === event.currentTarget && focusedIndex >= 0) focusRow(focusedIndex);
+        }}
+        onBlur={(event) => {
+          const tree = event.currentTarget;
+          const next = event.relatedTarget as Node | null;
+          if (next) {
+            if (!tree.contains(next)) focusOwnedRef.current = false;
+            return;
+          }
+          // Focus went to the body: a removed row (restored above) or a click
+          // on something unfocusable (the tree lets go).
+          const left = event.target;
+          requestAnimationFrame(() => {
+            if (left.isConnected && !tree.contains(document.activeElement)) focusOwnedRef.current = false;
+          });
+        }}
         onContextMenu={(event) => {
           // Rows stop propagation, so this is the empty area below the tree /
           // root background: offer Paste here for the folder being viewed.
@@ -1350,20 +1650,15 @@ export function ExplorerTree({
           setMenu({ x: event.clientX, y: event.clientY, node: null });
         }}
       >
-        {rows.flatMap((row, index) => {
-          const out: ReactNode[] = [renderTreeRow(row, index, false)];
-          const leaving = row.type === "node" ? ghosts.get(row.node.relPath) : undefined;
-          if (leaving && row.type === "node" && !expandedSet.has(row.node.relPath)) {
-            // Zero-height layer: the copies overlap the rows sliding up from
-            // below (painted first, so the sliding rows cover them).
-            out.push(
-              <div key={"ghosts:" + row.key} className="explorer-ghosts" aria-hidden="true">
-                {leaving.map((ghost, slot) => renderTreeRow(ghost, -1, true, leaving.length - 1 - slot))}
-              </div>,
-            );
-          }
-          return out;
-        })}
+        <div
+          ref={spacerRef}
+          className="explorer-tree-spacer"
+          role="none"
+          style={{ height: rows.length * rowHeight }}
+        >
+          {renderedIndices.map((index) => renderTreeRow(rows[index], index, index * rowHeight, false))}
+          {motion.leaving.map((item) => renderTreeRow(item.row, -1, item.y, true))}
+        </div>
       </div>
       {copied ? (
         <div className="explorer-toast" role="status">

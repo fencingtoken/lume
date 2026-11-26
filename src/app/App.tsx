@@ -23,18 +23,18 @@ import { FileWorkspacePane } from "@/app/layout/FileWorkspacePane";
 import { BootErrorScreen, BootScreen } from "@/app/layout/BootScreen";
 import { ViewerStage } from "@/app/layout/ViewerStage";
 import { TerminalDrawer } from "@/app/layout/TerminalDrawer";
+import { OutlineDrawer } from "@/app/layout/OutlineDrawer";
 import { AppToasts } from "@/app/layout/AppToasts";
 import { TabBar } from "@/features/tabs/TabBar";
 import { useTextViewerCache } from "@/features/viewer/ViewerCache";
 import { WorkspaceCreateDialog } from "@/features/workspace/WorkspaceCreateDialog";
-import { OutlinePanel } from "@/features/outline/OutlinePanel";
 import { CommandPalette } from "@/features/command/CommandPalette";
 import { QuickOpen } from "@/features/search/QuickOpen";
 import { SettingsModal } from "@/features/settings/SettingsModal";
 import { ShortcutsModal } from "@/features/settings/ShortcutsModal";
 import { isMarkdownPath } from "@/lib/language";
 import { isCodeSymbolPath } from "@/features/codeintel/symbols";
-import { MOTION, usePresence, useReducedMotion } from "@/hooks/useMotion";
+import { useReducedMotion } from "@/hooks/useMotion";
 
 export default function App() {
   const hydrated = useAppStore((state) => state.hydrated);
@@ -164,9 +164,6 @@ export default function App() {
   const [secondaryBody, setSecondaryBody] = useState<HTMLDivElement | null>(null);
   const [viewerPool, setViewerPool] = useState<HTMLDivElement | null>(null);
 
-  // Drawers keep their DOM for one exit beat; only App-level state coordinates it.
-  const terminal = usePresence(terminalOpen, MOTION.terminalExit);
-  const outline = usePresence(showOutline && workspace !== null, MOTION.outlineExit);
   const reducedMotion = useReducedMotion();
 
   useThemeCrossfade(reducedMotion);
@@ -237,18 +234,10 @@ export default function App() {
             setViewerPool={setViewerPool}
           />
         </main>
-        {outline.mounted && workspace ? (
-          <aside
-            className={"app-outline" + (outline.closing ? " is-closing" : "")}
-            style={{ width: outlineWidth, "--outline-width": outlineWidth + "px" } as CSSProperties}
-          >
-            <OutlinePanel />
-          </aside>
-        ) : null}
+        <OutlineDrawer open={showOutline} hasWorkspace={workspace !== null} width={outlineWidth} />
       </div>
       {terminalEverOpened ? (
         <TerminalDrawer
-          terminal={terminal}
           terminalOpen={terminalOpen}
           terminalHeight={terminalHeight}
           terminalRef={terminalRef}

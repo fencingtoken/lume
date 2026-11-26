@@ -1,43 +1,25 @@
 /* ---------- status bar ---------- */
 
+/* The drawer's layer slides up inside a fixed, clipping frame from behind the
+   status bar (src/app/layout/drawerMotion.ts); no height animation. The frame
+   paints over the viewer while it moves, under the resizer and status bar. */
 .app-terminal {
+  position: relative;
+  z-index: 15;
   flex: 0 0 auto;
   min-height: 0;
   overflow: hidden;
+}
+
+/* The moving part: carries the drawer's surface so the frame stays clear. */
+.app-terminal__layer {
+  height: 100%;
   background: var(--code-bg);
   border-top: 1px solid var(--hairline);
-  animation: lm-terminal-in var(--motion-slow) var(--motion-ease-emphasized) both;
 }
 
 .app-terminal.is-closing {
-  animation: lm-terminal-out var(--motion-base) var(--motion-ease-exit) both;
   pointer-events: none;
-}
-
-@keyframes lm-terminal-in {
-  from {
-    height: 0;
-    opacity: 0;
-    transform: translateY(14px);
-  }
-  to {
-    height: var(--terminal-height);
-    opacity: 1;
-    transform: none;
-  }
-}
-
-@keyframes lm-terminal-out {
-  from {
-    height: var(--terminal-height);
-    opacity: 1;
-    transform: none;
-  }
-  to {
-    height: 0;
-    opacity: 0;
-    transform: translateY(14px);
-  }
 }
 
 .app-terminal-resizer {
@@ -61,9 +43,6 @@
   background: rgb(var(--accent-rgb) / 0.22);
 }
 
-.app[data-resizing-terminal="true"] .app-terminal {
-  animation: none !important;
-}
 
 .statusbar {
   display: flex;
@@ -96,12 +75,33 @@
   flex: 0 0 auto;
 }
 
-.app-toast {
+/* One bottom-anchored stack (AppToasts): toasts that stay FLIP to their new
+   slot, a dismissed one leaves as an inert copy (.lm-toast-ghost) that fades
+   where it was. */
+.app-toasts {
   position: fixed;
   left: 50%;
   bottom: calc(var(--statusbar-h) + 14px);
   transform: translateX(-50%);
   z-index: 160;
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+
+/* Under the live stack: a toast sliding into the freed slot covers the copy. */
+.app-toasts__ghosts {
+  position: fixed;
+  inset: 0;
+  z-index: 159;
+  pointer-events: none;
+}
+
+.app-toast,
+.lm-toast-ghost {
+  pointer-events: auto;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -113,16 +113,32 @@
   box-shadow: var(--shadow-3);
   color: var(--text);
   font-size: var(--fs-12);
-  animation: lm-pop-in 260ms var(--ease-spring) both;
+  animation: lm-pop-in var(--motion-base) var(--motion-ease-emphasized) both;
 }
 
-.app-toast__text {
+.lm-toast-ghost {
+  position: absolute;
+  box-sizing: border-box;
+  pointer-events: none;
+  animation: lm-toast-out var(--motion-fast) var(--motion-ease-exit) both;
+}
+
+@keyframes lm-toast-out {
+  to {
+    opacity: 0;
+    transform: translateY(6px) scale(0.98);
+  }
+}
+
+.app-toast__text,
+.lm-toast-ghost__text {
   flex: 1;
   min-width: 0;
   line-height: 1.45;
 }
 
-.app-toast__close {
+.app-toast__close,
+.lm-toast-ghost__close {
   display: flex;
   align-items: center;
   justify-content: center;

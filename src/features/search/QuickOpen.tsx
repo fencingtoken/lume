@@ -21,6 +21,7 @@ import { Kbd } from "@/ui/Kbd";
 import { Spinner } from "@/ui/Spinner";
 import "./search.css";
 import { LineIcon } from "@/ui/icon";
+import { useSlidingHighlight } from "@/features/command/slidingHighlight";
 
 const FILE_INDEX_LIMIT = 20_000;
 const MAX_VISIBLE_RESULTS = 50;
@@ -428,6 +429,14 @@ export function QuickOpen() {
     node?.scrollIntoView({ block: "nearest" });
   }, [activeIndex, open, flat.length]);
 
+  // Results stay instant; one highlight slides between rows on navigation.
+  // A new result list (query, index refresh) places it without a slide.
+  const highlightRef = useSlidingHighlight(
+    listRef,
+    open && flat.length > 0 ? '[data-quick-index="' + activeIndex + '"]' : null,
+    flat,
+  );
+
   const close = () => setQuickOpenOpen(false);
 
   const openEntry = (entry: QuickEntry, preview: boolean) => {
@@ -613,6 +622,7 @@ export function QuickOpen() {
           <Kbd keys="mod+p" className="quickopen-kbd" />
         </div>
         <div className="quickopen-body" id="quickopen-listbox" ref={listRef} role="listbox" aria-label={t("search.fileNameTitle")}>
+          <div className="quickopen-highlight" ref={highlightRef} aria-hidden="true" />
           {body}
         </div>
         <div className="quickopen-foot">

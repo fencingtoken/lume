@@ -5,9 +5,12 @@
 //! command registration surface; the implementation is split by behaviour.
 
 pub(crate) mod archive;
+pub(crate) mod assets;
+pub(crate) mod clipboard;
 mod encoding;
 pub(crate) mod ignore_rules;
 mod ops;
+pub(crate) mod outside;
 pub(crate) mod protocol;
 mod read;
 pub(crate) mod scope;

@@ -32,6 +32,8 @@ import {
   type MockFile,
 } from "./fixtures";
 import { bigTreeFiles } from "./bigtree";
+import { benchListDir, benchTreeFiles } from "./bench";
+import { benchGitStatuses } from "./bench-git";
 
 const ATLAS = "/Users/demo/atlas";
 const STORAGE_KEY = "lume.mock.state.v1";
@@ -321,6 +323,7 @@ function listForRoot(root: string): MockFile[] {
   if (root === NOTES) return MOCK_NOTES_FILES;
   if (root === "/Users/demo/research") return MOCK_RESEARCH_FILES;
   if (params.get("bigtree") === "1") return [...MOCK_ATLAS_FILES, ...bigTreeFiles()];
+  if (params.get("bench")) return benchTreeFiles(String(params.get("bench")));
   return MOCK_ATLAS_FILES;
 }
 
@@ -746,6 +749,138 @@ function mockTrash(path: string): void {
   persistMockFileOps();
 }
 
+/* ------------------------------------------------------------------ */
+/* System pasteboard + Finder drops (os_clipboard_*)                   */
+/* ------------------------------------------------------------------ */
+
+/** One external entry the e2e suites put on the mock pasteboard / drop. */
+interface MockExternalEntry {
+  path: string;
+  kind?: "file" | "dir";
+  /** File content (files) — defaults to "". */
+  content?: string;
+  /** Folder children: relative path -> content ("a/b.txt"); a trailing "/" is a folder. */
+  entries?: Record<string, string>;
+}
+
+interface MockPasteboard {
+  changeCount: number;
+  files: MockExternalEntry[];
+  image?: boolean;
+  text?: string | null;
+}
+
+type MockClipboardWindow = Window & {
+  __lumeMockPasteboard?: MockPasteboard;
+  __lumeMockDropFiles?: MockExternalEntry[];
+};
+
+function mockPasteboard(): MockPasteboard {
+  const win = window as MockClipboardWindow;
+  win.__lumeMockPasteboard ??= { changeCount: 1, files: [] };
+  return win.__lumeMockPasteboard;
+}
+
+function mockOsClipboardRead() {
+  const board = mockPasteboard();
+  const files = board.files.map((entry) => ({
+    path: entry.path,
+    name: nameOf(entry.path),
+    kind: entry.kind ?? (entry.entries ? "dir" : mockNodeKind(entry.path) ?? "file"),
+  }));
+  return {
+    changeCount: board.changeCount,
+    files,
+    image: files.length === 0 && Boolean(board.image),
+    text: files.length === 0 ? (board.text ?? null) : null,
+  };
+}
+
+function mockImportTarget(destination: string, name: string): string {
+  const dir = destination.replace(/\/+$/, "");
+  if (mockNodeKind(dir) !== "dir") throw new Error("目标文件夹不存在");
+  if (!workspaceForPath(dir)) throw new Error("This file is outside the opened workspaces");
+  if (hasGitComponent(dir)) throw new Error("不能修改 .git 中的内容");
+  if (!mockValidEntryName(name)) throw new Error("名称不能为空，也不能是 . 或 ..");
+  const target = dir + "/" + name;
+  if (mockNodeKind(target) !== null) throw new Error("目标位置已存在同名文件或文件夹");
+  return target;
+}
+
+function mockOsCopyFile(source: string, destination: string, name?: string | null): FileNode {
+  const win = window as MockClipboardWindow;
+  const granted = [...mockPasteboard().files, ...(win.__lumeMockDropFiles ?? [])];
+  const entry = granted.find((item) => item.path === source);
+  if (!entry) throw new Error("该文件已不在系统剪贴板或拖放内容中");
+  if (hasGitComponent(source)) throw new Error("不能复制 .git 中的内容");
+  // An entry Lume itself put on the pasteboard lives in a workspace fixture.
+  if (!entry.entries && entry.content === undefined && workspaceForPath(source)) {
+    return mockCopy(source, destination, name);
+  }
+  const target = mockImportTarget(destination, (name ?? "").trim() || nameOf(source));
+  const createdAt = Date.now();
+  const isDir = (entry.kind ?? (entry.entries ? "dir" : "file")) === "dir";
+  if (isDir) {
+    mockExtraDirs.add(target);
+    for (const [rel, content] of Object.entries(entry.entries ?? {})) {
+      if (hasGitComponent(rel)) continue;
+      const parts = rel.replace(/\/+$/, "").split("/");
+      for (let i = 1; i < parts.length; i += 1) mockExtraDirs.add(target + "/" + parts.slice(0, i).join("/"));
+      if (rel.endsWith("/")) mockExtraDirs.add(target + "/" + parts.join("/"));
+      else mockExtraFiles.set(target + "/" + rel, { content, createdAt });
+    }
+  } else {
+    mockExtraFiles.set(target, { content: entry.content ?? "", createdAt });
+  }
+  mockMtimes.set(target, createdAt);
+  persistMockFileOps();
+  return mockNodeResponse(target, isDir ? "dir" : "file");
+}
+
+function mockOsSaveImage(destination: string, name: string): FileNode {
+  if (!mockPasteboard().image) throw new Error("系统剪贴板中没有图片");
+  if (!name.toLowerCase().endsWith(".png")) throw new Error("图片文件名必须以 .png 结尾");
+  const target = mockImportTarget(destination, name.trim());
+  mockExtraFiles.set(target, { content: "", kind: "image", createdAt: Date.now() });
+  persistMockFileOps();
+  return mockNodeResponse(target, "file");
+}
+
+/**
+ * Finder drop description: e2e entries in __lumeMockDropFiles, else fixture
+ * paths (a drop of a workspace file or folder). Unknown paths are left out.
+ */
+function mockDropDescribe(paths: string[]) {
+  const dropped = (window as MockClipboardWindow).__lumeMockDropFiles ?? [];
+  const out: { path: string; name: string; kind: "file" | "dir" }[] = [];
+  for (const path of paths) {
+    const entry = dropped.find((item) => item.path === path);
+    const kind = entry ? (entry.kind ?? (entry.entries ? "dir" : "file")) : workspaceForPath(path) ? mockNodeKind(path) : null;
+    if (kind) out.push({ path, name: nameOf(path), kind });
+  }
+  return out;
+}
+
+/** Content of a dropped outside file (read-only outside tab in the mock). */
+export function mockDroppedFileContent(path: string): string | null {
+  if (typeof window === "undefined") return null;
+  const entry = ((window as MockClipboardWindow).__lumeMockDropFiles ?? []).find((item) => item.path === path);
+  return entry && !entry.entries && entry.kind !== "dir" ? (entry.content ?? "") : null;
+}
+
+/** Lume's Copy writes file URLs: the mock pasteboard then lists those paths. */
+function mockOsWriteFiles(paths: string[]): number {
+  for (const path of paths) {
+    if (!workspaceForPath(path)) throw new Error("This file is outside the opened workspaces");
+  }
+  const board = mockPasteboard();
+  board.changeCount += 1;
+  board.files = paths.map((path) => ({ path, kind: mockNodeKind(path) ?? "file" }));
+  board.image = false;
+  board.text = null;
+  return board.changeCount;
+}
+
 function tabIdForTarget(target: TabTarget): string {
   if (target.kind === "file") return "file:" + target.path;
   if (target.kind === "commit") return "commit:" + target.commitId;
@@ -957,7 +1092,7 @@ function gitRootKey(workspacePath: string): string {
 function mockStatusList(workspacePath: string): MockGitEntry[] {
   const root = gitRootKey(workspacePath);
   if (!mockGitStatuses[root]) {
-    const seed = root === "/Users/demo/research" ? INITIAL_RESEARCH_STATUSES : INITIAL_ATLAS_STATUSES;
+    const seed = root === "/Users/demo/research" ? INITIAL_RESEARCH_STATUSES : [...INITIAL_ATLAS_STATUSES, ...benchGitStatuses(params.get("benchgit"))];
     mockGitStatuses[root] = seed.map((entry) => ({ ...entry }));
   }
   return mockGitStatuses[root];
@@ -1223,8 +1358,116 @@ function mockSearch(options: SearchOptions): SearchResult {
   return { hits, truncated: hits.length >= max, filesScanned: searchFiles.length };
 }
 
+/** Native Go xref commands with their empty answers (see goXrefMock). */
+const GO_XREF_EMPTY: Record<string, unknown> = {
+  go_definition: [],
+  go_hover: null,
+  go_implementations: [],
+  go_references: [],
+  go_xref_close: null,
+};
+
+/**
+ * Go xref stubs. e2e steers them with window.__lumeGoMock[command]: a value,
+ * or a function of the invoke args ({ workspacePath, filePath, text, offset })
+ * returning the answer. Unsteered commands answer [] / null.
+ */
+function goXrefMock(command: string, args: Record<string, unknown>): unknown {
+  const steer = typeof window === "undefined" ? undefined : window.__lumeGoMock?.[command];
+  if (typeof steer === "function") return (steer as (a: Record<string, unknown>) => unknown)(args);
+  if (steer !== undefined) return steer;
+  return GO_XREF_EMPTY[command];
+}
+
+declare global {
+  interface Window {
+    /** e2e helper: per-command answers for the native Go xref commands. */
+    __lumeGoMock?: Record<string, unknown>;
+  }
+}
+
+/** Native TS/JS navigation answers: the browser preview has no scanner. */
+const TS_NAV_EMPTY: Record<string, unknown> = {
+  ts_definition: { locations: [], approximate: false },
+  ts_hover: null,
+  ts_outline: [],
+  ts_prime: false,
+  ts_release: null,
+};
+
+// Markdown assets (md_asset_*): images pasted or dropped into the editor land in
+// <doc dir>/assets/. Only the file tree is modelled; bytes are not kept.
+const mockAssetCreated = new Set<string>();
+const mockAssetDirs = new Set<string>();
+
+/** What the native watcher would report for asset writes and Undo removals. */
+function mockAssetNotify(kind: "modified" | "deleted", ...paths: string[]): void {
+  if (typeof window === "undefined" || paths.length === 0) return;
+  const root = workspaceForPath(paths[0])?.path;
+  if (!root) return;
+  const rels = paths.map((path) => path.slice(root.length + 1)).filter(Boolean);
+  window.setTimeout(() => {
+    window.dispatchEvent(new CustomEvent("lume:fs-change", { detail: { workspace: root, paths: rels, kind } }));
+  }, 60);
+}
+
+function mockAssetRelative(fromDir: string, target: string): string {
+  const base = fromDir.split("/").filter(Boolean);
+  const parts = target.split("/").filter(Boolean);
+  let common = 0;
+  while (common < base.length && common < parts.length && base[common] === parts[common]) common += 1;
+  return [...base.slice(common).map(() => ".."), ...parts.slice(common)].join("/");
+}
+
+function mockAssetCreate(docPath: string, name: string) {
+  if (!workspaceForPath(docPath)) throw new Error("This file is outside the opened workspaces");
+  if (!name || name.includes("/") || name === "." || name === "..") throw new Error("文件名无效");
+  const dir = dirNameOf(docPath);
+  const assets = dir + "/assets";
+  if (mockNodeKind(assets) === null) {
+    mockCreate(assets, "dir");
+    mockAssetDirs.add(assets);
+  }
+  const dot = name.lastIndexOf(".");
+  for (let attempt = 1; attempt < 10000; attempt += 1) {
+    const candidate =
+      attempt === 1 ? name : dot > 0 ? `${name.slice(0, dot)}-${attempt}${name.slice(dot)}` : `${name}-${attempt}`;
+    const path = assets + "/" + candidate;
+    if (mockNodeKind(path) !== null) continue;
+    mockCreate(path, "file");
+    mockAssetCreated.add(path);
+    mockAssetNotify("modified", assets, path);
+    return { path, relative: mockAssetRelative(dir, path), created: true };
+  }
+  throw new Error("没有可用的文件名");
+}
+
+function mockAssetImport(docPath: string, sourcePath: string, allowCopy: boolean) {
+  if (!workspaceForPath(docPath)) throw new Error("This file is outside the opened workspaces");
+  if (workspaceForPath(sourcePath)) {
+    return { path: sourcePath, relative: mockAssetRelative(dirNameOf(docPath), sourcePath), created: false };
+  }
+  if (!allowCopy) throw new Error("LUME_ASSET_NEEDS_COPY");
+  return mockAssetCreate(docPath, nameOf(sourcePath));
+}
+
+function mockAssetRemove(path: string): void {
+  if (!mockAssetCreated.has(path)) throw new Error("只能撤销本次会话创建的文件");
+  mockAssetCreated.delete(path);
+  if (mockNodeKind(path) !== null) mockTrash(path);
+  const dir = dirNameOf(path);
+  const left = [...mockAssetCreated].some((other) => dirNameOf(other) === dir);
+  if (mockAssetDirs.has(dir) && !left) {
+    mockAssetDirs.delete(dir);
+    if (mockNodeKind(dir) !== null) mockTrash(dir);
+  }
+  mockAssetNotify("deleted", dir, path);
+}
+
 export async function mockInvoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   const a = (args ?? {}) as Record<string, any>;
+  if (command in TS_NAV_EMPTY) return structuredClone(TS_NAV_EMPTY[command]) as T;
+  if (command in GO_XREF_EMPTY) return goXrefMock(command, a) as T;
   switch (command) {
     case "state_load": {
       // Honor the scene query for deterministic screenshots, but persist interactive reloads.
@@ -1299,6 +1542,7 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
     }
     case "fs_list_dir": {
       const workspacePath = String(a.workspacePath ?? ATLAS);
+      if (params.get("bench") && workspacePath === ATLAS) return delay(benchListDir(String(params.get("bench")), ATLAS, String(a.relPath ?? ""), (name) => !a.showIgnored && isIgnoredName(name, (a.ignore as string[]) ?? [])) as unknown as T);
       return delay(
         buildChildren(
           workspacePath,
@@ -1341,6 +1585,15 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
     case "fs_read_file": {
       const path = String(a.path ?? "");
       const root = workspaceForPath(path)?.path;
+      const dropped = root ? null : mockDroppedFileContent(path);
+      if (dropped !== null) {
+        const slash = path.lastIndexOf("/");
+        const result = toFileContent({ path: path.slice(slash + 1), content: dropped }, path.slice(0, slash));
+        result.path = path;
+        result.size = new TextEncoder().encode(dropped).length;
+        result.lines = dropped.split("\n").length;
+        return delay(result as unknown as T);
+      }
       if (!root) throw new Error("This file is outside the opened workspaces");
       const file = mockEffectiveFiles(root).find((entry) => entry.abs === path);
       if (!file) throw new Error("mock file not found: " + path);
@@ -1403,10 +1656,50 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
           typeof a.name === "string" ? a.name : null,
         ) as unknown as T,
       );
+    case "md_asset_write":
+      return delay(mockAssetCreate(String(a.docPath ?? ""), String(a.fileName ?? "")) as unknown as T);
+    case "md_asset_import":
+      return delay(
+        mockAssetImport(String(a.docPath ?? ""), String(a.sourcePath ?? ""), a.allowCopy === true) as unknown as T,
+      );
+    case "md_asset_pick":
+      return delay((typeof window !== "undefined" ? (window.__lumeMockOpen?.file ?? null) : null) as unknown as T);
+    case "md_asset_remove":
+      mockAssetRemove(String(a.path ?? ""));
+      return delay(undefined as unknown as T);
     case "fs_delete_to_trash": {
       mockTrash(String(a.path ?? ""));
       return delay(undefined as unknown as T);
     }
+    case "os_drop_describe":
+      return delay(mockDropDescribe(Array.isArray(a.paths) ? a.paths.map(String) : []) as unknown as T);
+    case "fs_grant_read_dir":
+      return delay(true as unknown as T);
+    case "fs_outside_retain":
+      (window as Window & { __lumeMockOutsideRetained?: string[] }).__lumeMockOutsideRetained = Array.isArray(a.paths)
+        ? a.paths.map(String)
+        : [];
+      return delay(undefined as unknown as T);
+    case "os_clipboard_read":
+      return delay(mockOsClipboardRead() as unknown as T);
+    case "os_clipboard_change_count":
+      return delay(mockPasteboard().changeCount as unknown as T);
+    case "os_clipboard_write_files":
+      return delay(
+        mockOsWriteFiles(Array.isArray(a.paths) ? a.paths.map(String) : []) as unknown as T,
+      );
+    case "os_clipboard_copy_file":
+      return delay(
+        mockOsCopyFile(
+          String(a.source ?? ""),
+          String(a.destination ?? ""),
+          typeof a.name === "string" ? a.name : null,
+        ) as unknown as T,
+      );
+    case "os_clipboard_save_image":
+      return delay(
+        mockOsSaveImage(String(a.destination ?? ""), String(a.name ?? "")) as unknown as T,
+      );
     case "fs_file_index": {
       const workspacePath = String(a.workspacePath ?? ATLAS);
       const root = workspacePath.replace(/\/+$/, "");

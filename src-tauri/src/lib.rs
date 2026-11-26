@@ -124,11 +124,28 @@ pub fn run() {
                 let _ = app.emit("lume://menu", id);
             }
         })
+        // Finder drops: remember the dropped paths so the explorer (and the
+        // Markdown asset import) may copy exactly those sources into a workspace.
+        .on_window_event(|_window, event| {
+            if let tauri::WindowEvent::DragDrop(drag) = event {
+                files::clipboard::track_native_drag(drag);
+            }
+        })
+        .on_webview_event(|_webview, event| {
+            if let tauri::WebviewEvent::DragDrop(drag) = event {
+                files::clipboard::track_native_drag(drag);
+            }
+        })
         .setup(|app| {
             // Live PTY sessions; the reader threads remove themselves when a shell exits.
             app.manage(terminal::TerminalState::default());
             // Read-only filesystem watchers, one per opened workspace.
             app.manage(files::watcher::WatchState::default());
+            // Go cross-references: per-workspace checker sessions, kept in
+            // step with the watcher's change events.
+            let xref_state = lang::go::xref::app_state();
+            lang::go::xref::listen_fs_changes(app.handle(), xref_state.clone());
+            app.manage(xref_state);
             // Localized menu; rebuilt by set_app_language when the UI language changes.
             let menu = app::menu::build(app.handle(), "zh")?;
             app.set_menu(menu)?;
@@ -137,6 +154,8 @@ pub fn run() {
             // Dock/AppleScript quits run the same close flow as the Quit item.
             #[cfg(target_os = "macos")]
             app::menu::install_terminate_hook(app.handle());
+            // Persisted read grants for files dropped from outside the workspaces.
+            files::outside::init(app);
             Ok(())
         })
         .register_asynchronous_uri_scheme_protocol("lume", |_ctx, request, responder| {
@@ -172,13 +191,31 @@ pub fn run() {
             files::fs_create,
             files::fs_rename,
             files::fs_delete_to_trash,
-            lang::go::go_resolve_import,
-            lang::go::go_find_symbols,
-            lang::go::go_resolve_qualifier,
-            lang::go::go_package_entry,
+            files::clipboard::os_clipboard_read,
+            files::clipboard::os_clipboard_copy_file,
+            files::clipboard::os_clipboard_save_image,
+            files::clipboard::os_clipboard_write_files,
+            files::clipboard::os_clipboard_change_count,
+            files::clipboard::os_drop_describe,
+            files::outside::fs_grant_read_dir,
+            files::outside::fs_outside_retain,
+            files::assets::md_asset_write,
+            files::assets::md_asset_import,
+            files::assets::md_asset_remove,
+            files::assets::md_asset_pick,
+            lang::go::go_definition,
+            lang::go::go_hover,
+            lang::go::go_implementations,
+            lang::go::go_references,
+            lang::go::go_xref_close,
             lang::python::nav::py_resolve_import,
             lang::python::nav::py_find_symbols,
             lang::python::nav::py_resolve_name,
+            lang::ts::ts_definition,
+            lang::ts::ts_hover,
+            lang::ts::ts_outline,
+            lang::ts::ts_prime,
+            lang::ts::ts_release,
             files::search::search_text,
             git::git_info,
             git::git_status,

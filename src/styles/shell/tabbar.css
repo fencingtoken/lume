@@ -3,7 +3,7 @@
 .tabbar {
   display: flex;
   align-items: stretch;
-  height: 38px;
+  height: var(--tabbar-h);
   flex: 0 0 auto;
   border-bottom: 1px solid var(--hairline);
   background: rgb(var(--bg-rgb) / 0.55);
@@ -23,6 +23,8 @@
   scrollbar-width: none;
   padding: 0 6px;
   gap: 1px;
+  /* Containing block for the close ghosts and the active indicator. */
+  position: relative;
 }
 
 .tabbar__track::-webkit-scrollbar {
@@ -37,7 +39,7 @@
 /* Multiple rows: the tab bar grows in height, the viewer keeps the rest. */
 .tabbar--wrap {
   height: auto;
-  min-height: 38px;
+  min-height: var(--tabbar-h);
   align-items: flex-start;
 }
 
@@ -65,7 +67,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 28px;
+  height: var(--tab-h);
   flex: 0 0 auto;
   min-width: 98px;
   max-width: 230px;
@@ -75,12 +77,12 @@
   color: var(--text-2);
   font-size: var(--fs-13);
   line-height: 1;
-  animation: lm-tab-in var(--motion-base) var(--motion-ease-spring) both;
+  animation: lm-tab-in var(--motion-base) var(--motion-ease-emphasized) both;
   transition:
     background var(--motion-base) var(--motion-ease-standard),
     color var(--motion-base) var(--motion-ease-standard),
     border-color var(--motion-base) var(--motion-ease-standard),
-    transform var(--motion-fast) var(--motion-ease-spring),
+    transform var(--motion-fast) var(--motion-ease-standard),
     opacity var(--motion-fast) var(--motion-ease-standard);
 }
 
@@ -88,30 +90,93 @@
   transform: scale(0.975);
 }
 
-/* Closing is the one place a tab animates its box: the width collapse lets the
-   neighbours close the gap, then TabBar removes it from the store. */
-.tabbar__tab.is-closing {
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: none;
-  padding-left: 0;
-  padding-right: 0;
-  border-width: 0;
-  overflow: hidden;
+/* Tab motion (TabBar + tabMotion.ts). The store changes at once; these only
+   draw the catch-up: a closed tab leaves as a ghost copy while neighbours
+   FLIP (individual `translate`), drag reorder makes way with `translate`,
+   and one indicator carries the highlight between tabs. */
+.tabbar__ghost {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 5px 0 9px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  color: var(--text-2);
+  font-size: var(--fs-13);
+  line-height: 1;
   pointer-events: none;
-  animation: lm-tab-out var(--motion-fast) var(--motion-ease-exit) both;
-  transition:
-    width var(--motion-fast) var(--motion-ease-standard),
-    padding var(--motion-fast) var(--motion-ease-standard);
+  box-sizing: border-box;
 }
 
-@keyframes lm-tab-out {
-  from {
-    opacity: 1;
-  }
-  to {
-    opacity: 0;
-  }
+.tabbar__ghost.is-active {
+  background: var(--surface);
+  border-color: var(--hairline);
+  color: var(--text);
+  box-shadow: var(--shadow-1), inset 0 1px 0 rgb(255 255 255 / 0.04);
+}
+
+.tabbar__ghost-dirty {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-left: 1px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.tabbar__ghost-split {
+  display: inline-flex;
+  flex: none;
+  color: var(--accent);
+  margin-left: 1px;
+}
+
+.tabbar__track.is-reordering .tabbar__tab {
+  transition:
+    background var(--motion-base) var(--motion-ease-standard),
+    color var(--motion-base) var(--motion-ease-standard),
+    border-color var(--motion-base) var(--motion-ease-standard),
+    translate var(--motion-tab-slide) var(--motion-ease-emphasized),
+    opacity var(--motion-fast) var(--motion-ease-standard);
+}
+
+.tabbar__tab.is-drag-source {
+  opacity: 0.45;
+}
+
+.tabbar__indicator {
+  position: absolute;
+  display: none;
+  box-sizing: border-box;
+  border-radius: 7px;
+  border: 1px solid var(--hairline);
+  background: var(--surface);
+  box-shadow: var(--shadow-1), inset 0 1px 0 rgb(255 255 255 / 0.04);
+  pointer-events: none;
+}
+
+/* While the indicator travels it is the only highlight: the old and new
+   active tabs switch their own background without a colour transition. */
+.tabbar__track.is-indicating .tabbar__tab {
+  transition-property: color, transform, opacity;
+}
+
+.tabbar__track.is-indicating .tabbar__tab.is-active {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+/* Preview -> kept: the italic label fades out over the upright one. */
+.tabbar__label-ghost {
+  position: absolute;
+  font-style: italic;
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
 }
 
 @keyframes lm-tab-in {
@@ -137,7 +202,8 @@
   box-shadow: var(--shadow-1), inset 0 1px 0 rgb(255 255 255 / 0.04);
 }
 
-.tabbar__tab.is-preview .tabbar__label {
+.tabbar__tab.is-preview .tabbar__label,
+.tabbar__ghost.is-preview .tabbar__ghost-label {
   font-style: italic;
 }
 
@@ -146,11 +212,13 @@
   color: var(--text-3);
 }
 
-.tabbar__tab.is-active .tabbar__icon {
+.tabbar__tab.is-active .tabbar__icon,
+.tabbar__ghost.is-active .tabbar__icon {
   color: var(--accent);
 }
 
-.tabbar__label {
+.tabbar__label,
+.tabbar__ghost-label {
   flex: 1 1 auto;
   min-width: 0;
   /* line-height:1 inherits from the tab and its overflow:hidden clips the
@@ -161,7 +229,8 @@
   white-space: nowrap;
 }
 
-.tabbar__close {
+.tabbar__close,
+.tabbar__ghost-close {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -171,12 +240,16 @@
   border-radius: 4px;
   color: var(--text-3);
   opacity: 0;
-  transition: opacity 120ms var(--ease), background 120ms var(--ease), color 120ms var(--ease);
+  transition:
+    opacity var(--motion-fast) var(--motion-ease-standard),
+    background var(--motion-fast) var(--motion-ease-standard),
+    color var(--motion-fast) var(--motion-ease-standard);
 }
 
 .tabbar__tab:hover .tabbar__close,
 .tabbar__tab.is-active .tabbar__close,
-.tabbar__tab:focus-visible .tabbar__close {
+.tabbar__tab:focus-visible .tabbar__close,
+.tabbar__ghost.is-active .tabbar__ghost-close {
   opacity: 1;
 }
 
@@ -196,4 +269,5 @@
   padding: 0 7px;
   flex: 0 0 auto;
 }
+
 

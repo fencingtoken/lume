@@ -27,6 +27,19 @@
   --titlebar-h: 46px;
   --statusbar-h: 26px;
   --rail-w: 62px;
+  /* Explorer tree row height; uniform rows, read by the virtualized tree. */
+  --tree-row-h: 30px;
+  /* Fixed row heights that follow the interface text size (see the
+     :root[data-ui-text-size] blocks below): tab bar and its tabs, git change
+     row controls, branch switcher rows, menu rows, palette / quick open rows,
+     settings rows. */
+  --tabbar-h: 38px;
+  --tab-h: 28px;
+  --git-row-h: 23px;
+  --branch-row-h: 38px;
+  --menu-row-h: 30px;
+  --palette-row-h: 32px;
+  --settings-row-h: 42px;
   /* ---------- motion tokens ----------
      Durations: fast = hover/press feedback, base = small surface enter/exit,
      slow = drawers and larger reveals. Nothing exceeds 340ms.
@@ -60,6 +73,34 @@
   --motion-tree-enter-step: 6ms;
   --motion-tree-leave: 96ms;
   --motion-tree-leave-step: 8ms;
+
+  /* Intent delay before a hover tooltip appears (a wait, not a duration). */
+  --motion-hover-delay: 360ms;
+  /* Reduced motion: near-zero duration that still fires animationend. */
+  --motion-instant: 0.01ms;
+  /* Loops run only while something loads or plays, and pause while hidden
+     ([data-motion-paused], src/lib/motion/pause.ts). */
+  --motion-loop-spin: 800ms;
+  --motion-loop-shimmer: 1.5s;
+  --motion-loop-pulse: 800ms;
+  --motion-loop-record: 20s;
+  /* Code viewer: external-change wash fade and same-file jump scroll
+     (MOTION.changeWash / MOTION.jumpScroll). */
+  --motion-change-wash: 2400ms;
+  --motion-jump-scroll: 180ms;
+  /* Code viewer: line-anchor flash after a jump (hold, then fade). */
+  --motion-line-anchor: 3.6s;
+  /* Markdown: heading flash after an outline / anchor jump (hold, then fade). */
+  --motion-heading-target: 1.2s;
+  /* Tab bar and split view (motion-tabs; MOTION.tab* / MOTION.split*): close
+     ghost fade, neighbour FLIP / drag make-way, active indicator slide,
+     preview -> kept label crossfade, secondary pane enter/exit. */
+  --motion-tab-exit: 120ms;
+  --motion-tab-slide: 160ms;
+  --motion-tab-indicator: 160ms;
+  --motion-tab-keep: 180ms;
+  --motion-split-enter: 180ms;
+  --motion-split-exit: 120ms;
 
   /* Legacy aliases — existing surfaces keep working; new code uses --motion-*. */
   --ease: var(--motion-ease-standard);
@@ -130,6 +171,57 @@
   --chart-1: #e3a267;
   --chart-2: #8fc0d8;
   --chart-3: #a8c98a;
+}
+
+/* ---------- interface text size (Settings > Appearance) ----------
+   Base (--fs-13) is 12 / 13 / 14px; Standard is the defaults above and sets
+   no attribute. Each step is round(n x base / 13) in whole pixels, except that
+   Small keeps --fs-10 at 10px, the floor for badges and kbd:
+
+     step      10  11  12  13  15  17  22
+     Small     10  10  11  12  14  16  20
+     Standard  10  11  12  13  15  17  22
+     Large     11  12  13  14  16  18  24
+
+   Fixed heights move 2px per 1px of base (standard + 2 x (base - 13)): a
+   line box grows about 1.3px per px of text, so 2px keeps the vertical
+   padding at least as large as at Standard. */
+:root[data-ui-text-size="small"] {
+  --fs-10: 10px;
+  --fs-11: 10px;
+  --fs-12: 11px;
+  --fs-13: 12px;
+  --fs-15: 14px;
+  --fs-17: 16px;
+  --fs-22: 20px;
+  --statusbar-h: 24px;
+  --tree-row-h: 28px;
+  --tabbar-h: 36px;
+  --tab-h: 26px;
+  --git-row-h: 21px;
+  --branch-row-h: 36px;
+  --menu-row-h: 28px;
+  --palette-row-h: 30px;
+  --settings-row-h: 40px;
+}
+
+:root[data-ui-text-size="large"] {
+  --fs-10: 11px;
+  --fs-11: 12px;
+  --fs-12: 13px;
+  --fs-13: 14px;
+  --fs-15: 16px;
+  --fs-17: 18px;
+  --fs-22: 24px;
+  --statusbar-h: 28px;
+  --tree-row-h: 32px;
+  --tabbar-h: 40px;
+  --tab-h: 30px;
+  --git-row-h: 25px;
+  --branch-row-h: 40px;
+  --menu-row-h: 32px;
+  --palette-row-h: 34px;
+  --settings-row-h: 44px;
 }
 
 :root[data-theme="ink"] {
@@ -406,4 +498,14 @@
   --material-bg: rgb(var(--bg-rgb) / var(--material-alpha));
   --material-elevated: rgb(var(--surface-rgb) / calc(var(--material-alpha) + 0.08));
   --hairline: rgb(30 37 43 / 0.07);
+}
+
+/* Motion pause (docs/MOTION.md, "Loops"): CSS animations stop while the page
+   is hidden (installMotionPause on <html>) or inside a hidden/inert container
+   (pauseWhenHidden / setMotionPaused). WAAPI animations are not affected. */
+[data-motion-paused="true"],
+[data-motion-paused="true"] *,
+[data-motion-paused="true"] *::before,
+[data-motion-paused="true"] *::after {
+  animation-play-state: paused !important;
 }

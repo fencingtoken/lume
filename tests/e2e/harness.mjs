@@ -83,6 +83,21 @@ export async function shot(target, options) {
   return target.screenshot(options);
 }
 
+// Page-side expression for the store module URL the app actually loaded.
+// After HMR Vite imports it as /src/store/appStore.ts?t=..., and a bare
+// import("/src/store/appStore.ts") would then return a second, unused store.
+export const storeImport =
+  "(performance.getEntriesByType('resource').map((e) => e.name).find((n) => n.includes('/src/store/appStore.ts')) ?? '/src/store/appStore.ts')";
+
+// Runs body (a function body with s = useAppStore.getState() and a = arg) in
+// the page against the app's own store instance and returns its result.
+export function appStore(page, body, arg) {
+  return page.evaluate(
+    "(async () => { const { useAppStore } = await import(" + storeImport + ");" +
+      " return new Function('s', 'a', " + JSON.stringify(body) + ")(useAppStore.getState(), " + JSON.stringify(arg ?? null) + "); })()",
+  );
+}
+
 // Resolves when every finite CSS transition/animation has finished (at most
 // timeout ms). Infinite ones such as spinners are ignored.
 export async function animationsDone(page, timeout = 1000) {

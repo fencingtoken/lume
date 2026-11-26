@@ -8,6 +8,8 @@ import { en as notebook } from "./notebook";
 import { en as office } from "./office";
 import { en as media } from "./media";
 import { en as terminal } from "./terminal";
+import { en as mdToolbar } from "./mdToolbar";
+import { en as mdLive } from "./mdLive";
 
 export const en = {
   ...core,
@@ -20,4 +22,6 @@ export const en = {
   ...office,
   ...media,
   ...terminal,
+  ...mdToolbar,
+  ...mdLive,
 };

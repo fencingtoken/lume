@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from "react";
 import { ArrowLeftRight, Focus, GitCommitHorizontal, GitCompareArrows, FileDiff, X } from "lucide-react";
 import type { Tab, Workspace } from "@/types";
 import { useT, type TFn } from "@/i18n";
@@ -7,6 +8,8 @@ import { IconButton } from "@/ui/IconButton";
 import { ViewerPane } from "./ViewerPane";
 import "./split.css";
 import { LineIcon } from "@/ui/icon";
+import { useAppStore } from "@/store/appStore";
+import { EASE, MOTION, playPresence, prefersReducedMotion, waitForAnimations } from "@/lib/motion";
 
 interface SplitPaneProps {
   tab: Tab;
@@ -26,6 +29,135 @@ interface SplitPaneProps {
    * the body instead of a freshly rendered ViewerPane.
    */
   showViewer?: boolean;
+}
+
+const PRESENCE_ID = "lm-split-presence";
+/** The pane and divider travel this far from the right while fading. */
+const ENTER_KEYFRAMES: Keyframe[] = [
+  { translate: "40px 0px", opacity: 0 },
+  { translate: "0px 0px", opacity: 1 },
+];
+/** Cloning a huge viewer DOM would cost more than the exit is worth. */
+const GHOST_NODE_CAP = 4000;
+const GHOST_STRIP_ATTRS = ["id", "data-pane", "data-tab-id", "data-focused", "aria-label", "contenteditable", "tabindex", "role", "title"];
+
+/** True between a pane unmount that keeps the split open (swap, retarget,
+ *  external reload) and the end of that commit, when the new pane mounts. */
+let remounting = false;
+
+function presenceTiming() {
+  return { duration: MOTION.splitEnter, exitDuration: MOTION.splitExit, easing: EASE.emphasized, id: PRESENCE_ID };
+}
+
+/**
+ * A static copy of the closing pane, left in place for its exit. Identity
+ * attributes and the --secondary class are dropped so nothing queries it as
+ * the pane; media and frames become empty boxes (a cloned iframe would load
+ * again); scroll offsets are copied so the text does not jump to the top.
+ */
+function buildGhost(section: HTMLElement): { ghost: HTMLElement; restoreScroll: () => void } {
+  const heavy = section.getElementsByTagName("*").length > GHOST_NODE_CAP;
+  const ghost = section.cloneNode(!heavy) as HTMLElement;
+  if (heavy) {
+    const header = section.querySelector(".split-pane__header");
+    if (header) ghost.appendChild(header.cloneNode(true));
+    const body = document.createElement("div");
+    body.className = "app-viewer__pane-body split-pane__body";
+    ghost.appendChild(body);
+  }
+  const scrolled: Array<[HTMLElement, number, number]> = [];
+  if (!heavy) {
+    const source = section.querySelectorAll<HTMLElement>("*");
+    const copy = ghost.querySelectorAll<HTMLElement>("*");
+    source.forEach((node, index) => {
+      if ((node.scrollTop || node.scrollLeft) && copy[index]) scrolled.push([copy[index], node.scrollTop, node.scrollLeft]);
+    });
+  }
+  for (const node of Array.from(ghost.querySelectorAll("iframe, video, audio, object, embed, canvas"))) {
+    const box = document.createElement("div");
+    box.className = node.getAttribute("class") ?? "";
+    box.setAttribute("style", node.getAttribute("style") ?? "");
+    node.replaceWith(box);
+  }
+  for (const node of [ghost, ...Array.from(ghost.querySelectorAll("*"))]) {
+    for (const attr of GHOST_STRIP_ATTRS) node.removeAttribute(attr);
+  }
+  ghost.className = "app-viewer__pane split-ghost";
+  ghost.setAttribute("aria-hidden", "true");
+  ghost.inert = true;
+  const restoreScroll = () => {
+    for (const [node, top, left] of scrolled) {
+      node.scrollTop = top;
+      node.scrollLeft = left;
+    }
+  };
+  return { ghost, restoreScroll };
+}
+
+/**
+ * Split open/close motion. Open: the pane and the divider enter from the
+ * right (translate + opacity, WAAPI). Close: React has already removed the
+ * pane, so a copy leaves to the right. Reopening mid-exit (or closing
+ * mid-entrance) continues from the current position. Divider drags never
+ * touch this: only mount and unmount animate.
+ */
+function useSplitPresence(sectionRef: { current: HTMLElement | null }, workspaceId: string): void {
+  useLayoutEffect(() => {
+    const section = sectionRef.current;
+    const parent = section?.parentElement;
+    if (!section || !parent) return;
+    const previous = section.previousElementSibling;
+    const splitter = previous instanceof HTMLElement && previous.classList.contains("app-splitter") ? previous : null;
+    const reduced = prefersReducedMotion() || document.visibilityState !== "visible";
+    let resumeAt: number | null = null;
+    for (const ghost of Array.from(parent.querySelectorAll<HTMLElement>(":scope > .split-ghost"))) {
+      const exit = ghost.getAnimations().find((animation) => animation.id === PRESENCE_ID);
+      if (exit && resumeAt === null) resumeAt = Number(exit.currentTime ?? 0);
+      ghost.remove();
+    }
+    if (!remounting && !reduced) {
+      section.dataset.entering = "true";
+      for (const element of splitter ? [section, splitter] : [section]) {
+        const animation = playPresence(element, ENTER_KEYFRAMES, true, presenceTiming());
+        if (animation && resumeAt !== null) animation.currentTime = resumeAt;
+      }
+      void waitForAnimations(section, { timeoutMs: MOTION.splitEnter }).then(() => {
+        delete section.dataset.entering;
+      });
+    }
+
+    return () => {
+      const state = useAppStore.getState();
+      if (state.secondaryTabId !== null && state.activeWorkspaceId === workspaceId && !state.welcomeOpen) {
+        // Same split, new pane (swap, another tab to the side): no exit.
+        remounting = true;
+        queueMicrotask(() => {
+          remounting = false;
+        });
+        return;
+      }
+      // Workspace switches and the welcome screen replace the stage: no exit.
+      if (state.activeWorkspaceId !== workspaceId || state.welcomeOpen) return;
+      if (prefersReducedMotion() || document.visibilityState !== "visible" || !section.isConnected) return;
+      const entrance = section.getAnimations().find((animation) => animation.id === PRESENCE_ID);
+      const progress = entrance ? Number(entrance.currentTime ?? MOTION.splitEnter) : MOTION.splitEnter;
+      entrance?.cancel();
+      const box = section.getBoundingClientRect();
+      const frame = parent.getBoundingClientRect();
+      const { ghost, restoreScroll } = buildGhost(section);
+      Object.assign(ghost.style, {
+        left: box.left - frame.left + "px",
+        top: box.top - frame.top + "px",
+        width: box.width + "px",
+        height: box.height + "px",
+      });
+      parent.appendChild(ghost);
+      restoreScroll();
+      const exit = playPresence(ghost, ENTER_KEYFRAMES, false, presenceTiming());
+      if (exit) exit.currentTime = Math.min(progress, MOTION.splitEnter);
+      void waitForAnimations(ghost, { timeoutMs: MOTION.splitExit }).then(() => ghost.remove());
+    };
+  }, [sectionRef, workspaceId]);
 }
 
 /** Full-path tooltip for the secondary header; a comparison shows both sides. */
@@ -61,8 +193,11 @@ export function SplitPane({
 }: SplitPaneProps) {
   const t = useT();
   const kind = tab.target.kind;
+  const sectionRef = useRef<HTMLElement>(null);
+  useSplitPresence(sectionRef, workspace.id);
   return (
     <section
+      ref={sectionRef}
       className={"app-viewer__pane app-viewer__pane--secondary" + (active ? " is-focused" : "")}
       data-pane="secondary"
       data-tab-id={tab.id}

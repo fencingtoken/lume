@@ -7,6 +7,7 @@ import type {
   Workspace,
 } from "@/types";
 import { DEFAULT_SESSION, DEFAULT_SETTINGS } from "@/lib/defaults";
+import { normalizeUiTextSize } from "@/lib/uiTextSize";
 import { normalizeUiZoom } from "@/lib/uiZoom";
 import {
   DRAFT_MAX_BYTES,
@@ -52,8 +53,12 @@ export function sanitizeSettings(settings: AppSettings): AppSettings {
     editableText:
       typeof settings.editableText === "boolean" ? settings.editableText : DEFAULT_SETTINGS.editableText,
     markdownDefaultMode:
-      settings.markdownDefaultMode === "edit" ? "edit" : "preview",
+      settings.markdownDefaultMode === "edit" || settings.markdownDefaultMode === "split"
+        ? settings.markdownDefaultMode
+        : "preview",
+    markdownEditStyle: settings.markdownEditStyle === "plain" ? "plain" : "live",
     uiZoom: normalizeUiZoom(settings.uiZoom),
+    uiTextSize: normalizeUiTextSize(settings.uiTextSize),
     terminalFontSize: clamp(settings.terminalFontSize, 11, 20, DEFAULT_SETTINGS.terminalFontSize),
   };
 }

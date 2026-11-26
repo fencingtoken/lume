@@ -12,10 +12,13 @@ import type {
   GitDiff,
   GitInfo,
   GitStatusEntry,
-  GoFindSymbolsOptions,
-  GoImportResolution,
-  GoPackageEntry,
-  GoSymbolHit,
+  GoHover,
+  GoImplementation,
+  GoLocation,
+  GoReference,
+  MdAssetResult,
+  OsClipboard,
+  OsClipboardFile,
   PyFindSymbolsOptions,
   PyImportResolution,
   PyNameResolution,
@@ -24,6 +27,9 @@ import type {
   SearchOptions,
   SearchResult,
   TerminalInfo,
+  TsDefinition,
+  TsHover,
+  TsOutlineSymbol,
   Workspace,
   WriteResult,
   ZipEntryData,
@@ -193,33 +199,55 @@ export const api = {
   /** Move a file or folder to the system Trash (never a permanent delete). */
   deleteToTrash: (path: string) =>
     invoke<void>("fs_delete_to_trash", { path }).then(afterDiskChange(path)),
+  /** System pasteboard snapshot: Finder file entries, raw image, plain text. */
+  osClipboardRead: () => invoke<OsClipboard>("os_clipboard_read"),
+  /**
+   * Copy an entry that is on the system pasteboard (or was just dropped from
+   * Finder) into a workspace folder; never moves or overwrites.
+   */
+  osClipboardCopyFile: (source: string, destination: string, name?: string | null) =>
+    invoke<FileNode>("os_clipboard_copy_file", { source, destination, name: name ?? null }),
+  /** Save the pasteboard image as a new PNG file named `name` in `destination`. */
+  osClipboardSaveImage: (destination: string, name: string) =>
+    invoke<FileNode>("os_clipboard_save_image", { destination, name }),
+  /** Put workspace entries on the system pasteboard as file URLs; returns the changeCount. */
+  osClipboardWriteFiles: (paths: string[]) =>
+    invoke<number | null>("os_clipboard_write_files", { paths }),
+  /** Kind/name of entries from the last Finder drop (unknown paths are left out). */
+  dropDescribe: (paths: string[]) => invoke<OsClipboardFile[]>("os_drop_describe", { paths }),
+  /**
+   * Read-only access for a file outside every workspace (its folder unless
+   * sensitive). Only files from the current Finder drop, or remembered from
+   * one, are granted.
+   */
+  grantReadDir: (path: string) => invoke<boolean>("fs_grant_read_dir", { path }),
+  /** Outside files that still have a tab; every other outside grant is revoked. */
+  outsideRetain: (paths: string[]) => invoke<void>("fs_outside_retain", { paths }),
+  /** Current system pasteboard changeCount (null without one). */
+  osClipboardChangeCount: () => invoke<number | null>("os_clipboard_change_count"),
   fileIndex: (workspacePath: string, ignore: string[], limit?: number) =>
     invoke<string[]>("fs_file_index", { workspacePath, ignore, limit: limit ?? null }),
   searchText: (options: SearchOptions) => invoke<SearchResult>("search_text", { opts: options }),
-  goResolveImport: (workspacePath: string, filePath: string, importPath: string) =>
-    invoke<GoImportResolution>("go_resolve_import", { workspacePath, filePath, importPath }),
-  goFindSymbols: (
-    dir: string,
-    name: string,
-    includeMethods = true,
-    options: GoFindSymbolsOptions = {},
-  ) =>
-    invoke<GoSymbolHit[]>("go_find_symbols", {
-      dir,
-      name,
-      includeMethods,
-      owner: options.owner ?? null,
-      includeTests: options.includeTests ?? null,
-    }),
-  /** Best file to open for a Go package directory, or null when it has no Go source. */
-  goPackageEntry: (dir: string) => invoke<GoPackageEntry | null>("go_package_entry", { dir }),
   /**
-   * Resolve a package qualifier (import alias or package clause name) as seen
-   * from one Go file on disk, e.g. "http" in a dependency file. Null when no
-   * import of that file provides the qualifier.
+   * Native Go type-checked navigation. text is the unsaved buffer of path
+   * (null reads the disk), offset a UTF-16 offset into it. A newer call of the
+   * same command from this window makes older ones resolve to [] / null.
    */
-  goResolveQualifier: (workspacePath: string, filePath: string, qualifier: string) =>
-    invoke<GoImportResolution | null>("go_resolve_qualifier", { workspacePath, filePath, qualifier }),
+  goDefinition: (workspace: string, path: string, text: string | null, offset: number) =>
+    invoke<GoLocation[]>("go_definition", { workspacePath: workspace, filePath: path, text, offset }),
+  goHover: (workspace: string, path: string, text: string | null, offset: number) =>
+    invoke<GoHover | null>("go_hover", { workspacePath: workspace, filePath: path, text, offset }),
+  goImplementations: (workspace: string, path: string, text: string | null, offset: number) =>
+    invoke<GoImplementation[]>("go_implementations", {
+      workspacePath: workspace,
+      filePath: path,
+      text,
+      offset,
+    }),
+  goReferences: (workspace: string, path: string, text: string | null, offset: number) =>
+    invoke<GoReference[]>("go_references", { workspacePath: workspace, filePath: path, text, offset }),
+  /** Drop the cached Go checker of a closed workspace. */
+  goXrefClose: (workspace: string) => invoke<void>("go_xref_close", { workspacePath: workspace }),
   pyResolveImport: (workspacePath: string, filePath: string, module: string, level: number) =>
     invoke<PyImportResolution>("py_resolve_import", {
       workspacePath,
@@ -235,6 +263,18 @@ export const api = {
    */
   pyResolveName: (workspacePath: string, filePath: string, name: string) =>
     invoke<PyNameResolution>("py_resolve_name", { workspacePath, filePath, name }),
+  /** Definition of the TS/JS identifier at a UTF-16 offset; text overlays unsaved edits. */
+  tsDefinition: (workspacePath: string, path: string, text: string | null, offset: number) =>
+    invoke<TsDefinition>("ts_definition", { workspacePath, path, text, offset }),
+  /** Declared signature and JSDoc of the TS/JS identifier at a UTF-16 offset. */
+  tsHover: (workspacePath: string, path: string, text: string | null, offset: number) =>
+    invoke<TsHover | null>("ts_hover", { workspacePath, path, text, offset }),
+  /** Outline symbols of a TS/JS document from the native scanner. */
+  tsOutline: (path: string, text: string) => invoke<TsOutlineSymbol[]>("ts_outline", { path, text }),
+  /** Build a workspace's TS global index (lib.*.d.ts, @types) in the background. */
+  tsPrime: (workspacePath: string) => invoke<boolean>("ts_prime", { workspacePath }),
+  /** Drop a closed workspace's TS global index. */
+  tsRelease: (workspacePath: string) => invoke<null>("ts_release", { workspacePath }),
   gitInfo: (workspacePath: string) => invoke<GitInfo | null>("git_info", { workspacePath }),
   gitStatus: (workspacePath: string, ignore: string[]) =>
     invoke<GitStatusEntry[]>("git_status", { workspacePath, ignore }),
@@ -277,6 +317,30 @@ export const api = {
    */
   gitCheckout: (workspacePath: string, branchName: string) =>
     invoke<GitCheckoutResult>("git_checkout", { workspacePath, branchName }),
+  /**
+   * Save pasted image bytes as a new file in <doc dir>/assets/ (created on
+   * demand, never overwrites: "name-2.png"…). In Tauri the bytes are the raw
+   * request body and the strings travel percent-encoded in headers.
+   */
+  mdAssetWrite: async (docPath: string, fileName: string, bytes: Uint8Array) => {
+    if (!isTauri) return invoke<MdAssetResult>("md_asset_write", { docPath, fileName, size: bytes.length });
+    const { invoke: tauriInvoke } = await import("@tauri-apps/api/core");
+    return tauriInvoke<MdAssetResult>("md_asset_write", bytes, {
+      headers: { "x-doc-path": encodeURIComponent(docPath), "x-file-name": encodeURIComponent(fileName) },
+    });
+  },
+  /**
+   * Link a file into a Markdown document: a workspace file is linked in place;
+   * one outside (dropped or picked) is copied into assets/ only with allowCopy,
+   * otherwise the call rejects with "LUME_ASSET_NEEDS_COPY".
+   */
+  mdAssetImport: (docPath: string, sourcePath: string, allowCopy: boolean) =>
+    invoke<MdAssetResult>("md_asset_import", { docPath, sourcePath, allowCopy }),
+  /** Undo of an asset insert: deletes a file this session created. */
+  mdAssetRemove: (path: string) => invoke<void>("md_asset_remove", { path }),
+  /** Native file picker for the Markdown image button; null when cancelled. */
+  mdAssetPick: (docPath: string, title: string, imagesOnly: boolean) =>
+    invoke<string | null>("md_asset_pick", { docPath, title, imagesOnly }),
 };
 
 export async function pickFolder(title = "Open folder"): Promise<string | null> {

@@ -8,6 +8,8 @@ import { zh as notebook } from "./notebook";
 import { zh as office } from "./office";
 import { zh as media } from "./media";
 import { zh as terminal } from "./terminal";
+import { zh as mdToolbar } from "./mdToolbar";
+import { zh as mdLive } from "./mdLive";
 import type { en } from "../en/index";
 
 export const zh: Record<keyof typeof en, string> = {
@@ -21,4 +23,6 @@ export const zh: Record<keyof typeof en, string> = {
   ...office,
   ...media,
   ...terminal,
+  ...mdToolbar,
+  ...mdLive,
 };
