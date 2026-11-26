@@ -29,6 +29,7 @@ import {
 } from "./editor";
 import { changeMarksExtension } from "./changeMarks";
 import { jumpScrollTracker } from "./jumpScroll";
+import { toolbarClearance } from "./toolbarClearance";
 
 export interface EditorCompartments {
   language: Compartment;
@@ -118,6 +119,7 @@ export function codeEditorExtensions(options: CodeEditorOptions): Extension[] {
     // After line numbers so the change bar sits between numbers and text.
     changeMarksExtension(),
     jumpScrollTracker,
+    toolbarClearance,
     compartments.wrap.of(options.wordWrap ? EditorView.lineWrapping : []),
     compartments.theme.of(codeTheme(options.dark)),
     compartments.language.of([]),

@@ -149,9 +149,15 @@ button.code-json-status.is-invalid:hover {
   flex: none;
   align-items: center;
   gap: 6px;
-  /* Leave the floating code toolbar its own strip at the top. */
-  padding: 46px 14px 8px;
+  /* The floating code toolbar sits at the top right. By default the row stays
+     beside it (padding-right keeps it clear, set by toolbarClearance.ts); when
+     the row does not fit there it moves to its own strip below the toolbar. */
+  padding: 14px var(--code-toolbar-reserve, 14px) 8px 14px;
   border-bottom: 1px solid var(--border);
+}
+
+.code-root[data-json-toolbar-clear="true"] .code-json-tree__head {
+  padding: 46px 14px 8px;
 }
 
 .code-json-tree__search {
