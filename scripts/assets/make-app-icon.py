@@ -5,7 +5,8 @@ The mark is the product's name made literal: a warm crescent (lume = light)
 on a night-ink squircle. This script is the single source of truth for
 
 * the macOS app icon: src-tauri/icons/{app-icon,icon}.png, 32x32.png,
-  128x128.png, 128x128@2x.png, icon.icns, icon.ico;
+  128x128.png, 128x128@2x.png, icon.icns (macOS only: no .ico or Windows
+  Store tiles);
 * the QA build icon (teal tile + amber "QA" badge): src-tauri/icons/qa/*;
 * the favicon: public/favicon.svg + public/favicon-32.png;
 * the in-app <Logo> path data (printed with --print-svg; paste into
@@ -337,10 +338,6 @@ def write_set(dest: Path, palette: dict, qa: bool) -> None:
     get(32).save(dest / "32x32.png")
     get(128).save(dest / "128x128.png")
     get(256).save(dest / "128x128@2x.png")
-    # Pillow takes the largest frame as the base and uses appended frames of
-    # matching size verbatim, so 16/32 keep their hand-tuned masters.
-    get(256).save(dest / "icon.ico", sizes=[(16, 16), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)],
-                  append_images=[get(16), get(32), get(48), get(64), get(128)])
     if shutil.which("iconutil"):
         with tempfile.TemporaryDirectory() as tmp:
             iconset = Path(tmp) / "icon.iconset"
