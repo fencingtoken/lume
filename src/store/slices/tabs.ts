@@ -20,6 +20,14 @@ export interface TabsSlice {
   openFile: (path: string, options?: OpenFileOptions) => void;
   openDiff: (path: string, status: GitStatusEntry["status"], commitId?: string, workspaceId?: string) => void;
   openCommit: (commitId: string, options?: { workspaceId?: string; rootPath?: string }) => void;
+  /**
+   * Open (or focus and re-target) a read-only tab of a file as it was in one
+   * commit. An existing tab of the same revision only moves to the line.
+   */
+  openFileRevision: (
+    target: Omit<Extract<TabTarget, { kind: "file-rev" }>, "kind">,
+    workspaceId?: string,
+  ) => void;
   /** Mark one file as the left side of the next comparison. */
   selectForCompare: (file: CompareFileSelection) => void;
   /** Drop the pending selection (optionally only when it belongs to a workspace). */
@@ -185,6 +193,41 @@ export const createTabsSlice: StateCreator<AppState, [], [], TabsSlice> = (set, 
       set((s) => ({
         activeTabId: id,
         activeTabByWorkspace: { ...s.activeTabByWorkspace, [workspace.id]: id },
+      }));
+      return;
+    }
+    const tab = buildTab(workspace.id, target, false);
+    set((s) => ({
+      tabs: [...s.tabs, tab],
+      activeTabId: tab.id,
+      activeTabByWorkspace: { ...s.activeTabByWorkspace, [workspace.id]: tab.id },
+      welcomeOpen: false,
+    }));
+    schedulePersist();
+  },
+
+  openFileRevision(input, workspaceId) {
+    const state = get();
+    const workspace =
+      (workspaceId ? state.workspaces.find((item) => item.id === workspaceId) : null) ??
+      state.workspaces.find((item) => item.id === state.activeWorkspaceId);
+    if (!workspace || !input.rev || !input.relPath) return;
+    const target: TabTarget = { kind: "file-rev", ...input };
+    const id = tabIdFor(target);
+    const existing = state.tabs.find((tab) => tab.id === id);
+    if (existing) {
+      set((s) => ({
+        activeTabId: id,
+        activeTabByWorkspace: { ...s.activeTabByWorkspace, [workspace.id]: id },
+        tabs: s.tabs.map((tab) => {
+          if (tab.id !== id || tab.target.kind !== "file-rev") return tab;
+          const merged: TabTarget = {
+            ...target,
+            time: input.time ?? tab.target.time,
+            line: input.line ?? tab.target.line,
+          };
+          return { ...tab, target: merged, revealToken: input.line !== undefined ? tab.revealToken + 1 : tab.revealToken };
+        }),
       }));
       return;
     }

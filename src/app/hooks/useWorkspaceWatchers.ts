@@ -17,6 +17,7 @@ function openTabPaths(tabs: readonly Tab[]): string[] {
       paths.add(target.left.path);
       paths.add(target.right.path);
     }
+    // file-rev tabs show a commit's version, which never changes: not watched.
   }
   return Array.from(paths).sort();
 }

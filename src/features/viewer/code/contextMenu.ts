@@ -1,5 +1,8 @@
 import {
+  GitCommitHorizontal,
   Hash,
+  History,
+  UserRoundPen,
   Plug,
   Search,
   TextSearch,
@@ -9,6 +12,7 @@ import type { MenuEntry } from "@/ui/Menu";
 import type { TKey } from "@/i18n";
 import { shortcut } from "@/lib/platform";
 import { ACTION_ICON } from "@/ui/actionIcons";
+import type { BlameMenuActions } from "./blame/menu";
 
 type TFn = (key: TKey, params?: Record<string, string | number>) => string;
 
@@ -35,6 +39,8 @@ export interface ViewerMenuActions {
   findReferences?: () => void;
   /** Go to Implementation (Go); offered when the provider supports it. */
   goToImplementation?: () => void;
+  /** Git blame toggle and line actions (code viewer, plain Markdown editor). */
+  blame?: BlameMenuActions;
 }
 
 /**
@@ -114,6 +120,35 @@ export function viewerMenuItems(t: TFn, actions: ViewerMenuActions): MenuEntry[]
         icon: Hash,
         shortcut: shortcut("mod+g"),
         onSelect: () => actions.goToLine?.(),
+      });
+    }
+  }
+  const blame = actions.blame;
+  if (blame && (blame.toggle || blame.openCommit || blame.showBefore)) {
+    items.push({ id: "sep-blame", separator: true });
+    if (blame.toggle) {
+      items.push({
+        id: "toggle-blame",
+        label: t(blame.open ? "blame.hide" : "blame.show"),
+        icon: UserRoundPen,
+        shortcut: shortcut("mod+alt+a"),
+        onSelect: () => blame.toggle?.(),
+      });
+    }
+    if (blame.openCommit) {
+      items.push({
+        id: "blame-open-commit",
+        label: t("blame.openLineCommit"),
+        icon: GitCommitHorizontal,
+        onSelect: () => blame.openCommit?.(),
+      });
+    }
+    if (blame.showBefore) {
+      items.push({
+        id: "blame-show-before",
+        label: t("blame.lineBefore"),
+        icon: History,
+        onSelect: () => blame.showBefore?.(),
       });
     }
   }

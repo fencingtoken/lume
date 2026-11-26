@@ -757,6 +757,7 @@ where
         .set_root(&root);
     let mut debouncer = new_debouncer(DEBOUNCE, move |result: DebounceEventResult| match result {
         Ok(events) => {
+            crate::git::blame_invalidate_paths(events.iter().map(|event| event.path.as_path()));
             // Locked per batch step, not per event: a settings change applies
             // to the next batch.
             if let Some(event) = process_batch(&workspace, &root_for_events, &events, &filter) {

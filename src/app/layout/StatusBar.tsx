@@ -31,7 +31,7 @@ export const StatusBar = memo(function StatusBar({
   const filePath =
     activeTab?.target.kind === "file"
       ? activeTab.target.path
-      : activeTab?.target.kind === "git-diff"
+      : activeTab?.target.kind === "git-diff" || activeTab?.target.kind === "file-rev"
         ? activeTab.target.path
         : null;
   const languageLabel = useMemo(() => (filePath ? languageLabelForPath(filePath) : ""), [filePath]);

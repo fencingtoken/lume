@@ -82,6 +82,19 @@
   box-shadow: 0 0 0 1px var(--tab-badge-bg);
 }
 
+/* Historical version (file-rev tab): a filled diamond, so it never reads
+   like the hollow "outside" ring. */
+.tabbar__revision {
+  position: absolute;
+  right: -1px;
+  bottom: 0;
+  width: 5px;
+  height: 5px;
+  background: var(--text-3);
+  box-shadow: 0 0 0 1.5px var(--tab-badge-bg);
+  transform: rotate(45deg);
+}
+
 .tabbar__tab:hover .tabbar__split,
 .tabbar__tab:focus-visible .tabbar__split,
 .tabbar__tab.is-split .tabbar__split {

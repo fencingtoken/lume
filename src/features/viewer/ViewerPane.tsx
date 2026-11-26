@@ -44,6 +44,8 @@ function splitViewerFor(tab: Tab): SplitViewer | null {
   if (tab.target.kind === "git-diff") return "gitDiff";
   if (tab.target.kind === "file-diff") return "fileDiff";
   if (tab.target.kind === "commit") return "commit";
+  // A revision is always text from git_file_at: the code viewer, read-only.
+  if (tab.target.kind === "file-rev") return null;
   const kind = viewerKindForPath(tab.target.path);
   if (kind === "video" || kind === "audio") return "media";
   if (kind === "code" || kind === "unsupported") return null;

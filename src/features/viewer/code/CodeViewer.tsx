@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { EditorSelection, EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import clsx from "clsx";
@@ -49,6 +49,10 @@ import { restoreReading, useReadingPersistence } from "./hooks/useReadingPositio
 import { recordEditorConfig, useEditorCompartmentSync } from "./hooks/useEditorCompartmentSync";
 import { isOwnWrite, takeReloadPlan, useReloadBase } from "./hooks/useChangeHighlight";
 import { setChangeMarks } from "./changeMarks";
+import { useCodeBlame } from "./blame/useCodeBlame";
+import { blameMenuActions } from "./blame/menu";
+import { blameReasonKey } from "./blame/host";
+import type { CodeRevision } from "./hooks/useCodeFileLoad";
 import "./code.css";
 import { LineIcon } from "@/ui/icon";
 
@@ -69,9 +73,19 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
   const modeRef = useRef(mode);
   modeRef.current = mode;
 
-  const path = tab.target.kind === "file" ? tab.target.path : "";
-  const targetLine = tab.target.kind === "file" ? tab.target.line : undefined;
+  // A revision tab (file-rev) shows the file as it was in one commit; it keeps
+  // the worktree path for the language, symbols and copy actions.
+  const path = tab.target.kind === "file" || tab.target.kind === "file-rev" ? tab.target.path : "";
+  const targetLine = tab.target.kind === "file" || tab.target.kind === "file-rev" ? tab.target.line : undefined;
   const targetColumn = tab.target.kind === "file" ? tab.target.column : undefined;
+  const revisionTarget = tab.target.kind === "file-rev" ? tab.target : null;
+  const revision: CodeRevision | null = useMemo(
+    () =>
+      revisionTarget
+        ? { rootPath: revisionTarget.rootPath, relPath: revisionTarget.relPath, rev: revisionTarget.rev }
+        : null,
+    [revisionTarget?.rootPath, revisionTarget?.relPath, revisionTarget?.rev],
+  );
   // Captured for the one-time editor mount decision. Reading the live state
   // here would recreate the editor when a line target is consumed.
   const initialTargetLineRef = useRef(targetLine);
@@ -117,6 +131,7 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
   const editable =
     settings.editableText &&
     !tab.external &&
+    revision === null &&
     content?.kind === "text" &&
     !content.truncated &&
     content.encoding === "UTF-8" &&
@@ -163,6 +178,7 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
 
   useCodeFileLoad({
     path,
+    revision,
     tabId: tab.id,
     retryToken,
     tRef,
@@ -180,6 +196,9 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
   });
 
   useEditorUndoRedo(tab.id, viewRef, hostRef);
+
+  const blame = useCodeBlame(tab, workspace, setToast);
+  const createBlameExtension = blame.createExtension;
 
   const scheduleSymbols = useCodeSymbols({ path, tabId: tab.id, status, content, docVersion, viewRef });
 
@@ -315,6 +334,7 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
         editable,
         ariaLabel: tab.title,
         symbolCard,
+        blame: createBlameExtension(),
         onDefinitionClick: (event, view) => definitionClickRef.current(event, view),
         onDocChanged: (text) => onDocChangedRef.current(text),
         onSave: () => void saveRef.current(),
@@ -381,7 +401,7 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
       if (viewRef.current === view) viewRef.current = null;
       compartmentsRef.current = null;
     };
-  }, [status, content, path, tab.id, tab.title, editable, openFind, openGoToLine, closePanels]);
+  }, [status, content, path, tab.id, tab.title, editable, openFind, openGoToLine, closePanels, createBlameExtension]);
 
   const jsonTree = useJsonEditorSync({ json, status, content, docVersion, viewRef });
 
@@ -467,7 +487,7 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
   }, []);
 
   const copyRelativePath = useCallback(() => {
-    if (tab.target.kind === "file") void copyText(tab.target.relPath);
+    if (tab.target.kind === "file" || tab.target.kind === "file-rev") void copyText(tab.target.relPath);
   }, [tab.target]);
 
   const revealInFinder = useCallback(() => {
@@ -574,6 +594,11 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
             onToggleWrap={toggleWrap}
             onCopyLineLink={copyLineLink}
             onOpenExternal={openDefaultApp}
+            blame={{
+              open: blame.open,
+              disabledReason: blame.reason ? t(blameReasonKey(blame.reason)) : null,
+              onToggle: blame.toggle,
+            }}
           />
 
           {jsonFlavor && jsonState.status === "invalid" && !findOpen && !goLineOpen ? (
@@ -643,6 +668,7 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
                   menu.reference && menu.pos != null && providerRef.current?.implementations
                     ? () => goToImplementationAt(menu.pos as number, { x: menu.x, y: menu.y })
                     : undefined,
+                blame: blameMenuActions(viewRef.current, menu.pos ?? null, blame.open, blame.reason === null, blame.toggle),
               })}
             />
           ) : null}

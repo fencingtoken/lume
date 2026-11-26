@@ -450,6 +450,93 @@ export interface GitCommitDetail {
   files: GitCommitFile[];
 }
 
+/** Result state of git_blame; anything but "ok" carries no hunks. */
+export type GitBlameState =
+  | "ok"
+  | "not-repo"
+  | "untracked"
+  | "binary"
+  | "submodule"
+  | "missing"
+  | "too-large"
+  // A newer request for the same file with a different target superseded this one.
+  | "cancelled";
+
+/**
+ * One run of lines attributed to one commit. Lines are 1-based and inclusive.
+ * Adjacent runs of one commit stay separate when their original lines are not
+ * contiguous, so origStartLine + offset is always exact.
+ */
+export interface GitBlameHunk {
+  startLine: number;
+  endLine: number;
+  /** Full commit id; null for lines not committed yet (staged ones included). */
+  commit: string | null;
+  /** Path and first line of this run inside that commit (rename aware). */
+  origPath: string;
+  origStartLine: number;
+}
+
+export interface GitBlameCommit {
+  oid: string;
+  shortOid: string;
+  author: string;
+  authorEmail: string;
+  /** Author time in unix seconds (GitCommit.time is milliseconds). */
+  time: number;
+  summary: string;
+  /** First lines (up to 20) of the commit message. */
+  message: string;
+  parents: string[];
+  isBoundary: boolean;
+}
+
+/** Result of git_blame for the saved worktree file (rev null) or a revision. */
+export interface GitBlame {
+  state: GitBlameState;
+  relPath: string;
+  /** Echo of the requested revision, resolved to a full id. */
+  rev: string | null;
+  /** Lines of the blamed text. */
+  lineCount: number;
+  /** True when only the requested range was computed. */
+  partial: boolean;
+  /** Ascending, non-overlapping. */
+  hunks: GitBlameHunk[];
+  /** Commits the hunks reference, keyed by full id. */
+  commits: Record<string, GitBlameCommit>;
+}
+
+/** Line range (1-based, inclusive) for a fast first git_blame answer. */
+export interface GitBlameRange {
+  startLine: number;
+  endLine: number;
+}
+
+/** Result of git_file_at: one file as it was in a commit. */
+export interface GitFileAt {
+  state: "ok" | "not-repo" | "missing" | "binary" | "submodule" | "too-large";
+  relPath: string;
+  rev: string;
+  shortRev: string;
+  text: string;
+  truncated: boolean;
+  /** First parent commit, and the file's path there (null when absent). */
+  parentId: string | null;
+  parentPath: string | null;
+}
+
+/** Result of git_line_before: where a line was in the commit's first parent. */
+export interface GitLineBefore {
+  state: "ok" | "root-commit" | "not-in-parent";
+  parentId: string | null;
+  parentShortId: string | null;
+  relPath: string | null;
+  line: number | null;
+  /** False when the commit added the line; line is then the nearest context line. */
+  exact: boolean;
+}
+
 export interface GitDiff {
   path: string;
   oldPath: string | null;
@@ -628,6 +715,24 @@ export type TabTarget =
       left: CompareFileRef;
       right: CompareFileRef;
       workspaceId: string;
+    }
+  // A file as it was in one commit ("Show the version before this change").
+  // Read-only, never dirty, never watched and not restored after a restart.
+  | {
+      kind: "file-rev";
+      /** Absolute path of the file in the worktree (language, scopes, tooltip). */
+      path: string;
+      /** Path inside that revision, relative to rootPath (renames differ from path). */
+      relPath: string;
+      /** Git root the revision belongs to (the workspacePath of git commands). */
+      rootPath: string;
+      /** Full commit id and its short form. */
+      rev: string;
+      shortRev: string;
+      /** Commit time (ms) for the tooltip, when known. */
+      time?: number;
+      /** One-shot reveal target (1-based). */
+      line?: number;
     };
 
 export interface Tab {
@@ -686,6 +791,8 @@ export interface PersistedSession {
   sidebarOpen: boolean;
   outlineOpen: boolean;
   terminalOpen: boolean;
+  /** Git blame annotations in code and plain Markdown editors (global toggle). */
+  blameOpen?: boolean;
   /**
    * Unsaved editor drafts that survived the last persist (task-43). They are
    * keyed by stable file identity, not by runtime tab id, and are re-attached to

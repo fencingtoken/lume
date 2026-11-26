@@ -1,5 +1,6 @@
 import clsx from "clsx";
-import { Check, ExternalLink, Hash, Link2, Save, Search, WrapText } from "lucide-react";
+import { Check, ExternalLink, Hash, Link2, Save, Search, UserRoundPen, WrapText } from "lucide-react";
+import { shortcut } from "@/lib/platform";
 import { useT } from "@/i18n";
 import { IconButton } from "@/ui/IconButton";
 import { JsonToolbarGroup } from "./json/JsonToolbar";
@@ -22,6 +23,8 @@ interface CodeToolbarProps {
   onToggleWrap: () => void;
   onCopyLineLink: () => void;
   onOpenExternal: () => void;
+  /** Git blame toggle; disabledReason explains why this file has no annotations. */
+  blame?: { open: boolean; disabledReason: string | null; onToggle: () => void };
 }
 
 /** Floating toolbar at the top-right of the code pane. */
@@ -40,6 +43,7 @@ export function CodeToolbar({
   onToggleWrap,
   onCopyLineLink,
   onOpenExternal,
+  blame,
 }: CodeToolbarProps) {
   const t = useT();
   return (
@@ -101,6 +105,23 @@ export function CodeToolbar({
         aria-pressed={wordWrap}
         onClick={onToggleWrap}
       />
+      {blame ? (
+        <IconButton
+          icon={UserRoundPen}
+          size="sm"
+          label={t("blame.toggle")}
+          tip={blame.disabledReason ?? t("blame.toggle") + " · " + shortcut("mod+alt+a")}
+          active={blame.open && !blame.disabledReason}
+          aria-pressed={blame.open && !blame.disabledReason}
+          // aria-disabled instead of disabled: a disabled button gets no hover,
+          // and the tooltip has to say why annotations are unavailable.
+          aria-disabled={blame.disabledReason ? true : undefined}
+          data-blame-toggle=""
+          onClick={() => {
+            if (!blame.disabledReason) blame.onToggle();
+          }}
+        />
+      ) : null}
       {json.jsonFlavor ? (
         <JsonToolbarGroup
           flavor={json.jsonFlavor}

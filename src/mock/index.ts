@@ -34,6 +34,14 @@ import {
 import { bigTreeFiles } from "./bigtree";
 import { benchListDir, benchTreeFiles } from "./bench";
 import { benchGitStatuses } from "./bench-git";
+import {
+  mockBlameCommit,
+  mockBlameDelay,
+  mockGitBlame,
+  mockGitFileAt,
+  mockGitLineBefore,
+  type MockBlameContext,
+} from "./blame";
 
 const ATLAS = "/Users/demo/atlas";
 const STORAGE_KEY = "lume.mock.state.v1";
@@ -933,6 +941,7 @@ function tabIdForTarget(target: TabTarget): string {
   if (target.kind === "file-diff") {
     return "file-diff:" + target.left.path + "\u0000" + target.right.path;
   }
+  if (target.kind === "file-rev") return "file-rev:" + target.rev + ":" + target.rootPath + "/" + target.relPath;
   return "diff:" + (target.commitId ?? "wt") + ":" + target.path;
 }
 
@@ -1235,6 +1244,32 @@ function mockDiscardPaths(workspacePath: string, paths: unknown, includeUntracke
   }
   sortGitEntries(list);
   return touched;
+}
+
+/** What the blame mock (./blame.ts) reads from this mock's files and status. */
+const blameContext: MockBlameContext = {
+  isGit: (root) => Boolean(workspaceForPath(root)?.isGit),
+  status: (root, rel) => {
+    const entries = mockStatusList(root).filter((entry) => entry.rel === rel);
+    return entries.find((entry) => !entry.staged)?.status ?? entries[0]?.status ?? null;
+  },
+  saved: (root, rel) => {
+    const file = mockEffectiveFiles(root).find((entry) => entry.rel === rel);
+    if (!file) return undefined;
+    return file.kind || typeof file.content !== "string" ? null : file.content;
+  },
+  original: (root, rel) => {
+    // Added in the index: HEAD has no such file.
+    if (mockStatusList(root).some((entry) => entry.rel === rel && entry.status === "added")) return undefined;
+    if (root === ATLAS && rel === "README.md") return MOCK_README_ORIGINAL;
+    const file = listForRoot(root).find((entry) => entry.path === rel);
+    if (!file) return undefined;
+    return file.kind || typeof file.content !== "string" ? null : file.content;
+  },
+};
+
+function blameDelay<T>(value: T, ms: number): Promise<T> {
+  return new Promise((resolve) => setTimeout(() => resolve(value), ms));
 }
 
 const mockCommits: GitCommit[] = [
@@ -1936,9 +1971,25 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
       return delay(mockCommits.slice(0, 3) as unknown as T);
     case "git_commit_detail": {
       const id = String(a.commitId ?? mockCommits[0].id);
-      const commit = mockCommits.find((item) => item.id === id) ?? mockCommits[0];
+      const commit = mockCommits.find((item) => item.id === id) ?? mockBlameCommit(id) ?? mockCommits[0];
       const detail: GitCommitDetail = { commit, files: COMMIT_FILES };
       return delay(detail as unknown as T);
+    }
+    case "git_blame": {
+      const root = gitRootKey(String(a.workspacePath ?? ATLAS));
+      const range = (a.range ?? null) as { startLine: number; endLine: number } | null;
+      const result = mockGitBlame(blameContext, root, String(a.relPath ?? ""), (a.rev ?? null) as string | null, range);
+      return blameDelay(result as unknown as T, mockBlameDelay(result.lineCount, result.partial));
+    }
+    case "git_file_at": {
+      const root = gitRootKey(String(a.workspacePath ?? ATLAS));
+      return delay(mockGitFileAt(blameContext, root, String(a.relPath ?? ""), String(a.rev ?? "")) as unknown as T);
+    }
+    case "git_line_before": {
+      const root = gitRootKey(String(a.workspacePath ?? ATLAS));
+      return delay(
+        mockGitLineBefore(blameContext, root, String(a.commit ?? ""), String(a.relPath ?? ""), Number(a.line ?? 1)) as unknown as T,
+      );
     }
     case "git_worktree_diff": {
       const workspacePath = String(a.workspacePath ?? ATLAS);

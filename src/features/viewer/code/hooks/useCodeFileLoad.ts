@@ -6,8 +6,17 @@ import { takePrefetchedFile } from "@/lib/filePrefetch";
 import { useAppStore } from "@/store/appStore";
 import { errorMessage } from "../useFileSave";
 
+/** A file as it was in one commit (read-only revision tabs). */
+export interface CodeRevision {
+  rootPath: string;
+  relPath: string;
+  rev: string;
+}
+
 interface CodeFileLoadOptions {
   path: string;
+  /** Load this revision through git_file_at instead of reading the disk. */
+  revision?: CodeRevision | null;
   tabId: string;
   retryToken: number;
   tRef: MutableRefObject<TFn>;
@@ -22,6 +31,7 @@ interface CodeFileLoadOptions {
 /** Loads the file (prefetched or read) and flushes the draft on unmount. */
 export function useCodeFileLoad({
   path,
+  revision = null,
   tabId,
   retryToken,
   tRef,
@@ -54,6 +64,28 @@ export function useCodeFileLoad({
     setError(null);
     setContent(null);
     onReset();
+    if (revision) {
+      api
+        .gitFileAt(revision.rootPath, revision.relPath, revision.rev)
+        .then((file) => {
+          if (cancelled) return;
+          if (file.state !== "ok" && file.state !== "binary") {
+            setError(tRef.current(("blame.reason." + file.state) as "blame.reason.missing"));
+            setStatus("error");
+            return;
+          }
+          setContent(revisionContent(path, revision.relPath, file.state === "binary" ? null : file.text, file.truncated));
+          setStatus("ready");
+        })
+        .catch((reason) => {
+          if (cancelled) return;
+          setError(errorMessage(reason));
+          setStatus("error");
+        });
+      return () => {
+        cancelled = true;
+      };
+    }
     const prefetched = takePrefetchedFile(path);
     if (prefetched) {
       useAppStore.getState().setTabMtime(tabId, prefetched.mtime);
@@ -80,5 +112,23 @@ export function useCodeFileLoad({
     return () => {
       cancelled = true;
     };
-  }, [path, retryToken]);
+  }, [path, retryToken, revision?.rev, revision?.relPath, revision?.rootPath]);
+}
+
+/** FileContent shape of a revision's text (binary when text is null). */
+function revisionContent(path: string, relPath: string, text: string | null, truncated: boolean): FileContent {
+  const name = relPath.split("/").pop() ?? relPath;
+  return {
+    path,
+    name,
+    relPath,
+    kind: text === null ? "binary" : "text",
+    content: text,
+    encoding: "UTF-8",
+    size: text?.length ?? 0,
+    truncated,
+    eol: text?.includes("\r\n") ? "crlf" : "lf",
+    lines: text === null ? 0 : text.split("\n").length,
+    mtime: 0,
+  };
 }

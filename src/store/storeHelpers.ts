@@ -50,6 +50,9 @@ export function isRestorableTarget(target: TabTarget): boolean {
     case "file-diff":
       // A compare tab without both sides or an owner cannot be rebuilt.
       return Boolean(target.left?.path && target.right?.path && target.workspaceId);
+    case "file-rev":
+      // Revision tabs are transient history views, not part of the session.
+      return false;
     default:
       return false;
   }

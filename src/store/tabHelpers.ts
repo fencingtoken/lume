@@ -17,6 +17,7 @@ export function tabIdFor(target: TabTarget): string {
     // Order matters: A-vs-B and B-vs-A are different sides of the same pair.
     return "file-diff:" + target.left.path + "\u0000" + target.right.path;
   }
+  if (target.kind === "file-rev") return "file-rev:" + target.rev + ":" + target.rootPath + "/" + target.relPath;
   return "diff:" + (target.commitId ?? "wt") + ":" + target.path;
 }
 
@@ -83,7 +84,24 @@ export function compareSubtitle(target: Extract<TabTarget, { kind: "file-diff" }
   return parts.length > 0 ? "Compare · " + parts.join(" ↔ ") : "Compare";
 }
 
+/** Tab label of a revision tab: "store.go @ a1b2c3d" (the name inside that revision). */
+export function revisionTitle(target: Extract<TabTarget, { kind: "file-rev" }>): string {
+  return baseName(target.relPath) + " @ " + target.shortRev;
+}
+
 export function buildTab(workspaceId: string, target: TabTarget, preview: boolean): Tab {
+  if (target.kind === "file-rev") {
+    const dir = dirName(target.relPath);
+    return {
+      id: tabIdFor(target),
+      workspaceId,
+      target,
+      title: revisionTitle(target),
+      subtitle: dir === target.relPath ? "" : dir,
+      preview,
+      revealToken: 0,
+    };
+  }
   const path = target.kind === "file" ? target.path : target.kind === "git-diff" ? target.path : "";
   return {
     id: tabIdFor(target),
@@ -183,5 +201,8 @@ export function tabTouchesPath(tab: Tab, path: string): boolean {
       isSameOrInside(tab.target.right.path, path)
     );
   }
+  // A revision tab shows history: renaming or deleting the worktree file
+  // does not change it.
+  if (tab.target.kind === "file-rev") return false;
   return false;
 }

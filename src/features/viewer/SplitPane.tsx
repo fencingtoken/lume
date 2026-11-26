@@ -166,6 +166,7 @@ function paneTooltip(tab: Tab): string {
     return tab.target.left.path + " ↔ " + tab.target.right.path;
   }
   if (tab.target.kind === "file" || tab.target.kind === "git-diff") return tab.target.path;
+  if (tab.target.kind === "file-rev") return tab.target.path + " @ " + tab.target.shortRev;
   return tab.title;
 }
 
@@ -206,7 +207,7 @@ export function SplitPane({
       onPointerDownCapture={onFocus}
     >
       <header className="split-pane__header" data-focused={active ? "true" : "false"}>
-        {kind === "file" ? (
+        {kind === "file" || kind === "file-rev" ? (
           <FileTypeIcon name={baseName(tab.target.path)} size={15} className="split-pane__icon" />
         ) : kind === "git-diff" ? (
           <LineIcon icon={GitCompareArrows} size={14} className="split-pane__icon" />

@@ -49,6 +49,7 @@ const GROUPS: { titleKey: TKey; items: { labelKey: TKey; keys: string }[] }[] = 
     items: [
       { labelKey: "shortcut.sidebar", keys: "mod+b" },
       { labelKey: "shortcut.toggleOutline", keys: "mod+shift+u" },
+      { labelKey: "blame.toggle", keys: "mod+alt+a" },
       { labelKey: "shortcut.zoomIn", keys: "mod+=" },
       { labelKey: "shortcut.zoomOut", keys: "mod+-" },
       { labelKey: "shortcut.zoomReset", keys: "mod+0" },

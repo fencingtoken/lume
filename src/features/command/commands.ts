@@ -21,7 +21,11 @@ import {
   Command,
   SquareStack,
   SquareTerminal,
+  UserRoundPen,
+  GitCommitHorizontal,
+  History,
 } from "lucide-react";
+import { runBlameCommand } from "@/features/viewer/code/blame/controller";
 import type { TKey } from "@/i18n";
 import { translate } from "@/i18n";
 import { api } from "@/lib/ipc";
@@ -170,6 +174,31 @@ export const COMMANDS: CommandDef[] = [
     shortcut: "mod+j",
     keywords: "shell console pty",
     run: () => store().toggleTerminal(),
+  },
+  {
+    id: "toggle-git-blame",
+    group: "view",
+    titleKey: "blame.toggle",
+    icon: UserRoundPen,
+    shortcut: "mod+alt+a",
+    keywords: "git blame annotate author history line 标注 作者 注解",
+    run: () => store().toggleBlame(),
+  },
+  {
+    id: "git-blame-open-commit",
+    group: "view",
+    titleKey: "blame.openLineCommit",
+    icon: GitCommitHorizontal,
+    keywords: "git blame annotate commit line 提交",
+    run: () => runBlameCommand("open-commit"),
+  },
+  {
+    id: "git-blame-show-before",
+    group: "view",
+    titleKey: "blame.lineBefore",
+    icon: History,
+    keywords: "git blame annotate previous version parent history 历史 版本",
+    run: () => runBlameCommand("show-before"),
   },
   {
     id: "close-tab",

@@ -8,7 +8,12 @@ export function useDocumentTitle(focusedTab: Tab | null): void {
       document.title = "Lume";
       return;
     }
-    const name = focusedTab.target.kind === "file" ? focusedTab.target.path.split(/[\\/]/).pop() : focusedTab.title + " · Diff";
+    const name =
+      focusedTab.target.kind === "file"
+        ? focusedTab.target.path.split(/[\\/]/).pop()
+        : focusedTab.target.kind === "file-rev"
+          ? focusedTab.title
+          : focusedTab.title + " · Diff";
     document.title = name ? name + " — Lume" : "Lume";
   }, [focusedTab]);
 }

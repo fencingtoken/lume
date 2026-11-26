@@ -100,6 +100,13 @@ export function useGlobalShortcuts(): void {
           void state.openWorkspaceFileInteractive();
           return;
         }
+        // ⌘⌥A: Toggle Git Blame. Matched by physical key: Option changes the
+        // typed character on macOS (⌥A is "å").
+        if (event.code === "KeyA") {
+          event.preventDefault();
+          state.toggleBlame();
+          return;
+        }
       }
 
       if (event.shiftKey) {
@@ -110,7 +117,7 @@ export function useGlobalShortcuts(): void {
         }
         if (key === "c") {
           const tab = state.tabs.find((item) => item.id === state.activeTabId);
-          if (tab && (tab.target.kind === "file" || tab.target.kind === "git-diff")) {
+          if (tab && (tab.target.kind === "file" || tab.target.kind === "git-diff" || tab.target.kind === "file-rev")) {
             // Capture the path before the async import: narrowing does not survive
             // the closure once TabTarget gained the pathless "file-diff" kind.
             const path = tab.target.path;

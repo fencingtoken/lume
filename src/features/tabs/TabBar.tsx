@@ -14,7 +14,9 @@ import { IconButton } from "@/ui/IconButton";
 import { Menu, type MenuEntry } from "@/ui/Menu";
 import { copyText, revealPath } from "@/lib/ipc";
 import { baseName } from "@/lib/path";
-import type { Tab } from "@/types";
+import type { Language, Tab } from "@/types";
+import { useLanguage } from "@/i18n";
+import { formatBlameTime } from "@/features/viewer/code/blame/model";
 import { shortcut } from "@/lib/platform";
 import { FileTypeIcon } from "@/ui/FileTypeIcon";
 import { useReducedMotion } from "@/hooks/useMotion";
@@ -25,15 +27,23 @@ import { LineIcon } from "@/ui/icon";
 import { ACTION_ICON } from "@/ui/actionIcons";
 
 /** Full-path tooltip for a tab; a comparison shows both sides. */
-function tabTooltip(tab: Tab): string {
+function tabTooltip(tab: Tab, language: Language): string {
   if (tab.target.kind === "file-diff") {
     return tab.target.left.path + " ↔ " + tab.target.right.path;
+  }
+  if (tab.target.kind === "file-rev") {
+    // Full path, the revision and its commit time (once known).
+    const time = tab.target.time !== undefined ? " · " + formatBlameTime(tab.target.time, language) : "";
+    return tab.target.rootPath.replace(/\/+$/, "") + "/" + tab.target.relPath + "\n@ " + tab.target.shortRev + time;
   }
   if (tab.target.kind === "file" || tab.target.kind === "git-diff") return tab.target.path;
   return tab.title;
 }
 
-/** The tab target when it has exactly one file path (copy/reveal actions). */
+/**
+ * The tab target when it has exactly one file path (copy/reveal actions). A
+ * revision tab (file-rev) shows history, not a file on disk: none.
+ */
 function pathTargetOf(tab: Tab): { path: string; relPath: string } | null {
   return tab.target.kind === "file" || tab.target.kind === "git-diff" ? tab.target : null;
 }
@@ -54,6 +64,7 @@ function tabElement(track: HTMLElement | null, tabId: string): HTMLElement | nul
 
 export function TabBar() {
   const t = useT();
+  const language = useLanguage();
   const tabs = useAppStore((state) => state.tabs);
   const activeTabId = useAppStore((state) => state.activeTabId);
   const activeWorkspaceId = useAppStore((state) => state.activeWorkspaceId);
@@ -275,7 +286,7 @@ export function TabBar() {
               data-tab-id={tab.id}
               role="tab"
               aria-selected={active}
-              title={tabTooltip(tab)}
+              title={tabTooltip(tab, language)}
               tabIndex={active ? 0 : -1}
               draggable
               className={
@@ -337,6 +348,19 @@ export function TabBar() {
                 </span>
               ) : tab.target.kind === "file" ? (
                 <FileTypeIcon name={baseName(tab.target.path)} size={15} className="tabbar__icon" />
+              ) : tab.target.kind === "file-rev" ? (
+                // Same corner-badge family as "outside": a small filled
+                // diamond marks a historical, read-only version.
+                <span className="tabbar__icon-host">
+                  <FileTypeIcon name={baseName(tab.target.relPath)} size={15} className="tabbar__icon" />
+                  <span
+                    className="tabbar__revision"
+                    title={t("blame.revisionMarker")}
+                    aria-label={t("blame.revisionMarker")}
+                    role="img"
+                    data-revision="true"
+                  />
+                </span>
               ) : tab.target.kind === "git-diff" ? (
                 <LineIcon icon={GitCompareArrows} size={16} className="tabbar__icon" />
               ) : tab.target.kind === "file-diff" ? (

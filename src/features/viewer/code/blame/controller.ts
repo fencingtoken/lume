@@ -1,0 +1,503 @@
+import { ChangeSet, Compartment, Prec, StateEffect, StateField, Text, type Extension } from "@codemirror/state";
+import { EditorView, ViewPlugin, closeHoverTooltips, showTooltip, type ViewUpdate } from "@codemirror/view";
+import type { GitBlame, GitBlameCommit, GitBlameRange, GitBlameState, Language } from "@/types";
+import { HOVER_DELAY_MS } from "@/features/codeintel/doc/hoverCard";
+import { changeSetFromHunks, diffLineHunks } from "../changeDiff";
+import { buildLineMap, mapLineMap, type LineMap } from "./lineMap";
+import { blameGutter, setBlameHover, blameHoverField } from "./gutter";
+import { renderCommitCard, renderStateCard } from "./card";
+import {
+  KEY_NONE,
+  KEY_UNCOMMITTED,
+  KEY_UNSAVED,
+  blameData,
+  blameField,
+  blockAround,
+  lineOrigin,
+  setBlameData,
+  setBlameEnabled,
+  setBlameLabels,
+  setBlameLoading,
+  widthFor,
+  type BlameLabels,
+} from "./state";
+
+/** Where the annotations come from: the saved worktree file or one revision. */
+export interface BlameSource {
+  workspacePath: string;
+  relPath: string;
+  rev: string | null;
+}
+
+export type BlameStatus =
+  | { phase: "off" }
+  | { phase: "loading" }
+  | { phase: "ready" }
+  | { phase: "unavailable"; state: GitBlameState | "error" };
+
+/** What the editor needs from the app; see host.ts for the store-backed one. */
+export interface BlameHost {
+  source: () => BlameSource | null;
+  /** The editor text differs from the saved file. */
+  isDirty: () => boolean;
+  /** Saved text of the file, for mapping a dirty editor onto the answer. */
+  readSaved: () => Promise<string | null>;
+  enabled: () => boolean;
+  /** Notified when the switch flips or a new version was saved. */
+  subscribe: (listener: (change: "enabled" | "saved") => void) => () => void;
+  language: () => Language;
+  labels: () => BlameLabels;
+  fetch: (source: BlameSource, range: GitBlameRange | null) => Promise<GitBlame>;
+  openCommit: (commit: GitBlameCommit) => void;
+  showBefore: (commit: GitBlameCommit, origPath: string, origLine: number) => void;
+  onStatus?: (status: BlameStatus) => void;
+}
+
+/** Grace period for moving the pointer from the gutter into the card (as hoverCard.ts). */
+const HIDE_GRACE_MS = 220;
+/** Below this many lines a range request saves nothing. */
+const RANGE_MIN_LINES = 400;
+
+interface ShownCard {
+  line: number;
+  pos: number;
+}
+
+const setCard = StateEffect.define<ShownCard | null>();
+
+export type BlameCommand = "open-commit" | "show-before";
+
+/** The blame editor the reader used last; palette commands act on it. */
+let lastActive: BlameController | null = null;
+
+class BlameController {
+  view: EditorView;
+  host: BlameHost;
+  gutterCompartment: Compartment;
+  gutterExtension: Extension;
+  sequence = 0;
+  /** Request in flight: the document it was sent for and edits made since. */
+  pending: { doc: Text; changes: ChangeSet } | null = null;
+  unsubscribe: () => void;
+  restTimer = -1;
+  hideTimer = -1;
+  restLine = 0;
+  inCard = false;
+  startFrame = 0;
+
+  constructor(view: EditorView, host: BlameHost, gutterCompartment: Compartment, gutterExtension: Extension) {
+    this.view = view;
+    this.host = host;
+    this.gutterCompartment = gutterCompartment;
+    this.gutterExtension = gutterExtension;
+    this.unsubscribe = host.subscribe((change) => this.onHostChange(change));
+    view.dom.addEventListener("mousemove", this.onMove);
+    view.dom.addEventListener("mouseleave", this.onLeave);
+    view.dom.addEventListener("mousedown", this.onDown, true);
+    view.dom.addEventListener("focusin", this.onFocus);
+    window.addEventListener("keydown", this.onKey, true);
+    window.addEventListener("lume:blame-command", this.onCommand);
+    if (lastActive === null) lastActive = this;
+    // Requests start after the first paint, so opening a file with the
+    // annotations on costs the switch nothing.
+    if (view.state.field(blameField).enabled) {
+      this.startFrame = window.requestAnimationFrame(() => {
+        this.startFrame = 0;
+        void this.load();
+      });
+    } else {
+      host.onStatus?.({ phase: "off" });
+    }
+  }
+
+  destroy() {
+    this.sequence += 1;
+    this.unsubscribe();
+    if (this.startFrame) window.cancelAnimationFrame(this.startFrame);
+    window.clearTimeout(this.restTimer);
+    window.clearTimeout(this.hideTimer);
+    this.view.dom.removeEventListener("mousemove", this.onMove);
+    this.view.dom.removeEventListener("mouseleave", this.onLeave);
+    this.view.dom.removeEventListener("mousedown", this.onDown, true);
+    this.view.dom.removeEventListener("focusin", this.onFocus);
+    window.removeEventListener("keydown", this.onKey, true);
+    window.removeEventListener("lume:blame-command", this.onCommand);
+    if (lastActive === this) lastActive = null;
+  }
+
+  update(update: ViewUpdate) {
+    if (update.docChanged && this.pending) {
+      this.pending = { doc: this.pending.doc, changes: this.pending.changes.compose(update.changes) };
+    }
+  }
+
+  onHostChange(change: "enabled" | "saved") {
+    const enabled = this.host.enabled();
+    const value = this.view.state.field(blameField);
+    if (change === "enabled" && enabled !== value.enabled) {
+      this.hideCard();
+      this.view.dispatch({
+        effects: [
+          setBlameEnabled.of(enabled),
+          setBlameLabels.of(this.host.labels()),
+          this.gutterCompartment.reconfigure(enabled ? this.gutterExtension : []),
+        ],
+      });
+      if (enabled) void this.load();
+      else {
+        this.sequence += 1;
+        this.pending = null;
+        this.host.onStatus?.({ phase: "off" });
+      }
+      return;
+    }
+    if (change === "saved" && enabled) void this.load();
+  }
+
+  visibleRange(): GitBlameRange {
+    const { from, to } = this.view.viewport;
+    const doc = this.view.state.doc;
+    const first = doc.lineAt(from).number;
+    const last = doc.lineAt(to).number;
+    const screen = last - first + 1;
+    return { startLine: Math.max(1, first - screen), endLine: Math.min(doc.lines, last + screen) };
+  }
+
+  /** Range first (long files without annotations yet), then the whole file. */
+  async load(): Promise<void> {
+    const sequence = ++this.sequence;
+    const source = this.host.source();
+    if (!source) {
+      this.unavailable("not-repo");
+      return;
+    }
+    const view = this.view;
+    const hadData = view.state.field(blameField).data !== null;
+    view.dispatch({ effects: [setBlameLoading.of(true), setBlameLabels.of(this.host.labels())] });
+    if (!hadData) this.host.onStatus?.({ phase: "loading" });
+    const doc = view.state.doc;
+    this.pending = { doc, changes: ChangeSet.empty(doc.length) };
+    const saved = this.host.isDirty() ? this.host.readSaved().catch(() => null) : Promise.resolve(null);
+    try {
+      if (!hadData && doc.lines >= RANGE_MIN_LINES) {
+        const first = await this.host.fetch(source, this.visibleRange());
+        const savedText = await saved;
+        if (sequence !== this.sequence || first.state === "cancelled") return;
+        if (first.state !== "ok") {
+          this.unavailable(first.state);
+          return;
+        }
+        // A cached full answer comes back for a range request: done.
+        if (!first.partial) {
+          this.apply(first, savedText, false);
+          this.pending = null;
+          this.host.onStatus?.({ phase: "ready" });
+          return;
+        }
+        this.apply(first, savedText, true);
+      }
+      const full = await this.host.fetch(source, null);
+      const savedText = await saved;
+      if (sequence !== this.sequence || full.state === "cancelled") return;
+      if (full.state !== "ok") {
+        this.unavailable(full.state);
+        return;
+      }
+      this.apply(full, savedText, false);
+      this.pending = null;
+      this.host.onStatus?.({ phase: "ready" });
+    } catch {
+      if (sequence === this.sequence) this.unavailable("error");
+    }
+  }
+
+  apply(result: GitBlame, savedText: string | null, partial: boolean) {
+    const pending = this.pending;
+    if (!pending) return;
+    const view = this.view;
+    const savedDoc = savedText !== null ? Text.of(savedText.split(/\r\n?|\n/)) : pending.doc;
+    let map: LineMap = buildLineMap(result.hunks, savedDoc.lines);
+    if (savedText !== null && savedDoc !== pending.doc) {
+      const { hunks } = diffLineHunks(savedDoc, pending.doc);
+      map = mapLineMap(map, changeSetFromHunks(savedDoc, pending.doc, hunks), savedDoc, pending.doc);
+    }
+    map = mapLineMap(map, pending.changes, pending.doc, view.state.doc);
+    const labels = this.host.labels();
+    const data = blameData(
+      result.hunks,
+      result.commits,
+      { partial: partial || result.partial, relPath: result.relPath, rev: result.rev },
+      this.host.language(),
+    );
+    const widthCh = widthFor(data, labels, view.state.field(blameField).widthCh);
+    view.dispatch({
+      effects: [setBlameLabels.of(labels), setBlameData.of({ data, map, widthCh }), setBlameLoading.of(partial)],
+    });
+  }
+
+  unavailable(state: GitBlameState | "error") {
+    this.pending = null;
+    this.view.dispatch({ effects: [setBlameData.of({ data: null, map: null }), setBlameLoading.of(false)] });
+    this.host.onStatus?.({ phase: "unavailable", state });
+  }
+
+  /* ---------------- hover card ---------------- */
+
+  shownCard(): ShownCard | null {
+    return this.view.state.field(this.cardField, false) ?? null;
+  }
+
+  cardField!: StateField<ShownCard | null>;
+
+  onGutterHover(line: number) {
+    this.inCard = false;
+    const value = this.view.state.field(blameField);
+    const block = blockAround(value, this.view.state.doc, line);
+    const shown = this.shownCard();
+    if (block.key === KEY_NONE) {
+      this.clearRest();
+      if (shown) this.scheduleHide();
+      return;
+    }
+    if (shown && shown.line >= block.from && shown.line <= block.to) {
+      this.cancelHide();
+      return;
+    }
+    if (shown) this.scheduleHide();
+    if (this.restTimer >= 0 && this.restLine >= block.from && this.restLine <= block.to) return;
+    this.clearRest();
+    this.restLine = line;
+    this.restTimer = window.setTimeout(() => {
+      this.restTimer = -1;
+      this.showCard(this.restLine);
+    }, HOVER_DELAY_MS);
+  }
+
+  onGutterClick(line: number): boolean {
+    const origin = lineOrigin(this.view.state.field(blameField), line);
+    if (!origin) return false;
+    this.clearRest();
+    this.hideCard();
+    this.host.openCommit(origin.commit);
+    return true;
+  }
+
+  showCard(line: number) {
+    const value = this.view.state.field(blameField);
+    if (!value.enabled || line < 1 || line > this.view.state.doc.lines) return;
+    const block = blockAround(value, this.view.state.doc, line);
+    if (block.key === KEY_NONE) return;
+    this.cancelHide();
+    this.view.dispatch({
+      effects: [
+        setCard.of({ line, pos: this.view.state.doc.line(line).from }),
+        setBlameHover.of({ from: block.from, to: block.to }),
+      ],
+    });
+  }
+
+  hideCard() {
+    window.clearTimeout(this.hideTimer);
+    this.hideTimer = -1;
+    const hover = this.view.state.field(blameHoverField, false) ?? null;
+    if (this.shownCard() || hover) this.view.dispatch({ effects: [setCard.of(null), setBlameHover.of(null)] });
+  }
+
+  scheduleHide() {
+    if (this.hideTimer >= 0) return;
+    this.hideTimer = window.setTimeout(() => {
+      this.hideTimer = -1;
+      if (!this.inCard) this.hideCard();
+    }, HIDE_GRACE_MS);
+  }
+
+  cancelHide() {
+    window.clearTimeout(this.hideTimer);
+    this.hideTimer = -1;
+  }
+
+  clearRest() {
+    window.clearTimeout(this.restTimer);
+    this.restTimer = -1;
+  }
+
+  cardDom(line: number): HTMLElement {
+    const value = this.view.state.field(blameField);
+    const key = blockAround(value, this.view.state.doc, line).key;
+    const origin = lineOrigin(value, line);
+    if (!origin) {
+      const text = key === KEY_UNSAVED ? value.labels.unsavedCard : key === KEY_UNCOMMITTED ? value.labels.uncommittedCard : "";
+      return renderStateCard(text);
+    }
+    const { commit, origPath, origLine } = origin;
+    return renderCommitCard(commit, value.labels, this.host.language(), {
+      openCommit: () => {
+        this.hideCard();
+        this.host.openCommit(commit);
+      },
+      showBefore:
+        commit.parents.length > 0
+          ? () => {
+              this.hideCard();
+              this.host.showBefore(commit, origPath, origLine);
+            }
+          : null,
+    });
+  }
+
+  onMove = (event: MouseEvent) => {
+    const target = event.target instanceof Element ? event.target : null;
+    if (target?.closest(".cm-blame-gutter")) return;
+    if (target?.closest(".blame-card")) {
+      // Inside the card: stay on it, even if the way in crossed another block.
+      this.inCard = true;
+      this.cancelHide();
+      this.clearRest();
+      return;
+    }
+    this.inCard = false;
+    this.clearRest();
+    if (this.shownCard()) this.scheduleHide();
+  };
+
+  onLeave = () => {
+    this.inCard = false;
+    this.clearRest();
+    if (this.shownCard()) this.scheduleHide();
+  };
+
+  onDown = (event: MouseEvent) => {
+    if (event.target instanceof Element && event.target.closest(".blame-card")) return;
+    this.clearRest();
+    if (this.shownCard()) this.hideCard();
+  };
+
+  onKey = (event: KeyboardEvent) => {
+    if (!this.shownCard()) return;
+    if (event.target instanceof Element && event.target.closest(".blame-card") && event.key !== "Escape") return;
+    this.clearRest();
+    this.hideCard();
+  };
+
+  onFocus = () => {
+    lastActive = this;
+  };
+
+  /* ---------------- keyboard / menu commands ---------------- */
+
+  /** Actions for an editor line, or null when it has no committed annotation. */
+  actionsAt(line: number): { openCommit: () => void; showBefore: (() => void) | null } | null {
+    const value = this.view.state.field(blameField);
+    if (!value.enabled) return null;
+    const origin = lineOrigin(value, line);
+    if (!origin) return null;
+    const { commit, origPath, origLine } = origin;
+    return {
+      openCommit: () => this.host.openCommit(commit),
+      showBefore: commit.parents.length > 0 ? () => this.host.showBefore(commit, origPath, origLine) : null,
+    };
+  }
+
+  onCommand = (event: Event) => {
+    if (lastActive !== this || !this.view.dom.isConnected) return;
+    const command = (event as CustomEvent<BlameCommand>).detail;
+    const line = this.view.state.doc.lineAt(this.view.state.selection.main.head).number;
+    const actions = this.actionsAt(line);
+    if (!actions) return;
+    if (command === "open-commit") actions.openCommit();
+    else if (command === "show-before") actions.showBefore?.();
+  };
+}
+
+const controllers = new WeakMap<EditorView, BlameController>();
+
+/**
+ * Narrows the card to the text area: the code pane clips overflow, so a card
+ * wider than a narrow pane would be cut at its right edge.
+ */
+function fitCard(view: EditorView, dom: HTMLElement): HTMLElement {
+  const gutters = view.dom.querySelector(".cm-gutters");
+  const left = gutters ? gutters.getBoundingClientRect().right : view.scrollDOM.getBoundingClientRect().left;
+  const room = Math.floor(view.scrollDOM.getBoundingClientRect().right - left - 14);
+  if (room > 0) dom.style.maxWidth = Math.min(460, Math.max(220, room)) + "px";
+  return dom;
+}
+
+/** Blame actions for a line of an editor (context menu); null when none apply. */
+export function blameActionsAt(view: EditorView, line: number) {
+  return controllers.get(view)?.actionsAt(line) ?? null;
+}
+
+/** Runs a blame command on the cursor line of the editor the reader used last. */
+export function runBlameCommand(command: BlameCommand): void {
+  window.dispatchEvent(new CustomEvent<BlameCommand>("lume:blame-command", { detail: command }));
+}
+
+/**
+ * Git blame for one editor: the state field, the gutter (inside a
+ * compartment the global switch toggles), the commit card and the loader.
+ * The gutter has high precedence so it sits left of the line numbers.
+ */
+export function blameExtension(host: BlameHost): Extension {
+  const compartment = new Compartment();
+  const enabled = host.enabled();
+  const cardField = StateField.define<ShownCard | null>({
+    create: () => null,
+    update(value, transaction) {
+      for (const effect of transaction.effects) {
+        if (effect.is(setCard)) return effect.value;
+        if (effect === closeHoverTooltips) return null;
+      }
+      return value && transaction.docChanged ? null : value;
+    },
+    provide: (field) =>
+      showTooltip.compute([field], (state) => {
+        const shown = state.field(field);
+        if (!shown) return null;
+        return {
+          pos: shown.pos,
+          above: false,
+          create: (view: EditorView) => ({
+            dom: fitCard(view, controllers.get(view)?.cardDom(shown.line) ?? renderStateCard("")),
+            // Anchored at the annotation column, not at the line's text: a
+            // horizontally scrolled line would otherwise hide the card.
+            getCoords: (pos: number) => {
+              const block = view.lineBlockAt(pos);
+              const top = view.documentTop + block.top;
+              // Just right of the (sticky) gutters: CodeMirror hides tooltips
+              // whose anchor lies under them.
+              const gutters = view.dom.querySelector(".cm-gutters");
+              const left = (gutters ? gutters.getBoundingClientRect().right : view.scrollDOM.getBoundingClientRect().left) + 2;
+              return { left, right: left + 1, top, bottom: top + block.height };
+            },
+          }),
+        };
+      }),
+  });
+  const gutterExtension = blameGutter({
+    hover: (view, line) => {
+      if (line !== null) controllers.get(view)?.onGutterHover(line);
+    },
+    click: (view, line) => controllers.get(view)?.onGutterClick(line) ?? false,
+  });
+  const plugin = ViewPlugin.define((view) => {
+    const controller = new BlameController(view, host, compartment, gutterExtension);
+    controller.cardField = cardField;
+    controllers.set(view, controller);
+    return controller;
+  });
+  return [
+    blameField.init(() => ({
+      enabled,
+      loading: enabled,
+      data: null,
+      map: null,
+      widthCh: 20,
+      labels: host.labels(),
+    })),
+    blameHoverField,
+    cardField,
+    Prec.high(compartment.of(enabled ? gutterExtension : [])),
+    plugin,
+  ];
+}

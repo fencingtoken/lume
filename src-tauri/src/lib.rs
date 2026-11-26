@@ -248,6 +248,9 @@ pub fn run() {
             git::git_commit,
             git::git_branches,
             git::git_checkout,
+            git::git_blame,
+            git::git_file_at,
+            git::git_line_before,
         ])
         .build(tauri::generate_context!())
         .expect("error while building lume");

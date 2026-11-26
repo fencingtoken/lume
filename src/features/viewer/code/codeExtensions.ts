@@ -94,6 +94,8 @@ export interface CodeEditorOptions {
   editable: boolean;
   ariaLabel: string;
   symbolCard: Extension;
+  /** Git blame gutter, card and loader (blame/controller.ts). */
+  blame?: Extension;
   onDefinitionClick: (event: MouseEvent, view: EditorView) => boolean;
   onDocChanged: (text: string) => void;
   onSave: () => void;
@@ -115,6 +117,8 @@ export function isImplementationKey(event: KeyboardEvent): boolean {
 export function codeEditorExtensions(options: CodeEditorOptions): Extension[] {
   const { compartments, editable } = options;
   return [
+    // Blame first: its gutter (high precedence) sits left of the line numbers.
+    options.blame ?? [],
     compartments.lineNumbers.of(options.lineNumbers ? lineNumbers() : []),
     // After line numbers so the change bar sits between numbers and text.
     changeMarksExtension(),

@@ -20,6 +20,7 @@ import {
   hydratePersistedDrafts,
   persistState,
   publishDraftNotice,
+  schedulePersist,
   sanitizeSettings,
 } from "@/store/persistence";
 import { syncOutsideGrants } from "@/store/dropOpen";
@@ -30,6 +31,13 @@ import { specDisplayName } from "@/store/workspaceScopes";
 export interface SessionSlice {
   hydrated: boolean;
   bootError: string | null;
+  /**
+   * Git blame annotations beside code and plain Markdown editors. One global
+   * switch: it stays on across file switches and is restored after a restart.
+   */
+  blameOpen: boolean;
+  setBlameOpen: (open: boolean) => void;
+  toggleBlame: () => void;
   init: () => Promise<void>;
   persistNow: (force?: boolean) => Promise<void>;
 }
@@ -37,6 +45,17 @@ export interface SessionSlice {
 export const createSessionSlice: StateCreator<AppState, [], [], SessionSlice> = (set, get) => ({
   hydrated: false,
   bootError: null,
+  blameOpen: false,
+
+  setBlameOpen(open) {
+    if (get().blameOpen === open) return;
+    set({ blameOpen: open });
+    schedulePersist();
+  },
+
+  toggleBlame() {
+    get().setBlameOpen(!get().blameOpen);
+  },
 
   async init() {
     // Saving starts once the persisted state has been applied (sessionLoaded
@@ -265,6 +284,7 @@ export const createSessionSlice: StateCreator<AppState, [], [], SessionSlice> = 
         sidebarOpen: session.sidebarOpen ?? true,
         outlineOpen: session.outlineOpen ?? settings.showOutline,
         terminalOpen: session.terminalOpen ?? false,
+        blameOpen: session.blameOpen === true,
         hydrated: true,
         welcomeOpen: workspaces.length === 0 || !hasSessionWorkspace,
       });
@@ -307,7 +327,10 @@ export const createSessionSlice: StateCreator<AppState, [], [], SessionSlice> = 
     // mock persists them in localStorage for free.
     const drafts = state.hydrated ? collectPersistedDrafts(state) : null;
     // Dependency tabs are transient; Finder files outside the workspaces stay.
-    const persistedTabs = state.tabs.filter((tab) => !tab.external || tab.outside);
+    // Revision tabs (file-rev) are transient history views and are not saved.
+    const persistedTabs = state.tabs.filter(
+      (tab) => (!tab.external || tab.outside) && tab.target.kind !== "file-rev",
+    );
     // Closed outside tabs lose their read grant (and are not re-granted on launch).
     syncOutsideGrants(state);
     const persistedIds = new Set(persistedTabs.map((tab) => tab.id));
@@ -328,6 +351,7 @@ export const createSessionSlice: StateCreator<AppState, [], [], SessionSlice> = 
       sidebarOpen: state.sidebarOpen,
       outlineOpen: state.outlineOpen,
       terminalOpen: state.terminalOpen,
+      blameOpen: state.blameOpen,
       // Always present: an empty array is what erases a draft after save/close.
       drafts: drafts?.drafts ?? [],
     };

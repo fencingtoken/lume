@@ -4,13 +4,17 @@ import type {
   Language,
   FileContent,
   FileNode,
+  GitBlame,
+  GitBlameRange,
   GitBranches,
   GitCheckoutResult,
   GitCommit,
   GitCommitDetail,
   GitCommitResult,
   GitDiff,
+  GitFileAt,
   GitInfo,
+  GitLineBefore,
   GitStatusEntry,
   GoHover,
   GoImplementation,
@@ -328,6 +332,19 @@ export const api = {
     invoke<GitDiff>("git_commit_diff", { workspacePath, commitId, relPath }),
   gitFileHistory: (workspacePath: string, relPath: string, limit?: number) =>
     invoke<GitCommit[]>("git_file_history", { workspacePath, relPath, limit: limit ?? 50 }),
+  /**
+   * Per-line authorship. rev null blames the saved worktree file (uncommitted
+   * lines have commit null); a range answers only the hunks touching it.
+   * Non-ok states ("untracked", "binary", "cancelled"…) resolve, never reject.
+   */
+  gitBlame: (workspacePath: string, relPath: string, rev: string | null, range: GitBlameRange | null) =>
+    invoke<GitBlame>("git_blame", { workspacePath, relPath, rev, range }),
+  /** A file's text as it was in one commit (read-only revision tabs). */
+  gitFileAt: (workspacePath: string, relPath: string, rev: string) =>
+    invoke<GitFileAt>("git_file_at", { workspacePath, relPath, rev }),
+  /** Where a line of `commit` was in its first parent (the version before that change). */
+  gitLineBefore: (workspacePath: string, commit: string, relPath: string, line: number) =>
+    invoke<GitLineBefore>("git_line_before", { workspacePath, commit, relPath, line }),
   /** Stage workspace-relative paths (files or a folder prefix). */
   gitStage: (workspacePath: string, paths: string[]) =>
     invoke<number>("git_stage", { workspacePath, paths }),
