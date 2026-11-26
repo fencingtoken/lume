@@ -1,6 +1,6 @@
 import { StateEffect, StateField, type Text } from "@codemirror/state";
 import type { GitBlameCommit, GitBlameHunk, Language } from "@/types";
-import { ageTiers, blameWidthCh, formatBlameDate, truncateAuthor } from "./model";
+import { ageTiers, blameWidthCh, dateColumnCh, formatBlameDate } from "./model";
 import { NONE, UNSAVED, mapLineMap, type LineMap } from "./lineMap";
 
 /** Strings the gutter and the card show; read when data arrives. */
@@ -136,7 +136,8 @@ export function blameData(
     timeMs: times[i],
     tier: tiers[i],
     date: formatBlameDate(times[i], nowMs, language),
-    author: truncateAuthor(commits[id].author),
+    // The full name: the cell cuts it with an ellipsis when the column is narrower.
+    author: commits[id].author.trim() || "?",
   }));
   return { hunks, hunkSlot, slots, partial: meta.partial, relPath: meta.relPath, rev: meta.rev };
 }
@@ -144,10 +145,16 @@ export function blameData(
 /** Width for data: never narrower than before, so a full answer does not jitter. */
 export function widthFor(data: BlameData, labels: BlameLabels, previous: number): number {
   const width = blameWidthCh(
-    data.slots.map((slot) => slot.commit.author),
+    data.slots.map((slot) => slot.date),
+    data.slots.map((slot) => slot.author),
     [labels.uncommitted, labels.unsaved],
   );
   return Math.max(previous === DEFAULT_WIDTH_CH ? 0 : previous, width);
+}
+
+/** Date column width in "ch" for data (cells align their author names on it). */
+export function dateWidthFor(data: BlameData): number {
+  return dateColumnCh(data.slots.map((slot) => slot.date));
 }
 
 /** Display key of a line (1-based): a slot, KEY_UNCOMMITTED, KEY_UNSAVED or KEY_NONE. */

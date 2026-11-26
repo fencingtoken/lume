@@ -34,6 +34,8 @@ const NOTES = "/Users/demo/field-notes";
 const BUTTON = ATLAS + "/src/components/Button.tsx";
 const MAIN = ATLAS + "/src/main.rs";
 const README = ATLAS + "/README.md";
+// Blamed to five authors in the mock, "Alexandria Montgomery-Whitfield" and "李明" among them.
+const TOKENS = ATLAS + "/src/styles/tokens.css";
 const MOD = "Meta";
 
 const assert = (ok, message) => {
@@ -100,6 +102,16 @@ async function hoverLine(page, line) {
   return box;
 }
 
+/** First rendered line (1-based) whose annotation names author, or 0. */
+const lineByAuthor = (page, author) =>
+  page.evaluate((name) => {
+    const host = [...document.querySelectorAll(".code-editor")].find((el) => el.getClientRects().length > 0);
+    const items = [...host.querySelectorAll(".cm-blame-gutter .cm-gutterElement")].filter(
+      (el) => !el.querySelector(".cm-blame-spacer") && el.style.height !== "0px",
+    );
+    return items.findIndex((el) => el.querySelector(".cm-blame-author")?.textContent === name) + 1;
+  }, author);
+
 const activeTarget = (page) =>
   appStore(page, "const t = s.tabs.find((x) => x.id === s.activeTabId); return t ? { ...t.target, title: t.title, id: t.id } : null");
 await suite("blame", async () => {
@@ -124,10 +136,17 @@ await suite("blame", async () => {
     assert(/cm-blame-gutter/.test(order[0]) && /cm-lineNumbers/.test(order[1]), "gutter order " + order.join(","));
     const firsts = cells.filter((cell) => cell && /is-first/.test(cell.cls) && /--commit/.test(cell.cls));
     assert(firsts.length >= 3, "expected several blocks");
-    for (const cell of firsts) assert(/^(\d{1,2}月\d{1,2}日|\d{4}年\d{1,2}月)/.test(cell.text), "date label: " + cell.text);
-    // Continuation lines carry no text.
-    assert(cells.some((cell) => cell && !/is-first/.test(cell.cls) && cell.text === ""), "continuation cells have text");
-    assert(cells.some((cell) => cell && /--uncommitted/.test(cell.cls) && cell.text === "未提交"), "no uncommitted block");
+    // Every committed line shows "date author", not only the first of a block.
+    const committed = cells.filter((cell) => cell && /--commit/.test(cell.cls));
+    for (const cell of committed) assert(/^(\d{1,2}月\d{1,2}日|\d{4}年\d{1,2}月)\S/.test(cell.text), "date label: " + cell.text);
+    assert(committed.some((cell) => !/is-first/.test(cell.cls)), "no continuation lines in this file");
+    // Lines of one block repeat the same label; blocks are told apart by the rule.
+    for (let i = 1; i < cells.length; i += 1) {
+      const [a, b] = [cells[i - 1], cells[i]];
+      if (a && b && /--commit/.test(b.cls) && !/is-first/.test(b.cls)) assert(a.text === b.text, "block label differs at line " + (i + 1));
+    }
+    const uncommitted = cells.filter((cell) => cell && /--uncommitted/.test(cell.cls));
+    assert(uncommitted.length > 1 && uncommitted.every((cell) => cell.text === "未提交"), "uncommitted lines: " + JSON.stringify(uncommitted));
     const tiers = new Set(cells.filter(Boolean).map((cell) => (cell.cls.match(/cm-blame-tier-(\d)/) ?? [])[1]).filter(Boolean));
     assert(tiers.size >= 3, "age tiers: " + [...tiers].join(","));
     const width = await page.evaluate(() => document.querySelector('[data-pane="primary"] .cm-blame-gutter').getBoundingClientRect().width);
@@ -135,6 +154,48 @@ await suite("blame", async () => {
     await frames(page, 3);
     const after = await page.evaluate(() => document.querySelector('[data-pane="primary"] .cm-blame-gutter').getBoundingClientRect().width);
     assert(Math.abs(width - after) < 0.5, "gutter width changed on scroll " + width + " -> " + after);
+  });
+
+  await step("long and Chinese names stay on one line, cut with an ellipsis", async () => {
+    await openFile(page, TOKENS);
+    await waitEditor(page);
+    await waitCells(page);
+    for (const [wrap, width] of [[false, 1280], [true, 980]]) {
+      await appStore(page, "s.updateSettings({ wordWrap: a })", wrap);
+      await page.setViewportSize({ width, height: 820 });
+      await frames(page, 4);
+      const info = await page.evaluate(() => {
+        const host = document.querySelector('[data-pane="primary"] .code-editor');
+        const lineHeight = parseFloat(getComputedStyle(host.querySelector(".cm-editor")).getPropertyValue("--blame-line-h"));
+        const authors = [...host.querySelectorAll(".cm-blame-author")];
+        const long = authors.find((el) => el.textContent === "Alexandria Montgomery-Whitfield");
+        const chinese = authors.find((el) => el.textContent === "李明");
+        const element = (el) => el.closest(".cm-gutterElement").getBoundingClientRect();
+        return {
+          lineHeight,
+          tallest: Math.max(...authors.map((el) => el.getBoundingClientRect().height)),
+          offTop: Math.max(...authors.map((el) => Math.abs(el.getBoundingClientRect().top - element(el).top))),
+          long: long && { cut: long.scrollWidth > long.clientWidth + 1, overflow: getComputedStyle(long).textOverflow },
+          chinese: chinese && { cut: chinese.scrollWidth > chinese.clientWidth + 1 },
+        };
+      });
+      assert(info.lineHeight > 10, "no --blame-line-h");
+      assert(info.tallest <= info.lineHeight + 1, "a name wrapped: " + JSON.stringify(info));
+      assert(info.offTop <= 1, "label not on the first visual line: " + info.offTop);
+      assert(info.long?.cut && info.long.overflow === "ellipsis", "long name not cut with an ellipsis: " + JSON.stringify(info.long));
+      assert(info.chinese && !info.chinese.cut, "Chinese name cut: " + JSON.stringify(info.chinese));
+    }
+    await appStore(page, "s.updateSettings({ wordWrap: false })");
+    await page.setViewportSize({ width: 1280, height: 820 });
+    // The card names the author in full.
+    const line = await lineByAuthor(page, "Alexandria Montgomery-Whitfield");
+    assert(line > 0, "no line by the long-named author");
+    await page.mouse.move(0, 0);
+    await hoverLine(page, line);
+    const author = await page.evaluate(() => document.querySelector(".cm-tooltip.blame-card .blame-card__author")?.textContent);
+    assert(author === "Alexandria Montgomery-Whitfield", "card author " + author);
+    await page.mouse.move(0, 0);
+    await openFile(page, BUTTON);
   });
 
   await step("switch is global and survives a restart", async () => {
@@ -294,7 +355,7 @@ await suite("blame", async () => {
 
   await step("files outside Git: button disabled with the reason", async () => {
     await page.evaluate(async (path) => {
-      const { api } = await import("/src/lib/ipc.ts");
+      const { api } = await window.__lumeE2e.module("ipc");
       await api.createPath(path, "file");
       await api.writeFile(path, "export const notes = 1;\nexport const more = 2;\n");
     }, NOTES + "/scratch.ts");
@@ -331,7 +392,9 @@ await suite("blame", async () => {
   });
 
   await step("screenshots: linen and ink at 980 and 1440", async () => {
-    await openFile(page, BUTTON);
+    // tokens.css: long ("Alexandria Montgomery-Whitfield") and Chinese ("李明")
+    // authors, the card open on the long name.
+    await openFile(page, TOKENS);
     for (const theme of ["linen", "ink"]) {
       for (const width of [980, 1440]) {
         await page.setViewportSize({ width, height: 820 });
@@ -339,7 +402,7 @@ await suite("blame", async () => {
         await waitCells(page);
         await page.mouse.move(0, 0);
         await frames(page, 3);
-        await hoverLine(page, 1);
+        await hoverLine(page, await lineByAuthor(page, "Alexandria Montgomery-Whitfield"));
         await shot(page, { path: SHOTS + "/blame-" + theme + "-" + width + "-" + browserName + ".png" });
       }
     }
@@ -351,7 +414,7 @@ await suite("blame", async () => {
     const lines = Array.from({ length: 20000 }, (_, i) => "fn line_" + (i + 1) + "() -> u32 { " + (i + 1) + " }");
     const text = lines.join("\n");
     await page.evaluate(async ({ path, text }) => {
-      const { api } = await import("/src/lib/ipc.ts");
+      const { api } = await window.__lumeE2e.module("ipc");
       await api.writeFile(path, text);
       window.__lumeMockBlameCommit(path, text);
     }, { path: MAIN, text });
@@ -376,8 +439,19 @@ await suite("blame", async () => {
         maxElements = Math.max(maxElements, gutter.querySelectorAll(".cm-gutterElement").length);
       }
       const sorted = [...deltas].sort((a, b) => a - b);
-      const pick = (q) => sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))];
-      return { p50: pick(0.5), p95: pick(0.95), max: sorted[sorted.length - 1], over50: deltas.filter((d) => d > 50).length, maxElements };
+      const pick = (q, list = sorted) => list[Math.min(list.length - 1, Math.floor(q * list.length))];
+      // 160 px steps (wheel-like) and 2400 px jumps (scrollbar drags) separately.
+      const smooth = deltas.slice(1, 120).sort((a, b) => a - b);
+      const jumps = deltas.slice(120).sort((a, b) => a - b);
+      return {
+        p50: pick(0.5),
+        p95: pick(0.95),
+        smoothP95: pick(0.95, smooth),
+        jumpP95: pick(0.95, jumps),
+        max: sorted[sorted.length - 1],
+        over50: deltas.filter((d) => d > 50).length,
+        maxElements,
+      };
     });
     // One warm-up pass (JIT, first cells), then the better of two passes:
     // headless frame timing is noisy, WebKit's in particular.
@@ -414,16 +488,13 @@ await suite("blame", async () => {
       "return a.map((p) => s.tabs.find((t) => t.target.kind === 'file' && t.target.path === p).id)",
       [BUTTON, other],
     );
-    const storeUrl = await page.evaluate(() =>
-      performance.getEntriesByType("resource").map((e) => e.name).find((n) => n.includes("/src/store/appStore.ts")) ?? "/src/store/appStore.ts",
-    );
     // Two clocks per switch: "dom" stops when the new editor's lines are in
     // the DOM (MutationObserver, not frame-quantized); "frame" stops at the
     // next animation frame after that, so it includes style and layout.
     const measure = (rounds) =>
       page.evaluate(
-        async ({ ids, rounds, storeUrl }) => {
-          const { useAppStore } = await import(storeUrl);
+        async ({ ids, rounds }) => {
+          const { useAppStore } = await window.__lumeE2e.module("appStore");
           const titles = ids.map((id) => useAppStore.getState().tabs.find((tab) => tab.id === id).title);
           // The switched-to editor (aria-label is the tab title) shows lines.
           const ready = (title) => {
@@ -464,7 +535,7 @@ await suite("blame", async () => {
           const median = (values) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
           return { dom: median(dom), frame: median(frame) };
         },
-        { ids, rounds, storeUrl },
+        { ids, rounds },
       );
     await appStore(page, "s.setBlameOpen(false)");
     await measure(6);

@@ -24,8 +24,11 @@ export const blameHoverField = StateField.define<{ from: number; to: number } | 
 type CellKind = "commit" | "uncommitted" | "unsaved" | "placeholder";
 
 /**
- * One gutter cell. Equal cells compare equal, so CodeMirror keeps their DOM
- * while scrolling; only the first line of a block carries text.
+ * One gutter cell: every line shows "date author" (status lines their label),
+ * on one line, the name cut with "…" when it does not fit. Markers are shared
+ * per (commit, first line, hover), so a file needs a handful of them, and
+ * CodeMirror only builds DOM for the lines in its viewport. Equal cells
+ * compare equal and keep their DOM.
  */
 class BlameCell extends GutterMarker {
   constructor(
@@ -59,7 +62,7 @@ class BlameCell extends GutterMarker {
       (this.kind === "commit" ? " cm-blame-tier-" + this.tier : "") +
       (this.first ? " is-first" : "") +
       (this.hover ? " is-hover" : "");
-    if (this.first && this.kind !== "placeholder") {
+    if (this.kind !== "placeholder") {
       if (this.date) {
         const date = document.createElement("span");
         date.className = "cm-blame-date";
@@ -112,15 +115,11 @@ function cellFor(value: BlameValue, key: number, first: boolean, hover: boolean)
   const id = key + (first ? ":f" : ":c") + (hover ? ":h" : "");
   let cell = cache.get(id);
   if (!cell) {
-    if (key === KEY_UNCOMMITTED) cell = new BlameCell("uncommitted", first, 0, "", first ? value.labels.uncommitted : "", hover);
-    else if (key === KEY_UNSAVED) cell = new BlameCell("unsaved", first, 0, "", first ? value.labels.unsaved : "", hover);
+    if (key === KEY_UNCOMMITTED) cell = new BlameCell("uncommitted", first, 0, "", value.labels.uncommitted, hover);
+    else if (key === KEY_UNSAVED) cell = new BlameCell("unsaved", first, 0, "", value.labels.unsaved, hover);
     else {
       const slot = data.slots[key];
-      // Continuation cells carry no text, so cells of one tier compare equal
-      // across commits and CodeMirror reuses their DOM while scrolling.
-      cell = first
-        ? new BlameCell("commit", true, slot.tier, slot.date, slot.author, hover)
-        : new BlameCell("commit", false, slot.tier, "", "", hover);
+      cell = new BlameCell("commit", first, slot.tier, slot.date, slot.author, hover);
     }
     cache.set(id, cell);
   }

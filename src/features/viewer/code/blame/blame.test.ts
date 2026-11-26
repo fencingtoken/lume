@@ -7,6 +7,7 @@ import {
   AUTHOR_MAX_COLS,
   ageTiers,
   blameWidthCh,
+  dateColumnCh,
   displayCols,
   formatBlameDate,
   formatBlameTime,
@@ -57,11 +58,17 @@ test("author names are cut by display width with an ellipsis", () => {
   assert.equal(truncateAuthor("   "), "?");
 });
 
-test("gutter width follows the longest author and stays capped", () => {
-  const short = blameWidthCh(["Li"], ["未提交", "未保存"]);
-  const long = blameWidthCh(["Alexandria Montgomery-Whitfield", "Li"], ["Uncommitted"]);
+test("gutter width follows the longest date and author and stays capped", () => {
+  const short = blameWidthCh(["11月3日"], ["Li"], ["未提交", "未保存"]);
+  const long = blameWidthCh(["11月3日"], ["Alexandria Montgomery-Whitfield", "Li"], ["Uncommitted"]);
   assert.ok(long > short);
-  assert.equal(long, blameWidthCh(["A very very very very long name indeed"], []));
+  // Names past the cap share one width; CSS cuts them with an ellipsis.
+  assert.equal(long, blameWidthCh(["11月3日"], ["A very very very very long name indeed"], []));
+  assert.equal(long - short, AUTHOR_MAX_COLS - 4);
+  // A wider date column ("2023年10月") widens the gutter by the difference.
+  const older = blameWidthCh(["11月3日", "2023年10月"], ["Li"], []);
+  assert.equal(older - short, dateColumnCh(["2023年10月"]) - dateColumnCh(["11月3日"]));
+  assert.equal(dateColumnCh(["2023年10月", "May 2023"]), displayCols("2023年10月"));
 });
 
 test("visual blocks merge consecutive lines with one key", () => {

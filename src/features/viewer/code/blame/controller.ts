@@ -18,6 +18,7 @@ import {
   setBlameEnabled,
   setBlameLabels,
   setBlameLoading,
+  dateWidthFor,
   widthFor,
   type BlameLabels,
 } from "./state";
@@ -55,6 +56,10 @@ export interface BlameHost {
 
 /** Grace period for moving the pointer from the gutter into the card (as hoverCard.ts). */
 const HIDE_GRACE_MS = 220;
+/** The annotation column never takes more than this share of the editor… */
+const BLAME_MAX_SHARE = 0.3;
+/** …nor is capped below this (a date and a few letters of the name). */
+const BLAME_MIN_WIDTH_PX = 170;
 /** Below this many lines a range request saves nothing. */
 const RANGE_MIN_LINES = 400;
 
@@ -125,7 +130,41 @@ class BlameController {
     if (lastActive === this) lastActive = null;
   }
 
+  /** Last values written to the editor's CSS variables (cells read them). */
+  lineHeight = 0;
+  dateCh = 0;
+
+  maxWidth = 0;
+
+  /**
+   * One code line's height (cell text sits on the first visual line of a
+   * wrapped line) and the column's cap: about a third of the editor, so a
+   * narrow pane keeps most of its width for code. Neither moves on scroll.
+   */
+  syncLineHeight() {
+    // Read in CodeMirror's measure phase: reading layout from update() would
+    // force a synchronous layout on every scroll step.
+    this.view.requestMeasure({
+      key: this.measureKey,
+      read: (view) => ({ height: view.defaultLineHeight, width: view.dom.clientWidth }),
+      write: ({ height, width }, view) => {
+        if (height > 0 && Math.abs(height - this.lineHeight) > 0.01) {
+          this.lineHeight = height;
+          view.dom.style.setProperty("--blame-line-h", height + "px");
+        }
+        const cap = width > 0 ? Math.max(BLAME_MIN_WIDTH_PX, Math.round(width * BLAME_MAX_SHARE)) : 0;
+        if (cap > 0 && cap !== this.maxWidth) {
+          this.maxWidth = cap;
+          view.dom.style.setProperty("--blame-max-w", cap + "px");
+        }
+      },
+    });
+  }
+
+  measureKey = {};
+
   update(update: ViewUpdate) {
+    if (update.geometryChanged) this.syncLineHeight();
     if (update.docChanged && this.pending) {
       this.pending = { doc: this.pending.doc, changes: this.pending.changes.compose(update.changes) };
     }
@@ -230,6 +269,13 @@ class BlameController {
       this.host.language(),
     );
     const widthCh = widthFor(data, labels, view.state.field(blameField).widthCh);
+    // Author names line up on one date column; it only grows, like the width.
+    const dateCh = Math.max(this.dateCh, dateWidthFor(data));
+    if (dateCh !== this.dateCh) {
+      this.dateCh = dateCh;
+      view.dom.style.setProperty("--blame-date-w", dateCh + "ch");
+    }
+    this.syncLineHeight();
     view.dispatch({
       effects: [setBlameLabels.of(labels), setBlameData.of({ data, map, widthCh }), setBlameLoading.of(partial)],
     });
@@ -411,13 +457,22 @@ class BlameController {
 
 const controllers = new WeakMap<EditorView, BlameController>();
 
+/** Distance from the gutters' right edge back to the annotation column (less a little). */
+function cardShift(view: EditorView): number {
+  const gutters = view.dom.querySelector(".cm-gutters");
+  const blame = view.dom.querySelector(".cm-blame-gutter");
+  if (!gutters || !blame) return 0;
+  return Math.max(0, gutters.getBoundingClientRect().right - blame.getBoundingClientRect().left - 8);
+}
+
 /**
- * Narrows the card to the text area: the code pane clips overflow, so a card
- * wider than a narrow pane would be cut at its right edge.
+ * Narrows the card to the pane: the code pane clips overflow, so a card wider
+ * than a narrow pane would be cut at its right edge.
  */
 function fitCard(view: EditorView, dom: HTMLElement): HTMLElement {
   const gutters = view.dom.querySelector(".cm-gutters");
-  const left = gutters ? gutters.getBoundingClientRect().right : view.scrollDOM.getBoundingClientRect().left;
+  const left =
+    (gutters ? gutters.getBoundingClientRect().right : view.scrollDOM.getBoundingClientRect().left) - cardShift(view);
   const room = Math.floor(view.scrollDOM.getBoundingClientRect().right - left - 14);
   if (room > 0) dom.style.maxWidth = Math.min(460, Math.max(220, room)) + "px";
   return dom;
@@ -459,6 +514,12 @@ export function blameExtension(host: BlameHost): Extension {
           above: false,
           create: (view: EditorView) => ({
             dom: fitCard(view, controllers.get(view)?.cardDom(shown.line) ?? renderStateCard("")),
+            // Shift the card left over the annotation column, so a narrow
+            // pane still has room for it (the anchor must stay right of the
+            // gutters or CodeMirror hides the card).
+            get offset() {
+              return { x: -cardShift(view), y: 0 };
+            },
             // Anchored at the annotation column, not at the line's text: a
             // horizontally scrolled line would otherwise hide the card.
             getCoords: (pos: number) => {

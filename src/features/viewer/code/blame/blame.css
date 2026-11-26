@@ -1,14 +1,18 @@
 /* Git blame gutter (blame/gutter.ts) and its commit card (blame/card.ts),
    shared by the code viewer and the plain Markdown editor. The column sits
-   left of the line numbers; only the first line of a block has text. */
+   left of the line numbers. Every line shows "date author" on one line; a
+   block (one commit) reads as one through the age bar and the rule above it. */
 
 .cm-blame-gutter .cm-gutterElement {
   position: relative;
   padding: 0;
 }
 
+/* Width from the longest label (blame/model.ts), capped to a share of the
+   editor (--blame-max-w, blame/controller.ts); longer names end in "…". */
 .cm-blame-spacer {
   height: 0;
+  max-width: var(--blame-max-w, none);
 }
 
 .cm-blame-cell {
@@ -16,8 +20,10 @@
   position: absolute;
   inset: 0;
   display: flex;
-  align-items: center;
-  gap: 0.7ch;
+  /* Text on the first visual line of a wrapped line (--blame-line-h is one
+     code line, set by blame/controller.ts). */
+  align-items: flex-start;
+  gap: 1ch;
   padding: 0 1.2ch 0 calc(3px + 0.9ch);
   overflow: hidden;
   color: var(--text-2);
@@ -48,15 +54,24 @@
   color: var(--text);
 }
 
+.cm-blame-date,
+.cm-blame-author {
+  overflow: hidden;
+  line-height: var(--blame-line-h, calc(var(--code-font-size, 13px) * 1.65));
+  white-space: nowrap;
+}
+
+/* One date column per file, so author names line up. */
 .cm-blame-date {
   flex: none;
-  min-width: 7ch;
+  width: var(--blame-date-w, 9ch);
   color: var(--text-2);
 }
 
+/* Never wraps: too long a name ends in "…" (the card shows it in full). */
 .cm-blame-author {
+  flex: 1 1 auto;
   min-width: 0;
-  overflow: hidden;
   text-overflow: ellipsis;
 }
 

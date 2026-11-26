@@ -7,10 +7,10 @@ import type { Language } from "@/types";
 
 /** Number of colour tiers of the age bar; tier 4 is the newest commit. */
 export const AGE_TIERS = 5;
-/** Display columns kept for an author name before it is cut with "…". */
+/** Display columns kept for an author name; longer names end in "…" (CSS). */
 export const AUTHOR_MAX_COLS = 14;
-/** Display columns of the widest short date ("2023年5月", "May 2023"). */
-export const DATE_COLS = 9;
+/** Columns of the cell padding and age bar (see .cm-blame-cell in blame.css). */
+export const CELL_PADDING_COLS = 3;
 
 const EN_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -89,17 +89,22 @@ export function ageTiers(times: number[]): number[] {
   return times.map((time) => Math.round(((rank.get(time) ?? top) / top) * (AGE_TIERS - 1)));
 }
 
+/** Width in "ch" of the date column: the widest date label of the file. */
+export function dateColumnCh(dates: string[]): number {
+  return dates.reduce((max, date) => Math.max(max, displayCols(date)), 4);
+}
+
 /**
- * Gutter width in "ch": the date column, a gap and the widest (truncated)
- * author name, never more than the caps. Status labels ("未提交",
- * "Uncommitted") must fit in the same width.
+ * Gutter width in "ch": padding, the date column, a gap and the widest author
+ * name up to AUTHOR_MAX_COLS (longer names are cut with "…" by CSS). Status
+ * labels ("未提交", "Uncommitted") must fit in the same width.
  */
-export function blameWidthCh(authors: string[], statusLabels: string[]): number {
+export function blameWidthCh(dates: string[], authors: string[], statusLabels: string[]): number {
   let authorCols = 4;
-  for (const author of authors) authorCols = Math.max(authorCols, displayCols(truncateAuthor(author)));
-  const content = DATE_COLS + 1 + Math.min(AUTHOR_MAX_COLS, authorCols);
+  for (const author of authors) authorCols = Math.max(authorCols, displayCols(author.trim()));
+  const content = dateColumnCh(dates) + 1 + Math.min(AUTHOR_MAX_COLS, authorCols);
   const status = statusLabels.reduce((max, label) => Math.max(max, displayCols(label)), 0);
-  return Math.max(content, status);
+  return Math.max(content, status) + CELL_PADDING_COLS;
 }
 
 /** A run of consecutive lines that shows as one block (1-based, inclusive). */
