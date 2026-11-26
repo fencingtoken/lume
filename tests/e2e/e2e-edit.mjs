@@ -7,7 +7,7 @@
 // read-only fallback when text editing is disabled.
 //
 // Run with the shared dev server: node scripts/e2e-edit.mjs
-import { appStore, baseUrl as base, frames, getBrowser, shot, until } from "./harness.mjs";
+import { appStore, baseUrl as base, clipboardPermissions, frames, getBrowser, shot, until } from "./harness.mjs";
 
 const ATLAS = "/Users/demo/atlas";
 const CODE_FILE = ATLAS + "/src/main.rs";
@@ -19,7 +19,7 @@ const browser = await getBrowser();
 const context = await browser.newContext({
   viewport: { width: 1440, height: 900 },
   deviceScaleFactor: 2,
-  permissions: ["clipboard-read", "clipboard-write"],
+  permissions: clipboardPermissions,
 });
 const page = await context.newPage();
 page.setDefaultTimeout(12000);
@@ -418,7 +418,7 @@ await context.close();
 const narrowContext = await browser.newContext({
   viewport: { width: 980, height: 760 },
   deviceScaleFactor: 2,
-  permissions: ["clipboard-read", "clipboard-write"],
+  permissions: clipboardPermissions,
 });
 const narrow = await narrowContext.newPage();
 narrow.setDefaultTimeout(12000);

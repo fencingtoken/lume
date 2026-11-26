@@ -17,11 +17,13 @@ const page = await context.newPage();
 page.setDefaultTimeout(15000);
 page.on("pageerror", (error) => errors.push("pageerror: " + error));
 // The app imports the store with an HMR timestamp; import that same module.
+// The fallback is absolute: WebKit resolves import() in an init script
+// against the script's own URL, not the page's.
 await page.addInitScript(() => {
   window.__store = () =>
     import(
       performance.getEntriesByType("resource").map((entry) => entry.name).find((name) => name.includes("/src/store/appStore.ts")) ??
-        "/src/store/appStore.ts"
+        new URL("/src/store/appStore.ts", location.href).href
     );
 });
 
@@ -72,12 +74,22 @@ await step("close: the store drops the tab at once; a ghost fades while neighbou
     const { useAppStore } = await window.__store();
     const node = Array.from(document.querySelectorAll(".tabbar__track > [data-tab-id]")).find((item) => item.dataset.tabId === victim);
     let removedAt = -1;
+    let removed;
+    const gone = new Promise((done) => (removed = done));
     const started = performance.now();
     const off = useAppStore.subscribe((state) => {
-      if (removedAt < 0 && !state.tabs.some((tab) => tab.id === victim)) removedAt = performance.now() - started;
+      if (removedAt < 0 && !state.tabs.some((tab) => tab.id === victim)) {
+        removedAt = performance.now() - started;
+        removed();
+      }
     });
     node.querySelector(".tabbar__close").click();
-    await new Promise((done) => requestAnimationFrame(() => done()));
+    // closeTab is async (a dirty tab asks first). Read in the task of the
+    // removal commit (one microtask after the store update): the ghost goes
+    // 120 ms after its first frame, and a loaded machine can take that long
+    // to paint one.
+    await Promise.race([gone, new Promise((done) => setTimeout(done, 1000))]);
+    await Promise.resolve();
     off();
     const ghost = document.querySelector(".tabbar__ghost");
     const flips = Array.from(document.querySelectorAll(".tabbar__track > [data-tab-id]")).filter((item) =>
@@ -107,28 +119,50 @@ await step("drag reorder: neighbours make way, the drop commits once and settles
   await animationsDone(page);
   const from = await tabBox(before[2]);
   const to = await tabBox(before[4]);
-  await page.mouse.move(from.x, from.y);
-  await page.mouse.down();
-  for (let i = 1; i <= 12; i++) {
-    await page.mouse.move(from.x + ((to.x + 20 - from.x) * i) / 12, from.y);
-    await page.waitForTimeout(16);
-  }
-  const during = await page.evaluate(() => ({
-    reordering: document.querySelector(".tabbar__track").classList.contains("is-reordering"),
-    shifted: Array.from(document.querySelectorAll(".tabbar__track > [data-tab-id]")).filter((item) => item.style.translate).length,
-  }));
+  // Playwright's emulated drag sometimes ends with dragend and no drop even on
+  // an idle machine (2 of 6 tries), so the gesture goes in as DOM drag events:
+  // the same React handlers, delivered in a fixed order.
+  const during = await page.evaluate(({ id, from, to }) => {
+    const track = document.querySelector(".tabbar__track");
+    const tab = Array.from(track.querySelectorAll(":scope > [data-tab-id]")).find((item) => item.dataset.tabId === id);
+    const data = new DataTransfer();
+    const fire = (target, type, x) =>
+      target.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: from.y, dataTransfer: data }));
+    const over = (x) => fire(document.elementFromPoint(x, from.y) ?? track, "dragover", x);
+    window.__tabDrag = { tab, track, fire, over, data };
+    fire(tab, "dragstart", from.x);
+    for (let i = 1; i <= 12; i++) over(from.x + ((to.x + 20 - from.x) * i) / 12);
+    return {
+      reordering: track.classList.contains("is-reordering"),
+      shifted: Array.from(track.querySelectorAll(":scope > [data-tab-id]")).filter((item) => item.style.translate).length,
+    };
+  }, { id: before[2], from, to });
   assert(during.reordering && during.shifted >= 2, "neighbours did not make way: " + JSON.stringify(during));
-  // Playwright drops only when the release follows a move (no idle pause).
-  await page.mouse.move(to.x + 21, from.y);
-  await page.mouse.up();
-  const after = await ids();
+  const drop = await page.evaluate(async ({ x, y }) => {
+    const { useAppStore } = await window.__store();
+    const { tab, track, fire, over } = window.__tabDrag;
+    let commits = 0;
+    const off = useAppStore.subscribe((state, prev) => {
+      if (state.tabs.map((item) => item.id).join() !== prev.tabs.map((item) => item.id).join()) commits++;
+    });
+    over(x);
+    fire(document.elementFromPoint(x, y) ?? track, "drop", x);
+    await Promise.resolve();
+    fire(tab, "dragend", x);
+    await Promise.resolve();
+    off();
+    return { commits, ids: Array.from(track.querySelectorAll(":scope > [data-tab-id]")).map((node) => node.dataset.tabId) };
+  }, { x: to.x + 21, y: from.y });
+  const after = drop.ids;
   assert(after.indexOf(before[2]) === 4, "dropped at " + after.indexOf(before[2]) + " of " + JSON.stringify(after.map((id) => id.split("/").pop())));
-  await animationsDone(page);
-  const settled = await page.evaluate(() => ({
-    reordering: document.querySelector(".tabbar__track").classList.contains("is-reordering"),
-    shifted: Array.from(document.querySelectorAll(".tabbar__track > [data-tab-id]")).filter((item) => item.style.translate).length,
-  }));
-  assert(!settled.reordering && settled.shifted === 0, "drag offsets survived the drop: " + JSON.stringify(settled));
+  assert(drop.commits === 1, "the drop changed the tab order " + drop.commits + " times");
+  await until(async () => {
+    const settled = await page.evaluate(() => ({
+      reordering: document.querySelector(".tabbar__track").classList.contains("is-reordering"),
+      shifted: Array.from(document.querySelectorAll(".tabbar__track > [data-tab-id]")).filter((item) => item.style.translate).length,
+    }));
+    assert(!settled.reordering && settled.shifted === 0, "drag offsets survived the drop: " + JSON.stringify(settled));
+  }, { timeout: 2000 });
 });
 
 await step("select: one indicator slides to the clicked tab, then hands the highlight back", async () => {
@@ -136,13 +170,19 @@ await step("select: one indicator slides to the clicked tab, then hands the high
   const list = await ids();
   await activate(list[1]);
   await animationsDone(page);
+  // The slide lasts 160 ms; polling from Node can miss it under load, so a
+  // per-frame probe in the page records it. An animation created by a commit
+  // is still listed on the first frame after it, whatever that frame's delay.
+  await page.evaluate(() => {
+    window.__indicatorSeen = false;
+    const look = () => {
+      if (document.querySelector(".tabbar__indicator")?.getAnimations().some((a) => a.id === "lm-tab-indicator")) window.__indicatorSeen = true;
+      else requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  });
   await page.locator('.tabbar__track > [data-tab-id="' + list[5] + '"]').click({ position: { x: 20, y: 10 } });
-  await until(async () =>
-    assert(
-      await page.evaluate(() => Boolean(document.querySelector(".tabbar__indicator")?.getAnimations().some((a) => a.id === "lm-tab-indicator"))),
-      "indicator is not sliding",
-    ),
-  { timeout: 1000, interval: 10 });
+  await until(async () => assert(await page.evaluate(() => window.__indicatorSeen), "indicator is not sliding"), { timeout: 2000 });
   await animationsDone(page);
   await until(async () => {
     const rest = await page.evaluate(() => ({
@@ -163,7 +203,8 @@ await step("keep: the italic label crossfades to upright", async () => {
     const { useAppStore } = await window.__store();
     const state = useAppStore.getState();
     state.keepTab(state.tabs.find((tab) => tab.preview).id);
-    await new Promise((done) => requestAnimationFrame(() => done()));
+    // Same task as the commit, so the 120 ms ghost cannot be gone yet.
+    await Promise.resolve();
     return document.querySelectorAll(".tabbar__label-ghost").length;
   });
   assert(seen === 1, "no italic label ghost");
@@ -176,15 +217,29 @@ await step("off-screen activation glides the strip within the motion budget", as
   const list = await ids();
   await activate(list[3]);
   await animationsDone(page);
-  const end = await page.evaluate(async (first) => {
+  // The glide is a time-based tween: it must land on the first frame past its
+  // budget however late frames arrive, so judge frame timestamps, not a sleep.
+  const glide = await page.evaluate(async (first) => {
     const track = document.querySelector(".tabbar__track");
     track.scrollLeft = track.scrollWidth;
     const { useAppStore } = await window.__store();
+    const began = performance.now();
     useAppStore.getState().activateTab(first);
-    await new Promise((done) => setTimeout(done, 400));
-    return track.scrollLeft;
+    // This probe's frame callback runs before the glide's within a frame, so
+    // it sees the position the glide wrote one frame earlier: when it first
+    // reads 0, the glide was last mid-way two frames back.
+    const stamps = [];
+    for (;;) {
+      stamps.push(await new Promise((done) => requestAnimationFrame(done)));
+      const k = stamps.length - 1;
+      const lastMoving = (k >= 2 ? stamps[k - 2] : began) - began;
+      if (track.scrollLeft === 0) return { end: 0, lastMoving };
+      if (stamps[k] - began > 3000) return { end: track.scrollLeft, lastMoving };
+    }
   }, list[0]);
-  assert(end === 0, "first tab not scrolled into view (scrollLeft " + end + ")");
+  assert(glide.end === 0, "first tab not scrolled into view (scrollLeft " + glide.end + ")");
+  // MOTION.tabSlide is 160 ms; 40 ms covers the commit before the tween starts.
+  assert(glide.lastMoving < 200, "glide was still moving " + Math.round(glide.lastMoving) + " ms after activation");
 });
 
 
@@ -196,7 +251,8 @@ await step("split: the pane enters from the right, leaves as a ghost, reopening 
     const readme = state.tabs.find((tab) => tab.id.endsWith("README.md"));
     state.activateTab(state.tabs.find((tab) => tab !== readme).id);
     state.openInSplit(readme.id);
-    await new Promise((done) => requestAnimationFrame(() => done()));
+    // Store updates commit in a microtask; the entrance exists from then on.
+    await Promise.resolve();
     const pane = document.querySelector(".app-viewer__pane--secondary");
     const splitter = document.querySelector(".app-splitter");
     const has = (node) => Boolean(node?.getAnimations().some((a) => a.id === "lm-split-presence"));
@@ -204,36 +260,87 @@ await step("split: the pane enters from the right, leaves as a ghost, reopening 
   });
   assert(opened.pane && opened.splitter, "pane/divider entrance missing: " + JSON.stringify(opened));
   await animationsDone(page);
+  // Read the ghost in the same task as the closing commit: its exit lasts
+  // MOTION.splitExit (120 ms) from the next frame, so a frame or a Playwright
+  // round trip on a loaded machine can be longer than the whole exit.
   const closed = await page.evaluate(async () => {
     const { useAppStore } = await window.__store();
     useAppStore.getState().closeSplit();
-    await new Promise((done) => requestAnimationFrame(() => done()));
+    await Promise.resolve();
     const ghost = document.querySelector(".split-ghost");
-    return {
+    const exit = ghost?.getAnimations().find((a) => a.id === "lm-split-presence");
+    const result = {
       split: document.querySelector(".app-viewer").dataset.split,
       secondary: document.querySelectorAll(".app-viewer__pane--secondary").length,
       ghost: Boolean(ghost),
       identity: ghost ? ghost.hasAttribute("data-pane") || ghost.hasAttribute("data-tab-id") || Boolean(ghost.querySelector("[aria-label]")) : null,
+      exit: Boolean(exit),
+      rate: 0,
     };
+    if (exit) {
+      // The reference outlives the ghost's removal, so this needs no timing.
+      await exit.ready;
+      result.rate = exit.playbackRate;
+    }
+    return result;
   });
   assert(closed.split === "false" && closed.secondary === 0, "split state did not change at once");
   assert(closed.ghost && closed.identity === false, "exit ghost missing or queryable: " + JSON.stringify(closed));
-  const reopened = await page.evaluate(async () => {
+  assert(closed.exit && closed.rate < 0, "ghost does not play the entrance backwards: " + JSON.stringify(closed));
+  await until(async () => assert((await page.locator(".split-ghost").count()) === 0, "split ghost left behind"), { timeout: 2000 });
+
+  // Turnaround: reopen while a ghost is part-way out. How far a real exit
+  // gets before the next task depends on frame timing, so pin the ghost at a
+  // known point and reopen in the same task; the entrance must resume there.
+  await page.evaluate(async () => {
     const { useAppStore } = await window.__store();
     const state = useAppStore.getState();
-    // Mid-exit: the ghost has travelled part of the way out.
-    await new Promise((done) => setTimeout(done, 60));
-    const ghost = document.querySelector(".split-ghost");
-    const exitAt = Number(ghost?.getAnimations().find((a) => a.id === "lm-split-presence")?.currentTime ?? -1);
     state.openInSplit(state.tabs.find((tab) => tab.id.endsWith("README.md")).id);
-    await new Promise((done) => requestAnimationFrame(() => done()));
-    const pane = document.querySelector(".app-viewer__pane--secondary");
-    const entrance = pane?.getAnimations().find((a) => a.id === "lm-split-presence");
-    return { ghosts: document.querySelectorAll(".split-ghost").length, exitAt, enterAt: Number(entrance?.currentTime ?? -1) };
   });
-  // The entrance resumes near where the exit was (one frame later), not from 0.
+  await animationsDone(page);
+  const reopened = await page.evaluate(async () => {
+    const { useAppStore } = await window.__store();
+    useAppStore.getState().closeSplit();
+    await Promise.resolve();
+    const exit = document.querySelector(".split-ghost")?.getAnimations().find((a) => a.id === "lm-split-presence");
+    if (!exit) return { ghostBeforeReopen: false };
+    // The exit runs from 180 down to 0; 72 is 60 % of the way out.
+    exit.currentTime = 72;
+    const exitAt = Number(exit.currentTime);
+    const state = useAppStore.getState();
+    state.openInSplit(state.tabs.find((tab) => tab.id.endsWith("README.md")).id);
+    await Promise.resolve();
+    const pane = document.querySelector(".app-viewer__pane--secondary");
+    const splitter = document.querySelector(".app-splitter");
+    const entrance = pane?.getAnimations().find((a) => a.id === "lm-split-presence");
+    const divider = splitter?.getAnimations().find((a) => a.id === "lm-split-presence");
+    const result = {
+      ghostBeforeReopen: true,
+      pane: Boolean(pane),
+      ghosts: document.querySelectorAll(".split-ghost").length,
+      exitAt,
+      enterAt: Number(entrance?.currentTime ?? -1),
+      dividerAt: Number(divider?.currentTime ?? -1),
+      rate: 0,
+    };
+    if (entrance) {
+      await entrance.ready;
+      result.rate = entrance.playbackRate;
+    }
+    return result;
+  });
+  assert(reopened.ghostBeforeReopen, "closing left no ghost to turn around");
+  assert(reopened.pane, "split did not reopen at once");
   assert(reopened.ghosts === 0, "ghost survived the reopen");
-  assert(reopened.exitAt > 0 && reopened.enterAt >= reopened.exitAt - 1, "reopen restarted instead of turning around: " + JSON.stringify(reopened));
+  // The entrance continues from the ghost's position, forwards, not from 0.
+  assert(
+    Math.abs(reopened.enterAt - reopened.exitAt) < 0.5 && Math.abs(reopened.dividerAt - reopened.exitAt) < 0.5 && reopened.rate > 0,
+    "reopen restarted instead of turning around: " + JSON.stringify(reopened),
+  );
+  await until(
+    async () => assert((await page.locator(".app-viewer__pane--secondary").evaluate((node) => node.getAnimations().filter((a) => a.id === "lm-split-presence").length)) === 0, "entrance did not settle"),
+    { timeout: 2000 },
+  );
 });
 
 await step("reduced motion: no ghosts, no FLIP, no indicator, no split ghost", async () => {

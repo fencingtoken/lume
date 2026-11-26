@@ -7,7 +7,7 @@
 // is gone, and reports drafts that hit the 512 KiB / 2 MiB caps.
 //
 // Run with the shared dev server: node tests/e2e/e2e-draft-recovery.mjs
-import { baseUrl, frames, getBrowser, quiet, shot, until } from "./harness.mjs";
+import { baseUrl, clipboardPermissions, frames, getBrowser, quiet, shot, until } from "./harness.mjs";
 
 const base = baseUrl;
 const ATLAS = "/Users/demo/atlas";
@@ -28,7 +28,7 @@ const browser = await getBrowser();
 const context = await browser.newContext({
   viewport: { width: 1440, height: 900 },
   deviceScaleFactor: 2,
-  permissions: ["clipboard-read", "clipboard-write"],
+  permissions: clipboardPermissions,
 });
 const page = await context.newPage();
 page.setDefaultTimeout(15000);

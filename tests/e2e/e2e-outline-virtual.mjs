@@ -4,7 +4,7 @@
 // from --outline-row-h at every interface text size.
 //
 // Run with the shared dev server: node tests/e2e/e2e-outline-virtual.mjs
-import { appStore, baseUrl, frames, getBrowser, openApp, until } from "./harness.mjs";
+import { appStore, baseUrl, frames, getBrowser, isWebKit, openApp, until } from "./harness.mjs";
 
 const ATLAS = "/Users/demo/atlas";
 const results = [];
@@ -147,7 +147,10 @@ await step("Tab walks the rows in order and the focused row stays rendered", asy
     assert(state.scrollTop < 3 * 32, "outline back at top: " + state.scrollTop + " " + state.activeId);
   }, { timeout: 5000, interval: 200 });
   await page.locator('.outline__item[data-index="0"]').focus();
-  for (let k = 0; k < 40; k++) await page.keyboard.press("Tab");
+  // The rows are buttons. WebKit's Tab skips buttons (macOS "Keyboard
+  // navigation" off); Option+Tab is how a keyboard user reaches them there.
+  const tab = isWebKit ? "Alt+Tab" : "Tab";
+  for (let k = 0; k < 40; k++) await page.keyboard.press(tab);
   const focused = await page.evaluate(() => Number(document.activeElement?.dataset?.index ?? -1));
   assert(focused === 40, "focused index " + focused);
   await nav.evaluate((scroller) => {
@@ -156,7 +159,7 @@ await step("Tab walks the rows in order and the focused row stays rendered", asy
   await frames(page, 3);
   const still = await page.evaluate(() => Number(document.activeElement?.dataset?.index ?? -1));
   assert(still === 40, "focus lost after scrolling away: " + still);
-  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press(isWebKit ? "Alt+Shift+Tab" : "Shift+Tab");
   assert((await page.evaluate(() => Number(document.activeElement?.dataset?.index ?? -1))) === 39, "Shift+Tab");
 });
 

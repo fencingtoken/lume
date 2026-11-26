@@ -1,7 +1,8 @@
 // Shared plumbing for the e2e scripts. Each script still runs standalone
 // (node tests/e2e/x.mjs); run-all.mjs sets LUME_E2E_WS so every script attaches
 // to one browser server instead of paying a Chromium launch per script.
-import { chromium } from "playwright";
+import { existsSync } from "node:fs";
+import { chromium, webkit } from "playwright";
 
 export const baseUrl = process.env.LUME_URL ?? "http://127.0.0.1:5183";
 
@@ -9,10 +10,63 @@ export const baseUrl = process.env.LUME_URL ?? "http://127.0.0.1:5183";
 // 2x PNG encode on every step when only pass/fail matters.
 export const shotsEnabled = process.env.LUME_E2E_SHOTS !== "0";
 
+// LUME_E2E_BROWSER=webkit runs the suite in Playwright's WebKit, the engine
+// behind the WKWebView Lume ships in on macOS; chromium (the default) is the
+// everyday engine. run-all.mjs launches its shared server with the same type.
+const BROWSERS = { chromium, webkit };
+export const browserName = process.env.LUME_E2E_BROWSER || "chromium";
+if (!Object.hasOwn(BROWSERS, browserName)) throw new Error("LUME_E2E_BROWSER must be chromium or webkit, got " + browserName);
+export const browserType = BROWSERS[browserName];
+export const isWebKit = browserName === "webkit";
+
+// Permissions for scripts that read back what they copied. WebKit grants
+// clipboard-read only and rejects the name clipboard-write; it lets pages
+// write the clipboard without a grant.
+export const clipboardPermissions = isWebKit ? ["clipboard-read"] : ["clipboard-read", "clipboard-write"];
+
+/**
+ * Launch options for every Chromium the suite starts (scripts and run-all's
+ * shared server). LUME_E2E_CHANNEL=chrome (or any Playwright channel) uses
+ * that installed browser; without the variable, Playwright's bundled
+ * Chromium is used when it is on disk, otherwise the system Google Chrome.
+ * Nothing is downloaded either way.
+ */
+export function launchOptions(options = {}) {
+  if (isWebKit || options.channel || options.executablePath) return options;
+  const channel = process.env.LUME_E2E_CHANNEL || (existsSync(chromium.executablePath()) ? "" : "chrome");
+  return channel ? { ...options, channel } : options;
+}
+
 export async function getBrowser(options) {
   const ws = process.env.LUME_E2E_WS;
-  if (ws) return chromium.connect(ws);
-  return chromium.launch(options);
+  return keepResourceEntries(ws ? await browserType.connect(ws) : await browserType.launch(launchOptions(options)));
+}
+
+// A dev-server page load is ~450 module requests. With the pool and other
+// work sharing the CPU, reaching "networkidle" can take longer than the 10-15 s
+// most scripts set as their default timeout, which then failed page.goto
+// before any assertion ran. Navigations get their own allowance; per-call
+// timeouts still win.
+const NAVIGATION_TIMEOUT_MS = 60_000;
+
+// Chromium keeps only 250 resource-timing entries per page, and a dev build
+// loads more modules than that. Lookups such as storeImport or the
+// CodeMirror dep URL then miss whichever module happened to load late, so
+// every context raises the limit before the page loads anything.
+function keepResourceEntries(browser) {
+  const newContext = browser.newContext.bind(browser);
+  browser.newContext = async (...args) => {
+    const context = await newContext(...args);
+    await context.addInitScript(() => performance.setResourceTimingBufferSize(100_000));
+    const newPage = context.newPage.bind(context);
+    context.newPage = async () => {
+      const page = await newPage();
+      page.setDefaultNavigationTimeout(NAVIGATION_TIMEOUT_MS);
+      return page;
+    };
+    return context;
+  };
+  return browser;
 }
 
 // Polls check until it stops throwing and returns its value; rethrows the

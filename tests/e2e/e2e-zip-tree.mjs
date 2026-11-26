@@ -19,6 +19,9 @@ page.on("console", (message) => {
   }
 });
 page.on("requestfailed", (request) => {
+  // Leaving a scene cancels its lazy modules that are still loading (vite
+  // serves each source file as its own script); that abort is not an app error.
+  if (request.resourceType() === "script" && request.failure()?.errorText === "net::ERR_ABORTED") return;
   errors.push("[" + activeStep + "] requestfailed: " + request.url() + " " + (request.failure()?.errorText ?? "unknown"));
 });
 

@@ -1,4 +1,4 @@
-import { baseUrl, frames, getBrowser, shot, until } from "./harness.mjs";
+import { baseUrl, frames, getBrowser, isWebKit, shot, until } from "./harness.mjs";
 import { mkdir } from "node:fs/promises";
 
 const base = baseUrl;
@@ -510,12 +510,17 @@ await step("audio: seek, volume popover, mute, skip, speed and loop", async () =
     const state = await page.evaluate(() => ({
       current: document.querySelector("audio.media-audio__el")?.currentTime ?? -1,
       readout: document.querySelector(".media-audio__time")?.textContent ?? "",
+      duration: document.querySelector("audio.media-audio__el")?.duration ?? NaN,
       fill: getComputedStyle(document.querySelector(".media-audio .media-seek")).getPropertyValue("--media-fill").trim(),
       tip: document.querySelector(".media-audio .media-seek__tip")?.textContent ?? "",
     }));
     assert(state.current > 5.2 && state.current < 6.8, "seek currentTime=" + state.current);
     assert(state.readout === "0:06", "seek readout=" + state.readout);
-    assert(/^(5|6)\d/.test(state.fill), "seek fill=" + state.fill);
+    // The fill tracks the played fraction. A click at the middle lands a hair
+    // either side of 50% depending on the engine's thumb geometry
+    // (WebKit: 49.8%), so compare with currentTime rather than a digit.
+    const played = (state.current / state.duration) * 100;
+    assert(/%$/.test(state.fill) && Math.abs(parseFloat(state.fill) - played) < 1, "seek fill=" + state.fill + " for " + played.toFixed(1) + "% played");
     assert(/0:0[56]/.test(state.tip), "hover time tooltip=" + state.tip);
   });
 
@@ -571,8 +576,10 @@ await step("audio: keyboard on the focused player (Space, arrows, Shift, M), nev
   const audio = "audio.media-audio__el";
   // Keyboard: focus-visible ring + Space on the play button (a real Tab user).
   await page.locator(".media-audio__play").focus();
-  await page.keyboard.press("Tab");
-  await page.keyboard.press("Shift+Tab");
+  // WebKit's Tab skips buttons (macOS "Keyboard navigation" off); Option+Tab
+  // is how a keyboard user reaches them there.
+  await page.keyboard.press(isWebKit ? "Alt+Tab" : "Tab");
+  await page.keyboard.press(isWebKit ? "Alt+Shift+Tab" : "Shift+Tab");
   const focusRing = await page.evaluate(() => {
     const style = getComputedStyle(document.querySelector(".media-audio__play"));
     return { outlineStyle: style.outlineStyle, outlineWidth: style.outlineWidth };
@@ -654,8 +661,9 @@ await step("blob URL is revoked when the viewer unmounts", async () => {
   await page.keyboard.press("Meta+w");
   await page.waitForFunction(() => !document.querySelector(".media-root"), null, { timeout: 10000 });
 
-  // Fetching the revoked URL is the assertion; Chromium logs the expected miss as a
-  // resource error, so move only that entry to the expected bucket.
+  // Fetching the revoked URL is the assertion; Chromium (ERR_FILE_NOT_FOUND) and
+  // WebKit (WebKitBlobResource error 1) log the expected miss as a resource
+  // error, so move only that entry to the expected bucket.
   const before = consoleErrors.length;
   const revoked = await page.evaluate(async (source) => {
     try {
@@ -668,7 +676,7 @@ await step("blob URL is revoked when the viewer unmounts", async () => {
   assert(revoked, "blob URL still resolves after unmount");
   const fresh = consoleErrors.splice(before);
   for (const entry of fresh) {
-    if (entry.type === "console" && /ERR_FILE_NOT_FOUND|blob:/i.test(entry.text)) expectedConsoleErrors.push(entry);
+    if (entry.type === "console" && /ERR_FILE_NOT_FOUND|WebKitBlobResource|blob:/i.test(entry.text)) expectedConsoleErrors.push(entry);
     else consoleErrors.push(entry);
   }
 });

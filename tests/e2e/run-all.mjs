@@ -1,6 +1,9 @@
 // Runs the e2e scripts against one shared browser server with a small worker
 // pool. Usage: node tests/e2e/run-all.mjs [--jobs N] [--shots] [filter...]
 // Filters are substrings of script names ("git" runs every git script).
+// Browser: LUME_E2E_CHANNEL=chrome uses the system Google Chrome; without it the
+// bundled Chromium is used if installed, else Chrome (harness launchOptions).
+// LUME_E2E_BROWSER=webkit runs everything in Playwright's WebKit instead.
 // Without LUME_URL a private vite dev server is started on a free port.
 import { spawn } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -8,7 +11,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { chromium } from "playwright";
+import { browserName, browserType, launchOptions } from "./harness.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "../..");
@@ -22,6 +25,11 @@ const EXCLUSIVE = new Map([
   ["e2e-edit.mjs", "clipboard"],
   ["e2e-json-tools.mjs", "clipboard"],
 ]);
+
+// Scripts that assert a wall-clock budget for synchronous work (md-live: one
+// keystroke in a 20k-line document under 10 ms at p95). The renderers of the
+// other scripts share the CPU and set that number, so these run alone.
+const SOLO = new Set(["e2e-md-live.mjs"]);
 
 const SCRIPT_TIMEOUT_MS = 300_000;
 
@@ -93,7 +101,7 @@ class BrowserServer {
   async launch() {
     if (this.server && this.alive) return this.server.wsEndpoint();
     if (this.server) this.restarts += 1;
-    this.server = await chromium.launchServer();
+    this.server = await browserType.launchServer(launchOptions());
     this.alive = true;
     const current = this.server;
     current.process().once("exit", () => {
@@ -115,7 +123,7 @@ class BrowserServer {
 const WARM_SCENES = ["docs", "code", "diff", "pdf", "docx", "xlsx", "pptx", "zip", "terminal"];
 
 async function warmUp(ws, url) {
-  const client = await chromium.connect(ws);
+  const client = await browserType.connect(ws);
   try {
     const page = await client.newPage();
     for (const scene of WARM_SCENES) {
@@ -155,18 +163,26 @@ async function runPool(scripts, jobs, makeEnv, logDir, timings, onDone) {
   const busy = new Set();
   const results = [];
   const waiters = [];
+  let running = 0;
+  let solo = false;
+  const ready = (script) => !busy.has(EXCLUSIVE.get(script)) && !solo && (!SOLO.has(script) || running === 0);
   async function worker() {
     while (queue.length) {
-      const index = queue.findIndex((script) => !busy.has(EXCLUSIVE.get(script)));
+      const index = queue.findIndex(ready);
       if (index < 0) {
-        // Every queued script waits on a resource another worker holds.
+        // Every queued script waits on a resource another worker holds, or
+        // on the pool emptying for a solo script.
         await new Promise((done) => waiters.push(done));
         continue;
       }
       const [script] = queue.splice(index, 1);
       const resource = EXCLUSIVE.get(script);
       if (resource) busy.add(resource);
+      running += 1;
+      if (SOLO.has(script)) solo = true;
       const result = await runScript(script, await makeEnv(), logDir);
+      running -= 1;
+      if (SOLO.has(script)) solo = false;
       if (resource) busy.delete(resource);
       for (const done of waiters.splice(0)) done();
       results.push(result);
@@ -196,7 +212,9 @@ if (!scripts.length) {
   process.exit(2);
 }
 
-const logDir = join(tmpdir(), "lume-e2e-logs");
+// Per engine, so a WebKit and a Chromium run at the same time keep their own
+// logs and timings.
+const logDir = join(tmpdir(), browserName === "chromium" ? "lume-e2e-logs" : "lume-e2e-logs-" + browserName);
 mkdirSync(logDir, { recursive: true });
 if (options.shots) mkdirSync(join(root, ".screenshots"), { recursive: true });
 
@@ -217,7 +235,7 @@ for (const signal of ["SIGINT", "SIGTERM"]) {
 }
 
 try {
-  console.log("e2e: " + scripts.length + " scripts against " + url + ", " + options.jobs + " jobs" + (options.shots ? ", screenshots on" : ""));
+  console.log("e2e: " + scripts.length + " scripts against " + url + " in " + browserName + ", " + options.jobs + " jobs" + (options.shots ? ", screenshots on" : ""));
   const makeEnv = async () => ({
     ...process.env,
     LUME_URL: url,
@@ -232,7 +250,9 @@ try {
       console.log("    log: " + result.log);
     }
   };
-  if (vite) {
+  // A LUME_URL server can be just as cold as a private one (first transforms,
+  // dependency discovery reloads), so warm it too; a warm server answers fast.
+  {
     const warmStarted = Date.now();
     await warmUp(await browser.ensure(), url);
     console.log("vite warmed up in " + ((Date.now() - warmStarted) / 1000).toFixed(1) + " s");

@@ -46,7 +46,10 @@ async function toggleAndTrace(rel, belowRel) {
         const ys = [];
         let first = null;
         let start = null;
-        window.addEventListener("pointerdown", () => (start = performance.now()), { capture: true, once: true });
+        // The row toggles on click. Playwright sends the press and the release
+        // as separate inputs, and a loaded machine can paint frames between
+        // them, so the trace starts at the click itself, not at pointerdown.
+        window.addEventListener("click", () => (start = performance.now()), { capture: true, once: true });
         const tick = () => {
           const below = tree.querySelector('[data-rel="' + belowRel + '"]');
           const y = below ? Math.round(below.getBoundingClientRect().top * 10) / 10 : null;

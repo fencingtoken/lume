@@ -121,7 +121,9 @@ await step("in the image viewer ⌘= zooms the image, not the interface", async 
   const stage = page.locator(".image-stage");
   await stage.waitFor();
   // Zoom only acts once the image has decoded; before that the stage still
-  // claims the keys but nothing changes, so wait for the loaded image.
+  // claims the keys but nothing changes, so wait for the loaded image. In
+  // WebKit the image is usually memory-cached by now, which is the case where
+  // the viewer once missed its load event and kept the spinner.
   await page.locator(".image-canvas__img.is-loaded").waitFor({ timeout: 10000 });
   const label = page.locator(".image-zoom");
   const before = await label.textContent();

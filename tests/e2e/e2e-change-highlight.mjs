@@ -3,7 +3,7 @@
 // The mock backend has no watcher: the suite rewrites a file through the mock
 // fs_write and then fires the same lume:fs-change payload the native watcher
 // sends, so the viewer takes its real auto-refresh path (reloadToken remount).
-import { baseUrl as base, getBrowser, shot } from "./harness.mjs";
+import { baseUrl as base, getBrowser, shot, until } from "./harness.mjs";
 
 const results = [];
 const errors = [];
@@ -96,13 +96,15 @@ const setScroll = (top) =>
   }, top);
 
 // The store module as the app imported it (Vite may add ?t= after HMR).
+// The specifier is absolute: WebKit resolves import() in an init script
+// against the script's own (unsupported) URL, not the page's.
 await page.addInitScript(() => {
   window.__lumeStore = () => {
     const url = performance
       .getEntriesByType("resource")
       .map((entry) => new URL(entry.name).pathname + new URL(entry.name).search)
       .find((name) => name.startsWith("/src/store/appStore.ts"));
-    return import(url ?? "/src/store/appStore.ts");
+    return import(new URL(url ?? "/src/store/appStore.ts", location.href).href);
   };
 });
 await page.goto(base + "/?scene=code&theme=paper&lang=en", { waitUntil: "networkidle" });
@@ -124,6 +126,41 @@ await step("external change marks the changed lines and keeps the reading anchor
   await page.evaluate(() => {
     window.__lt = [];
     new PerformanceObserver((list) => window.__lt.push(...list.getEntries().map((e) => e.duration))).observe({ type: "longtask" });
+    // The wash lives 2.4 s from its first frame. Node round trips and a
+    // screenshot on a loaded machine can take that long, so a per-frame
+    // probe records its whole life and the checks read the record.
+    const log = (window.__wash = { first: null, fading: null, samples: [], removedAt: null, fadeStart: null, maxGap: 0 });
+    const started = performance.now();
+    let last = started;
+    const tick = (now) => {
+      log.maxGap = Math.max(log.maxGap, now - last);
+      last = now;
+      const layer = document.querySelector(".code-editor .cm-change-wash-layer");
+      const rects = [...(layer?.children ?? [])].map((item) => item.getBoundingClientRect());
+      const line = [...document.querySelectorAll(".code-editor .cm-line")]
+        .find((item) => item.textContent === "fn line_110() -> u32 { 110 * 2 }")
+        ?.getBoundingClientRect();
+      // The remount can show a wash for a frame before the new text is laid
+      // out; the record starts once the edited line is on screen.
+      if (rects.length && (log.first || line)) {
+        const fade = layer.getAnimations().find((animation) => String(animation.animationName).startsWith("code-change-wash"));
+        if (!log.first) {
+          log.first = {
+            className: layer.className,
+            rects: rects.map((rect) => ({ top: rect.top, bottom: rect.bottom })),
+            line: line ? { top: line.top, bottom: line.bottom } : null,
+          };
+        }
+        if (/is-fading-/.test(layer.className)) log.fading = layer.className;
+        if (fade && log.fadeStart === null && fade.startTime !== null) log.fadeStart = Number(fade.startTime);
+        log.samples.push(Number(getComputedStyle(layer).opacity));
+      } else if (log.first) {
+        log.removedAt = now;
+        return;
+      }
+      if (now - started < 20000) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
   });
   await external(edited.join("\n") + "\n");
   await waitText("110 * 2");
@@ -132,10 +169,19 @@ await step("external change marks the changed lines and keeps the reading anchor
   assert(Math.abs(after.offset - before.offset) <= 2, "anchor offset drifted " + before.offset + " -> " + after.offset);
   const marked = await markedLines();
   assert(marked.includes(113), "line 113 (changed) not marked: " + marked);
-  const wash = await washState();
-  const target = await lineRect("fn line_110() -> u32 { 110 * 2 }");
-  assert(wash.count >= 1 && wash.rects.some((r) => r.top <= target.top + 1 && r.bottom >= target.bottom - 1), "wash not on line 113");
-  assert(/is-fading-/.test(wash.className), "wash is not fading: " + wash.className);
+  const wash = await until(async () => {
+    const first = await page.evaluate(() => window.__wash.first);
+    assert(first, "no wash appeared");
+    return first;
+  });
+  const target = wash.line;
+  assert(target && wash.rects.some((r) => r.top <= target.top + 1 && r.bottom >= target.bottom - 1), "wash not on line 113: " + JSON.stringify(wash));
+  const fading = await until(async () => {
+    const log = await page.evaluate(() => window.__wash);
+    assert(log.fading || log.removedAt !== null, "wash has not started fading");
+    return log.fading;
+  });
+  assert(fading, "wash went without fading: " + wash.className);
   assert((await ticks()) === 3, "expected 3 ticks (added, changed 113, changed 253), got " + (await ticks()));
   metrics.anchor = { before, after };
   metrics.reloadLongTasks = await page.evaluate(() => window.__lt);
@@ -143,24 +189,21 @@ await step("external change marks the changed lines and keeps the reading anchor
 });
 
 await step("the wash fades within ~2.5 s on cheap frames; gutter marks and ticks stay", async () => {
-  const frames = await page.evaluate(
-    () =>
-      new Promise((done) => {
-        const gaps = [];
-        let last = performance.now();
-        const tick = (now) => {
-          gaps.push(now - last);
-          last = now;
-          if (gaps.length < 90) requestAnimationFrame(tick);
-          else done(gaps);
-        };
-        requestAnimationFrame(tick);
-      }),
-  );
-  metrics.fadeFrames = { count: frames.length, maxMs: Math.max(...frames.slice(1)).toFixed(1), over20: frames.filter((g) => g > 20).length };
-  const mid = await washState();
-  assert(mid.opacity !== null && mid.opacity < 1, "wash not fading at ~1.5 s, opacity " + mid.opacity);
-  await page.waitForFunction(() => document.querySelectorAll(".code-editor .cm-change-wash").length === 0, null, { timeout: 2500 });
+  // Read the per-frame record from the first step: when the wash goes,
+  // whether it faded through partial opacity, and how late the frames were.
+  const wash = await until(async () => {
+    const log = await page.evaluate(() => window.__wash);
+    assert(log.removedAt !== null, "wash still on screen after " + log.samples.length + " frames");
+    return log;
+  }, { timeout: 15000 });
+  metrics.fadeFrames = { count: wash.samples.length, maxGapMs: wash.maxGap.toFixed(1) };
+  assert(wash.samples.some((opacity) => opacity > 0 && opacity < 1), "wash did not fade: " + JSON.stringify(wash.samples.slice(0, 40)));
+  // --motion-change-wash is 2400 ms; the wash goes on the animation's end
+  // event, which lands at most a frame late, and the probe sees it a frame later.
+  assert(wash.fadeStart !== null, "no fade animation on the wash layer");
+  const life = wash.removedAt - wash.fadeStart;
+  assert(life <= 2400 + 2 * wash.maxGap + 50, "wash lasted " + Math.round(life) + " ms (frame gaps up to " + Math.round(wash.maxGap) + " ms)");
+  assert(life >= 2400 - 50, "wash was cut short at " + Math.round(life) + " ms");
   assert((await markedLines()).includes(113), "gutter mark lost after the fade");
   assert((await ticks()) === 3, "ticks lost after the fade");
 });
@@ -221,18 +264,21 @@ const jumpTo = (line) =>
       const tabId = state.tabs.find((tab) => tab.target.path === "/Users/demo/atlas/src/main.rs").id;
       const scroller = document.querySelector(".code-editor .cm-scroller");
       const samples = [scroller.scrollTop];
+      const stamps = [];
+      const t0 = performance.now();
       window.dispatchEvent(new CustomEvent("lume:code-symbol-jump", { detail: { tabId, line: value } }));
       const afterDispatch = scroller.scrollTop;
       await new Promise((done) => {
         let n = 0;
-        const tick = () => {
+        const tick = (now) => {
           samples.push(scroller.scrollTop);
+          stamps.push(now - t0);
           if (++n < 20) requestAnimationFrame(tick);
           else done();
         };
         requestAnimationFrame(tick);
       });
-      return { samples, afterDispatch, kind: document.querySelector(".code-editor .cm-editor").dataset.jump };
+      return { samples, stamps, afterDispatch, kind: document.querySelector(".code-editor .cm-editor").dataset.jump };
     },
     line,
   );
@@ -244,7 +290,12 @@ await step("near same-file jump glides, then settles centred", async () => {
   const distinct = new Set(run.samples.map((v) => Math.round(v))).size;
   assert(run.kind === "smooth", "expected smooth, got " + run.kind);
   assert(Math.round(run.afterDispatch) === Math.round(run.samples[0]), "scroll jumped synchronously");
-  assert(distinct >= 5, "too few intermediate positions: " + distinct);
+  // The glide is a 180 ms time-based tween (--motion-jump-scroll): every frame
+  // that lands inside it shows a new position. Five positions on 60 Hz frames;
+  // fewer only when the frames themselves were that sparse.
+  const inside = run.stamps.filter((ms) => ms > 5 && ms < 170).length;
+  const needed = Math.min(5, 2 + inside);
+  assert(distinct >= needed, "too few intermediate positions: " + distinct + " of " + needed + " (frames at " + run.stamps.map(Math.round).join(",") + " ms)");
   metrics.nearJump = run.samples.map((v) => Math.round(v));
   const anchor = await page.evaluate(() => {
     const line = document.querySelector(".code-editor .code-line-anchor");

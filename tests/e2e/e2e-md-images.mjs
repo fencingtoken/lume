@@ -173,10 +173,30 @@ for (const theme of ["linen", "ink"]) {
 }
 
 await step("a second paste in the same second gets a numeric suffix", async () => {
-  await sendFiles("paste", [{ name: "a.png", type: "image/png" }]);
-  await waitTrue(async () => (await doc()).includes("](assets/image-"), "timed out: async () => (await doc()).includes(\"](assets/image-\")", 4000);
-  await sendFiles("paste", [{ name: "b.png", type: "image/png" }]);
-  await waitTrue(async () => ((await doc()).match(/\(assets\/image-/g) ?? []).length === 2, "timed out: async () => ((await doc()).match(/\\(assets\\/image-/g) ?? []).length ==", 4000);
+  // Names carry the wall-clock second, and a loaded machine can let a second
+  // tick between the two pastes. Hold the page clock on one instant (Date
+  // only; timers and performance.now keep running) so both land in it.
+  await page.evaluate(() => {
+    const Real = Date;
+    const fixed = Real.now();
+    window.__realDate = Real;
+    window.Date = class extends Real {
+      constructor(...args) {
+        super(...(args.length ? args : [fixed]));
+      }
+      static now() {
+        return fixed;
+      }
+    };
+  });
+  try {
+    await sendFiles("paste", [{ name: "a.png", type: "image/png" }]);
+    await waitTrue(async () => (await doc()).includes("](assets/image-"), "timed out: async () => (await doc()).includes(\"](assets/image-\")", 4000);
+    await sendFiles("paste", [{ name: "b.png", type: "image/png" }]);
+    await waitTrue(async () => ((await doc()).match(/\(assets\/image-/g) ?? []).length === 2, "timed out: async () => ((await doc()).match(/\\(assets\\/image-/g) ?? []).length ==", 4000);
+  } finally {
+    await page.evaluate(() => (window.Date = window.__realDate));
+  }
   const names = ((await listDir(ATLAS + "/assets")) ?? []).filter((name) => /^image-\d{8}-\d{6}(-2)?\.png$/.test(name));
   assert(names.length === 2 && names.some((name) => name.endsWith("-2.png")), "assets=" + JSON.stringify(names));
 });

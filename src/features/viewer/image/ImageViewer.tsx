@@ -68,6 +68,7 @@ export function ImageViewer({ tab }: ViewerProps) {
   const [retry, setRetry] = useState(0);
 
   const stageRef = useRef<HTMLDivElement>(null);
+  const imageRef = useRef<HTMLImageElement>(null);
   const draggingRef = useRef<{
     pointerId: number;
     startX: number;
@@ -97,7 +98,16 @@ export function ImageViewer({ tab }: ViewerProps) {
     setRetry(0);
     setGrabbing(false);
     draggingRef.current = null;
-    setStatus(path ? "loading" : "error");
+    // WebKit fires load for a memory-cached image before this effect runs, so
+    // the reset would leave a decoded image behind the spinner. Read the
+    // element instead of waiting for an event that already happened.
+    const image = imageRef.current;
+    if (path && image?.complete && image.naturalWidth > 0) {
+      setNatural({ width: image.naturalWidth, height: image.naturalHeight });
+      setStatus("ready");
+    } else {
+      setStatus(path ? "loading" : "error");
+    }
   }, [path]);
 
   // Track the available stage size so "fit" stays responsive.
@@ -331,6 +341,7 @@ export function ImageViewer({ tab }: ViewerProps) {
           {src ? (
             <img
               key={path + ":" + retry}
+              ref={imageRef}
               src={src}
               alt={tab.title}
               draggable={false}

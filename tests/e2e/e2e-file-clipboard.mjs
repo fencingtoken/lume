@@ -8,7 +8,7 @@
 // and ink/linen screenshots.
 //
 // Run with the shared dev server: node tests/e2e/e2e-file-clipboard.mjs
-import { baseUrl, frames, getBrowser, quiet, shot, until } from "./harness.mjs";
+import { appStore, baseUrl, frames, getBrowser, quiet, shot, until } from "./harness.mjs";
 
 const base = baseUrl;
 const results = [];
@@ -24,6 +24,22 @@ page.setDefaultTimeout(15000);
 page.on("pageerror", (error) => errors.push("pageerror: " + error));
 page.on("console", (message) => {
   if (message.type() === "error") errors.push("console: " + message.text());
+});
+// A file-op toast lives 2.4 s and is set before the tree refresh that the
+// script waits for; on a loaded machine that refresh can outlast the toast.
+// Record every text a toast shows, so checks read history instead of racing
+// the dismiss timer.
+await context.addInitScript(() => {
+  const seen = new WeakMap();
+  window.__fileToasts = [];
+  new MutationObserver(() => {
+    for (const node of document.querySelectorAll(".explorer-toast--fileop")) {
+      const text = (node.classList.contains("is-error") ? "error: " : "") + (node.textContent ?? "");
+      if (seen.get(node) === text) continue;
+      seen.set(node, text);
+      window.__fileToasts.push(text);
+    }
+  }).observe(document, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["class"] });
 });
 
 async function step(name, fn) {
@@ -83,7 +99,10 @@ async function openContextMenu(rel) {
 async function openBackgroundMenu() {
   const box = await tree().boundingBox();
   if (!box) throw new Error("tree is not visible");
-  await tree().click({ button: "right", position: { x: box.width - 3, y: 220 } });
+  // clientWidth excludes a classic scrollbar (WebKit draws an 8 px one; a
+  // right-click on it fires no contextmenu), so aim just inside the content.
+  const width = await tree().evaluate((element) => element.clientWidth);
+  await tree().click({ button: "right", position: { x: width - 3, y: 220 } });
   await menu().waitFor();
 }
 
@@ -104,6 +123,24 @@ async function tabCount() {
 
 async function waitForNoToast() {
   await toast().waitFor({ state: "detached", timeout: 6000 }).catch(() => undefined);
+}
+
+/** Forget the toasts shown so far; call it before the action under test. */
+async function clearToasts() {
+  await page.evaluate(() => (window.__fileToasts = []));
+}
+
+/** Waits until a toast containing text has been shown since clearToasts. */
+async function toastShown(text, message) {
+  await until(async () => {
+    const shown = await page.evaluate(() => window.__fileToasts);
+    if (!shown.some((item) => item.includes(text))) throw new Error(message + ": " + JSON.stringify(shown));
+  });
+}
+
+async function noToastShown(message) {
+  const shown = await page.evaluate(() => window.__fileToasts);
+  if (shown.length) throw new Error(message + ": " + JSON.stringify(shown));
 }
 
 /* ------------------------------------------------------------------ */
@@ -137,15 +174,16 @@ await step("file and folder menus list Copy / Cut / Paste / Duplicate", async ()
 
 await step("copy + paste into a folder keeps the name when free", async () => {
   const before = await tabCount();
+  await clearToasts();
   await openContextMenu("CHANGELOG.md");
   await chooseMenuItem("复制");
-  await toast().waitFor();
-  if (!(await toast().innerText()).includes("已复制")) throw new Error("missing copy toast");
+  await toastShown("已复制", "missing copy toast");
+  await clearToasts();
   await openContextMenu("docs");
   await chooseMenuItem("粘贴");
   await row("docs/CHANGELOG.md").waitFor();
   if ((await row("CHANGELOG.md").count()) !== 1) throw new Error("copy removed the source");
-  if (!(await toast().innerText()).includes("已粘贴")) throw new Error("missing paste toast");
+  await toastShown("已粘贴", "missing paste toast");
   if ((await tabCount()) !== before) throw new Error("paste opened a tab");
   await shot(page, { path: ".screenshots/file-clipboard-menu-ink.png" });
 });
@@ -159,11 +197,12 @@ await step("conflicting paste names become copy 2, 3 with the extension kept", a
   if (!labels.includes("粘贴到此处")) throw new Error("background menu has no Paste here: " + labels.join(", "));
   await chooseMenuItem("粘贴到此处");
   await row("README 副本.md").waitFor();
+  await clearToasts();
   await openBackgroundMenu();
   await chooseMenuItem("粘贴到此处");
   await row("README 副本 2.md").waitFor();
   if ((await row("README.md").count()) !== 1) throw new Error("the original README is gone");
-  if (!(await toast().innerText()).includes("README 副本 2.md")) throw new Error("paste toast names the wrong file");
+  await toastShown("README 副本 2.md", "paste toast names the wrong file");
 });
 
 await step("copying a folder is recursive and leaves the source intact", async () => {
@@ -185,6 +224,19 @@ await step("copying a folder is recursive and leaves the source intact", async (
 /* ------------------------------------------------------------------ */
 await step("cut + paste moves a file and remaps its open tab", async () => {
   await waitForNoToast();
+  // The earlier Copy steps put file URLs on the (mock) system pasteboard, and
+  // a folder menu offers Paste for those once its async pasteboard read lands,
+  // which a loaded machine reaches before the check below. Put plain text
+  // there, as if another app copied, so that check is about Lume's own
+  // clipboard only.
+  await page.evaluate(() => {
+    const board = window.__lumeMockPasteboard;
+    if (!board) return;
+    board.changeCount += 1;
+    board.files = [];
+    board.image = false;
+    board.text = "copied elsewhere";
+  });
   await row("src/main.rs").click();
   await until(async () => {
     if (!(await tabIds()).includes("file:/Users/demo/atlas/src/main.rs")) throw new Error("file tab did not open");
@@ -206,8 +258,14 @@ await step("cut + paste moves a file and remaps its open tab", async () => {
   if (after.includes("file:/Users/demo/atlas/src/main.rs")) {
     throw new Error("stale tab path survived the move: " + after.join(", "));
   }
+  // The tree and the tab follow the move inside renamePath; the cut
+  // clipboard is cleared after it returns, and the menu reads it when it opens.
+  await until(async () => {
+    const left = await appStore(page, "return JSON.stringify({ clipboard: s.clipboard, notice: s.fileOpNotice })");
+    if (!left.startsWith('{"clipboard":null')) throw new Error("cut clipboard was not cleared: " + left);
+  });
   await openContextMenu("docs");
-  if (!(await menuItem("粘贴").isDisabled())) throw new Error("cut clipboard was not cleared");
+  if (!(await menuItem("粘贴").isDisabled())) throw new Error("the folder menu still offers Paste after the cut was pasted");
   await page.keyboard.press("Escape");
 });
 
@@ -236,25 +294,22 @@ await step("duplicate creates a copy beside a file and a folder", async () => {
 await step("Cmd+C and Cmd+V copy the focused row into the focused folder", async () => {
   await waitForNoToast();
   await row("CHANGELOG.md").click();
+  await clearToasts();
   await page.keyboard.press("Meta+c");
-  await until(async () => {
-    if (!(await toast().innerText()).includes("已复制")) throw new Error("Cmd+C did not copy the focused row");
-  });
+  await toastShown("已复制", "Cmd+C did not copy the focused row");
   await row("docs").click();
+  await clearToasts();
   await page.keyboard.press("Meta+v");
-  await until(async () => {
-    if (!(await toast().innerText()).includes("已粘贴")) throw new Error("Cmd+V did not paste");
-  });
+  await toastShown("已粘贴", "Cmd+V did not paste");
   await row("docs/CHANGELOG.md").waitFor();
 });
 
 await step("Cmd+X and Cmd+V move the focused row", async () => {
   await waitForNoToast();
   await row("docs/CHANGELOG.md").click();
+  await clearToasts();
   await page.keyboard.press("Meta+x");
-  await until(async () => {
-    if (!(await toast().innerText()).includes("已剪切")) throw new Error("Cmd+X did not cut the focused row");
-  });
+  await toastShown("已剪切", "Cmd+X did not cut the focused row");
   await row("assets").click();
   await page.keyboard.press("Meta+v");
   await row("assets/CHANGELOG.md").waitFor();
@@ -267,10 +322,11 @@ await step("inputs and the editor keep their native clipboard", async () => {
   const input = page.locator(".explorer-filterbar input").first();
   await input.waitFor();
   await input.fill("read");
+  await clearToasts();
   await page.keyboard.press("Meta+c");
   // Absence check: give a wrongly handled copy time to raise its toast.
   await page.waitForTimeout(450);
-  if ((await toast().count()) !== 0) throw new Error("the filter input stole Cmd+C");
+  await noToastShown("the filter input stole Cmd+C");
   await input.fill("");
   await page.locator('.explorer-actions button[aria-label="筛选文件"]').click();
   // The code viewer owns the keyboard once its editor surface has focus.
@@ -281,10 +337,11 @@ await step("inputs and the editor keep their native clipboard", async () => {
   await quiet(page, { idleMs: 150 });
   await editor.click();
   await frames(page);
+  await clearToasts();
   await page.keyboard.press("Meta+c");
   // Absence check: give a wrongly handled copy time to raise its toast.
   await page.waitForTimeout(450);
-  if ((await toast().count()) !== 0) throw new Error("the code editor stole Cmd+C");
+  await noToastShown("the code editor stole Cmd+C");
 });
 
 /* ------------------------------------------------------------------ */
@@ -295,9 +352,10 @@ await step("copying a folder into itself is refused, clipboard is kept", async (
   await openContextMenu("docs");
   await chooseMenuItem("复制");
   await openContextMenu("docs/guide");
+  await clearToasts();
   await chooseMenuItem("粘贴");
-  await errorToast().waitFor();
-  const message = await errorToast().innerText();
+  await toastShown("error: ", "no error toast for a self-descendant paste");
+  const message = (await page.evaluate(() => window.__fileToasts)).find((item) => item.startsWith("error: "));
   if (!message.includes("自身")) throw new Error("wrong self-descendant message: " + message);
   await shot(page, { path: ".screenshots/file-clipboard-error.png" });
   if ((await row("docs/guide/docs").count()) !== 0) throw new Error("a self-descendant copy was created");
@@ -341,9 +399,10 @@ await step("multi-root root header pastes a copied file across roots", async () 
   await menu().waitFor();
   const labels = await menuLabels();
   if (!labels.includes("粘贴到此处")) throw new Error("root header menu lost Paste here: " + labels.join(", "));
+  await clearToasts();
   await chooseMenuItem("粘贴到此处");
   await research.locator('[data-rel="README 副本.md"]').first().waitFor();
-  if (!(await toast().innerText()).includes("README 副本.md")) throw new Error("cross-root paste toast is wrong");
+  await toastShown("README 副本.md", "cross-root paste toast is wrong");
   await shot(page, { path: ".screenshots/file-clipboard-multiroot.png" });
 });
 
