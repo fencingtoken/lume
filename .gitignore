@@ -15,3 +15,4 @@ src/mock/bench/fixtures/
 # tauri generated schemas
 src-tauri/gen/schemas
 tests/go-eval/private/
+tests/java-eval/private/

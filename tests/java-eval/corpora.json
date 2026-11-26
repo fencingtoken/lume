@@ -1,0 +1,12 @@
+{
+  "jsoup": {
+    "url": "https://github.com/jhy/jsoup.git",
+    "commit": "d90d57521d931db7bf7ee464a4c0a1a9293db088",
+    "roots": ["src/main/java", "src/test/java"]
+  },
+  "gson": {
+    "url": "https://github.com/google/gson.git",
+    "commit": "d9b5079eaa4567219771bba6d04289cf45c7589b",
+    "roots": ["gson/src/main/java", "gson/src/test/java"]
+  }
+}
