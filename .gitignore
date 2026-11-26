@@ -9,7 +9,9 @@ src-tauri/target
 .screenshots
 .tmp-*
 tmp-*
+src/mock/bench/fixtures/
 *.local
 
 # tauri generated schemas
 src-tauri/gen/schemas
+tests/go-eval/private/

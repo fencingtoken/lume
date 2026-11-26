@@ -1,9 +1,11 @@
-// File-tree expand/collapse motion (docs/MOTION.md, "File tree").
+// File-tree expand/collapse motion and virtualization (docs/MOTION.md, "File tree").
 // Asserts the shape of the motion, not its timing: rows below a toggled folder
 // slide monotonically through several positions (no 30px steps), the store
-// changes at once, leaving copies stay bounded by the viewport and go in one
+// changes at once, leaving rows stay bounded by the viewport and go in one
 // commit, a re-click mid-collapse re-opens, and reduced motion is instant.
-import { animationsDone, baseUrl, getBrowser, quiet, until } from "./harness.mjs";
+// Virtualization: the DOM holds a bounded window of rows, scroll anchoring
+// keeps the reader's row in place, keyboard and ARIA work through the data.
+import { animationsDone, baseUrl, frames, getBrowser, quiet, until } from "./harness.mjs";
 
 const results = [];
 const errors = [];
@@ -54,11 +56,11 @@ async function toggleAndTrace(rel, belowRel) {
           if (start !== null && first === null) {
             first = {
               children: tree.querySelectorAll('[data-rel^="' + rel + '/"]').length,
-              ghosts: tree.querySelectorAll(".explorer-ghosts .is-leaving").length,
+              ghosts: tree.querySelectorAll(".explorer-row.is-leaving").length,
             };
           }
           if (start === null || performance.now() - start < 320) requestAnimationFrame(tick);
-          else done({ ys, first, ghostsAfter: tree.querySelectorAll(".explorer-ghosts").length });
+          else done({ ys, first, ghostsAfter: tree.querySelectorAll(".explorer-row.is-leaving").length });
         };
         requestAnimationFrame(tick);
       }),
@@ -107,7 +109,7 @@ await step("re-click mid-collapse re-opens the folder", async () => {
   await row("examples").locator(".explorer-name").click();
   await row("examples").locator(".explorer-name").click({ delay: 0 });
   await until(async () => assert(await isOpen("examples"), "folder not reopened"));
-  await until(async () => assert((await page.locator(".explorer-ghosts").count()) === 0, "copies left behind"));
+  await until(async () => assert((await page.locator(".explorer-row.is-leaving").count()) === 0, "leaving rows left behind"));
   assert((await page.locator('.explorer-tree [data-rel^="examples/"]').count()) === 3, "children not back");
 });
 
@@ -119,6 +121,82 @@ await step("big folder: copies bounded by the viewport and gone within 320ms", a
   // swallow most slide frames, so only the direction is asserted here.
   smooth(trace.ys, -1, 2);
   assert(trace.ghostsAfter === 0, "leaving copies still mounted");
+});
+
+const store = () =>
+  page.evaluate(async () => {
+    const url = performance.getEntriesByType("resource").map((entry) => entry.name).find((name) => name.includes("/src/store/appStore.ts")) ?? "/src/store/appStore.ts";
+    window.__lumeStore = (await import(url)).useAppStore;
+  });
+
+await step("virtualized: a 1,300-row folder keeps the DOM to a bounded window", async () => {
+  await setOpen("bulk", true);
+  const info = await page.evaluate(() => {
+    const tree = document.querySelector(".explorer-tree");
+    const child = tree.querySelector('[data-rel^="bulk/"]');
+    return {
+      dom: tree.querySelectorAll(".explorer-row").length,
+      height: parseFloat(tree.querySelector(".explorer-tree-spacer").style.height),
+      setsize: Number(child?.getAttribute("aria-setsize")),
+      level: Number(child?.getAttribute("aria-level")),
+      pos: Number(child?.getAttribute("aria-posinset")),
+    };
+  });
+  assert(info.height >= 1300 * 30, "spacer does not span every row: " + info.height);
+  assert(info.dom < 300, "DOM rows not bounded: " + info.dom);
+  assert(info.setsize >= 1300 && info.level === 2 && info.pos === 1, "aria set/level/pos wrong: " + JSON.stringify(info));
+});
+
+await step("keyboard: End reaches the last row through the data; focus is a roving tab stop", async () => {
+  await row("bulk").locator(".explorer-name").click();
+  await page.keyboard.press("End");
+  const info = await until(async () => {
+    const value = await page.evaluate(() => {
+      const tree = document.querySelector(".explorer-tree");
+      const active = document.activeElement;
+      const box = active.getBoundingClientRect();
+      const view = tree.getBoundingClientRect();
+      return {
+        rel: active.dataset.rel,
+        focused: active.classList.contains("is-focused"),
+        tabStops: tree.querySelectorAll('[tabindex="0"]').length,
+        inView: box.top >= view.top - 1 && box.bottom <= view.bottom + 1,
+      };
+    });
+    assert(value.rel && value.focused && value.inView, "End did not focus a visible last row: " + JSON.stringify(value));
+    return value;
+  });
+  assert(info.tabStops === 1, "expected one tab stop, got " + info.tabStops);
+  await page.keyboard.press("Home");
+  await until(async () => assert((await page.evaluate(() => document.activeElement.dataset.rel)) === "archives", "Home"));
+});
+
+await step("scroll anchoring: a folder opening above the viewport keeps the reader's row in place", async () => {
+  await store();
+  await setOpen("bulk", true);
+  await page.evaluate(() => (document.querySelector(".explorer-tree").scrollTop = 12000));
+  // The window follows the scroll event on the next frame.
+  await frames(page, 3);
+  const probe = () =>
+    page.evaluate(() => {
+      const tree = document.querySelector(".explorer-tree");
+      const top = tree.getBoundingClientRect().top;
+      const rows = [...tree.querySelectorAll(".explorer-row[data-rel]")].filter((el) => el.getBoundingClientRect().top >= top + 30);
+      rows.sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
+      return { rel: rows[0].dataset.rel, y: rows[0].getBoundingClientRect().top };
+    });
+  const before = await probe();
+  await page.evaluate(() => {
+    const state = window.__lumeStore.getState();
+    const key = Object.keys(state.expanded).find((name) => state.expanded[name].includes("bulk"));
+    state.setExpanded(key, [...state.expanded[key], "assets", "docs"].filter((v, i, all) => all.indexOf(v) === i));
+  });
+  await frames(page, 3);
+  const after = await page.evaluate((rel) => document.querySelector('.explorer-tree [data-rel="' + rel + '"]')?.getBoundingClientRect().top ?? null, before.rel);
+  assert(after !== null && Math.abs(after - before.y) <= 1, "reader's row moved: " + before.rel + " " + before.y + " -> " + after);
+  await page.evaluate(() => (document.querySelector(".explorer-tree").scrollTop = 0));
+  await frames(page, 3);
+  await setOpen("bulk", false);
 });
 
 await step("reduced motion: collapse is instant", async () => {

@@ -17,27 +17,44 @@
   overflow-x: hidden;
   padding: 1px 0 16px;
   outline: none;
+  /* The tree anchors scrolling itself (rows are positioned from data). */
+  overflow-anchor: none;
+}
+
+[data-tree-scroller] {
+  overflow-anchor: none;
+}
+
+/* Virtualized rows: row i sits at top = i x --tree-row-h inside a spacer of
+   the full height; only about five screens of rows are in the DOM. */
+.explorer-tree-spacer {
+  position: relative;
+}
+
+.explorer-tree-spacer > .explorer-row,
+.explorer-tree-spacer > .explorer-skeleton-row {
+  position: absolute;
+  top: 0;
+  left: 3px;
+  right: 6px;
+  margin: 0;
 }
 
 /* Focus is shown on the active row (keyboard only), never as a frame around
    the entire tree. */
 
 .explorer-row {
-  /* Off-screen rows (thousands in a large expanded folder) skip layout and
-     paint; the fixed 30px intrinsic size keeps the scrollbar stable. */
-  content-visibility: auto;
-  contain-intrinsic-size: auto 30px;
   position: relative;
   display: flex;
   align-items: center;
   gap: 7px;
-  height: 30px;
+  height: var(--tree-row-h);
   margin: 0 6px 0 3px;
   padding: 0 8px 0 10px;
   border-radius: var(--radius-sm);
   color: var(--text-2);
   font-size: var(--fs-13);
-  line-height: 30px;
+  line-height: var(--tree-row-h);
   cursor: default;
   -webkit-user-select: none;
   user-select: none;
@@ -48,52 +65,12 @@
     box-shadow var(--motion-fast) var(--motion-ease-standard);
 }
 
-/* Expand / collapse (docs/MOTION.md, "File tree"). Every row moves with
-   opacity/transform only; timings are the --motion-tree-* tokens.
-   - Rows below the folder slide to their new place with one FLIP transform
-     (WAAPI in ExplorerTree, --motion-tree-slide), in both directions.
-   - Expand: the folder's on-screen rows enter top-down, following the edge
-     that slides down. Rows past the viewport mount still.
-   - Collapse: the store drops the subtree at once; leaving copies of the
-     on-screen rows fade bottom-up in a zero-height layer, so each copy is
-     mostly gone before the rows sliding up from below cover it. The fast-start
-     standard curve (not exit) is used for the same reason. */
-.explorer-row.is-revealing {
-  animation: explorer-reveal var(--motion-tree-enter) var(--motion-ease-emphasized) both;
-  animation-delay: calc(min(var(--motion-index, 0), var(--motion-stagger-cap)) * var(--motion-tree-enter-step));
-}
-
-.explorer-ghosts {
-  height: 0;
-  pointer-events: none;
-}
-
+/* Expand / collapse (docs/MOTION.md, "File tree"). ExplorerTree drives the
+   motion with WAAPI from the row data: rows slide with `translate`, rows
+   enter and leave with opacity/transform, timings from MOTION.tree*. A row
+   kept for its exit takes no pointer input. */
 .explorer-row.is-leaving {
   pointer-events: none;
-  animation: explorer-row-leave var(--motion-tree-leave) var(--motion-ease-standard) both;
-  animation-delay: calc(min(var(--motion-index, 0), var(--motion-stagger-cap)) * var(--motion-tree-leave-step));
-}
-
-@keyframes explorer-row-leave {
-  from {
-    opacity: 1;
-    transform: none;
-  }
-  to {
-    opacity: 0;
-    transform: translateY(-4px);
-  }
-}
-
-@keyframes explorer-reveal {
-  from {
-    opacity: 0;
-    transform: translateY(5px) scale(0.997);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
 }
 
 /* Nested folder loading: one quiet spinner on the folder row, never a
@@ -106,7 +83,7 @@
   border: 1.5px solid var(--border-strong);
   border-top-color: var(--accent);
   border-radius: 50%;
-  animation: explorer-spin 700ms linear infinite;
+  animation: explorer-spin var(--motion-loop-spin) linear infinite;
 }
 
 @keyframes explorer-spin {
@@ -118,6 +95,11 @@
 .explorer-row:hover {
   background: var(--surface-2);
   color: var(--text);
+}
+
+/* The roving tab stop holds DOM focus; the ring below is keyboard-only. */
+.explorer-row:focus {
+  outline: none;
 }
 
 .explorer-row.is-focused {
@@ -430,7 +412,7 @@
   color: var(--accent);
   font-size: var(--fs-12);
   line-height: 18px;
-  transition: background 120ms var(--ease);
+  transition: background var(--motion-fast) var(--motion-ease-standard);
 }
 
 .explorer-row__retry:hover {
