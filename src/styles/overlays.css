@@ -198,7 +198,7 @@
   padding: 5px 12px;
   border: 1px solid var(--border-strong);
   border-radius: 999px;
-  background: var(--surface);
+  background: rgb(var(--float-rgb));
   box-shadow: var(--shadow-2);
   color: var(--text);
   font-size: var(--fs-12);

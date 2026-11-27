@@ -5,8 +5,8 @@
   align-items: stretch;
   height: var(--tabbar-h);
   flex: 0 0 auto;
-  border-bottom: 1px solid var(--hairline);
-  background: rgb(var(--bg-rgb) / 0.55);
+  border-bottom: 1px solid var(--shell-divider);
+  background: rgb(var(--panel-rgb) / 0.5);
   backdrop-filter: var(--material-blur);
   -webkit-backdrop-filter: var(--material-blur);
   position: relative;

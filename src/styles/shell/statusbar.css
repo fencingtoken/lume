@@ -15,7 +15,7 @@
 .app-terminal__layer {
   height: 100%;
   background: var(--code-bg);
-  border-top: 1px solid var(--hairline);
+  border-top: 1px solid var(--shell-divider);
 }
 
 .app-terminal.is-closing {
@@ -53,7 +53,7 @@
   flex: 0 0 auto;
   padding: 0 8px;
   background: var(--material-bg);
-  border-top: 1px solid var(--hairline);
+  border-top: 1px solid var(--shell-divider);
   backdrop-filter: var(--material-blur);
   -webkit-backdrop-filter: var(--material-blur);
   color: var(--text-3);
@@ -109,7 +109,7 @@
   padding: 9px 10px 9px 14px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-md);
-  background: var(--surface);
+  background: rgb(var(--float-rgb));
   box-shadow: var(--shadow-3);
   color: var(--text);
   font-size: var(--fs-12);

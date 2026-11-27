@@ -17,6 +17,7 @@
   flex-direction: column;
   gap: 8px;
   padding: 9px 6px 7px 12px;
+  border-bottom: 1px solid var(--shell-divider);
 }
 
 .explorer-head__row {
@@ -132,6 +133,8 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
+  /* The list body is the middle layer: one step above the shell. */
+  background: var(--panel-bg);
 }
 
 .explorer-body__center {

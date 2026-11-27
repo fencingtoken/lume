@@ -140,7 +140,7 @@ kbd {
   left: 50%;
   transform: translateX(-50%) translateY(-3px) scale(0.98);
   padding: 5px 9px;
-  background: rgb(var(--surface-rgb) / 0.92);
+  background: rgb(var(--float-rgb) / 0.92);
   color: var(--text);
   border: 1px solid var(--hairline);
   border-radius: 7px;
@@ -188,7 +188,7 @@ kbd {
   padding: 5px 9px;
   border: 1px solid var(--hairline);
   border-radius: 7px;
-  background: rgb(var(--surface-rgb) / 0.94);
+  background: rgb(var(--float-rgb) / 0.94);
   color: var(--text);
   box-shadow: var(--shadow-2);
   backdrop-filter: var(--material-blur);

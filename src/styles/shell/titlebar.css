@@ -10,7 +10,7 @@
   flex: 0 0 auto;
   padding-right: 10px;
   background: var(--material-bg);
-  border-bottom: 1px solid var(--hairline);
+  border-bottom: 1px solid var(--shell-divider);
   backdrop-filter: var(--material-blur);
   -webkit-backdrop-filter: var(--material-blur);
   -webkit-user-select: none;

@@ -10,7 +10,7 @@
   background:
     radial-gradient(1200px 680px at 14% -12%, rgb(var(--accent-rgb) / 0.07), transparent 62%),
     radial-gradient(1000px 620px at 104% 0%, rgb(var(--accent-rgb) / 0.045), transparent 58%),
-    var(--bg);
+    var(--shell-bg);
   color: var(--text);
 }
 

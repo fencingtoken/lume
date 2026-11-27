@@ -16,7 +16,7 @@
   flex: 0 0 auto;
   padding: 12px 0 10px;
   background: var(--material-bg);
-  border-right: 1px solid var(--hairline);
+  border-right: 1px solid var(--shell-divider);
   backdrop-filter: var(--material-blur);
   -webkit-backdrop-filter: var(--material-blur);
   z-index: 12;
@@ -69,7 +69,7 @@
   height: 5px;
   border-radius: 50%;
   background: var(--accent);
-  box-shadow: 0 0 0 2px var(--bg-elev);
+  box-shadow: 0 0 0 2px var(--shell-bg);
   pointer-events: none;
 }
 
@@ -79,7 +79,7 @@
   display: flex;
   flex-direction: column;
   background: var(--material-bg);
-  border-right: 1px solid var(--hairline);
+  border-right: 1px solid var(--shell-divider);
   overflow: hidden;
   z-index: 10;
   transition: width var(--motion-base) var(--motion-ease-standard);
@@ -309,7 +309,7 @@
 .app-outline__layer {
   height: 100%;
   background: var(--material-bg);
-  border-left: 1px solid var(--hairline);
+  border-left: 1px solid var(--shell-divider);
   backdrop-filter: var(--material-blur);
   -webkit-backdrop-filter: var(--material-blur);
 }

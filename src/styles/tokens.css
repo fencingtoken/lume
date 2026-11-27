@@ -121,6 +121,54 @@
   --surface: #15181f;
   --surface-2: #1b1f27;
   --surface-3: #232833;
+  /* ---------- shell depth ----------
+     The chrome (title bar, activity rail, sidebar, tab bar, status bar,
+     drawers) sits one step *below* the content canvas: darker in light
+     themes, deeper in dark themes. Content keeps --bg / --code-bg. The
+     backdrop behind the shell is painted the same colour (app.css), so the
+     material opacity setting changes the accent glow, never the depth. */
+  --shell-bg: #08090e;
+  --shell-rgb: 8 9 14;
+  --shell-hover: #141821;
+  --shell-active: #1b202a;
+  --shell-selected: #2a2117;
+  --shell-elev: #11151c;
+  --shell-divider: rgb(255 255 255 / 0.07);
+  /* Floating surfaces (settings, palette, menus, tooltips) sit one step
+     *above* the content canvas; --material-elevated uses this base. */
+  --float-rgb: 28 33 41;
+  --float-hover: #222731;
+  --float-active: #2a2520;
+  /* Text colours that keep the shell's contrast at the content canvas level.
+     Light themes darken them by ~0.02 OKLCH L (see the shell scope rule). */
+  --shell-text: #e9e4db;
+  --shell-text-2: #b0aaa1;
+  --shell-text-3: #959087;
+  --shell-accent: #e3a267;
+  --shell-git-added: #7fbf8f;
+  --shell-git-modified: #e0b36a;
+  --shell-git-deleted: #e08c82;
+  --shell-git-untracked: #7fb3c9;
+  --shell-git-conflicted: #d79ac9;
+  /* ---------- panel layer (middle) ----------
+     The list body of a sidebar panel: lighter than the shell, darker than the
+     content canvas. Its background is translucent over the shell (the material
+     opacity setting still moves it); the reset of the layering is done by
+     app/sidebar CSS so the header row stays on the shell. */
+  --panel-rgb: 12 14 19;
+  --panel-elev: #0c0e13;
+  --panel-hover: #0f1116;
+  --panel-active: #101318;
+  --panel-selected: #2a2117;
+  --panel-text: #e9e4db;
+  --panel-text-2: #b0aaa1;
+  --panel-text-3: #959087;
+  --panel-accent: #e3a267;
+  --panel-git-added: #7fbf8f;
+  --panel-git-modified: #e0b36a;
+  --panel-git-deleted: #e08c82;
+  --panel-git-untracked: #7fb3c9;
+  --panel-git-conflicted: #d79ac9;
   --text: #e9e4db;
   /* >= 4.5:1 on every surface up to --surface-3 (was #a29c92 / #6f6a62). */
   --text-2: #b0aaa1;
@@ -246,6 +294,54 @@
   --surface: #15181f;
   --surface-2: #1b1f27;
   --surface-3: #232833;
+  /* ---------- shell depth ----------
+     The chrome (title bar, activity rail, sidebar, tab bar, status bar,
+     drawers) sits one step *below* the content canvas: darker in light
+     themes, deeper in dark themes. Content keeps --bg / --code-bg. The
+     backdrop behind the shell is painted the same colour (app.css), so the
+     material opacity setting changes the accent glow, never the depth. */
+  --shell-bg: #08090e;
+  --shell-rgb: 8 9 14;
+  --shell-hover: #141821;
+  --shell-active: #1b202a;
+  --shell-selected: #2a2117;
+  --shell-elev: #11151c;
+  --shell-divider: rgb(255 255 255 / 0.07);
+  /* Floating surfaces (settings, palette, menus, tooltips) sit one step
+     *above* the content canvas; --material-elevated uses this base. */
+  --float-rgb: 28 33 41;
+  --float-hover: #222731;
+  --float-active: #2a2520;
+  /* Text colours that keep the shell's contrast at the content canvas level.
+     Light themes darken them by ~0.02 OKLCH L (see the shell scope rule). */
+  --shell-text: #e9e4db;
+  --shell-text-2: #b0aaa1;
+  --shell-text-3: #959087;
+  --shell-accent: #e3a267;
+  --shell-git-added: #7fbf8f;
+  --shell-git-modified: #e0b36a;
+  --shell-git-deleted: #e08c82;
+  --shell-git-untracked: #7fb3c9;
+  --shell-git-conflicted: #d79ac9;
+  /* ---------- panel layer (middle) ----------
+     The list body of a sidebar panel: lighter than the shell, darker than the
+     content canvas. Its background is translucent over the shell (the material
+     opacity setting still moves it); the reset of the layering is done by
+     app/sidebar CSS so the header row stays on the shell. */
+  --panel-rgb: 12 14 19;
+  --panel-elev: #0c0e13;
+  --panel-hover: #0f1116;
+  --panel-active: #101318;
+  --panel-selected: #2a2117;
+  --panel-text: #e9e4db;
+  --panel-text-2: #b0aaa1;
+  --panel-text-3: #959087;
+  --panel-accent: #e3a267;
+  --panel-git-added: #7fbf8f;
+  --panel-git-modified: #e0b36a;
+  --panel-git-deleted: #e08c82;
+  --panel-git-untracked: #7fb3c9;
+  --panel-git-conflicted: #d79ac9;
   --text: #e9e4db;
   /* >= 4.5:1 on every surface up to --surface-3 (was #a29c92 / #6f6a62). */
   --text-2: #b0aaa1;
@@ -298,6 +394,39 @@
   --surface: #121821;
   --surface-2: #18202b;
   --surface-3: #202a37;
+  --shell-bg: #04080c;
+  --shell-rgb: 4 8 12;
+  --shell-hover: #111823;
+  --shell-active: #192231;
+  --shell-selected: #16283a;
+  --shell-elev: #0e141c;
+  --shell-divider: rgb(255 255 255 / 0.07);
+  --float-rgb: 27 36 48;
+  --float-hover: #222b37;
+  --float-active: #2b2330;
+  --shell-text: #e3e9f0;
+  --shell-text-2: #a2aebc;
+  --shell-text-3: #87939f;
+  --shell-accent: #6aa6e0;
+  --shell-git-added: #7fc49a;
+  --shell-git-modified: #d9b56c;
+  --shell-git-deleted: #e08b8b;
+  --shell-git-untracked: #7fb8d9;
+  --shell-git-conflicted: #c99ae0;
+  --panel-rgb: 9 13 17;
+  --panel-elev: #090d11;
+  --panel-hover: #0c1015;
+  --panel-active: #0d1117;
+  --panel-selected: #16283a;
+  --panel-text: #e3e9f0;
+  --panel-text-2: #a2aebc;
+  --panel-text-3: #87939f;
+  --panel-accent: #6aa6e0;
+  --panel-git-added: #7fc49a;
+  --panel-git-modified: #d9b56c;
+  --panel-git-deleted: #e08b8b;
+  --panel-git-untracked: #7fb8d9;
+  --panel-git-conflicted: #c99ae0;
   --text: #e3e9f0;
   /* >= 4.5:1 on every surface up to --surface-3 (was #99a6b5 / #697785). */
   --text-2: #a2aebc;
@@ -360,6 +489,39 @@
   --surface: #fffdf8;
   --surface-2: #f2ece1;
   --surface-3: #eae2d4;
+  --shell-bg: #e9e4db;
+  --shell-rgb: 233 228 219;
+  --shell-hover: #f2ede5;
+  --shell-active: #f8f3ec;
+  --shell-selected: #f5e0c2;
+  --shell-elev: #f0ebe3;
+  --shell-divider: rgb(var(--shadow-rgb) / 0.055);
+  --float-rgb: 255 255 254;
+  --float-hover: #f6f0e6;
+  --float-active: #efe7da;
+  --shell-text: #221e19;
+  --shell-text-2: #554d45;
+  --shell-text-3: #635c54;
+  --shell-accent: #924807;
+  --shell-git-added: #2d683d;
+  --shell-git-modified: #835300;
+  --shell-git-deleted: #9c3f37;
+  --shell-git-untracked: #3d6175;
+  --shell-git-conflicted: #8c4082;
+  --panel-rgb: 240 235 226;
+  --panel-elev: #f0ebe2;
+  --panel-hover: #e9e4db;
+  --panel-active: #e6e1d9;
+  --panel-selected: #f5e0c2;
+  --panel-text: #27221e;
+  --panel-text-2: #595149;
+  --panel-text-3: #676057;
+  --panel-accent: #964c0e;
+  --panel-git-added: #306c40;
+  --panel-git-modified: #865700;
+  --panel-git-deleted: #a0433a;
+  --panel-git-untracked: #406578;
+  --panel-git-conflicted: #904486;
   --text: #2b2621;
   /* Secondary text meets 4.5:1 on every surface up to --surface-3; --text-2 moves down one step so
      the two greys stay distinct. Was #6d655a / #9b9285 (2.6:1). */
@@ -431,6 +593,39 @@
   --surface: #ffffff;
   --surface-2: #eceff2;
   --surface-3: #e2e6eb;
+  --shell-bg: #e7e9eb;
+  --shell-rgb: 231 233 235;
+  --shell-hover: #eef0f2;
+  --shell-active: #f5f7f8;
+  --shell-selected: #d3ece2;
+  --shell-elev: #edf0f2;
+  --shell-divider: rgb(var(--shadow-rgb) / 0.055);
+  --float-rgb: 255 255 255;
+  --float-hover: #f1f3f5;
+  --float-active: #e6eaee;
+  --shell-text: #171d23;
+  --shell-text-2: #48525c;
+  --shell-text-3: #57606a;
+  --shell-accent: #156966;
+  --shell-git-added: #1c6c3b;
+  --shell-git-modified: #835600;
+  --shell-git-deleted: #9e4139;
+  --shell-git-untracked: #33657c;
+  --shell-git-conflicted: #884480;
+  --panel-rgb: 237 239 241;
+  --panel-elev: #edeff1;
+  --panel-hover: #e6e8ea;
+  --panel-active: #e3e5e7;
+  --panel-selected: #d3ece2;
+  --panel-text: #1b2127;
+  --panel-text-2: #4a555f;
+  --panel-text-3: #5a636d;
+  --panel-accent: #1a6d69;
+  --panel-git-added: #206f3e;
+  --panel-git-modified: #865900;
+  --panel-git-deleted: #a1453c;
+  --panel-git-untracked: #36687f;
+  --panel-git-conflicted: #8b4783;
   --text: #1e252b;
   /* Secondary text meets 4.5:1 on every surface up to --surface-3; --text-2 moves down one step so
      the two greys stay distinct. Was #5c6873 / #8c97a3 (2.6:1). */
@@ -497,6 +692,58 @@
   --shadow-3: 0 28px 72px -30px rgb(var(--shadow-rgb) / 0.4), 0 4px 14px rgb(var(--shadow-rgb) / 0.08);
 }
 
+/* Shell-scoped text colours. The shell is one step darker than the content
+   canvas, which would shave ~0.4 off every text ratio if the content colours
+   were reused. --shell-* restores the exact ratio the same text had on the
+   content canvas (light themes), and is a no-op in dark themes where a darker
+   surface only increases contrast. "Increase contrast" is excluded: it raises
+   --text-* on :root and those values must win. */
+:root :is(.titlebar, .activity-rail, .app-sidebar, .app-outline, .statusbar) {
+  /* Row / control states: the content surfaces' hover, pressed and selected
+     fills would either merge into the darker shell or sit above the content
+     canvas. Remap them to shell-context equivalents once, so every sidebar
+     tree, Git row and drawer row keeps its state legible. Kept in every
+     contrast mode (only the text tokens need to yield to :root there). */
+  --surface-2: var(--shell-hover);
+  --surface-3: var(--shell-active);
+  --accent-soft: var(--shell-selected);
+}
+
+:root:not([data-contrast="more"]) :is(.titlebar, .activity-rail, .app-sidebar, .app-outline, .statusbar) {
+  --text: var(--shell-text);
+  --text-2: var(--shell-text-2);
+  --text-3: var(--shell-text-3);
+  --accent: var(--shell-accent);
+  --git-added: var(--shell-git-added);
+  --git-modified: var(--shell-git-modified);
+  --git-deleted: var(--shell-git-deleted);
+  --git-untracked: var(--shell-git-untracked);
+  --git-conflicted: var(--shell-git-conflicted);
+}
+
+/* Panel-scoped colours: the list body inside a sidebar panel is its own layer
+   between shell and content. Headers / composers stay on the shell scope above
+   (they are descendants of .app-sidebar, so these rules win only inside the
+   list containers). */
+:root :is(.explorer-body, .git-body, .search-body, .outline__nav) {
+  --surface-2: var(--panel-hover);
+  --surface-3: var(--panel-active);
+  --accent-soft: var(--panel-selected);
+}
+
+:root:not([data-contrast="more"]) :is(.explorer-body, .git-body, .search-body, .outline__nav) {
+  --text: var(--panel-text);
+  --text-2: var(--panel-text-2);
+  --text-3: var(--panel-text-3);
+  --accent: var(--panel-accent);
+  --git-added: var(--panel-git-added);
+  --git-modified: var(--panel-git-modified);
+  --git-deleted: var(--panel-git-deleted);
+  --git-untracked: var(--panel-git-untracked);
+  --git-conflicted: var(--panel-git-conflicted);
+}
+
+
 :root[data-mode="dark"] {
   --shadow-1: 0 1px 2px rgb(0 0 0 / 0.4);
   --shadow-2: 0 12px 32px -18px rgb(0 0 0 / 0.7), 0 2px 6px rgb(0 0 0 / 0.3);
@@ -523,8 +770,9 @@
   --surface-rgb: 21 24 31;
   --accent-rgb: 227 162 103;
   --material-alpha: 0.82;
-  --material-bg: rgb(var(--bg-rgb) / var(--material-alpha));
-  --material-elevated: rgb(var(--surface-rgb) / calc(var(--material-alpha) + 0.08));
+  --material-bg: rgb(var(--shell-rgb) / var(--material-alpha));
+  --panel-bg: rgb(var(--panel-rgb) / var(--material-alpha));
+  --material-elevated: rgb(var(--float-rgb) / calc(var(--material-alpha) + 0.08));
   --material-blur: saturate(180%) blur(24px);
   --hairline: rgb(255 255 255 / 0.07);
 }
@@ -533,8 +781,9 @@
   --bg-rgb: 11 15 20;
   --surface-rgb: 18 24 33;
   --accent-rgb: 106 166 224;
-  --material-bg: rgb(var(--bg-rgb) / var(--material-alpha));
-  --material-elevated: rgb(var(--surface-rgb) / calc(var(--material-alpha) + 0.08));
+  --material-bg: rgb(var(--shell-rgb) / var(--material-alpha));
+  --panel-bg: rgb(var(--panel-rgb) / var(--material-alpha));
+  --material-elevated: rgb(var(--float-rgb) / calc(var(--material-alpha) + 0.08));
   --hairline: rgb(255 255 255 / 0.07);
 }
 
@@ -542,8 +791,9 @@
   --bg-rgb: 244 239 230;
   --surface-rgb: 255 253 248;
   --accent-rgb: 154 79 19;
-  --material-bg: rgb(var(--bg-rgb) / var(--material-alpha));
-  --material-elevated: rgb(var(--surface-rgb) / calc(var(--material-alpha) + 0.08));
+  --material-bg: rgb(var(--shell-rgb) / var(--material-alpha));
+  --panel-bg: rgb(var(--panel-rgb) / var(--material-alpha));
+  --material-elevated: rgb(var(--float-rgb) / calc(var(--material-alpha) + 0.08));
   --hairline: rgb(43 38 33 / 0.07);
 }
 
@@ -551,8 +801,9 @@
   --bg-rgb: 241 243 245;
   --surface-rgb: 255 255 255;
   --accent-rgb: 31 112 108;
-  --material-bg: rgb(var(--bg-rgb) / var(--material-alpha));
-  --material-elevated: rgb(var(--surface-rgb) / calc(var(--material-alpha) + 0.08));
+  --material-bg: rgb(var(--shell-rgb) / var(--material-alpha));
+  --panel-bg: rgb(var(--panel-rgb) / var(--material-alpha));
+  --material-elevated: rgb(var(--float-rgb) / calc(var(--material-alpha) + 0.08));
   --hairline: rgb(30 37 43 / 0.07);
 }
 
@@ -578,6 +829,7 @@
   --border: #6a6a6c;
   --border-strong: #7e7f82;
   --hairline: var(--border);
+  --shell-divider: var(--border);
   --focus-ring: var(--accent);
 }
 
@@ -587,6 +839,7 @@
   --border: #636c75;
   --border-strong: #76808b;
   --hairline: var(--border);
+  --shell-divider: var(--border);
   --focus-ring: var(--accent);
 }
 
@@ -596,6 +849,7 @@
   --border: #8e867c;
   --border-strong: #7b7367;
   --hairline: var(--border);
+  --shell-divider: var(--border);
   --focus-ring: var(--accent);
 }
 
@@ -605,6 +859,7 @@
   --border: #83898f;
   --border-strong: #6e767d;
   --hairline: var(--border);
+  --shell-divider: var(--border);
   --focus-ring: var(--accent);
 }
 

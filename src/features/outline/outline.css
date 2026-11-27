@@ -2,17 +2,18 @@
   /* Row pitch of the virtualized outline: a row plus its 1px gap. Rows are
      uniform (single-line, ellipsized) and follow the interface text size. */
   --outline-row-h: 32px;
-  --outline-sym-function: #2f7d78;
-  --outline-sym-method: #3d72a8;
-  --outline-sym-class: #7b5ea7;
-  --outline-sym-struct: #b26a35;
-  --outline-sym-interface: #3b8c99;
-  --outline-sym-type: #a07a24;
-  --outline-sym-enum: #a85a80;
-  --outline-sym-variable: #4f8560;
-  --outline-sym-constant: #7d6a52;
-  --outline-sym-field: #5f7488;
-  --outline-sym-module: #8a6a45;
+  /* Tuned for the panel surface: same contrast these icons had on --bg. */
+  --outline-sym-function: #2b7975;
+  --outline-sym-method: #3a6ea4;
+  --outline-sym-class: #785ba3;
+  --outline-sym-struct: #ae6731;
+  --outline-sym-interface: #378895;
+  --outline-sym-type: #9c761f;
+  --outline-sym-enum: #a4577d;
+  --outline-sym-variable: #4c815d;
+  --outline-sym-constant: #79674f;
+  --outline-sym-field: #5c7084;
+  --outline-sym-module: #866742;
 }
 
 :root[data-ui-text-size="small"] {
@@ -48,7 +49,8 @@
   height: 100%;
   min-height: 0;
   overflow: hidden;
-  background: var(--bg);
+  /* The drawer layer behind it carries the shell surface (layout.css). */
+  background: transparent;
   color: var(--text);
 }
 
@@ -60,7 +62,7 @@
   flex: 0 0 auto;
   height: 42px;
   padding: 0 14px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--shell-divider);
 }
 
 .outline__title {
@@ -92,6 +94,7 @@
   min-height: 0;
   overflow-y: auto;
   padding: 8px 0 20px;
+  background: var(--panel-bg);
 }
 
 /* Virtualized rows: row i sits at top = i x --outline-row-h inside a spacer
