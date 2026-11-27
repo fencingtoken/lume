@@ -3,17 +3,17 @@
      uniform (single-line, ellipsized) and follow the interface text size. */
   --outline-row-h: 32px;
   /* Tuned for the panel surface: same contrast these icons had on --bg. */
-  --outline-sym-function: #2b7975;
-  --outline-sym-method: #3a6ea4;
-  --outline-sym-class: #785ba3;
-  --outline-sym-struct: #ae6731;
-  --outline-sym-interface: #378895;
-  --outline-sym-type: #9c761f;
-  --outline-sym-enum: #a4577d;
-  --outline-sym-variable: #4c815d;
-  --outline-sym-constant: #79674f;
-  --outline-sym-field: #5c7084;
-  --outline-sym-module: #866742;
+  --outline-sym-function: #297773;
+  --outline-sym-method: #386ca2;
+  --outline-sym-class: #7558a0;
+  --outline-sym-struct: #ab652e;
+  --outline-sym-interface: #358693;
+  --outline-sym-type: #9a741c;
+  --outline-sym-enum: #a1557b;
+  --outline-sym-variable: #4a7f5b;
+  --outline-sym-constant: #76644d;
+  --outline-sym-field: #5a6e82;
+  --outline-sym-module: #83643f;
 }
 
 :root[data-ui-text-size="small"] {

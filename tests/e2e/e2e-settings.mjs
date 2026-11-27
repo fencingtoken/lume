@@ -137,7 +137,7 @@ await step("Follow system thumbnail shows the paired themes", async () => {
     assert(themes.join(",") === "paper,ink", "halves=" + themes.join(","));
   });
   const colors = await halves.evaluateAll((nodes) => nodes.map((node) => getComputedStyle(node).backgroundColor));
-  assert(colors[0] === "rgb(244, 239, 230)" && colors[1] === "rgb(14, 16, 21)", "colors=" + colors.join(","));
+  assert(colors[0] === "rgb(244, 239, 230)" && colors[1] === "rgb(25, 27, 32)", "colors=" + colors.join(","));
   await appStore(page, 's.updateSettings({ systemLightTheme: "linen", systemDarkTheme: "slate" })');
   await until(async () => {
     const themes = await halves.evaluateAll((nodes) => nodes.map((node) => node.dataset.previewTheme));

@@ -67,7 +67,7 @@ const BRAND = {
   "go-1": ["#007a99", "#00add8", "shape"], "go-2": ["#ffffff", "#f3f7f9", "detail"], "go-3": ["#13262e", "#0e1015", "detail"],
   "py-1": ["#3776ab", "#3776ab", "shape"], "py-2": ["#ffd43b", "#ffd43b", "detail"], "py-3": ["#7a6a00", "transparent", "edge"],
   "rust-1": ["#a4421a", "#e8875a", "shape"],
-  "java-1": ["#1f2124", "#666c75", "shape"], "java-2": ["#d0281f", "#ff8a7a", "detail"],
+  "java-1": ["#1f2124", "#6a7079", "shape"], "java-2": ["#d0281f", "#ff8a7a", "detail"],
   "js-1": ["#f7df1e", "#f7df1e", "detail"], "js-2": ["#000000", "#000000", "detail"], "js-3": ["#7a6a00", "#f7df1e", "edge"],
 };
 
@@ -80,7 +80,7 @@ function palette() {
   return out;
 }
 
-const BACKGROUNDS = { linen: "#f1f3f5", paper: "#f4efe6", ink: "#0e1015", slate: "#0b0f14" };
+const BACKGROUNDS = { linen: "#f1f3f5", paper: "#f4efe6", ink: "#191b20", slate: "#151a1f" };
 const LIGHT_THEMES = new Set(["linen", "paper"]);
 const ROW_OPACITY = 0.92;
 

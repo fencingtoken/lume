@@ -30,16 +30,18 @@ const BASE = fs.readFileSync("src/styles/base.css", "utf8");
 
 const THEMES = ["paper", "linen", "ink", "slate"] as const;
 const LIGHT = new Set(["paper", "linen"]);
-// Three-layer targets: adjacent layers 1.2-2.5 points; all three 3-4.5 points.
-const PAIR = { light: [0.012, 0.025], dark: [0.010, 0.025] } as const;
-const TOTAL = [0.03, 0.045] as const;
+// Three-layer targets (OKLCH L): adjacent layers 2.2-3.2 points; all three
+// 5-6.2 points. Below ~2 points per step the shell, sidebar and editor read as
+// one surface, especially near black.
+const PAIR = { light: [0.022, 0.032], dark: [0.022, 0.032] } as const;
+const TOTAL = [0.05, 0.062] as const;
 // The panel is translucent over the shell (the material-opacity setting), so
 // the rendered middle layer is the token composited at the default alpha.
 const MATERIAL_ALPHA = 0.82;
 const MIN_STATE_DELTA = 2;
 const MIN_FLOAT_LIFT = 0.015;
 // A content viewer may have an inner paper step (--code-bg above --bg).
-const MAX_BELOW_CODE = 0.06;
+const MAX_BELOW_CODE = 0.085;
 
 type Rgb = [number, number, number];
 const channels = (value: string): Rgb =>
@@ -326,17 +328,17 @@ for (const theme of THEMES) {
     const darkBlock = OUTLINE.match(/:root\[data-mode="dark"\] \{([\s\S]*?)\n\}/)?.[1] ?? "";
     const icons = (block: string) => [...block.matchAll(/--outline-sym-[a-z]+:\s*(#[0-9a-f]{6})/gi)].map((m) => m[1]);
     const baseline: Record<string, string> = {
-      "#2b7975": "#2f7d78",
-      "#3a6ea4": "#3d72a8",
-      "#785ba3": "#7b5ea7",
-      "#ae6731": "#b26a35",
-      "#378895": "#3b8c99",
-      "#9c761f": "#a07a24",
-      "#a4577d": "#a85a80",
-      "#4c815d": "#4f8560",
-      "#79674f": "#7d6a52",
-      "#5c7084": "#5f7488",
-      "#866742": "#8a6a45",
+      "#297773": "#2f7d78",
+      "#386ca2": "#3d72a8",
+      "#7558a0": "#7b5ea7",
+      "#ab652e": "#b26a35",
+      "#358693": "#3b8c99",
+      "#9a741c": "#a07a24",
+      "#a1557b": "#a85a80",
+      "#4a7f5b": "#4f8560",
+      "#76644d": "#7d6a52",
+      "#5a6e82": "#5f7488",
+      "#83643f": "#8a6a45",
     };
     if (light) {
       const list = icons(lightBlock);

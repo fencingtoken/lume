@@ -36,7 +36,7 @@ export const THEMES: ThemeDefinition[] = [
     labelKey: "settings.theme.ink",
     descKey: "settings.theme.inkDesc",
     accent: "#e3a267",
-    background: "#0e1015",
+    background: "#191b20",
   },
   {
     id: "slate",
@@ -44,7 +44,7 @@ export const THEMES: ThemeDefinition[] = [
     labelKey: "settings.theme.slate",
     descKey: "settings.theme.slateDesc",
     accent: "#6aa6e0",
-    background: "#0b0f14",
+    background: "#151a1f",
   },
 ];
 
