@@ -37,6 +37,9 @@ node tests/e2e/e2e-draft-recovery.mjs # unsaved drafts: persist/reload/restore, 
 pnpm shots                    # all mock scenes -> .screenshots/
 ```
 
+> 团队协作时不要直接跑上面的全量 `test:e2e:all`：成员只跑相关 suite 的
+> `LUME_E2E_TIER=fast`，`full`/`release` 的时机与分工见根目录 `AGENTS.md`。
+
 Every script exits non-zero when a step fails or the page logged an error, and
 still runs standalone (`node tests/e2e/x.mjs` launches its own Chromium).
 Related small scripts are merged into one file of `suite()`s (e2e-code,
