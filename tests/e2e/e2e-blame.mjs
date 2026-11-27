@@ -21,6 +21,7 @@ import {
   persisted,
   reloadApp,
   resetApp,
+  revealCodeToolbar,
   shot,
   suite,
   until,
@@ -126,7 +127,7 @@ await suite("blame", async () => {
     await openFile(page, BUTTON);
     await waitEditor(page);
     assert((await appStore(page, "return s.blameOpen")) === false, "blame should start off");
-    await page.hover('[data-pane="primary"] .code-editor');
+    await revealCodeToolbar(page, '[data-pane="primary"]');
     await page.click('[data-pane="primary"] [data-blame-toggle]');
     assert((await appStore(page, "return s.blameOpen")) === true, "store flag not set");
     const cells = await waitCells(page);
@@ -418,7 +419,7 @@ await suite("blame", async () => {
     await until(async () => assert((await activeTarget(page))?.path === NOTES + "/scratch.ts", "scratch not open"));
     await waitEditor(page);
     const button = page.locator('[data-pane="primary"] [data-blame-toggle]');
-    await page.hover('[data-pane="primary"] .code-editor');
+    await revealCodeToolbar(page, '[data-pane="primary"]');
     await until(async () => assert((await button.getAttribute("aria-disabled")) === "true", "toggle not disabled"));
     await button.hover();
     await until(async () =>

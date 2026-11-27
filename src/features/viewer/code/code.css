@@ -48,16 +48,6 @@
   user-select: text;
 }
 
-/* The floating toolbar sits over the top-right corner. Line 1 normally keeps
-   the theme's 6px; toolbarClearance.ts sets data-toolbar-clear only when the
-   first rows would run under the toolbar, and then line 1 gets its own strip
-   below it: 10px offset + 34px toolbar + 6px. With a notice banner the
-   toolbar is hidden (see below), so no strip is needed. Not animated: the
-   gutter and scroll anchor follow the padding in the same frame. */
-.code-root[data-toolbar-clear="true"]:not([data-notice="true"]) .code-editor .cm-editor .cm-content {
-  padding-top: 50px;
-}
-
 .code-definition-target {
   text-decoration: underline;
   text-decoration-color: var(--accent);
@@ -339,7 +329,10 @@ button.code-hover__footer:hover {
   animation: lm-shimmer var(--motion-loop-shimmer) ease-in-out infinite;
 }
 
-/* Floating toolbar */
+/* Floating toolbar: sits over the top-right corner and reserves no room above
+   the code (line 1 always keeps the theme's 6px). It shows only while the
+   pointer is near it (data-toolbar-near, hooks/useToolbarReveal.ts), so text is
+   covered only while the reader is reaching for it. */
 .code-toolbar {
   position: absolute;
   top: 10px;
@@ -361,7 +354,7 @@ button.code-hover__footer:hover {
     transform var(--motion-fast) var(--ease);
 }
 
-.code-root:hover .code-toolbar,
+.code-root[data-toolbar-near="true"] .code-toolbar,
 .code-toolbar:focus-within,
 .code-toolbar.is-visible {
   opacity: 1;

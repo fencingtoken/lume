@@ -1,14 +1,16 @@
-// Code viewer top gap: line 1 keeps the plain 6px top padding unless the
-// floating toolbar would actually cover the first rows; then (and only then)
-// .code-root gets data-toolbar-clear and line 1 moves below the toolbar.
+// Code viewer top gap: line 1 always keeps the plain 6px top padding. The
+// floating toolbar reserves no strip above it; it shows only while the pointer
+// is near it (hooks/useToolbarReveal.ts), so reading anywhere else never has
+// text under it.
 //
-// Covers: short vs long first line (wrap off and on), a long second line,
-// hover not moving the text, the notice banner case, the JSON tree header and
-// Markdown plain editing. Screenshots: linen / ink at 980 and 1440 wide.
+// Covers: short vs long first line (wrap off and on), a long second line, an
+// editable file (the toolbar is not pinned), reveal not moving the text, the
+// notice banner case, the JSON tree header and Markdown plain editing.
+// Screenshots: linen / ink at 980 and 1440 wide.
 //
 // Run against the shared dev server: node tests/e2e/e2e-code-top-gap.mjs
 import { mkdirSync } from "node:fs";
-import { appStore, baseUrl as base, frames, getBrowser, quiet, shot, until, gotoApp } from "./harness.mjs";
+import { appStore, baseUrl as base, frames, getBrowser, quiet, revealCodeToolbar, shot, until, gotoApp } from "./harness.mjs";
 
 const ATLAS = "/Users/demo/atlas";
 const CODE_FILE = ATLAS + "/src/main.rs";
@@ -68,7 +70,7 @@ async function waitText(page, start) {
   await frames(page, 3);
 }
 
-// Top padding of the code editor and the clearance flag, once settled.
+// Top padding of the code editor and where line 1 sits, once settled.
 async function state(page) {
   await frames(page, 2);
   return page.evaluate(() => {
@@ -76,7 +78,6 @@ async function state(page) {
     const content = root.querySelector(".cm-content");
     return {
       pad: getComputedStyle(content).paddingTop,
-      clear: root.dataset.toolbarClear,
       line1Top: Math.round(root.querySelector(".cm-line").getBoundingClientRect().top),
     };
   });
@@ -85,23 +86,33 @@ async function state(page) {
 async function expectPad(page, pad, label) {
   await until(async () => {
     const now = await state(page);
-    if (now.pad !== pad) throw new Error(label + ": padding-top=" + now.pad + " clear=" + now.clear);
+    if (now.pad !== pad) throw new Error(label + ": padding-top=" + now.pad);
   }, { timeout: 4000 });
 }
 
-// Hovers the editor (toolbar fades in) and checks the toolbar box against the
-// text of the given lines. Returns the overlap list (empty when clear).
-async function hoverOverlaps(page, lines = 2) {
-  const before = await state(page);
+const toolbarStyle = (page) =>
+  page.locator(".code-toolbar").evaluate((el) => ({ opacity: getComputedStyle(el).opacity, events: getComputedStyle(el).pointerEvents }));
+
+// The pointer rests in the text, as while reading: the toolbar stays hidden and
+// lets clicks through to the text under it.
+async function expectHiddenWhileReading(page, label) {
   await page.mouse.move(200, 400);
-  await page.locator(".code-root").hover({ position: { x: 120, y: 300 } });
+  await page.mouse.move(240, 420);
   await until(async () => {
-    const opacity = await page.locator(".code-toolbar").evaluate((el) => getComputedStyle(el).opacity);
-    if (opacity !== "1") throw new Error("toolbar opacity=" + opacity);
+    const style = await toolbarStyle(page);
+    if (style.opacity !== "0" || style.events !== "none") throw new Error(label + ": toolbar shown while reading " + JSON.stringify(style));
   });
+}
+
+// Reveals the toolbar by moving onto it; the text must not move. Returns the
+// rows of the first lines it covers while shown (reaching for it may cover
+// them; that is the point of not reserving a strip).
+async function revealOverlaps(page, lines = 2) {
+  const before = await state(page);
+  await revealCodeToolbar(page);
   const after = await state(page);
   if (after.pad !== before.pad || after.line1Top !== before.line1Top) {
-    throw new Error("hover moved the text: " + JSON.stringify({ before, after }));
+    throw new Error("revealing the toolbar moved the text: " + JSON.stringify({ before, after }));
   }
   return page.evaluate((count) => {
     const box = document.querySelector(".code-toolbar").getBoundingClientRect();
@@ -122,60 +133,65 @@ async function hoverOverlaps(page, lines = 2) {
 /* ------------------------------------------------------------------ */
 /* 1. Code viewer                                                     */
 /* ------------------------------------------------------------------ */
-await step("short line 1: padding-top stays 6px and the toolbar covers nothing", async () => {
+await step("short line 1: 6px, hidden while reading, covers nothing when revealed", async () => {
   const page = await open({ content: SHORT_DOC });
   await expectPad(page, "6px", "short line 1");
+  await expectHiddenWhileReading(page, "short line 1");
   await shot(page, { path: SHOTS + "/code-top-gap-short-ink-1440.png" });
-  const hits = await hoverOverlaps(page);
-  if (hits.length) throw new Error("toolbar overlaps: " + JSON.stringify(hits));
+  const hits = await revealOverlaps(page);
+  if (hits.length) throw new Error("toolbar overlaps a short line: " + JSON.stringify(hits));
   await page.context().close();
 });
 
-await step("long line 1, wrap off: 50px and hover leaves line 1 uncovered", async () => {
-  const page = await open({ content: LONG_DOC });
-  await appStore(page, "s.updateSettings({ wordWrap: false })");
-  await expectPad(page, "50px", "long line 1, no wrap");
-  const hits = await hoverOverlaps(page);
-  if (hits.length) throw new Error("toolbar overlaps: " + JSON.stringify(hits));
-  await shot(page, { path: SHOTS + "/code-top-gap-long-ink-1440.png" });
-  await page.context().close();
-});
-
-await step("long line 1, wrap on: 50px and hover leaves line 1 uncovered", async () => {
-  const page = await open({ content: LONG_DOC });
-  await appStore(page, "s.updateSettings({ wordWrap: true })");
-  await until(async () => {
-    if (!(await page.locator(".code-root .cm-content.cm-lineWrapping").count())) throw new Error("wrap not applied");
+for (const wrap of [false, true]) {
+  await step("long line 1, wrap " + (wrap ? "on" : "off") + ": no strip, hidden while reading", async () => {
+    const page = await open({ content: LONG_DOC });
+    await appStore(page, "s.updateSettings({ wordWrap: a })", wrap);
+    await until(async () => {
+      const wrapped = (await page.locator(".code-root .cm-content.cm-lineWrapping").count()) > 0;
+      if (wrapped !== wrap) throw new Error("wrap not applied");
+    });
+    await expectPad(page, "6px", "long line 1");
+    const line1 = await state(page);
+    await expectHiddenWhileReading(page, "long line 1");
+    await shot(page, { path: SHOTS + "/code-top-gap-long-" + (wrap ? "wrap" : "nowrap") + "-ink-1440.png" });
+    // Reaching for the toolbar shows it over the end of line 1 without moving it.
+    const hits = await revealOverlaps(page);
+    if (!hits.length) throw new Error("expected the revealed toolbar over the long line 1");
+    if ((await state(page)).line1Top !== line1.line1Top) throw new Error("line 1 moved");
+    await expectHiddenWhileReading(page, "after the reveal");
+    await appStore(page, "s.updateSettings({ wordWrap: false })");
+    await page.context().close();
   });
-  await expectPad(page, "50px", "long line 1, wrap");
-  const hits = await hoverOverlaps(page);
-  if (hits.length) throw new Error("toolbar overlaps: " + JSON.stringify(hits));
-  await appStore(page, "s.updateSettings({ wordWrap: false })");
-  await page.context().close();
-});
+}
 
-await step("long line 2 under a short line 1 also gets the strip", async () => {
+await step("long line 2 under a short line 1: no strip either", async () => {
   const page = await open({ content: LONG_SECOND_DOC });
-  await expectPad(page, "50px", "long line 2");
-  const hits = await hoverOverlaps(page);
-  if (hits.length) throw new Error("toolbar overlaps: " + JSON.stringify(hits));
+  await expectPad(page, "6px", "long line 2");
+  await expectHiddenWhileReading(page, "long line 2");
   await page.context().close();
 });
 
-await step("a larger code font is re-measured without a reload", async () => {
-  const page = await open({ content: "// " + "x".repeat(47) + "\n" + BODY, width: 1440 });
-  await appStore(page, "s.updateSettings({ codeFontSize: 13 })");
-  await expectPad(page, "6px", "font 13px");
-  await appStore(page, "s.updateSettings({ codeFontSize: 20 })");
-  await expectPad(page, "50px", "font 20px");
-  await appStore(page, "s.updateSettings({ codeFontSize: 13 })");
-  await expectPad(page, "6px", "back to 13px");
-  await page.context().close();
-});
-
-await step("notice banner: 6px even with a long line 1", async () => {
+await step("an editable file with the caret in line 1 does not pin the toolbar", async () => {
   const page = await open({ content: LONG_DOC });
-  await expectPad(page, "50px", "before the conflict");
+  await page.locator(".code-root .cm-line").first().click({ position: { x: 40, y: 8 } });
+  await page.keyboard.press("End");
+  await page.keyboard.insertText(" edited");
+  await expectPad(page, "6px", "after an edit");
+  await expectHiddenWhileReading(page, "dirty file");
+  // ⌘S still saves without the toolbar; its feedback pill shows it briefly.
+  await page.keyboard.press("Meta+s");
+  await until(async () => {
+    const dirty = await appStore(page, "return Boolean(s.tabs.find((t) => t.id === s.activeTabId)?.dirty)");
+    if (dirty) throw new Error("still dirty");
+  }, { timeout: 6000 });
+  await expectPad(page, "6px", "after save");
+  await page.context().close();
+});
+
+await step("notice banner: 6px and the toolbar is out of the way", async () => {
+  const page = await open({ content: LONG_DOC });
+  await expectPad(page, "6px", "before the conflict");
   await page.evaluate((path) => window.__lumeMockTouch?.(path), CODE_FILE);
   await page.locator(".code-root .cm-content").first().click();
   await page.keyboard.press("Control+End");
@@ -183,6 +199,8 @@ await step("notice banner: 6px even with a long line 1", async () => {
   await page.keyboard.press("Meta+s");
   await page.locator(".code-banner.is-conflict").waitFor({ timeout: 6000 });
   await expectPad(page, "6px", "with a notice");
+  const display = await page.locator(".code-toolbar").evaluate((el) => getComputedStyle(el).display);
+  if (display !== "none") throw new Error("toolbar shown over the banner: display=" + display);
   await shot(page, { path: SHOTS + "/code-top-gap-notice-ink-1440.png" });
   await page.context().close();
 });
@@ -193,17 +211,14 @@ await step("notice banner: 6px even with a long line 1", async () => {
 for (const theme of ["linen", "ink"]) {
   for (const width of [980, 1440]) {
     if (theme === "ink" && width === 1440) continue;
-    await step("toolbar clearance in " + theme + " at " + width + ": 6px short, 50px long, nothing covered", async () => {
-      const page = await open({ theme, width, content: SHORT_DOC });
-      await expectPad(page, "6px", "short line 1 at " + width);
-      await shot(page, { path: SHOTS + "/code-top-gap-short-" + theme + "-" + width + ".png" });
-      await page.context().close();
-      const long = await open({ theme, width, content: LONG_DOC });
-      await expectPad(long, "50px", "long line 1 at " + width);
-      const hits = await hoverOverlaps(long);
-      if (hits.length) throw new Error("toolbar overlaps: " + JSON.stringify(hits));
-      await shot(long, { path: SHOTS + "/code-top-gap-long-" + theme + "-" + width + ".png" });
-      await long.context().close();
+    await step("top gap in " + theme + " at " + width + ": 6px short and long, hidden while reading", async () => {
+      for (const content of [SHORT_DOC, LONG_DOC]) {
+        const page = await open({ theme, width, content });
+        await expectPad(page, "6px", (content === LONG_DOC ? "long" : "short") + " line 1 at " + width);
+        await expectHiddenWhileReading(page, theme + " " + width);
+        await shot(page, { path: SHOTS + "/code-top-gap-" + (content === LONG_DOC ? "long" : "short") + "-" + theme + "-" + width + ".png" });
+        await page.context().close();
+      }
     });
   }
 }
@@ -218,6 +233,7 @@ for (const width of [980, 1440]) {
     await page.locator(".quickopen-input").fill("app.json");
     await page.locator(".quickopen-item", { hasText: "app.json" }).first().click();
     await page.locator('.tabbar__tab[aria-selected="true"]', { hasText: "app.json" }).waitFor();
+    await revealCodeToolbar(page);
     await page.locator('button[aria-label="树视图"]').click();
     await page.locator(".code-json-tree__head").waitFor();
     await frames(page, 4);

@@ -7,7 +7,7 @@
 // navigation, theme/i18n and the 980px minimum width.
 //
 // Run against the shared dev server: node tests/e2e/e2e-json-tools.mjs
-import { baseUrl, clipboardPermissions, frames, getBrowser, quiet, shot, until, gotoApp } from "./harness.mjs";
+import { baseUrl, clipboardPermissions, frames, getBrowser, quiet, revealCodeToolbar, shot, until, gotoApp } from "./harness.mjs";
 
 const base = baseUrl;
 const ATLAS = "/Users/demo/atlas";
@@ -143,6 +143,7 @@ await step("JSON files show format, minify, status and tree controls", async () 
 await step("Format pretty-prints with 2 spaces, keeps the trailing newline and marks the tab dirty", async () => {
   const before = await docText();
   if (before.includes('\n  "')) throw new Error("fixture is already pretty-printed");
+  await revealCodeToolbar(page);
   await page.locator('button[aria-label="格式化"]').click();
   const after = await docUntil((text) => {
     if (!text.includes('\n  "name": "Lume"')) throw new Error("format did not indent with 2 spaces");
@@ -185,6 +186,7 @@ await step("Cmd+S saves the formatted text and reloads it from disk", async () =
 });
 
 await step("Minify compacts to one line, keeps the newline and saves", async () => {
+  await revealCodeToolbar(page);
   await page.locator('button[aria-label="压缩"]').click();
   const compact = await docUntil((text) => {
     if (text.includes('\n  "')) throw new Error("minify kept indentation");
@@ -219,6 +221,7 @@ await step("Clicking the invalid status jumps to the error line and selects it",
   const status = await page.locator(".code-json-status").innerText();
   const match = /(\d+)\D+(\d+)/.exec(status);
   if (!match) throw new Error("status has no line:column: " + status);
+  await revealCodeToolbar(page);
   await page.locator(".code-json-status").click();
   await until(async () => {
     const activeLine = await page.locator(".cm-activeLineGutter").first().innerText();
@@ -258,6 +261,7 @@ await step("JSONC accepts comments and trailing commas and is labelled JSONC", a
 await step("Tree view replaces the editor and keeps it mounted for scroll/undo", async () => {
   await goto("scene=code&theme=ink&lang=zh");
   await openFile("app.json", "app.json");
+  await revealCodeToolbar(page);
   await page.locator('button[aria-label="格式化"]').click();
   // Formatting turns the compact file into many lines; wait for them so the
   // scroller has room to scroll.
@@ -269,6 +273,7 @@ await step("Tree view replaces the editor and keeps it mounted for scroll/undo",
   });
   await frames(page);
   const before = await page.locator(".cm-scroller").first().evaluate((element) => element.scrollTop);
+  await revealCodeToolbar(page);
   await page.locator('button[aria-label="树视图"]').click();
   await until(async () => {
     if ((await page.locator(".code-json-tree").count()) !== 1) throw new Error("tree view did not render");
@@ -287,6 +292,7 @@ await step("Tree view replaces the editor and keeps it mounted for scroll/undo",
   const expanded = await page.locator('button[aria-label="树视图"]').getAttribute("aria-pressed");
   if (expanded !== "true") throw new Error("tree toggle is not active");
   await shot(page, { path: ".screenshots/json-tree-ink.png" });
+  await revealCodeToolbar(page);
   await page.locator('button[aria-label="树视图"]').click();
   await page.locator(".code-json-tree").waitFor({ state: "detached", timeout: 5000 }).catch(() => {});
   await until(async () => {
@@ -309,6 +315,7 @@ await step("Tree view replaces the editor and keeps it mounted for scroll/undo",
 await step("Long JSON opens collapsed and search auto-expands matches", async () => {
   await goto("scene=code&theme=ink&lang=zh");
   await openFile("inventory.json", "inventory.json");
+  await revealCodeToolbar(page);
   await page.locator('button[aria-label="树视图"]').click();
   await page.locator(".code-json-node").first().waitFor({ timeout: 6000 });
   await frames(page);
@@ -394,11 +401,13 @@ await step("Read-only JSON disables format/minify but keeps validation and tree"
   if (!formatTitle || !formatTitle.includes("只读")) throw new Error("read-only hint missing: " + formatTitle);
   const status = await page.locator(".code-json-status").innerText();
   if (!status.includes("有效")) throw new Error("read-only JSON is not validated: " + status);
+  await revealCodeToolbar(page);
   await page.locator('button[aria-label="树视图"]').click();
   await until(async () => {
     if ((await page.locator(".code-json-node").count()) < 10) throw new Error("read-only tree did not render");
   });
   await shot(page, { path: ".screenshots/json-readonly-ink.png" });
+  await revealCodeToolbar(page);
   await page.locator('button[aria-label="树视图"]').click();
   await page.locator(".code-json-tree").waitFor({ state: "detached", timeout: 5000 }).catch(() => {});
   await toggleTextEditing();
@@ -420,6 +429,7 @@ await step("Linen theme and English labels render at 1440", async () => {
   const theme = await page.evaluate(() => document.documentElement.dataset.theme);
   if (theme !== "linen") throw new Error("theme=" + theme);
   await shot(page, { path: ".screenshots/json-tools-linen.png" });
+  await revealCodeToolbar(page);
   await page.locator('button[aria-label="Tree view"]').click();
   await page.locator(".code-json-node").first().waitFor({ timeout: 6000 });
   await shot(page, { path: ".screenshots/json-tree-linen.png" });

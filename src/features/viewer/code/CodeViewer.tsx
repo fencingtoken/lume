@@ -44,6 +44,7 @@ import {
   type RevealAt,
 } from "./hooks/useCodeNavigation";
 import { useCodeContextMenu } from "./hooks/useCodeContextMenu";
+import { useToolbarReveal } from "./hooks/useToolbarReveal";
 import { useReferences } from "./hooks/useReferences";
 import { ReferencesPanel } from "./ReferencesPanel";
 import { restoreReading, useReadingPersistence } from "./hooks/useReadingPosition";
@@ -566,6 +567,7 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
     (editable && Boolean(tab.externalChange) && Boolean(tab.dirty)) ||
     (status === "ready" && content?.kind === "text" && !editable && content.encoding !== "UTF-8");
   const totalLines = content?.lines && content.lines > 0 ? content.lines : 1;
+  const toolbarReveal = useToolbarReveal();
   const fontStyle = {
     "--code-font-size": settings.codeFontSize + "px",
     "--code-font-family": codeFontStack(settings.codeFontFamily),
@@ -577,6 +579,8 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
       style={fontStyle}
       data-notice={hasNotice ? "true" : "false"}
       onMouseUp={handleNavigationButtons}
+      onPointerMove={toolbarReveal.onPointerMove}
+      onPointerLeave={toolbarReveal.onPointerLeave}
     >
       <CodeNotices
         tab={tab}

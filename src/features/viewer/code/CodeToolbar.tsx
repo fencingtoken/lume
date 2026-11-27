@@ -27,7 +27,13 @@ interface CodeToolbarProps {
   blame?: { open: boolean; disabledReason: string | null; onToggle: () => void };
 }
 
-/** Floating toolbar at the top-right of the code pane. */
+/**
+ * Floating toolbar at the top-right of the code pane. It reserves no room above
+ * line 1: it shows while the pointer is near it (hooks/useToolbarReveal.ts),
+ * while it has focus, and while something it controls needs it on screen (the
+ * find / go-to-line panels, the save feedback, the JSON tree it switches back
+ * from). Otherwise the text under it is never covered.
+ */
 export function CodeToolbar({
   editable,
   dirty,
@@ -50,7 +56,8 @@ export function CodeToolbar({
     <div
       className={clsx(
         "code-toolbar",
-        (findOpen || goLineOpen || editable || Boolean(json.jsonFlavor)) && "is-visible",
+        (findOpen || goLineOpen || savePhase === "saving" || savePhase === "saved" || json.jsonMode === "tree") &&
+          "is-visible",
       )}
     >
       {editable ? (

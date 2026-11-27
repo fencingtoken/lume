@@ -553,6 +553,41 @@ export function appStore(page, body, arg) {
   );
 }
 
+// The code viewer's floating toolbar shows only while the pointer is near it
+// (src/features/viewer/code/hooks/useToolbarReveal.ts). Moves the pointer onto
+// the toolbar of the visible code pane (inside scope, a CSS selector), as a
+// reader reaching for it would, and resolves once it is shown and clickable.
+export async function revealCodeToolbar(page, scope = "") {
+  stats.waits += 1;
+  return until(
+    async () => {
+      const box = await page.evaluate((root) => {
+        const toolbar = [...document.querySelectorAll((root ? root + " " : "") + ".code-root > .code-toolbar")].find(
+          (el) => el.getClientRects().length > 0,
+        );
+        if (!toolbar) return null;
+        const rect = toolbar.getBoundingClientRect();
+        return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+      }, scope);
+      if (!box) throw new Error("no code toolbar" + (scope ? " in " + scope : ""));
+      // Two moves: the first may enter the pane, the second is a move inside it.
+      await page.mouse.move(box.x - 2, box.y);
+      await page.mouse.move(box.x, box.y);
+      const shown = await page.evaluate((root) => {
+        const toolbar = [...document.querySelectorAll((root ? root + " " : "") + ".code-root > .code-toolbar")].find(
+          (el) => el.getClientRects().length > 0,
+        );
+        const style = toolbar && getComputedStyle(toolbar);
+        return style ? { opacity: style.opacity, events: style.pointerEvents } : null;
+      }, scope);
+      if (!shown || shown.opacity !== "1" || shown.events === "none") {
+        throw new Error("code toolbar not shown: " + JSON.stringify(shown));
+      }
+    },
+    { timeout: 4000 },
+  );
+}
+
 // Resolves when every finite CSS transition/animation has finished (at most
 // timeout ms). Infinite ones such as spinners are ignored.
 export async function animationsDone(page, timeout = 1000) {
