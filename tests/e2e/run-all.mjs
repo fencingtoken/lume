@@ -1,10 +1,11 @@
 // Runs the e2e scripts against one shared browser server with a small worker
 // pool. Usage:
 //   node tests/e2e/run-all.mjs [--jobs N] [--shots] [--grep NAME] [filter...]
-// A filter is a substring of a script file name ("git" runs every git script)
-// or of a suite name inside a merged script ("word-highlight" runs only that
-// suite of e2e-code.mjs, through LUME_E2E_GREP). --grep passes LUME_E2E_GREP
-// to every selected script as is.
+// A filter selects a script by exact name ("e2e-edit" selects e2e-edit.mjs,
+// never e2e-editor-habits.mjs; the e2e- prefix and .mjs suffix are optional) or
+// a suite by case-insensitive substring ("word-highlight" runs only that suite
+// of e2e-code.mjs, through LUME_E2E_GREP). --grep passes LUME_E2E_GREP to every
+// selected script as is.
 // Browser: LUME_E2E_CHANNEL=chrome uses the system Google Chrome; without it the
 // bundled Chromium is used if installed, else Chrome (harness launchOptions).
 // LUME_E2E_BROWSER=webkit runs everything in Playwright's WebKit instead.
@@ -370,12 +371,20 @@ function suitesOf(script) {
 }
 
 // A filter that names a script selects all of it; one that only names suites
-// selects that script with LUME_E2E_GREP set to those filters.
+// selects that script with LUME_E2E_GREP set to those filters. Script names
+// match exactly so a short filter cannot drag in a longer script's wall time
+// (the fast filter "e2e-edit" used to also run e2e-editor-habits.mjs); suite
+// names keep matching as substrings.
+function namesScript(script, filter) {
+  const name = script.replace(/\.mjs$/, "");
+  return filter === name || filter === name.replace(/^e2e-/, "");
+}
+
 function selectJobs(all, filters, grep) {
   if (!filters.length) return all.map((script) => ({ script, grep }));
   const jobs = [];
   for (const script of all) {
-    if (filters.some((filter) => script.includes(filter))) {
+    if (filters.some((filter) => namesScript(script, filter))) {
       jobs.push({ script, grep });
       continue;
     }

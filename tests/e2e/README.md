@@ -1,13 +1,16 @@
 # Browser e2e suites
 
-34 grouped suites (e2e-code, e2e-git-read, e2e-markdown, e2e-office, ...), all
-running against the browser mock in Chromium and Playwright WebKit.
+37 scripts (42 named suites inside the merged scripts: e2e-code, e2e-git-read,
+e2e-markdown, e2e-office, ...), all running against the browser mock in Chromium
+and Playwright WebKit. A script filter matches the script name exactly (the
+`e2e-` prefix and `.mjs` suffix are optional); a suite filter matches suite
+names as substrings.
 
 ```sh
-node tests/e2e/run-all.mjs                 # full tier (default), all 34 groups
-node tests/e2e/run-all.mjs --jobs 6        # more worker slots
-node tests/e2e/run-all.mjs git markdown    # filter by script or suite name
-node tests/e2e/run-all.mjs --grep smoke    # LUME_E2E_GREP for every script
+node tests/e2e/run-all.mjs                      # full tier (default), all 37 scripts
+node tests/e2e/run-all.mjs --jobs 6             # more worker slots
+node tests/e2e/run-all.mjs e2e-git-read md-split  # exact script name or suite name
+node tests/e2e/run-all.mjs --grep smoke         # LUME_E2E_GREP for every script
 LUME_E2E_BROWSER=webkit node tests/e2e/run-all.mjs
 ```
 
@@ -21,9 +24,21 @@ at any server.
 
 | tier | page source | motion | mock latency | page reuse | suites |
 | --- | --- | --- | --- | --- | --- |
-| `fast` | `dist-e2e` static build | 1 ms (except motion suites) | random 0-5 ms | opt-in scripts | key paths only |
-| `full` (default) | `dist-e2e` static build | 1 ms (except motion suites) | random 0-5 ms | opt-in scripts | all 34 |
-| `release` | vite dev server | real `--motion-*` | fixed 25 ms | off (fresh page per suite) | all 34 |
+| `fast` | `dist-e2e` static build | 1 ms (except motion suites) | random 0-5 ms | opt-in scripts | 7 scripts, key paths only |
+| `full` (default) | `dist-e2e` static build | 1 ms (except motion suites) | random 0-5 ms | opt-in scripts | all 37 scripts |
+| `release` | vite dev server | real `--motion-*` | fixed 25 ms | off (fresh page per suite) | all 37 scripts |
+
+Fast tier wall is roughly 30-45 s depending on machine load. One measured run
+on this repo (`LUME_E2E_TIER=fast ... --jobs 4`, 8-core machine, reused
+`dist-e2e`, load ~11.4): 7 scripts, 134 steps, wall 17.8 s. `full` is ~2-4
+minutes; `release` is ~5-8 minutes per browser.
+
+**`run-all.mjs` defaults to `full` when `LUME_E2E_TIER` is unset.** A bare
+`node tests/e2e/run-all.mjs` or `pnpm test:e2e:all` runs everything; daily
+work and member self-checks must pass `LUME_E2E_TIER=fast` explicitly.
+
+Team rules — who may run the full/release tiers and when to upgrade a tier — are
+in the root [AGENTS.md](../../AGENTS.md).
 
 Each preset can be overridden for one experiment:
 `LUME_E2E_MODE=dev|prod`, `LUME_E2E_MOTION=real|instant`,
@@ -54,9 +69,13 @@ is not a release bundle: see `vite.config.e2e.ts`.
   (catches a cancelled crossfade).
 - `go-ui` (e2e-code) — Go definition/hover/implementation UI.
 
-The three regression suites were added after a deliberate bug-injection run:
-a fast gate that cannot catch a reverted fix is a weaker gate, not a smaller
-one. `extras` and the remaining suites stay in `full`.
+The nine filter items select 7 scripts / 134 steps: script filters match exact
+names, so `e2e-edit` runs `e2e-edit.mjs` only and no longer drags in
+`e2e-editor-habits.mjs` (which stays in `full`). `extras` and the remaining
+suites stay in `full`.
+
+The three regression suites were added after a deliberate bug-injection run: a
+fast gate that cannot catch a reverted fix is a weaker gate, not a smaller one.
 
 ## Page reuse and reset
 
