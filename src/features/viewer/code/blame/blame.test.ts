@@ -5,11 +5,13 @@ import type { GitBlameCommit, GitBlameHunk } from "@/types";
 import {
   AGE_TIERS,
   AUTHOR_COVERAGE,
+  AUTHOR_MIN_COLS,
   CELL_LEFT_COLS,
   CELL_RIGHT_COLS,
   COLUMN_GAP_COLS,
   DATE_LABEL_CHARS,
   ageTiers,
+  authorColumnCh,
   blameWidthCh,
   displayCols,
   formatBlameDate,
@@ -95,6 +97,19 @@ test("short names do not reserve a whole author column", () => {
   // The tail is one small breathing space: author text ends <= 1ch before the
   // line numbers on rows that fill the p80 column.
   near(tight - (leftCh + 8.6 + COLUMN_GAP_COLS + 3), CELL_RIGHT_COLS);
+});
+
+test("author column: p80 name, but never below AUTHOR_MIN_COLS columns", () => {
+  // Names shorter than the floor leave the p80 column as it was.
+  assert.equal(authorColumnCh(6, [4, 3]), 6);
+  // A long name widens the column to its AUTHOR_MIN_COLS prefix, not further.
+  const prefix = authorColumnCh(6, [4, 10.5]);
+  assert.equal(prefix, 10.5);
+  // No authors (a file that is all status lines): the p80 stands on its own.
+  assert.equal(authorColumnCh(7.5, []), 7.5);
+  // The floor is measured as display columns of the name, CJK counting two.
+  assert.equal(displayCols(truncateAuthor("Alexandria Montgomery-Whitfield", AUTHOR_MIN_COLS)), AUTHOR_MIN_COLS - 1);
+  assert.equal(truncateAuthor("jiangsirui", AUTHOR_MIN_COLS), "jiangsirui");
 });
 
 test("gutter width: date column + gap + author column + a small tail", () => {

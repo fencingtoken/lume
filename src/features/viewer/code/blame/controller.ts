@@ -24,9 +24,12 @@ import {
 import {
   AGE_BAR_PX,
   AUTHOR_COVERAGE,
+  AUTHOR_MIN_COLS,
   CELL_LEFT_COLS,
   CELL_RIGHT_COLS,
+  authorColumnCh,
   blameWidthCh,
+  truncateAuthor,
   weightedQuantile,
 } from "./model";
 
@@ -117,18 +120,26 @@ function layoutFor(view: EditorView, data: BlameData, labels: BlameLabels): Blam
   slots.forEach((slot, index) => byAuthor.set(slot.author, (byAuthor.get(slot.author) ?? 0) + lines[index]));
   const authors = [...byAuthor.entries()];
   const dates = [...new Set(slots.map((slot) => slot.date))];
+  const names = authors.map(([author]) => author);
+  // Each name as it would be cut at AUTHOR_MIN_COLS: the author column never
+  // goes below the widest of those, so a normal name reads in full.
+  const prefixes = names.map((name) => truncateAuthor(name, AUTHOR_MIN_COLS));
   const { widths, ch } = cellTextChs(view, [
     ...dates,
-    ...authors.map(([author]) => author),
+    ...names,
     labels.uncommitted,
     labels.unsaved,
+    ...prefixes,
   ]);
   const dateCh = widths.slice(0, dates.length).reduce((max, width) => Math.max(max, width), 0);
-  const authorCh = weightedQuantile(
+  const p80Ch = weightedQuantile(
     authors.map(([, covered], index) => ({ cols: widths[dates.length + index], lines: covered })),
     AUTHOR_COVERAGE,
   );
-  const statusCh = widths.slice(dates.length + authors.length).reduce((max, width) => Math.max(max, width), 0);
+  const authorCh = authorColumnCh(p80Ch, widths.slice(dates.length + names.length + 2));
+  const statusCh = widths
+    .slice(dates.length + names.length, dates.length + names.length + 2)
+    .reduce((max, width) => Math.max(max, width), 0);
   const leftCh = AGE_BAR_PX / ch + CELL_LEFT_COLS;
   return {
     dateCh,

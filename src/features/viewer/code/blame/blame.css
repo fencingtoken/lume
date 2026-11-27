@@ -20,10 +20,12 @@
    the room its widest number needs (it stays right-aligned), so an author name
    is followed by about one space instead of the column's reserved width. Only
    when the annotation gutter is present: without blame the numbers are as
-   before. The separator between the two columns is the blame gutter's seam. */
+   before. The separator between the two columns is the blame gutter's seam;
+   the tail is CELL_RIGHT_COLS of this padding plus the 4px below, so the
+   numbers never touch the annotations (see model.ts). */
 .cm-gutters .cm-blame-gutter + .cm-lineNumbers .cm-gutterElement {
   min-width: 0;
-  padding: 0 4px 0 3px;
+  padding: 0 4px 0 4px;
 }
 
 /* Width from the measured columns (blame/controller.ts), capped to a share of
@@ -47,7 +49,9 @@
      code line, set by blame/controller.ts). */
   align-items: flex-start;
   gap: 1ch;
-  padding: 0 0.4ch 0 calc(3px + 0.9ch);
+  /* Tail = CELL_RIGHT_COLS (model.ts): the room the author name keeps before
+     the line-number column, on top of that column's own 4px. */
+  padding: 0 1.1ch 0 calc(3px + 0.9ch);
   overflow: hidden;
   color: var(--text-2);
   font-family: var(--font-ui);
@@ -175,7 +179,8 @@
 .cm-blame-cell--placeholder::after {
   position: absolute;
   top: 50%;
-  right: 1.6ch;
+  /* Keeps the same inset from the line numbers as the text tail above. */
+  right: calc(1.1ch + 1.2ch);
   left: calc(3px + 0.9ch);
   height: 0.5em;
   border-radius: 3px;

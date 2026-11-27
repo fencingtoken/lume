@@ -160,10 +160,12 @@ await suite("blame", async () => {
       const host = [...document.querySelectorAll('[data-pane="primary"] .code-editor')].find((el) => el.getClientRects().length > 0);
       const gutter = host.querySelector(".cm-blame-gutter");
       const cells = [...gutter.querySelectorAll(".cm-blame-cell")];
+      // Measure "ch" in the cell's own font: the annotations use the UI font
+      // at a smaller size than the code, so a probe on the editor would lie.
       const probe = document.createElement("span");
       probe.className = "cm-blame-author";
       probe.textContent = "0";
-      host.append(probe);
+      (cells.find((cell) => cell.querySelector(".cm-blame-date")) ?? gutter).append(probe);
       const ch = probe.getBoundingClientRect().width;
       probe.remove();
       const rect = (node) => { const range = document.createRange(); range.selectNodeContents(node); return range.getBoundingClientRect(); };
@@ -192,7 +194,17 @@ await suite("blame", async () => {
         seam: getComputedStyle(gutter).boxShadow.includes("inset"),
       };
     });
-    assert(density.minAuthorToNumber <= density.ch * 0.8 + 1, "author-to-line gap " + density.minAuthorToNumber.toFixed(2) + "px (" + density.ch.toFixed(2) + "px/ch)");
+    // One column of tail (CELL_RIGHT_COLS) plus the number column's own 4px:
+    // the annotations keep their distance from the numbers instead of touching
+    // them, and still do not reserve a block of empty gutter.
+    assert(
+      density.minAuthorToNumber >= density.ch * 0.9,
+      "author text touches the line numbers: " + density.minAuthorToNumber.toFixed(2) + "px (" + density.ch.toFixed(2) + "px/ch)",
+    );
+    assert(
+      density.minAuthorToNumber <= density.ch * 2.2,
+      "author-to-line gap " + density.minAuthorToNumber.toFixed(2) + "px (" + density.ch.toFixed(2) + "px/ch)",
+    );
     assert(density.maxDateToAuthor <= density.ch * 1.5, "date-to-author gap " + density.maxDateToAuthor.toFixed(2) + "px");
     assert(density.numberAlign === "right", "line numbers are not right-aligned: " + density.numberAlign);
     // The annotation column reads as its own column, not an invisible extension.

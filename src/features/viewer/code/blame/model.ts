@@ -15,10 +15,17 @@ export const DATE_LABEL_CHARS = 10;
 export const AUTHOR_COVERAGE = 0.8;
 /** Columns of left breathing space after the 3px age bar (blame.css). */
 export const CELL_LEFT_COLS = 0.9;
-/** Columns between the author name and the line numbers (tail breathing). */
-export const CELL_RIGHT_COLS = 0.4;
+/** Columns between the author name and the line numbers (tail breathing); one
+ *  step wider than the date-to-author gap, because the column edge sits there. */
+export const CELL_RIGHT_COLS = 1.1;
 /** Columns between the date column and the author name (the cell's gap). */
 export const COLUMN_GAP_COLS = 1;
+/**
+ * Display columns of an author name shown before it is cut with "…": the
+ * author column is never narrower than this, so a normal name reads in full and
+ * only a long one is shortened (the hover card always has the full name).
+ */
+export const AUTHOR_MIN_COLS = 12;
 /** Width of the age bar in px, left of the cell's text (blame.css). */
 export const AGE_BAR_PX = 3;
 
@@ -143,6 +150,16 @@ export function blameWidthCh(input: {
   const content = left + input.dateCh + COLUMN_GAP_COLS + input.authorCh + right;
   const status = left + (input.statusCh ?? 0) + right;
   return Math.max(content, status);
+}
+
+/**
+ * Author column width in "ch": the p80 name, but never narrower than the
+ * prefix of the longest name at AUTHOR_MIN_COLS display columns (measured by
+ * the controller). Short names simply leave more air before the line numbers;
+ * long ones are cut.
+ */
+export function authorColumnCh(p80Ch: number, prefixChs: number[]): number {
+  return prefixChs.reduce((width, ch) => Math.max(width, ch), p80Ch);
 }
 
 /** A run of consecutive lines that shows as one block (1-based, inclusive). */
