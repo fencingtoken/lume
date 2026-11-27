@@ -41,11 +41,13 @@ import type {
   TsOutlineSymbol,
   Workspace,
   WriteResult,
+  FileStat,
   ZipEntryData,
   ZipListing,
 } from "@/types";
 import { isTauri, platform } from "./platform";
 import { invalidatePrefetchedFile } from "./filePrefetch";
+import { joinPath, normalizeSlashes } from "./path";
 
 // The browser mock only backs `pnpm dev` and the e2e suites. Loading it on
 // demand keeps its fixtures out of the production startup bundle.
@@ -70,6 +72,120 @@ function afterDiskChange(...paths: string[]) {
     for (const path of paths) invalidatePrefetchedFile(path);
     return result;
   };
+}
+
+
+/**
+ * Disk writes Lume made itself (saves, Replace All, renames, new files, Git
+ * discard), so the watcher batch they cause is not taken for an external edit.
+ * Each record is the mtime and size the file had right after the write; the
+ * watcher handler compares them with a fresh fs_stat. Records live for
+ * OWN_WRITE_TTL, and only OWN_WRITE_MATCHED_TTL once a batch matched them (a
+ * second batch can still report the same write), so a much later external edit
+ * that happens to land on the same mtime is never mistaken for Lume's own.
+ */
+export interface OwnWrite {
+  mtime: number;
+  size: number;
+}
+
+interface OwnWriteRecord extends OwnWrite {
+  expires: number;
+}
+
+export const OWN_WRITE_TTL = 10_000;
+export const OWN_WRITE_MATCHED_TTL = 2_000;
+const OWN_WRITES_PER_PATH = 4;
+
+const ownWrites = new Map<string, OwnWriteRecord[]>();
+const ownWritesPending = new Map<string, Set<Promise<unknown>>>();
+
+function ownWriteKey(path: string): string {
+  return normalizeSlashes(path.trim()).replace(/\/+$/, "");
+}
+
+function liveOwnWrites(key: string, now: number): OwnWriteRecord[] {
+  const records = ownWrites.get(key);
+  if (!records) return [];
+  const live = records.filter((record) => record.expires > now);
+  if (live.length === 0) ownWrites.delete(key);
+  else if (live.length !== records.length) ownWrites.set(key, live);
+  return live;
+}
+
+/** Remember one write by Lume (oldest first, a few per path). */
+export function noteOwnWrite(path: string, write: OwnWrite, now = Date.now()): void {
+  if (!Number.isFinite(write.mtime) || !Number.isFinite(write.size)) return;
+  const key = ownWriteKey(path);
+  const records = liveOwnWrites(key, now).filter((record) => record.mtime !== write.mtime || record.size !== write.size);
+  records.push({ mtime: write.mtime, size: write.size, expires: now + OWN_WRITE_TTL });
+  ownWrites.set(key, records.slice(-OWN_WRITES_PER_PATH));
+  // Expired paths are dropped lazily; this sweep keeps idle paths from piling up.
+  if (ownWrites.size > 256) for (const other of [...ownWrites.keys()]) liveOwnWrites(other, now);
+}
+
+/** A batch matched this write: keep it only for a short grace period. */
+export function consumeOwnWrite(path: string, write: OwnWrite, now = Date.now()): void {
+  const key = ownWriteKey(path);
+  for (const record of liveOwnWrites(key, now)) {
+    if (record.mtime === write.mtime && record.size === write.size) {
+      record.expires = Math.min(record.expires, now + OWN_WRITE_MATCHED_TTL);
+    }
+  }
+}
+
+/** True while Lume has a recent or in-flight write for the path. */
+export function hasOwnWrites(path: string, now = Date.now()): boolean {
+  const key = ownWriteKey(path);
+  return ownWritesPending.has(key) || liveOwnWrites(key, now).length > 0;
+}
+
+/** Recent writes per path (oldest first), after any in-flight write settled. */
+export async function ownWritesFor(paths: readonly string[]): Promise<Map<string, OwnWrite[]>> {
+  const waits = paths.flatMap((path) => [...(ownWritesPending.get(ownWriteKey(path)) ?? [])]);
+  if (waits.length > 0) await Promise.allSettled(waits);
+  const now = Date.now();
+  return new Map(
+    paths.map((path) => [path, liveOwnWrites(ownWriteKey(path), now).map(({ mtime, size }) => ({ mtime, size }))]),
+  );
+}
+
+/** Mark paths as being written until `work` settles, then record what it wrote. */
+function trackOwnWrite<T>(paths: readonly string[], work: () => Promise<T>, record: (result: T) => Promise<void> | void): Promise<T> {
+  const keys = [...new Set(paths.map(ownWriteKey))];
+  const run = (async () => {
+    const result = await work();
+    try {
+      await record(result);
+    } catch {
+      // A failed probe only means the next batch is judged without a record.
+    }
+    return result;
+  })();
+  for (const key of keys) {
+    let set = ownWritesPending.get(key);
+    if (!set) ownWritesPending.set(key, (set = new Set()));
+    set.add(run);
+  }
+  const done = () => {
+    for (const key of keys) {
+      const set = ownWritesPending.get(key);
+      set?.delete(run);
+      if (set && set.size === 0) ownWritesPending.delete(key);
+    }
+  };
+  run.then(done, done);
+  return run;
+}
+
+/** Record the current mtime/size of paths Lume just changed without a WriteResult. */
+async function noteOwnStats(paths: readonly string[]): Promise<void> {
+  if (paths.length === 0) return;
+  const stats = await invoke<(FileStat | null)[]>("fs_stat", { paths });
+  paths.forEach((path, index) => {
+    const stat = stats[index];
+    if (stat) noteOwnWrite(path, stat);
+  });
 }
 
 /** Result of the native `cli_install` / `cli_uninstall` commands (src-tauri/src/app/cli_install.rs). */
@@ -193,24 +309,46 @@ export const api = {
    * CONFLICT: error instead of overwriting a file that changed since the read.
    */
   writeFile: (path: string, content: string, expectedMtime?: number) =>
-    invoke<WriteResult>("fs_write", {
-      path,
-      content,
-      expectedMtime: expectedMtime ?? null,
-    }).then(afterDiskChange(path)),
+    trackOwnWrite(
+      [path],
+      () =>
+        invoke<WriteResult>("fs_write", {
+          path,
+          content,
+          expectedMtime: expectedMtime ?? null,
+        }).then(afterDiskChange(path)),
+      (result) => {
+        noteOwnWrite(path, result);
+        if (result.path !== path) noteOwnWrite(result.path, result);
+      },
+    ),
+  /**
+   * mtime (ms, truncated like fs_write) and size of each path, in order; null
+   * for missing, out-of-scope or non-file paths. Reads no file content.
+   */
+  statPaths: (paths: string[]) => invoke<(FileStat | null)[]>("fs_stat", { paths }),
   /**
    * Create an empty file or a folder inside a registered workspace. The parent
    * must exist, the target must not, and `.git` / path escapes are rejected by
    * the native side. Returns the new entry in `FileNode` shape.
    */
   createPath: (path: string, kind: "file" | "dir") =>
-    invoke<FileNode>("fs_create", { path, kind }),
+    trackOwnWrite(
+      [path],
+      () => invoke<FileNode>("fs_create", { path, kind }),
+      (node) => (node.kind === "file" ? noteOwnStats([node.path]) : undefined),
+    ),
   /**
    * Rename or move an entry inside any opened workspace root. Overwrites,
    * workspace roots, `.git` and escaping destinations are refused.
    */
   renamePath: (path: string, newPath: string) =>
-    invoke<FileNode>("fs_rename", { path, newPath }).then(afterDiskChange(path, newPath)),
+    trackOwnWrite(
+      [newPath],
+      () => invoke<FileNode>("fs_rename", { path, newPath }).then(afterDiskChange(path, newPath)),
+      // A rename keeps the mtime, so an open tab still matches the moved file.
+      (node) => (node.kind === "file" ? noteOwnStats([node.path]) : undefined),
+    ),
   /**
    * Copy a file or folder into `destination`, a folder inside an opened
    * workspace (not a full path). The copy keeps the source name unless `name`
@@ -355,8 +493,16 @@ export const api = {
    * Restore tracked worktree changes from the index. Untracked files are only
    * deleted when the caller explicitly confirms it (includeUntracked).
    */
-  gitDiscard: (workspacePath: string, paths: string[], includeUntracked: boolean) =>
-    invoke<number>("git_discard", { workspacePath, paths, includeUntracked }),
+  gitDiscard: (workspacePath: string, paths: string[], includeUntracked: boolean) => {
+    // Restored files are Lume's write: open tabs reload, but without the
+    // "changed outside" notice. Folder prefixes are not expanded.
+    const files = paths.map((rel) => joinPath(workspacePath, rel));
+    return trackOwnWrite(
+      files,
+      () => invoke<number>("git_discard", { workspacePath, paths, includeUntracked }),
+      () => noteOwnStats(files),
+    );
+  },
   /** Commit the staged index and return the new HEAD commit. */
   gitCommit: (workspacePath: string, message: string) =>
     invoke<GitCommitResult>("git_commit", { workspacePath, message }),

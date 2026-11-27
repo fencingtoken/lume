@@ -1,9 +1,11 @@
 import type { StateCreator } from "zustand";
-import type { CompareFileRef, FsChangeEvent } from "@/types";
+import type { CompareFileRef, FileStat, FsChangeEvent, Tab } from "@/types";
+import { api, consumeOwnWrite, hasOwnWrites, ownWritesFor, type OwnWrite } from "@/lib/ipc";
 import { WATCH_PATH_CAP } from "@/lib/watcherLimits";
 import { normalizeSlashes, relativePath } from "@/lib/path";
 import type { AppState } from "@/store/appState";
 import { scheduleCappedRecheck } from "@/store/cappedRecheck";
+import type { StoreSet } from "@/store/types";
 import { pathKey, rootPathForFile, rootsOf } from "@/store/workspaceRoots";
 
 /**
@@ -33,6 +35,89 @@ function refreshGitAfterChange(get: () => AppState, workspaceId: string): void {
       gitRefreshes.delete(workspaceId);
     }
   })();
+}
+
+/**
+ * How a watched change relates to Lume's own writes of that file:
+ * - "own": the disk holds a version Lume wrote and the tab already shows it
+ *   (the batch is the echo of a save): no reload, no notice.
+ * - "own-stale": Lume wrote it (Git discard, a save elsewhere) but the tab
+ *   shows an older version: reload, but without the "changed outside" notice.
+ * - "external": anything else, including a file that is gone.
+ */
+export type WatchVerdict = "own" | "own-stale" | "external";
+
+/**
+ * Judge one path. `writes` are Lume's recent writes of it, oldest first, and
+ * `savedMtime` the version the tab shows (undefined for comparisons). The
+ * disk must match a write in both mtime and size: both sides truncate to the
+ * same milliseconds (fs_write and fs_stat share the conversion, nanosecond APFS
+ * times included), and the size catches an external edit in the same ms.
+ */
+export function classifyWatchedChange(
+  savedMtime: number | undefined,
+  disk: Pick<FileStat, "mtime" | "size"> | null,
+  writes: readonly OwnWrite[],
+): { verdict: WatchVerdict; matched: OwnWrite | null } {
+  if (!disk) return { verdict: "external", matched: null };
+  const index = writes.findIndex((write) => write.mtime === disk.mtime && write.size === disk.size);
+  if (index < 0) return { verdict: "external", matched: null };
+  const matched = writes[index];
+  if (savedMtime === disk.mtime) return { verdict: "own", matched };
+  // The probe raced a later save: the tab already shows a newer own write.
+  if (savedMtime !== undefined && writes.slice(index + 1).some((write) => write.mtime === savedMtime)) {
+    return { verdict: "own", matched };
+  }
+  return { verdict: "own-stale", matched };
+}
+
+/** A touched tab whose paths Lume wrote recently: judged after a stat probe. */
+interface PendingEcho {
+  reloadToken: number;
+  paths: string[];
+}
+
+/**
+ * Second half of applyFsChange for tabs whose files Lume wrote itself: wait
+ * for in-flight writes, stat the files (metadata only), then reload or flag
+ * only what really changed. A tab reloaded meanwhile is left to its new read.
+ */
+async function settleOwnWrites(set: StoreSet, pending: Map<string, PendingEcho>): Promise<void> {
+  const paths = [...new Set([...pending.values()].flatMap((entry) => entry.paths))];
+  const writes = await ownWritesFor(paths);
+  const stats = await api.statPaths(paths).catch(() => paths.map(() => null));
+  const disk = new Map(paths.map((path, index) => [path, stats[index] ?? null]));
+  const consumed: [string, OwnWrite][] = [];
+  const judge = (tab: Tab, path: string): WatchVerdict => {
+    const savedMtime = tab.target.kind === "file" ? tab.savedMtime : undefined;
+    const { verdict, matched } = classifyWatchedChange(savedMtime, disk.get(path) ?? null, writes.get(path) ?? []);
+    if (matched) consumed.push([path, matched]);
+    return verdict;
+  };
+  set((current) => {
+    let touched = false;
+    let notice = false;
+    const autoRefresh = current.settings.autoRefresh;
+    const tabs = current.tabs.map((tab) => {
+      const entry = pending.get(tab.id);
+      if (!entry || (tab.reloadToken ?? 0) !== entry.reloadToken) return tab;
+      const verdicts = entry.paths.map((path) => judge(tab, path));
+      if (verdicts.every((verdict) => verdict === "own")) return tab;
+      const external = verdicts.includes("external");
+      if (tab.target.kind === "file" && tab.dirty) {
+        if (tab.externalChange) return tab;
+        touched = true;
+        return { ...tab, externalChange: true };
+      }
+      if (!autoRefresh) return tab;
+      touched = true;
+      if (external) notice = true;
+      return { ...tab, reloadToken: (tab.reloadToken ?? 0) + 1, externalChange: false };
+    });
+    if (!touched) return current;
+    return { tabs, fsNotice: notice ? Date.now() : current.fsNotice };
+  });
+  for (const [path, write] of consumed) consumeOwnWrite(path, write);
 }
 
 export interface FsEventsSlice {
@@ -88,6 +173,8 @@ export const createFsEventsSlice: StateCreator<AppState, [], [], FsEventsSlice> 
     const gitMetadataChanged = changed.has(".git");
     const changedList = Array.from(changed).slice(0, WATCH_PATH_CAP);
     const now = Date.now();
+    // Tabs whose files Lume itself wrote recently wait for a stat probe.
+    const echoes = new Map<string, PendingEcho>();
 
     set((previous) => {
       let reloaded = false;
@@ -104,8 +191,13 @@ export const createFsEventsSlice: StateCreator<AppState, [], [], FsEventsSlice> 
               changed.has(normalizeSlashes(ref.path))
             );
           };
-          if (!touches(tab.target.left) && !touches(tab.target.right)) return tab;
+          const sides = [tab.target.left, tab.target.right].filter(touches).map((ref) => ref.path);
+          if (sides.length === 0) return tab;
           if (!autoRefresh) return tab;
+          if (sides.every((path) => hasOwnWrites(path))) {
+            echoes.set(tab.id, { reloadToken: tab.reloadToken ?? 0, paths: sides });
+            return tab;
+          }
           // No dirty concept for a comparison: always safe to re-read both sides.
           reloaded = true;
           return { ...tab, reloadToken: (tab.reloadToken ?? 0) + 1 };
@@ -117,6 +209,10 @@ export const createFsEventsSlice: StateCreator<AppState, [], [], FsEventsSlice> 
         if (pathKey(rootPath) !== rootKey) return tab;
         const relPath = normalizeSlashes(relativePath(rootPath, tab.target.path));
         if (!changed.has(relPath) && !changed.has(normalizeSlashes(tab.target.path))) return tab;
+        if ((tab.dirty || autoRefresh) && hasOwnWrites(tab.target.path)) {
+          echoes.set(tab.id, { reloadToken: tab.reloadToken ?? 0, paths: [tab.target.path] });
+          return tab;
+        }
         // Unsaved edits win: never reload a dirty tab underneath the writer.
         // Mark it stale instead so the editor can offer Reload / Overwrite.
         if (tab.dirty) return tab.externalChange ? tab : { ...tab, externalChange: true };
@@ -145,6 +241,7 @@ export const createFsEventsSlice: StateCreator<AppState, [], [], FsEventsSlice> 
         fsNotice: reloaded ? now : previous.fsNotice,
       };
     });
+    if (echoes.size > 0) void settleOwnWrites(set, echoes).catch(() => undefined);
     // A full batch may have dropped other open files: compare them with the disk.
     if (changed.size >= WATCH_PATH_CAP) scheduleCappedRecheck(get, set, rootKey);
 

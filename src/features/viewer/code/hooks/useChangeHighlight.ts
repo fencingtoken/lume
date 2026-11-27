@@ -1,5 +1,5 @@
 import { useEffect, type MutableRefObject } from "react";
-import type { StateEffect, Text } from "@codemirror/state";
+import { EditorSelection, type ChangeSet, type StateEffect, type Text } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { reloadDiff, type LineHunk } from "../changeDiff";
 
@@ -12,7 +12,22 @@ import { reloadDiff, type LineHunk } from "../changeDiff";
 interface ReloadBase {
   doc: Text;
   scroll: StateEffect<unknown> | null;
+  /** Cursors and selections, mapped into the reloaded text on mount. */
+  selection?: EditorSelection;
   token: number;
+}
+
+/**
+ * Carry the old selection (every range) into the new text. A cursor inside a
+ * region the external edit replaced lands at the start of that change; without
+ * a change set (coarse diff) positions are clamped to the new length.
+ */
+export function mapReloadSelection(selection: EditorSelection, changes: ChangeSet | null, length: number): EditorSelection {
+  const map = (pos: number) => (changes ? changes.mapPos(pos, -1) : Math.min(pos, length));
+  return EditorSelection.create(
+    selection.ranges.map((range) => EditorSelection.range(map(range.anchor), map(range.head))),
+    selection.mainIndex,
+  );
 }
 
 const bases = new Map<string, ReloadBase>();
@@ -47,6 +62,8 @@ export interface ReloadPlan {
   hunks: LineHunk[] | null;
   /** The old scroll anchor mapped into the new text. */
   scrollTo: StateEffect<unknown> | null;
+  /** The old selection mapped into the new text; null when none was kept. */
+  selection: EditorSelection | null;
 }
 
 /**
@@ -60,9 +77,10 @@ export function takeReloadPlan(tabId: string, token: number, doc: Text, ownWrite
   if (!base || base.token >= token) return null;
   bases.delete(tabId);
   const diff = reloadDiff(base.doc, doc);
-  if (!diff) return { hunks: null, scrollTo: base.scroll };
+  if (!diff) return { hunks: null, scrollTo: base.scroll, selection: base.selection ?? null };
   const scrollTo = base.scroll && diff.changes ? base.scroll.map(diff.changes) ?? null : null;
-  return { hunks: ownWrite ? null : diff.hunks, scrollTo };
+  const selection = base.selection ? mapReloadSelection(base.selection, diff.changes, doc.length) : null;
+  return { hunks: ownWrite ? null : diff.hunks, scrollTo, selection };
 }
 
 /**
@@ -83,7 +101,7 @@ export function useReloadBase(
     const capture = () => {
       frame = 0;
       if (view.scrollDOM.clientHeight > 0) scroll = view.scrollSnapshot();
-      rememberReloadBase(tabId, { doc: view.state.doc, scroll, token });
+      rememberReloadBase(tabId, { doc: view.state.doc, scroll, selection: view.state.selection, token });
     };
     const onScroll = () => {
       if (frame === 0) frame = window.requestAnimationFrame(capture);
@@ -97,7 +115,7 @@ export function useReloadBase(
       if (frame !== 0) window.cancelAnimationFrame(frame);
       view.scrollDOM.removeEventListener("scroll", onScroll);
       // The DOM may already be detached: keep the last measured snapshot.
-      rememberReloadBase(tabId, { doc: view.state.doc, scroll, token });
+      rememberReloadBase(tabId, { doc: view.state.doc, scroll, selection: view.state.selection, token });
     };
   }, [docVersion, tabId, token]);
 }

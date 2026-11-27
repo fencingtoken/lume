@@ -23,6 +23,7 @@ import { useReducedMotion } from "@/hooks/useMotion";
 import { runViewTransition } from "@/hooks/viewTransition";
 import { TabDragSession, glideScroll, stopGlide, useTabBarMotion } from "./tabMotion";
 import "./tabs.css";
+import { TabSwitcher } from "./TabSwitcher";
 import { LineIcon } from "@/ui/icon";
 import { ACTION_ICON } from "@/ui/actionIcons";
 
@@ -441,6 +442,7 @@ export function TabBar() {
           onClose={() => setMoreMenu(null)}
         />
       ) : null}
+      <TabSwitcher />
     </div>
   );
 }

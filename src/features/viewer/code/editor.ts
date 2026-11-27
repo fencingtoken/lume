@@ -9,7 +9,9 @@ import {
 import {
   Decoration,
   EditorView,
+  crosshairCursor,
   keymap,
+  rectangularSelection,
   type DecorationSet,
 } from "@codemirror/view";
 import { addCursorAbove, addCursorBelow } from "@codemirror/commands";
@@ -22,6 +24,7 @@ import {
 } from "@codemirror/language";
 import { SearchQuery, selectNextOccurrence } from "@codemirror/search";
 import { getStyleTags, tags } from "@lezer/highlight";
+import { selectAllOccurrences } from "./editorHabits";
 import { languages } from "@codemirror/language-data";
 import type { CodeFontId } from "@/types";
 import { isMac } from "@/lib/platform";
@@ -310,6 +313,8 @@ export interface SearchMatchOptions {
   caseSensitive: boolean;
   wholeWord: boolean;
   regexp: boolean;
+  /** Take the text as typed; false unquotes \\n, \\t and \\\\ (CodeMirror's default). */
+  literal?: boolean;
 }
 
 export interface SearchMatches {
@@ -335,6 +340,7 @@ export function findMatches(
     caseSensitive: options.caseSensitive,
     wholeWord: options.wholeWord,
     regexp: options.regexp,
+    literal: options.literal ?? false,
   });
   if (!query.valid) return { matches: [], valid: false, capped: false };
   const matches: MatchRange[] = [];
@@ -543,13 +549,19 @@ export const multiCursorExtensions = [
   // Cmd+Click is reserved for go-to-definition; Alt+Click is the
   // Sublime/VS Code-style add-cursor gesture.
   EditorView.clickAddsSelectionRange.of((event) => event.altKey),
+  // Alt+drag: column (box) selection, with a crosshair while Alt is held.
+  rectangularSelection(),
+  crosshairCursor(),
   keymap.of([
     {
       key: "Mod-d",
       run: (view) =>
         selectNextOccurrence({ state: view.state, dispatch: view.dispatch.bind(view) }),
     },
-    { key: "Mod-Shift-l", run: splitSelectionIntoLines },
+    // VS Code: Shift+Cmd+L selects every occurrence; Shift+Alt+I puts a
+    // cursor at the end of each selected line.
+    { key: "Mod-Shift-l", run: selectAllOccurrences, preventDefault: true },
+    { key: "Shift-Alt-i", run: splitSelectionIntoLines },
     { key: "Mod-Alt-Up", run: addCursorAbove },
     { key: "Mod-Alt-Down", run: addCursorBelow },
   ]),

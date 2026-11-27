@@ -35,6 +35,7 @@ import { Modal } from "@/ui/Modal";
 import { Spinner } from "@/ui/Spinner";
 import { TextField } from "@/ui/TextField";
 import { useSearchReplace } from "./useSearchReplace";
+import { takeSearchSeed } from "./searchSeed";
 import "./search.css";
 import { LineIcon } from "@/ui/icon";
 
@@ -127,7 +128,13 @@ export function SearchPanel() {
   }, [searchRequest]);
 
   // Focus the field whenever the lead opens the search view (or re-triggers it).
+  // ⇧⌘F over a single-line selection replaces the query with it first.
   useEffect(() => {
+    const seed = takeSearchSeed();
+    if (seed !== null) {
+      setQuery(seed);
+      setCollapsed(new Set());
+    }
     const handle = window.setTimeout(() => {
       inputRef.current?.focus();
       inputRef.current?.select();
@@ -878,7 +885,9 @@ export function SearchPanel() {
       <Modal
         open={replaceConfirm !== null}
         onClose={cancelConfirm}
-        title={t("search.replaceDirtyTitle")}
+        title={
+          (replaceConfirm?.dirty.length ?? 0) > 0 ? t("search.replaceDirtyTitle") : t("search.replaceAllConfirmTitle")
+        }
         size="sm"
         className="search-confirm"
         footer={
@@ -892,9 +901,21 @@ export function SearchPanel() {
           </>
         }
       >
-        <p className="search-confirm__desc">
-          {t("search.replaceDirtyDesc", { count: replaceConfirm?.dirty.length ?? 0 })}
+        <p className="search-confirm__desc" data-testid="search-replace-all-summary">
+          {replaceText
+            ? t("search.replaceAllConfirmDesc", {
+                count: flatHits.length,
+                files: replaceConfirm?.files.length ?? 0,
+                text: replaceText,
+              })
+            : t("search.replaceAllConfirmRemove", { count: flatHits.length, files: replaceConfirm?.files.length ?? 0 })}
         </p>
+        {(replaceConfirm?.dirty.length ?? 0) > 0 ? (
+          <p className="search-confirm__desc">
+            {t("search.replaceDirtyDesc", { count: replaceConfirm?.dirty.length ?? 0 })}
+          </p>
+        ) : null}
+        {(replaceConfirm?.dirty.length ?? 0) > 0 ? (
         <ul className="search-confirm__list">
           {(replaceConfirm?.dirty ?? []).slice(0, 6).map((file) => (
             <li key={file.path} title={file.path}>
@@ -908,7 +929,10 @@ export function SearchPanel() {
             </li>
           ) : null}
         </ul>
-        <p className="search-confirm__hint">{t("search.replaceDirtyHint")}</p>
+        ) : null}
+        {(replaceConfirm?.dirty.length ?? 0) > 0 ? (
+          <p className="search-confirm__hint">{t("search.replaceDirtyHint")}</p>
+        ) : null}
       </Modal>
     </aside>
   );

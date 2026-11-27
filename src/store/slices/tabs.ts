@@ -1,4 +1,4 @@
-import type { StateCreator } from "zustand";
+import type { StateCreator, StoreApi } from "zustand";
 import type { CompareFileRef, CompareFileSelection, GitStatusEntry, Tab, TabTarget } from "@/types";
 import { baseName, relativePath } from "@/lib/path";
 import type { AppState } from "@/store/appState";
@@ -6,6 +6,18 @@ import { DRAFT_FLUSH_DELAY, schedulePersist, withoutDrafts } from "@/store/persi
 import { buildTab, confirmDiscardTabs, tabIdFor } from "@/store/tabHelpers";
 import type { OpenFileOptions } from "@/store/types";
 import { type PathOwner, resolvePathOwner, rootPathForFile } from "@/store/workspaceRoots";
+import { api } from "@/lib/ipc";
+import { isTauri } from "@/lib/platform";
+import {
+  type ClosedTab,
+  closedTabOf,
+  nextActiveAfterClose,
+  popClosed,
+  pruneMru,
+  pushClosed,
+  relativeTabId,
+  touchMru,
+} from "@/store/tabHistory";
 
 export interface TabsSlice {
   tabs: Tab[];
@@ -41,13 +53,50 @@ export interface TabsSlice {
   /** Turn a preview (italic) tab into a kept one; kept tabs are unchanged. */
   keepTab: (id: string) => void;
   reorderTab: (id: string, toIndex: number) => void;
+  /**
+   * Tab ids, most recently focused first (all workspaces). Drives ⌃Tab, the
+   * quick-open "recent" list and the tab that gets focus after a close.
+   * Runtime only.
+   */
+  tabMru: string[];
+  /** Closed tabs ⇧⌘T can reopen, newest last. Runtime only. */
+  closedTabs: ClosedTab[];
+  /** ⇧⌘T: reopen the newest closed tab of the active workspace. */
+  reopenClosedTab: () => Promise<void>;
+  /** ⇧⌘[ / ⇧⌘]: activate the left (-1) or right (+1) neighbour, wrapping. */
+  activateRelativeTab: (delta: number) => void;
 }
 
-export const createTabsSlice: StateCreator<AppState, [], [], TabsSlice> = (set, get) => ({
+/** Closed-tab entries for `closing`, with their positions in the workspace. */
+function closedEntries(tabs: Tab[], closing: Tab[]): ClosedTab[] {
+  return closing.map((tab) => {
+    const workspaceTabs = tabs.filter((item) => item.workspaceId === tab.workspaceId);
+    return closedTabOf(tab, Math.max(0, workspaceTabs.findIndex((item) => item.id === tab.id)));
+  });
+}
+
+/**
+ * Most-recently-used order follows the focused tab (either split pane),
+ * whatever action moved it, and forgets tabs that closed.
+ */
+function trackTabMru(store: StoreApi<AppState>): void {
+  store.subscribe((state, previous) => {
+    const focused =
+      state.focusedPane === "secondary" && state.secondaryTabId ? state.secondaryTabId : state.activeTabId;
+    let mru = state.tabMru;
+    if (state.tabs !== previous.tabs) mru = pruneMru(mru, new Set(state.tabs.map((tab) => tab.id)));
+    if (focused && state.tabs.some((tab) => tab.id === focused)) mru = touchMru(mru, focused);
+    if (mru !== state.tabMru) store.setState({ tabMru: mru });
+  });
+}
+
+export const createTabsSlice: StateCreator<AppState, [], [], TabsSlice> = (set, get, store) => (trackTabMru(store), {
   tabs: [],
   activeTabId: null,
   activeTabByWorkspace: {},
   compareSelection: null,
+  tabMru: [],
+  closedTabs: [],
 
   openFile(path, options = {}) {
     const state = get();
@@ -306,12 +355,11 @@ export const createTabsSlice: StateCreator<AppState, [], [], TabsSlice> = (set, 
       const tab = state.tabs.find((item) => item.id === id);
       if (!tab) return state;
       const workspaceTabs = state.tabs.filter((item) => item.workspaceId === tab.workspaceId);
-      const index = workspaceTabs.findIndex((item) => item.id === id);
       const remaining = state.tabs.filter((item) => item.id !== id);
       let activeTabId = state.activeTabId;
       if (activeTabId === id) {
-        const nextInWorkspace = workspaceTabs[index + 1] ?? workspaceTabs[index - 1] ?? null;
-        activeTabId = nextInWorkspace && nextInWorkspace.id !== id ? nextInWorkspace.id : null;
+        // VS Code: focus goes to the most recently used tab, not the neighbour.
+        activeTabId = nextActiveAfterClose(workspaceTabs, new Set([id]), state.tabMru, state.secondaryTabId);
       }
       const activeTabByWorkspace = { ...state.activeTabByWorkspace };
       if (activeTabId) activeTabByWorkspace[tab.workspaceId] = activeTabId;
@@ -322,6 +370,7 @@ export const createTabsSlice: StateCreator<AppState, [], [], TabsSlice> = (set, 
         activeTabId,
         activeTabByWorkspace,
         drafts: withoutDrafts(state.drafts, [id]),
+        closedTabs: pushClosed(state.closedTabs, closedEntries(state.tabs, [tab])),
       };
     });
     schedulePersist(DRAFT_FLUSH_DELAY);
@@ -343,9 +392,11 @@ export const createTabsSlice: StateCreator<AppState, [], [], TabsSlice> = (set, 
       const kept = new Set(tabs.map((item) => item.id));
       const removed: string[] = [];
       for (const item of state.tabs) if (!kept.has(item.id)) removed.push(item.id);
+      const closedTabs = state.tabs.filter((item) => !kept.has(item.id));
       return {
         tabs,
         activeTabId: id,
+        closedTabs: pushClosed(state.closedTabs, closedEntries(state.tabs, closedTabs)),
         // The previously remembered tab may be among the closed ones.
         activeTabByWorkspace: { ...state.activeTabByWorkspace, [tab.workspaceId]: id },
         drafts: withoutDrafts(state.drafts, removed),
@@ -378,11 +429,13 @@ export const createTabsSlice: StateCreator<AppState, [], [], TabsSlice> = (set, 
       const kept = new Set(tabs.map((tab) => tab.id));
       const removed: string[] = [];
       for (const tab of previous.tabs) if (!kept.has(tab.id)) removed.push(tab.id);
+      const closedTabs = previous.tabs.filter((tab) => !kept.has(tab.id));
       return {
         tabs,
         activeTabId,
         activeTabByWorkspace,
         drafts: withoutDrafts(previous.drafts, removed),
+        closedTabs: pushClosed(previous.closedTabs, closedEntries(previous.tabs, closedTabs)),
       };
     });
     schedulePersist(DRAFT_FLUSH_DELAY);
@@ -421,5 +474,58 @@ export const createTabsSlice: StateCreator<AppState, [], [], TabsSlice> = (set, 
       return { tabs };
     });
     schedulePersist();
+  },
+
+  async reopenClosedTab() {
+    const workspaceId = get().activeWorkspaceId;
+    if (!workspaceId) return;
+    const { entry, stack } = popClosed(get().closedTabs, workspaceId, (item) =>
+      get().tabs.some((tab) => tab.id === tabIdFor(item.target)),
+    );
+    set({ closedTabs: stack });
+    if (!entry || !get().workspaces.some((workspace) => workspace.id === entry.workspaceId)) return;
+    const path = entry.target.kind === "file" ? entry.target.path : null;
+    // Closing dropped the read grant of outside and dependency files.
+    if (path && isTauri) {
+      try {
+        if (entry.outside) await api.grantReadDir(path);
+        else if (entry.external) await api.grantRead(path);
+      } catch {
+        // The viewer shows "file not found" if the grant failed.
+      }
+    }
+    const built = buildTab(entry.workspaceId, entry.target, false);
+    const tab: Tab = {
+      ...built,
+      ...(entry.external ? { external: true } : {}),
+      ...(entry.outside ? { outside: true } : {}),
+    };
+    set((state) => {
+      // A concurrent open of the same target wins; just focus it.
+      if (state.tabs.some((item) => item.id === tab.id)) {
+        return {
+          activeTabId: tab.id,
+          activeTabByWorkspace: { ...state.activeTabByWorkspace, [entry.workspaceId]: tab.id },
+        };
+      }
+      const workspaceTabs = state.tabs.filter((item) => item.workspaceId === entry.workspaceId);
+      const others = state.tabs.filter((item) => item.workspaceId !== entry.workspaceId);
+      const reordered = [...workspaceTabs];
+      reordered.splice(Math.min(entry.index, reordered.length), 0, tab);
+      return {
+        tabs: [...reordered, ...others],
+        activeTabId: tab.id,
+        activeTabByWorkspace: { ...state.activeTabByWorkspace, [entry.workspaceId]: tab.id },
+        welcomeOpen: false,
+      };
+    });
+    schedulePersist();
+  },
+
+  activateRelativeTab(delta) {
+    const state = get();
+    const tabs = state.tabs.filter((tab) => tab.workspaceId === state.activeWorkspaceId);
+    const next = relativeTabId(tabs, state.activeTabId, delta);
+    if (next && next !== state.activeTabId) get().activateTab(next);
   },
 });

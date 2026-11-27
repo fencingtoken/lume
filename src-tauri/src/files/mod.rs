@@ -15,6 +15,7 @@ pub(crate) mod protocol;
 mod read;
 pub(crate) mod scope;
 pub(crate) mod search;
+mod stat;
 mod types;
 pub(crate) mod watcher;
 mod write;
@@ -34,6 +35,8 @@ pub use read::{
 };
 pub use read::{fs_file_index, fs_list_dir, fs_read_binary, fs_read_file};
 pub(crate) use read::build_globs;
+pub use stat::fs_stat;
+pub use stat::{__cmd__fs_stat, __tauri_command_name_fs_stat};
 pub use types::{BinaryFile, FileContent, FileNode, WriteResult};
 pub use write::fs_write;
 pub use write::{__cmd__fs_write, __tauri_command_name_fs_write};

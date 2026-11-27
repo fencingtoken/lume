@@ -198,6 +198,7 @@ pub fn run() {
             files::archive::zip_read_entry,
             files::fs_file_index,
             files::fs_write,
+            files::fs_stat,
             files::fs_copy,
             files::fs_create,
             files::fs_rename,

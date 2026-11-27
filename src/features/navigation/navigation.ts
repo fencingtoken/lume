@@ -32,6 +32,11 @@ export function registerCodeNavigator(tabId: string, navigator: CodeNavigator): 
   };
 }
 
+/** Cursor of a mounted code viewer (1-based line and column), or null. */
+export function codeCursorOf(tabId: string): { line: number; column: number } | null {
+  return navigators.get(tabId)?.location() ?? null;
+}
+
 /** Remember where a jump starts. Called right before the jump happens. */
 export function recordJumpOrigin(origin: NavLocation): void {
   navigationHistory.getState().record(origin);

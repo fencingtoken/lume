@@ -291,14 +291,11 @@ export function useSearchReplace({ query, regex, caseSensitive, wholeWord, hits 
       if (busyRef.current) return;
       const files = groupHitsByFile(hits);
       if (files.length === 0) return;
-      const dirty = dirtyFilesFor(files.map((file) => file.path));
-      if (dirty.length > 0) {
-        setConfirm({ files, dirty });
-        return;
-      }
-      void run({ files, dirty: [] }, "all", replacement);
+      // VS Code always confirms Replace All; the dialog also lists the files
+      // with unsaved edits, which are skipped.
+      setConfirm({ files, dirty: dirtyFilesFor(files.map((file) => file.path)) });
     },
-    [hits, run],
+    [hits],
   );
 
   const confirmReplace = useCallback(

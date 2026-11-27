@@ -1547,6 +1547,40 @@ function mockAssetNotify(kind: "modified" | "deleted", ...paths: string[]): void
   }, 60);
 }
 
+/**
+ * The native watcher reports a save ~250 ms later (debounce). The mock keeps a
+ * shorter delay but, like the watcher, always after the fs_write answer.
+ * `window.__lumeMockWriteEvents = false` silences it for a test.
+ */
+const MOCK_WRITE_EVENT_DELAY = 120;
+
+function mockWriteNotify(root: string, path: string): void {
+  if (typeof window === "undefined" || window.__lumeMockWriteEvents === false) return;
+  const rel = path.slice(root.length + 1);
+  if (!rel) return;
+  window.setTimeout(() => {
+    window.dispatchEvent(
+      new CustomEvent("lume:fs-change", { detail: { workspace: root, paths: [rel], kind: "modified" } }),
+    );
+  }, MOCK_WRITE_EVENT_DELAY);
+}
+
+/** fs_stat for the mock filesystem: the mtime fs_read_file reports, UTF-8 size. */
+function mockStat(path: string): { path: string; mtime: number; size: number } | null {
+  const root = workspaceForPath(path)?.path;
+  if (!root) return null;
+  const file = mockEffectiveFiles(root).find((entry) => entry.abs === path);
+  if (!file || typeof file.content !== "string") return null;
+  return { path, mtime: mockMtime(path), size: new TextEncoder().encode(file.content).length };
+}
+
+declare global {
+  interface Window {
+    /** e2e helper: false stops fs_write from dispatching its watcher batch. */
+    __lumeMockWriteEvents?: boolean;
+  }
+}
+
 function mockAssetRelative(fromDir: string, target: string): string {
   const base = fromDir.split("/").filter(Boolean);
   const parts = target.split("/").filter(Boolean);
@@ -1771,11 +1805,17 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
       mockEdits.set(path, { content, mtime });
       mockMtimes.set(path, mtime);
       persistMockEdits();
+      // Like the native watcher: a save is reported back as a change batch.
+      mockWriteNotify(root, path);
       return delay({
         path,
         mtime,
         size: new TextEncoder().encode(content).length,
       } as unknown as T);
+    }
+    case "fs_stat": {
+      const paths = Array.isArray(a.paths) ? a.paths.map(String) : [];
+      return delay(paths.map((path) => mockStat(path)) as unknown as T);
     }
     case "fs_create": {
       const kind = a.kind === "dir" ? "dir" : "file";

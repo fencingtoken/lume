@@ -9,12 +9,17 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import clsx from "clsx";
-import { AlertTriangle, FileSearch, FolderSearch, Search } from "lucide-react";
+import { AlertTriangle, AtSign, FileSearch, FolderSearch, Hash, Search } from "lucide-react";
 import { api } from "@/lib/ipc";
 import { baseName, joinPath } from "@/lib/path";
 import { FileTypeIcon } from "@/ui/FileTypeIcon";
 import { useT } from "@/i18n";
-import { rootsOf, useAppStore } from "@/store/appStore";
+import { focusedTabIdOf, rootsOf, useAppStore } from "@/store/appStore";
+import { mruOrder } from "@/store/tabHistory";
+import { prefetchFile } from "@/lib/filePrefetch";
+import { codeCursorOf, recordJumpOrigin } from "@/features/navigation/navigation";
+import { scrollToHeading, useOutlineStore } from "@/features/viewer/markdown/outlineStore";
+import { parseQuickQuery, symbolScore } from "./quickOpenQuery";
 import { Button } from "@/ui/Button";
 import { EmptyState } from "@/ui/EmptyState";
 import { Kbd } from "@/ui/Kbd";
@@ -197,6 +202,26 @@ function toEntry(file: QuickFile): QuickEntry {
   return { ...file, score: 0, nameIndices: [], dirIndices: [] };
 }
 
+/** A place in the current file: a ":line" target, a symbol or a Markdown heading. */
+interface LocationEntry {
+  key: string;
+  label: string;
+  detail?: string;
+  line?: number;
+  column?: number;
+  headingId?: string;
+}
+
+const MAX_SYMBOL_RESULTS = 200;
+
+function revealLocation(path: string, entry: LocationEntry): void {
+  if (entry.headingId) {
+    scrollToHeading(entry.headingId);
+    return;
+  }
+  if (entry.line !== undefined) useAppStore.getState().openFile(path, { line: entry.line, column: entry.column });
+}
+
 export function QuickOpen() {
   const t = useT();
   const open = useAppStore((state) => state.quickOpenOpen);
@@ -223,6 +248,7 @@ export function QuickOpen() {
   // created/deleted files show up in quick open.
   const fsRevision = useAppStore((state) => (workspace ? (state.fsRevision[workspace.id] ?? 0) : 0));
   const tabs = useAppStore((state) => state.tabs);
+  const tabMru = useAppStore((state) => state.tabMru);
   const activeTabId = useAppStore((state) => state.activeTabId);
   const activeWorkspaceId = useAppStore((state) => state.activeWorkspaceId);
 
@@ -335,15 +361,13 @@ export function QuickOpen() {
   const recent = useMemo<QuickEntry[]>(() => {
     if (!activeWorkspaceId) return [];
     const inWorkspace = tabs.filter((tab) => tab.workspaceId === activeWorkspaceId && tab.target.kind === "file");
-    const ordered = [...inWorkspace];
-    ordered.sort((a, b) => {
-      if (a.id === activeTabId) return -1;
-      if (b.id === activeTabId) return 1;
-      return 0;
-    });
-    // Tabs are appended as they open, so the tail is the more recent history.
-    const history = ordered.filter((tab) => tab.id !== activeTabId).reverse();
-    const sequence = [...ordered.filter((tab) => tab.id === activeTabId), ...history];
+    // Most recently used first (the focused tab leads); tabs never visited
+    // follow newest-opened first, since tabs are appended as they open.
+    const ordered = mruOrder([...inWorkspace].reverse(), tabMru);
+    const sequence = [
+      ...ordered.filter((tab) => tab.id === activeTabId),
+      ...ordered.filter((tab) => tab.id !== activeTabId),
+    ];
     const seen = new Set<string>();
     const entries: QuickEntry[] = [];
     const group = workspace?.kind === "workspace";
@@ -370,9 +394,59 @@ export function QuickOpen() {
       if (entries.length >= MAX_RECENT) break;
     }
     return entries;
-  }, [tabs, activeTabId, activeWorkspaceId, roots, workspace]);
+  }, [tabs, tabMru, activeTabId, activeWorkspaceId, roots, workspace]);
 
-  const trimmedQuery = deferredQuery.trim();
+  const parsed = useMemo(() => parseQuickQuery(deferredQuery), [deferredQuery]);
+  const trimmedQuery = parsed.kind === "file" ? parsed.query : "";
+  const locationMode = parsed.kind !== "file";
+
+  // The file ":line" and "@symbol" act on: the focused pane's file tab.
+  const currentTab = useAppStore((state) => {
+    const id = focusedTabIdOf(state);
+    const tab = id ? state.tabs.find((item) => item.id === id) : undefined;
+    return tab && tab.target.kind === "file" ? tab : null;
+  });
+  const codeSymbols = useOutlineStore((state) => (currentTab ? state.codeSymbols[currentTab.id] : undefined));
+  const headings = useOutlineStore((state) => state.headings);
+
+  const locations = useMemo<LocationEntry[]>(() => {
+    if (!currentTab) return [];
+    if (parsed.kind === "line") {
+      if (!parsed.line) return [];
+      const label =
+        parsed.column !== undefined
+          ? t("search.quickLineColumn", { line: parsed.line, column: parsed.column })
+          : t("search.quickLine", { line: parsed.line });
+      return [{ key: "line", label, detail: currentTab.title, line: parsed.line, column: parsed.column }];
+    }
+    if (parsed.kind !== "symbol") return [];
+    const isMarkdown = /\.(md|markdown|mdx)$/i.test(currentTab.title);
+    const source: LocationEntry[] =
+      codeSymbols && codeSymbols.length > 0
+        ? codeSymbols.map((symbol) => ({
+            key: symbol.id,
+            label: symbol.name,
+            detail: symbol.detail ?? symbol.kind,
+            line: symbol.line,
+            column: symbol.column,
+          }))
+        : isMarkdown
+          ? headings.map((heading) => ({
+              key: heading.id,
+              label: heading.text,
+              detail: "H" + heading.level,
+              headingId: heading.id,
+            }))
+          : [];
+    if (!parsed.query) return source.slice(0, MAX_SYMBOL_RESULTS);
+    const scored: { entry: LocationEntry; score: number }[] = [];
+    for (const entry of source) {
+      const score = symbolScore(parsed.query, entry.label);
+      if (score !== null) scored.push({ entry, score });
+    }
+    scored.sort((a, b) => b.score - a.score);
+    return scored.slice(0, MAX_SYMBOL_RESULTS).map((item) => item.entry);
+  }, [currentTab, parsed, codeSymbols, headings, t]);
 
   const results = useMemo<QuickEntry[]>(() => {
     if (!trimmedQuery) return [];
@@ -415,52 +489,121 @@ export function QuickOpen() {
     });
   }, [sections]);
 
+  const itemCount = locationMode ? locations.length : flat.length;
   useEffect(() => {
-    if (flat.length === 0) {
+    if (itemCount === 0) {
       if (activeIndex !== 0) setActiveIndex(0);
       return;
     }
-    if (activeIndex > flat.length - 1) setActiveIndex(flat.length - 1);
-  }, [activeIndex, flat.length]);
+    if (activeIndex > itemCount - 1) setActiveIndex(itemCount - 1);
+  }, [activeIndex, itemCount]);
 
   useEffect(() => {
     if (!open) return;
     const node = listRef.current?.querySelector<HTMLElement>('[data-quick-index="' + activeIndex + '"]');
     node?.scrollIntoView({ block: "nearest" });
-  }, [activeIndex, open, flat.length]);
+  }, [activeIndex, open, itemCount]);
 
   // Results stay instant; one highlight slides between rows on navigation.
   // A new result list (query, index refresh) places it without a slide.
   const highlightRef = useSlidingHighlight(
     listRef,
-    open && flat.length > 0 ? '[data-quick-index="' + activeIndex + '"]' : null,
-    flat,
+    open && itemCount > 0 ? '[data-quick-index="' + activeIndex + '"]' : null,
+    locationMode ? locations : flat,
   );
 
+  // Preview the highlighted entry: a file is read ahead so Enter opens it
+  // without a blank frame; a line or symbol is shown in the current file as
+  // the selection moves (VS Code), and Escape returns to where the reader was.
+  const previewOrigin = useRef<{ tabId: string; path: string; line?: number; column?: number } | null>(null);
+  const previewedRef = useRef(false);
+  useEffect(() => {
+    if (!open) return;
+    previewedRef.current = false;
+    const tab = currentTab;
+    if (!tab || tab.target.kind !== "file") {
+      previewOrigin.current = null;
+      return;
+    }
+    const cursor = codeCursorOf(tab.id);
+    previewOrigin.current = { tabId: tab.id, path: tab.target.path, line: cursor?.line, column: cursor?.column };
+    // Only the opening snapshot matters; later tab changes come from the preview itself.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+  const activeLocation = locationMode ? locations[activeIndex] : undefined;
+  const activeFile = locationMode ? undefined : flat[activeIndex];
+  useEffect(() => {
+    if (!open || !activeFile) return;
+    const timer = window.setTimeout(() => void prefetchFile(activeFile.path).catch(() => undefined), 60);
+    return () => window.clearTimeout(timer);
+  }, [open, activeFile]);
+  useEffect(() => {
+    if (!open || !activeLocation || !currentTab || currentTab.target.kind !== "file") return;
+    const path = currentTab.target.path;
+    const timer = window.setTimeout(() => {
+      previewedRef.current = true;
+      revealLocation(path, activeLocation);
+    }, 80);
+    return () => window.clearTimeout(timer);
+    // currentTab changes when the preview moves its line target; the entry decides.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, activeLocation]);
+
   const close = () => setQuickOpenOpen(false);
+
+  /** Escape after a live preview puts the reader back on the original line. */
+  const cancel = () => {
+    const origin = previewOrigin.current;
+    if (previewedRef.current && origin?.line !== undefined) {
+      useAppStore.getState().openFile(origin.path, { line: origin.line, column: origin.column });
+    }
+    previewedRef.current = false;
+    close();
+  };
+
+  const openLocation = (entry: LocationEntry) => {
+    const origin = previewOrigin.current;
+    const state = useAppStore.getState();
+    const tab = origin ? state.tabs.find((item) => item.id === origin.tabId) : undefined;
+    if (origin && tab && origin.line !== undefined) {
+      // ⌃- returns to where the reader was before the jump.
+      recordJumpOrigin({
+        workspaceId: tab.workspaceId,
+        path: origin.path,
+        line: origin.line,
+        column: origin.column,
+        external: tab.external || undefined,
+      });
+    }
+    if (origin) revealLocation(origin.path, entry);
+    previewedRef.current = false;
+    close();
+  };
 
   const openEntry = (entry: QuickEntry, preview: boolean) => {
     const store = useAppStore.getState();
     // The explicit workspace id keeps multi-root hits in the group's unified
     // tab set even when another workspace could also own the path.
-    store.openFile(entry.path, { preview, workspaceId: entry.workspaceId });
+    // "name:12:5" opens the file at that line and column.
+    const at = parsed.kind === "file" && parsed.line ? { line: parsed.line, column: parsed.column } : {};
+    store.openFile(entry.path, { preview, workspaceId: entry.workspaceId, ...at });
     store.setQuickOpenOpen(false);
   };
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (event.key === "Escape") {
       event.preventDefault();
-      close();
+      cancel();
       return;
     }
     if (event.key === "ArrowDown") {
       event.preventDefault();
-      if (flat.length) setActiveIndex((current) => Math.min(flat.length - 1, current + 1));
+      if (itemCount) setActiveIndex((current) => Math.min(itemCount - 1, current + 1));
       return;
     }
     if (event.key === "ArrowUp") {
       event.preventDefault();
-      if (flat.length) setActiveIndex((current) => Math.max(0, current - 1));
+      if (itemCount) setActiveIndex((current) => Math.max(0, current - 1));
       return;
     }
     if (event.key === "Home") {
@@ -470,7 +613,15 @@ export function QuickOpen() {
     }
     if (event.key === "End") {
       event.preventDefault();
-      if (flat.length) setActiveIndex(flat.length - 1);
+      if (itemCount) setActiveIndex(itemCount - 1);
+      return;
+    }
+    if (locationMode) {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        const entry = locations[activeIndex] ?? locations[0];
+        if (entry) openLocation(entry);
+      }
       return;
     }
     if (event.key === "Enter") {
@@ -493,7 +644,50 @@ export function QuickOpen() {
   if (!open) return null;
 
   let body: ReactNode;
-  if (!workspace) {
+  if (locationMode) {
+    const symbolMode = parsed.kind === "symbol";
+    body =
+      locations.length === 0 ? (
+        <EmptyState
+          compact
+          icon={symbolMode ? AtSign : Hash}
+          title={
+            !currentTab
+              ? t("search.quickNoFile")
+              : symbolMode
+                ? t("search.quickNoSymbols")
+                : t("search.quickLineHint")
+          }
+        />
+      ) : (
+        <section className="quickopen-section">
+          {locations.map((entry, index) => (
+            <button
+              key={entry.key}
+              id={"quickopen-option-" + index}
+              type="button"
+              role="option"
+              aria-selected={index === activeIndex}
+              data-quick-index={index}
+              data-quick-location={entry.line ?? entry.headingId ?? ""}
+              className={clsx("quickopen-item", "quickopen-item--location", index === activeIndex && "is-active")}
+              onMouseMove={() => setActiveIndex(index)}
+              onClick={() => openLocation(entry)}
+            >
+              <LineIcon icon={symbolMode ? AtSign : Hash} size={14} className="quickopen-item-icon" />
+              <span className="quickopen-item-name">{entry.label}</span>
+              {entry.detail || entry.line !== undefined ? (
+                <span className="quickopen-item-dir">
+                  {[entry.detail, symbolMode && entry.line !== undefined ? ":" + entry.line : ""]
+                    .filter(Boolean)
+                    .join(" ")}
+                </span>
+              ) : null}
+            </button>
+          ))}
+        </section>
+      );
+  } else if (!workspace) {
     body = (
       <EmptyState
         compact
@@ -585,7 +779,7 @@ export function QuickOpen() {
   }
 
   return createPortal(
-    <div className="quickopen-layer" onMouseDown={close} role="presentation">
+    <div className="quickopen-layer" onMouseDown={cancel} role="presentation">
       <div
         className="quickopen lm-slide-up"
         role="dialog"
@@ -604,7 +798,7 @@ export function QuickOpen() {
             aria-expanded="true"
             aria-controls="quickopen-listbox"
             aria-autocomplete="list"
-            aria-activedescendant={flat[activeIndex] ? "quickopen-option-" + activeIndex : undefined}
+            aria-activedescendant={activeIndex < itemCount ? "quickopen-option-" + activeIndex : undefined}
             value={query}
             spellCheck={false}
             autoComplete="off"

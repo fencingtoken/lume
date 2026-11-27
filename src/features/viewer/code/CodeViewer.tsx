@@ -367,6 +367,8 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
         ? takeReloadPlan(tab.id, reloadTokenRef.current, state.doc, isOwnWrite(content.mtime, mountSavedMtimeRef.current, tab))
         : null;
     if (reloadPlan?.scrollTo) scrollTo = reloadPlan.scrollTo;
+    // The reader keeps their cursors and selections across the reload.
+    if (reloadPlan?.selection) mountState = mountState.update({ selection: reloadPlan.selection }).state;
 
     const view = new EditorView({ state: mountState, parent: host, scrollTo });
     viewRef.current = view;

@@ -174,6 +174,14 @@ export interface WriteResult {
   size: number;
 }
 
+/** One entry of the native `fs_stat` probe (metadata only, no content). */
+export interface FileStat {
+  path: string;
+  /** ms since the epoch, truncated exactly like WriteResult.mtime. */
+  mtime: number;
+  size: number;
+}
+
 /** Result of md_asset_write / md_asset_import (Markdown images and attachments). */
 export interface MdAssetResult {
   /** Absolute path of the asset on disk. */
