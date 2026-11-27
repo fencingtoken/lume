@@ -10,11 +10,11 @@
 
 | 档位 | 用途 | 页面来源 | 动效 / mock 延迟 | 页面复用 | suite 范围 | 用时量级 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `fast` | 日常开发、成员自测（团队默认档） | `dist-e2e` 静态构建 | 1 ms / random 0–5 ms | opt-in | 仅 `FAST_FILTERS`：8 个脚本、163 步（9 个过滤项；`e2e-edit` 同时命中 `e2e-editor-habits`） | 约 30–45 秒 |
+| `fast` | 日常开发、成员自测（团队默认档） | `dist-e2e` 静态构建 | 1 ms / random 0–5 ms | opt-in | 仅 `FAST_FILTERS`：7 个脚本、134 步（9 个过滤项，脚本名精确匹配；`e2e-edit` 不再连带 `e2e-editor-habits`） | 约 20–45 秒 |
 | `full` | 提交前 / 合并前（lead 执行） | 同上 | 同上 | opt-in | 全部 37 个脚本（合并脚本内共 42 个具名 suite，约 68 个 suite 级用例） | 约 2–4 分钟 |
 | `release` | 打包前（lead 执行） | vite dev server | 真实 `--motion-*` / 固定 25 ms | 关闭（每 suite 新页面） | 全部 37 个脚本 | 约 5–8 分钟/浏览器 |
 
-- 用时以本机实测和已有日志为准：fast 在 `--jobs 4` 下实测 wall 44.9 s（8 个脚本 163 步，load 5.0→10.7，含 1.6 s 的 dist-e2e 重建）；full 在 Chromium `--jobs 6` 下 wall 147–191 s（高负载时可到 ~5 分钟），默认 `--jobs 4` 约 3–4 分钟；release 需 Chromium + WebKit 各一次，合计预算 10 分钟以上（WebKit 明显更慢）。
+- 用时以本机实测和已有日志为准：fast 在 `--jobs 4` 下实测 wall 17.8 s（7 个脚本 134 步，load 11.4→12.2）；修正过滤前是 8 个脚本 163 步、wall 44.9 s（`e2e-edit` 子串误命中 `e2e-editor-habits`）；full 在 Chromium `--jobs 6` 下 wall 147–191 s（高负载时可到 ~5 分钟），默认 `--jobs 4` 约 3–4 分钟；release 需 Chromium + WebKit 各一次，合计预算 10 分钟以上（WebKit 明显更慢）。
 - 默认 jobs：fast / full 为 4，release 为 3。`--jobs 6` 只用于 lead 的加压验证，不是日常参数。
 - **注意**：`run-all.mjs` 不带 `LUME_E2E_TIER` 时默认是 `full`。日常命令必须显式写 `LUME_E2E_TIER=fast`；裸跑 `node tests/e2e/run-all.mjs` 或 `pnpm test:e2e:all` 就是全量，成员禁止。
 
@@ -45,7 +45,7 @@
 
 | 档位 | 平均墙钟 | 典型失败原因（多半是假失败） | 对他人的影响 |
 | --- | --- | --- | --- |
-| fast | 约 30–45 秒 / 次（本机实测 44.9 s） | 并发 e2e 时 readiness 或短超时；很少 | 可忽略 |
+| fast | 约 20–45 秒 / 次（本机实测 17.8 s / 7 脚本 134 步） | 并发 e2e 时 readiness 或短超时；很少 | 可忽略 |
 | full | 2–4 分钟 / 次 | load 高于核数时的时序、动画、等待超时；复用页面串状态；同机另一组 e2e 抢 CPU | 占 4–6 个渲染进程和一个共享浏览器，拖慢同机所有人的 fast，并制造别人的 flake |
 | release | 5–8 分钟/浏览器，双浏览器 10 分钟以上 | dev server 冷启动、真实动效加 25 ms 延迟下的超时、WebKit 特有抖动 | 最重：独占机器、共享缓存和 dev server，期间别人拿不到可信测量 |
 
