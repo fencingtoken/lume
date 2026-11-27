@@ -25,7 +25,12 @@ interface ReloadBase {
 export function mapReloadSelection(selection: EditorSelection, changes: ChangeSet | null, length: number): EditorSelection {
   const map = (pos: number) => (changes ? changes.mapPos(pos, -1) : Math.min(pos, length));
   return EditorSelection.create(
-    selection.ranges.map((range) => EditorSelection.range(map(range.anchor), map(range.head))),
+    selection.ranges.map((range) => {
+      // An empty range built from one position can carry an undefined head;
+      // mapping that would produce an invalid range, so treat it as a cursor.
+      const head = (range.head as number | undefined) ?? range.anchor;
+      return EditorSelection.range(map(range.anchor), map(head));
+    }),
     selection.mainIndex,
   );
 }

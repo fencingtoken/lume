@@ -14,7 +14,7 @@ export const en = {
   "search.truncated": "Showing the first {n} results",
   "search.error": "Search failed",
   "search.fileNameTitle": "Go to file",
-  "search.fileNamePlaceholder": "Search files by name…",
+  "search.fileNamePlaceholder": "Search files, :line, @symbol…",
   "search.noFiles": "No matching files",
   "search.recentFiles": "Recent files",
   "search.resultsInFile": "{n} matches",

@@ -92,9 +92,41 @@ async function typeAtEnd(page, text) {
 
 async function save(page) {
   await page.keyboard.press("Meta+s");
+  await clean(page);
+}
+
+async function clean(page) {
   await until(async () => {
     if ((await page.locator(".tabbar__dirty").count()) !== 0) throw new Error("tab still dirty");
   });
+}
+
+/** Cmd+S on a stale mtime: the conflict banner appears; Overwrite saves anyway. */
+async function overwriteSave(page) {
+  await page.keyboard.press("Meta+s");
+  const banner = page.locator(".code-banner.is-conflict");
+  await banner.waitFor({ timeout: 8000 });
+  await banner.getByRole("button", { name: "Overwrite", exact: true }).click();
+  await clean(page);
+  await until(async () => {
+    if ((await page.locator(".code-banner.is-conflict").count()) !== 0) throw new Error("conflict banner stayed");
+  });
+}
+
+/** Offset of the first line containing the text, or -1. */
+async function lineStart(page, needle) {
+  return page.evaluate(
+    async ([selector, text]) => {
+      const { EditorView } = await window.__lumeE2e.module("codemirrorView");
+      const view = EditorView.findFromDOM(document.querySelector(selector));
+      for (let line = 1; line <= view.state.doc.lines; line += 1) {
+        const info = view.state.doc.line(line);
+        if (info.text.includes(text)) return info.from;
+      }
+      return -1;
+    },
+    [PRIMARY, needle],
+  );
 }
 
 /** Wait until n watcher batches arrived and the app has settled after them. */
@@ -112,6 +144,15 @@ async function batchCount(page) {
 
 async function toastCount(page) {
   return page.locator('[data-toast="fs"]').count();
+}
+
+/** Close the notice an earlier step left up, so "no notice" is about this step. */
+async function dismissToast(page) {
+  const close = page.locator('[data-toast="fs"] .app-toast__close');
+  if ((await close.count()) > 0) await close.first().click();
+  await until(async () => {
+    if ((await toastCount(page)) !== 0) throw new Error("a previous notice is still visible");
+  });
 }
 
 async function tabState(page, id) {
@@ -209,6 +250,122 @@ await suite("save-echo", async () => {
         throw new Error("selection not mapped: " + JSON.stringify(info.ranges));
       }
     });
+  });
+
+  await step("two Cmd+S presses in a row stay silent and keep the editor", async () => {
+    await dismissToast(page);
+    await markView(page, "double");
+    const before = await batchCount(page);
+    const token = (await tabState(page, TAB)).reloadToken;
+    await typeAtEnd(page, "\n// double-save");
+    await save(page);
+    // The same text again, before the first watcher batch is judged: a second
+    // record for the path must not turn the first echo into a change.
+    await page.keyboard.press("Meta+s");
+    await clean(page);
+    await batchesSettled(page, before + 2);
+    if ((await toastCount(page)) !== 0) throw new Error("notice after two saves of the same text");
+    const tab = await tabState(page, TAB);
+    if (tab.reloadToken !== token) throw new Error("tab reloaded: " + tab.reloadToken + " vs " + token);
+    if (tab.externalChange) throw new Error("'changed on disk' raised by two own saves");
+    if ((await viewInfo(page))?.mark !== "double") throw new Error("editor was remounted");
+  });
+
+  await step("an outside edit right before Cmd+S: Overwrite stays silent", async () => {
+    await dismissToast(page);
+    const before = await batchCount(page);
+    await markView(page, "race");
+    await typeAtEnd(page, "\n// echo-race");
+    // The outside tool lands first; the editor is dirty, so this only flags it.
+    await externalEdit(page, CODE_FILE, "return text + '\\n// outside-race';");
+    // Cmd+S sees the stale mtime: conflict, then the reader overwrites.
+    await overwriteSave(page);
+    await batchesSettled(page, before + 2);
+    if ((await toastCount(page)) !== 0) throw new Error("notice after an overwrite save following an outside edit");
+    const tab = await tabState(page, TAB);
+    if (tab.dirty || tab.externalChange) throw new Error("tab state after overwrite: " + JSON.stringify(tab));
+    if ((await viewInfo(page))?.mark !== "race") throw new Error("editor was remounted by the save echo");
+    await until(async () => {
+      const info = await viewInfo(page);
+      if (!info?.doc.includes("// echo-race")) throw new Error("own text missing after overwrite");
+      if (info.doc.includes("// outside-race")) throw new Error("the overwritten outside text came back");
+    });
+  });
+
+  await step("an outside edit that deletes the cursor's line drops the cursor at its start", async () => {
+    await markView(page, "deleted");
+    const start = await lineStart(page, "// echo-1");
+    if (start < 0) throw new Error("the target line is gone");
+    await setCursor(page, start + 4);
+    const before = await batchCount(page);
+    await externalEdit(page, CODE_FILE, "return text.split('\\n').filter((line) => !line.includes('// echo-1')).join('\\n');");
+    await batchesSettled(page, before + 1);
+    await page.locator('[data-toast="fs"]').waitFor({ timeout: 5000 });
+    await until(async () => {
+      const info = await viewInfo(page);
+      if (!info || info.mark === "deleted") throw new Error("editor did not reload");
+      if (info.doc.includes("// echo-1")) throw new Error("the deleted line is still there");
+      const [anchor, head] = info.ranges[0];
+      if (anchor !== start || head !== start) throw new Error("cursor not at the change start: " + JSON.stringify(info.ranges));
+    });
+  });
+
+  done();
+  await context.close();
+});
+
+await suite("save-echo-own-paths", async () => {
+  const { step, watch, done } = createRunner("save-echo-own-paths");
+  const { page, context } = await openPage(watch);
+  const DOC = ATLAS + "/src/app/state.ts";
+  const DOC_TAB = "file:" + DOC;
+  const RENAMED = ATLAS + "/src/app/state-renamed.ts";
+  const RENAMED_TAB = "file:" + RENAMED;
+
+  await step("a Git discard of a folder reloads its open file silently", async () => {
+    await dismissToast(page);
+    await appStore(page, "return s.openFile(a.path);", { path: DOC });
+    await until(async () => {
+      const text = await page.locator(PRIMARY + " .cm-content").first().innerText();
+      if (!text.includes("useAppStore")) throw new Error("the code editor is not loaded yet");
+    });
+    await markView(page, "discard");
+    const before = await batchCount(page);
+    // The native watcher reports the restored files a moment after the discard;
+    // the browser mock has no watcher, so this step sends its batch itself.
+    await appStore(page, "return s.discardGit(['src'], false);");
+    await page.evaluate(
+      ([root, rel]) => {
+        window.dispatchEvent(
+          new CustomEvent("lume:fs-change", { detail: { workspace: root, paths: [rel], kind: "modified" } }),
+        );
+      },
+      [ATLAS, "src/app/state.ts"],
+    );
+    await batchesSettled(page, before + 1);
+    if ((await toastCount(page)) !== 0) throw new Error("notice after a folder discard");
+    if ((await viewInfo(page))?.mark !== "discard") throw new Error("editor was remounted by a folder discard");
+    const tab = await tabState(page, DOC_TAB);
+    if (!tab || tab.externalChange) throw new Error("folder discard raised a change: " + JSON.stringify(tab));
+  });
+
+  await step("a rename of an open file reloads nothing", async () => {
+    await dismissToast(page);
+    const before = await batchCount(page);
+    await appStore(page, "return s.renamePath(a.from, a.to);", { from: DOC, to: RENAMED });
+    await page.evaluate(
+      ([root, rel]) => {
+        window.dispatchEvent(
+          new CustomEvent("lume:fs-change", { detail: { workspace: root, paths: [rel], kind: "modified" } }),
+        );
+      },
+      [ATLAS, "src/app/state-renamed.ts"],
+    );
+    await batchesSettled(page, before + 1);
+    if ((await toastCount(page)) !== 0) throw new Error("notice after a rename");
+    const tab = await tabState(page, RENAMED_TAB);
+    if (!tab || tab.externalChange) throw new Error("rename raised a change: " + JSON.stringify(tab));
+    if (await tabState(page, DOC_TAB)) throw new Error("the old tab id survived the rename");
   });
 
   done();

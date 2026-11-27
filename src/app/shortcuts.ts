@@ -1,16 +1,42 @@
 import { useEffect } from "react";
-import { useAppStore } from "@/store/appStore";
+import type { Tab } from "@/types";
+import { focusedTabIdOf, useAppStore } from "@/store/appStore";
+import { tabIdForDigit } from "@/store/tabHistory";
 import { isMac, isModPressed } from "@/lib/platform";
 import { resolveTheme, THEME_IDS } from "@/lib/theme";
 import { goBack, goForward } from "@/features/navigation/navigation";
 import { zoomKeyAction } from "@/lib/uiZoom";
 import { zoomInterface } from "@/app/hooks/useUiZoom";
+import { commitTabSwitcher, stepTabSwitcher } from "@/features/tabs/tabSwitcherState";
+import { selectionSeed, setPendingSearchSeed } from "@/features/search/searchSeed";
 
 const isTypingTarget = (target: EventTarget | null): boolean => {
   if (!(target instanceof HTMLElement)) return false;
   const tag = target.tagName;
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
 };
+
+/** A tab that shows one file: the target of the path copy shortcuts. */
+type PathTab = Extract<Tab["target"], { kind: "file" | "git-diff" | "file-rev" }>;
+
+function fileTargetOf(tab: Tab | undefined): PathTab | null {
+  if (!tab) return null;
+  const target = tab.target;
+  if (target.kind === "file" || target.kind === "git-diff" || target.kind === "file-rev") {
+    return target as PathTab;
+  }
+  return null;
+}
+
+function copyToClipboard(text: string): void {
+  void import("@/lib/ipc").then(({ copyText }) => copyText(text));
+}
+
+/** The tab of the focused pane; the secondary pane wins while it has focus. */
+function focusedTabOf(state: ReturnType<typeof useAppStore.getState>): Tab | undefined {
+  const id = focusedTabIdOf(state);
+  return id ? state.tabs.find((tab) => tab.id === id) : undefined;
+}
 
 /**
  * Go Back / Go Forward with the VS Code defaults: Ctrl+- / Ctrl+Shift+- on
@@ -62,13 +88,18 @@ export function useGlobalShortcuts(): void {
         return;
       }
 
-      if (event.ctrlKey && !event.metaKey && event.key === "Tab") {
+      // ⌃Tab / ⌃⇧Tab walk the most-recently-used order and show the switcher
+      // while ⌃ stays down (VS Code). Releasing ⌃ activates the highlighted tab.
+      if (event.ctrlKey && !event.metaKey && !event.altKey && event.key === "Tab") {
         event.preventDefault();
-        const tabs = state.tabs.filter((tab) => tab.workspaceId === state.activeWorkspaceId);
-        if (tabs.length < 2) return;
-        const index = tabs.findIndex((tab) => tab.id === state.activeTabId);
-        const next = (index + (event.shiftKey ? -1 : 1) + tabs.length) % tabs.length;
-        state.activateTab(tabs[next].id);
+        stepTabSwitcher(event.shiftKey ? -1 : 1);
+        return;
+      }
+
+      // ⌃` toggles the bottom panel, the same panel as ⌘J.
+      if (event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && event.code === "Backquote") {
+        event.preventDefault();
+        state.toggleTerminal();
         return;
       }
 
@@ -92,9 +123,31 @@ export function useGlobalShortcuts(): void {
         return;
       }
 
+      // ⌥⇧⌘C: copy the focused tab's workspace-relative path (VS Code macOS).
+      if (event.altKey && event.shiftKey && mod && event.code === "KeyC") {
+        event.preventDefault();
+        const target = fileTargetOf(focusedTabOf(state));
+        if (target?.relPath) copyToClipboard(target.relPath);
+        return;
+      }
+
       // ⌘⌥O: Open Workspace File… (a .code-workspace spec). Alt is checked
       // before Shift so ⌘⇧O (Open File…) never matches this branch.
       if (event.altKey && !event.shiftKey) {
+        // ⌥⌘C: copy the focused tab's absolute path (VS Code macOS default).
+        // Matched by physical key: Option changes the typed character on macOS.
+        if (mod && event.code === "KeyC") {
+          event.preventDefault();
+          const target = fileTargetOf(focusedTabOf(state));
+          if (target) copyToClipboard(target.path);
+          return;
+        }
+        // ⌥⌘← / ⌥⌘→: previous / next tab, the alternate of ⇧⌘[ / ].
+        if (mod && (event.code === "ArrowLeft" || event.code === "ArrowRight")) {
+          event.preventDefault();
+          state.activateRelativeTab(event.code === "ArrowLeft" ? -1 : 1);
+          return;
+        }
         if (key === "o") {
           event.preventDefault();
           void state.openWorkspaceFileInteractive();
@@ -112,17 +165,26 @@ export function useGlobalShortcuts(): void {
       if (event.shiftKey) {
         if (key === "f") {
           event.preventDefault();
+          // ⇧⌘F over a single-line selection seeds the search field with it.
+          setPendingSearchSeed(selectionSeed());
           state.setSidebarView("search");
           return;
         }
+        if (key === "t") {
+          event.preventDefault();
+          void state.reopenClosedTab();
+          return;
+        }
+        if (event.code === "BracketLeft" || event.code === "BracketRight") {
+          event.preventDefault();
+          state.activateRelativeTab(event.code === "BracketLeft" ? -1 : 1);
+          return;
+        }
         if (key === "c") {
-          const tab = state.tabs.find((item) => item.id === state.activeTabId);
-          if (tab && (tab.target.kind === "file" || tab.target.kind === "git-diff" || tab.target.kind === "file-rev")) {
-            // Capture the path before the async import: narrowing does not survive
-            // the closure once TabTarget gained the pathless "file-diff" kind.
-            const path = tab.target.path;
+          const target = fileTargetOf(focusedTabOf(state));
+          if (target) {
             event.preventDefault();
-            void import("@/lib/ipc").then(({ copyText }) => copyText(path));
+            copyToClipboard(target.path);
           }
           return;
         }
@@ -186,7 +248,9 @@ export function useGlobalShortcuts(): void {
       }
       if (key === "w") {
         event.preventDefault();
-        if (state.activeTabId) state.closeTab(state.activeTabId);
+        // The focused split pane owns the close command.
+        const id = focusedTabIdOf(state);
+        if (id) state.closeTab(id);
         return;
       }
       if (key === "o") {
@@ -206,12 +270,13 @@ export function useGlobalShortcuts(): void {
         state.updateSettings({ theme: THEME_IDS[(index + 1) % THEME_IDS.length] });
         return;
       }
+      // ⌘1…⌘8: the Nth tab; ⌘9: the last tab (Safari, Chrome, VS Code).
       if (/^[1-9]$/.test(event.key)) {
         const tabs = state.tabs.filter((tab) => tab.workspaceId === state.activeWorkspaceId);
-        const tab = tabs[Number(event.key) - 1];
-        if (tab) {
+        const id = tabIdForDigit(tabs, Number(event.key));
+        if (id) {
           event.preventDefault();
-          state.activateTab(tab.id);
+          state.activateTab(id);
         }
         return;
       }
@@ -222,7 +287,17 @@ export function useGlobalShortcuts(): void {
       }
     };
 
+    // Releasing ⌃ commits the switcher. Registered here, not in the switcher
+    // component, so a very fast ⌃Tab tap (state rendered after the keyup)
+    // still commits instead of leaving the list open.
+    const keyUpHandler = (event: KeyboardEvent) => {
+      if (event.key === "Control") commitTabSwitcher();
+    };
     window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
+    window.addEventListener("keyup", keyUpHandler);
+    return () => {
+      window.removeEventListener("keydown", handler);
+      window.removeEventListener("keyup", keyUpHandler);
+    };
   }, []);
 }

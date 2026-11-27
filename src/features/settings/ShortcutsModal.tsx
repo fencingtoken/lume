@@ -1,11 +1,17 @@
-import { memo } from "react";
+import { Fragment, memo } from "react";
 import { useAppStore } from "@/store/appStore";
 import { useT, type TKey } from "@/i18n";
 import { isMac } from "@/lib/platform";
 import { Modal } from "@/ui/Modal";
 import { Kbd } from "@/ui/Kbd";
 
-const GROUPS: { titleKey: TKey; items: { labelKey: TKey; keys: string }[] }[] = [
+type ShortcutItem = {
+  labelKey: TKey;
+  /** One chord, or several rendered as alternatives (e.g. the emacs line). */
+  keys: string | readonly string[];
+};
+
+const GROUPS: { titleKey: TKey; items: ShortcutItem[] }[] = [
   {
     titleKey: "shortcut.navigation",
     items: [
@@ -14,7 +20,7 @@ const GROUPS: { titleKey: TKey; items: { labelKey: TKey; keys: string }[] }[] = 
       { labelKey: "shortcut.search", keys: "mod+shift+f" },
       { labelKey: "shortcut.find", keys: "mod+f" },
       { labelKey: "shortcut.save", keys: "mod+s" },
-      { labelKey: "shortcut.goToLine", keys: "mod+g" },
+      { labelKey: "shortcut.goToLine", keys: "ctrl+g" },
       { labelKey: "code.hover.openDefinition", keys: "mod+click" },
       { labelKey: "shortcut.definitionPreview", keys: "mod+hover" },
       { labelKey: "viewer.findReferences", keys: "shift+f12" },
@@ -23,15 +29,36 @@ const GROUPS: { titleKey: TKey; items: { labelKey: TKey; keys: string }[] }[] = 
       // VS Code defaults; they match the global and editor keymaps.
       { labelKey: "cmd.goBack", keys: isMac ? "ctrl+-" : "alt+left" },
       { labelKey: "cmd.goForward", keys: isMac ? "ctrl+shift+-" : "alt+right" },
+      { labelKey: "shortcut.nextSearchResult", keys: "f4" },
+      { labelKey: "shortcut.prevSearchResult", keys: "shift+f4" },
     ],
   },
   {
     titleKey: "shortcut.tabs",
     items: [
       { labelKey: "shortcut.closeTab", keys: "mod+w" },
+      { labelKey: "shortcut.reopenTab", keys: "mod+shift+t" },
       { labelKey: "shortcut.nextTab", keys: "ctrl+tab" },
       { labelKey: "shortcut.prevTab", keys: "ctrl+shift+tab" },
+      { labelKey: "shortcut.nextTabAlt", keys: "mod+shift+]" },
+      { labelKey: "shortcut.prevTabAlt", keys: "mod+shift+[" },
+      { labelKey: "shortcut.tabByIndex", keys: "mod+1" },
+      { labelKey: "shortcut.lastTab", keys: "mod+9" },
       { labelKey: "shortcut.copyPath", keys: "mod+shift+c" },
+      { labelKey: "shortcut.copyRelativePath", keys: "mod+alt+shift+c" },
+    ],
+  },
+  {
+    titleKey: "shortcut.files",
+    items: [
+      { labelKey: "shortcut.treeRename", keys: "enter" },
+      { labelKey: "shortcut.treeRenameAlt", keys: "f2" },
+      { labelKey: "shortcut.treeOpen", keys: "mod+down" },
+      { labelKey: "shortcut.treePreview", keys: "space" },
+      { labelKey: "shortcut.treeDelete", keys: "mod+backspace" },
+      { labelKey: "shortcut.treeReveal", keys: "mod+alt+r" },
+      { labelKey: "shortcut.treeCopyPath", keys: "mod+alt+c" },
+      { labelKey: "shortcut.treeCopyRelativePath", keys: "mod+alt+shift+c" },
     ],
   },
   {
@@ -39,15 +66,47 @@ const GROUPS: { titleKey: TKey; items: { labelKey: TKey; keys: string }[] }[] = 
     items: [
       { labelKey: "shortcut.addCursor", keys: "alt+click" },
       { labelKey: "shortcut.selectNextOccurrence", keys: "mod+d" },
-      { labelKey: "shortcut.splitSelectionLines", keys: "mod+shift+l" },
+      { labelKey: "shortcut.selectAllOccurrences", keys: "mod+shift+l" },
+      { labelKey: "shortcut.splitSelectionLines", keys: "shift+alt+i" },
       { labelKey: "shortcut.addCursorAbove", keys: "mod+alt+up" },
       { labelKey: "shortcut.addCursorBelow", keys: "mod+alt+down" },
+    ],
+  },
+  {
+    // macOS editor habits shared by the code viewer and both Markdown edit
+    // styles (VS Code / Xcode / Sublime). Go to Line moved to Ctrl+G so
+    // Cmd+G can be Find Next, as on Xcode.
+    titleKey: "shortcut.editor",
+    items: [
+      { labelKey: "shortcut.useSelectionForFind", keys: "mod+e" },
+      { labelKey: "shortcut.findNext", keys: "mod+g" },
+      { labelKey: "shortcut.findPrev", keys: "shift+mod+g" },
+      { labelKey: "shortcut.replaceFind", keys: "mod+alt+f" },
+      { labelKey: "shortcut.toggleComment", keys: "mod+/" },
+      { labelKey: "shortcut.selectLine", keys: "mod+l" },
+      { labelKey: "shortcut.moveLineUp", keys: "alt+up" },
+      { labelKey: "shortcut.moveLineDown", keys: "alt+down" },
+      { labelKey: "shortcut.copyLineUp", keys: "shift+alt+up" },
+      { labelKey: "shortcut.copyLineDown", keys: "shift+alt+down" },
+      { labelKey: "shortcut.deleteLine", keys: "shift+mod+k" },
+      { labelKey: "shortcut.insertLineBelow", keys: "mod+enter" },
+      { labelKey: "shortcut.insertLineAbove", keys: "shift+mod+enter" },
+      { labelKey: "shortcut.indentLine", keys: "mod+]" },
+      { labelKey: "shortcut.outdentLine", keys: "mod+[" },
+      { labelKey: "shortcut.deleteWordBackward", keys: "alt+backspace" },
+      { labelKey: "shortcut.deleteToLineStart", keys: "mod+backspace" },
+      { labelKey: "shortcut.emacsBindings", keys: ["ctrl+a", "ctrl+e", "ctrl+k", "ctrl+d"] },
+      { labelKey: "shortcut.smartHome", keys: "mod+left" },
+      { labelKey: "shortcut.lineEnd", keys: "mod+right" },
+      { labelKey: "shortcut.docStart", keys: "mod+up" },
+      { labelKey: "shortcut.docEnd", keys: "mod+down" },
     ],
   },
   {
     titleKey: "shortcut.view",
     items: [
       { labelKey: "shortcut.sidebar", keys: "mod+b" },
+      { labelKey: "shortcut.terminal", keys: "ctrl+`" },
       { labelKey: "shortcut.toggleOutline", keys: "mod+shift+u" },
       { labelKey: "blame.toggle", keys: "mod+alt+a" },
       { labelKey: "shortcut.zoomIn", keys: "mod+=" },
@@ -61,6 +120,25 @@ const GROUPS: { titleKey: TKey; items: { labelKey: TKey; keys: string }[] }[] = 
     ],
   },
 ];
+
+/**
+ * One keystroke as platform glyphs, or several alternatives separated by a
+ * slash. Each chord is formatted separately: the formatter only understands a
+ * single "ctrl+x" spec, so a joined string would render as raw "CTRL".
+ */
+function ShortcutKeys({ keys }: { keys: ShortcutItem["keys"] }) {
+  const chords = typeof keys === "string" ? [keys] : keys;
+  return (
+    <span className="shortcuts__keys" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+      {chords.map((chord, index) => (
+        <Fragment key={chord}>
+          {index > 0 ? <span aria-hidden="true">/</span> : null}
+          <Kbd keys={chord} />
+        </Fragment>
+      ))}
+    </span>
+  );
+}
 
 export const ShortcutsModal = memo(function ShortcutsModal() {
   const t = useT();
@@ -76,7 +154,7 @@ export const ShortcutsModal = memo(function ShortcutsModal() {
             {group.items.map((item) => (
               <div className="shortcuts__row" key={item.labelKey}>
                 <span>{t(item.labelKey)}</span>
-                <Kbd keys={item.keys} />
+                <ShortcutKeys keys={item.keys} />
               </div>
             ))}
           </section>

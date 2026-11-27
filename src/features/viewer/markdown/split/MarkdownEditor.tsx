@@ -9,14 +9,16 @@ import {
   lineNumbers,
 } from "@codemirror/view";
 import { bracketMatching, foldGutter } from "@codemirror/language";
-import { defaultKeymap, history, historyKeymap, indentWithTab, redo, undo } from "@codemirror/commands";
-import { openSearchPanel, search } from "@codemirror/search";
+import { defaultKeymap, historyKeymap, redo, undo } from "@codemirror/commands";
+
 import {
   codeHighlightExtension,
   codeTheme,
   multiCursorExtensions,
   loadLanguageForPath,
 } from "@/features/viewer/code/editor";
+import { editingHabits, searchHabits, wordHistory } from "@/features/viewer/code/editorKeys";
+import { htmlCommentFallback } from "@/features/viewer/code/editorHabits";
 import { changeMarksExtension, setChangeMarks } from "@/features/viewer/code/changeMarks";
 import type { LineHunk } from "@/features/viewer/code/changeDiff";
 import { useT } from "@/i18n";
@@ -125,22 +127,13 @@ export function MarkdownEditor({
         // Feature keymaps (lists, tables, formatting) come before the defaults.
         compartments.features.of(extensions ?? []),
         multiCursorExtensions,
-        history(),
-        search({ top: true }),
-        EditorState.phrases.of({
-          Find: t("viewer.find"),
-          Replace: t("viewer.replace"),
-          next: t("viewer.next"),
-          previous: t("viewer.previous"),
-          all: t("viewer.findAll"),
-          "match case": t("viewer.matchCase"),
-          regexp: t("viewer.regexp"),
-          "by word": t("viewer.byWord"),
-          replace: t("viewer.replace"),
-          "replace all": t("viewer.replaceAll"),
-          close: t("common.close"),
-          "current match": t("viewer.currentMatch"),
-        }),
+        // Same find/line/input habits as the code viewer. Markdown keeps its
+        // Cmd+B/I/E/K formatting keys (feature slot, higher precedence), so
+        // Cmd+E stays inline code here instead of Use Selection for Find.
+        searchHabits({ t, useSelectionFind: false }),
+        editingHabits({ path: filePath, text: initialText }),
+        htmlCommentFallback(),
+        wordHistory(),
         codeHighlightExtension,
         highlightActiveLine(),
         highlightActiveLineGutter(),
@@ -152,6 +145,8 @@ export function MarkdownEditor({
           spellcheck: "false",
           autocorrect: "off",
           autocapitalize: "off",
+          // Read-only Markdown keeps find (Cmd+F) reachable.
+          ...(editable ? {} : { tabindex: "0" }),
         }),
         EditorView.updateListener.of((update) => {
           if (update.docChanged) onChangeRef.current(update.state.doc.toString());
@@ -164,16 +159,8 @@ export function MarkdownEditor({
               return true;
             },
           },
-          {
-            key: "Mod-f",
-            run: (view) => {
-              openSearchPanel(view);
-              return true;
-            },
-          },
           ...historyKeymap,
           ...defaultKeymap,
-          indentWithTab,
         ]),
       ],
     });

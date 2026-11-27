@@ -43,6 +43,27 @@ test("a Lume write the tab does not show yet is own-stale (reload quietly)", () 
   assert.equal(classifyWatchedChange(undefined, w(1000, 12), [w(1000, 12)]).verdict, "own-stale");
 });
 
+test("consecutive saves: the first save's probe matches even with the second recorded", () => {
+  // Three writes, oldest first. A batch for save 1 while save 2 or 3 is already
+  // recorded is still Lume's own: the tab shows a newer own version.
+  const writes = [w(1000, 10), w(1010, 12), w(1020, 14)];
+  assert.equal(classifyWatchedChange(1020, w(1000, 10), writes).verdict, "own");
+  assert.equal(classifyWatchedChange(1020, w(1010, 12), writes).verdict, "own");
+  assert.equal(classifyWatchedChange(1020, w(1020, 14), writes).verdict, "own");
+  // The disk is an unrelated version: another program really did step in.
+  assert.equal(classifyWatchedChange(1020, w(1015, 11), writes).verdict, "external");
+});
+
+test("an external edit then an immediate save: the save's own write wins", () => {
+  // The outside tool wrote E; Lume overwrote it with S. The watcher probes S.
+  const save = w(2000, 16);
+  assert.equal(classifyWatchedChange(2000, save, [save]).verdict, "own");
+  // The outside batch arrives after: disk is Lume's newer version.
+  assert.equal(classifyWatchedChange(2000, save, [w(1500, 9), save]).verdict, "own");
+  // If the outside write landed after the save, the tab is behind the disk.
+  assert.equal(classifyWatchedChange(2000, w(2500, 7), [save]).verdict, "external");
+});
+
 test("own-write records expire, and sooner once a batch matched them", async () => {
   const path = "/tmp/unit-own-write/a.txt";
   const start = 1_000_000;

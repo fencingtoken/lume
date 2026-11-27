@@ -16,7 +16,7 @@ export const zh: Record<keyof typeof en, string> = {
   "search.truncated": "仅显示前 {n} 条结果",
   "search.error": "搜索失败",
   "search.fileNameTitle": "跳转到文件",
-  "search.fileNamePlaceholder": "按文件名搜索…",
+  "search.fileNamePlaceholder": "搜索文件、:行号、@符号…",
   "search.noFiles": "没有匹配的文件",
   "search.recentFiles": "最近文件",
   "search.resultsInFile": "{n} 处匹配",

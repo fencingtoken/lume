@@ -178,14 +178,59 @@ function trackOwnWrite<T>(paths: readonly string[], work: () => Promise<T>, reco
   return run;
 }
 
+/** Paths per probe; the native command caps one fs_stat call at 256. */
+const STAT_CHUNK = 256;
+
 /** Record the current mtime/size of paths Lume just changed without a WriteResult. */
 async function noteOwnStats(paths: readonly string[]): Promise<void> {
-  if (paths.length === 0) return;
-  const stats = await invoke<(FileStat | null)[]>("fs_stat", { paths });
-  paths.forEach((path, index) => {
-    const stat = stats[index];
-    if (stat) noteOwnWrite(path, stat);
-  });
+  for (let start = 0; start < paths.length; start += STAT_CHUNK) {
+    const chunk = paths.slice(start, start + STAT_CHUNK);
+    const stats = await invoke<(FileStat | null)[]>("fs_stat", { paths: chunk });
+    chunk.forEach((path, index) => {
+      const stat = stats[index];
+      if (stat) noteOwnWrite(path, stat);
+    });
+  }
+}
+
+/** Files a folder Git discard may restore; a watcher batch probes open tabs only. */
+const DISCARD_FILE_CAP = 1024;
+
+/** Every file below a discarded folder prefix, depth first (capped). */
+async function collectFolderFiles(workspacePath: string, relPath: string, out: string[]): Promise<void> {
+  if (out.length >= DISCARD_FILE_CAP) return;
+  let nodes: FileNode[];
+  try {
+    nodes = await invoke<FileNode[]>("fs_list_dir", { workspacePath, relPath, ignore: [], showIgnored: true });
+  } catch {
+    // Missing or unreadable: the watcher has nothing to report either.
+    return;
+  }
+  for (const node of nodes) {
+    if (out.length >= DISCARD_FILE_CAP) return;
+    if (node.kind === "file") out.push(node.path);
+    else await collectFolderFiles(workspacePath, node.relPath, out);
+  }
+}
+
+/**
+ * Paths whose post-discard mtime/size Lume must remember. Git discard takes
+ * file paths or folder prefixes, while the watcher reports the restored files
+ * themselves: a discarded folder is expanded, so a tab below it still matches
+ * its own write. Requested paths stay in the list for pending coverage.
+ */
+async function discardOwnWriteTargets(workspacePath: string, paths: readonly string[]): Promise<string[]> {
+  if (paths.length === 0) return [];
+  const files = paths.map((rel) => joinPath(workspacePath, rel));
+  const stats = await invoke<(FileStat | null)[]>("fs_stat", { paths: files }).catch(() =>
+    files.map(() => null),
+  );
+  const extra: string[] = [];
+  for (let index = 0; index < paths.length; index += 1) {
+    // A folder has no stat entry of its own (missing paths answer null too).
+    if (!stats[index]) await collectFolderFiles(workspacePath, paths[index], extra);
+  }
+  return [...new Set([...files, ...extra])].slice(0, DISCARD_FILE_CAP + files.length);
 }
 
 /** Result of the native `cli_install` / `cli_uninstall` commands (src-tauri/src/app/cli_install.rs). */
@@ -493,10 +538,11 @@ export const api = {
    * Restore tracked worktree changes from the index. Untracked files are only
    * deleted when the caller explicitly confirms it (includeUntracked).
    */
-  gitDiscard: (workspacePath: string, paths: string[], includeUntracked: boolean) => {
+  gitDiscard: async (workspacePath: string, paths: string[], includeUntracked: boolean) => {
     // Restored files are Lume's write: open tabs reload, but without the
-    // "changed outside" notice. Folder prefixes are not expanded.
-    const files = paths.map((rel) => joinPath(workspacePath, rel));
+    // "changed outside" notice. Folder prefixes are expanded so every restored
+    // file carries that record, whichever tab below the folder is open.
+    const files = await discardOwnWriteTargets(workspacePath, paths);
     return trackOwnWrite(
       files,
       () => invoke<number>("git_discard", { workspacePath, paths, includeUntracked }),

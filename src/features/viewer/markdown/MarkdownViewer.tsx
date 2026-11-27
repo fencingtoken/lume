@@ -35,6 +35,7 @@ import { EditorView } from "@codemirror/view";
 import { openSearchPanel } from "@codemirror/search";
 import { codeFontStack } from "@/features/viewer/code/editor";
 import { useDraftPersistence, useFileSave } from "@/features/viewer/code/useFileSave";
+import { fileEol, serializeEol } from "@/features/viewer/code/editorHabits";
 import { readClipboard, viewerMenuItems } from "@/features/viewer/code/contextMenu";
 import { formatTime } from "@/lib/format";
 import { useAppStore } from "@/store/appStore";
@@ -209,6 +210,17 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
   const pendingScrollTopRef = useRef<number | null>(null);
   const linkTimer = useRef<number | null>(null);
   const restoredRef = useRef<string | null>(null);
+  // An outline click or in-document heading link makes its heading active; the
+  // scroll tracker would otherwise flash the headings a long jump passes and
+  // leave the outline highlight behind while the document animates. The hold
+  // ends when the tracker reaches the target, on user scroll input, or after a
+  // safety delay.
+  const jumpHeadingRef = useRef<string | null>(null);
+  const jumpTopRef = useRef<number | null>(null);
+  const jumpLandedRef = useRef(false);
+  const jumpHoldTimerRef = useRef<number | null>(null);
+  // The editor stores LF internally; remember the file's EOL so saves keep it.
+  const eolRef = useRef<"\n" | "\r\n">("\n");
 
   // Load -------------------------------------------------------------------
   useEffect(() => {
@@ -225,6 +237,7 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
       const initialText = typeof storedDraft === "string" ? storedDraft : prefetched.content;
       latestTextRef.current = initialText;
       contentRef.current = prefetched.content;
+      eolRef.current = fileEol(prefetched.content ?? "");
       if (typeof storedDraft !== "string" && typeof prefetched.content === "string") {
         setReloadPlan(
           takeMarkdownPlan(tab.id, reloadTokenRef.current, prefetched.content, isOwnWrite(prefetched.mtime, mountSavedMtimeRef.current, tab)),
@@ -251,6 +264,7 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
         const initialText = typeof storedDraft === "string" ? storedDraft : file.content;
         latestTextRef.current = initialText;
         contentRef.current = file.content;
+        eolRef.current = fileEol(file.content);
         if (typeof storedDraft !== "string") {
           setReloadPlan(takeMarkdownPlan(tab.id, reloadTokenRef.current, file.content, isOwnWrite(file.mtime, mountSavedMtimeRef.current, tab)));
         }
@@ -301,6 +315,7 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
       setEditorText(file.content ?? "");
       latestTextRef.current = file.content ?? "";
       contentRef.current = file.content ?? "";
+      eolRef.current = fileEol(file.content ?? "");
       setEditorEpoch((value) => value + 1);
       draft.cancel();
     },
@@ -311,7 +326,10 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
     tab,
     path: filePath,
     initialMtime: tab.savedMtime ?? (load.status === "ready" ? load.file.mtime : undefined),
-    getText: () => latestTextRef.current ?? contentRef.current,
+    getText: () => {
+      const text = latestTextRef.current ?? contentRef.current;
+      return text === null ? null : serializeEol(text, eolRef.current);
+    },
     onReload: handleReloaded,
   });
 
@@ -582,6 +600,18 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
     modeRef.current = mode;
   }, [mode]);
 
+  const clearJumpHold = useCallback(() => {
+    jumpHeadingRef.current = null;
+    jumpTopRef.current = null;
+    jumpLandedRef.current = false;
+    if (jumpHoldTimerRef.current !== null) {
+      window.clearTimeout(jumpHoldTimerRef.current);
+      jumpHoldTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => clearJumpHold, [clearJumpHold]);
+
   const scrollToHeadingLocal = useCallback(
     (id: string) => {
       // Edit/Split: jump in the editor (Split's preview follows by sync).
@@ -599,22 +629,37 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
       const target = findAnchorTarget(container, id);
       if (!target) return;
       const heading = target.dataset.heading;
-      if (heading) useOutlineStore.getState().setActiveId(heading);
+      if (heading) {
+        jumpHeadingRef.current = heading;
+        useOutlineStore.getState().setActiveId(heading);
+        if (jumpHoldTimerRef.current !== null) window.clearTimeout(jumpHoldTimerRef.current);
+        // Safety net for a jump whose landing scroll event never arrives.
+        jumpHoldTimerRef.current = window.setTimeout(clearJumpHold, 3000);
+      }
       const top =
         target.getBoundingClientRect().top -
         container.getBoundingClientRect().top +
         container.scrollTop -
         24;
+      const maxTop = Math.max(0, container.scrollHeight - container.clientHeight);
+      const destination = Math.min(Math.max(0, top), maxTop);
+      // A far jump (an outline row, a deep heading link) is thousands of pixels:
+      // animating it reads as a long blank scroll and walks the highlight
+      // through every heading on the way. Jump directly, like a search hit;
+      // short hops keep the smooth motion.
+      const far = Math.abs(destination - container.scrollTop) > container.clientHeight * 1.5;
+      jumpTopRef.current = destination;
+      jumpLandedRef.current = false;
       container.scrollTo({
-        top: Math.max(0, top),
-        behavior: reduceMotion ? "auto" : "smooth",
+        top: destination,
+        behavior: reduceMotion || far ? "auto" : "smooth",
       });
       target.classList.add("is-target");
       // The flash (--motion-heading-target) owns its length; drop the class
       // when it ends. Reduced motion: "none"/instant, so it goes at once.
       void waitForAnimations(target, { timeoutMs: MOTION.fast }).then(() => target.classList.remove("is-target"));
     },
-    [reduceMotion],
+    [reduceMotion, clearJumpHold],
   );
 
   const scrollToHeadingLocalRef = useRef(scrollToHeadingLocal);
@@ -874,7 +919,27 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
       }
       if (atBottom) current = headings[headings.length - 1];
       const id = current?.dataset.heading ?? null;
-      if (id && useOutlineStore.getState().activeId !== id) {
+      if (!id) return;
+      // An outline click or heading link owns the highlight until the document
+      // lands on that heading; otherwise a long jump flashes every heading it
+      // passes and leaves the outline highlight behind.
+      const jumpTo = jumpHeadingRef.current;
+      const jumpLanding = jumpTopRef.current;
+      if (jumpTo !== null && jumpLanding !== null) {
+        if (!jumpLandedRef.current && Math.abs(container.scrollTop - jumpLanding) <= 2) {
+          jumpLandedRef.current = true;
+        }
+        if (jumpLandedRef.current && Math.abs(container.scrollTop - jumpLanding) > 2) {
+          // Moved away after landing (a reader scroll or another jump): the
+          // document position owns the highlight again.
+          clearJumpHold();
+        } else if (!jumpLandedRef.current || id !== jumpTo) {
+          // Still travelling, or landed beside the row (rounding): the clicked
+          // row keeps the highlight instead of a heading near the viewport top.
+          return;
+        }
+      }
+      if (useOutlineStore.getState().activeId !== id) {
         useOutlineStore.getState().setActiveId(id);
       }
     };
@@ -886,15 +951,25 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
       rootMargin: "-64px 0px -62% 0px",
       threshold: [0, 1],
     });
+    // A reader scrolling inside the document takes the highlight back at once.
+    const releaseJump = () => clearJumpHold();
     headings.forEach((heading) => observer.observe(heading));
     container.addEventListener("scroll", schedule, { passive: true });
+    container.addEventListener("wheel", releaseJump, { passive: true });
+    container.addEventListener("touchstart", releaseJump, { passive: true });
+    container.addEventListener("pointerdown", releaseJump);
+    container.addEventListener("keydown", releaseJump);
     schedule();
     return () => {
       observer.disconnect();
       container.removeEventListener("scroll", schedule);
+      container.removeEventListener("wheel", releaseJump);
+      container.removeEventListener("touchstart", releaseJump);
+      container.removeEventListener("pointerdown", releaseJump);
+      container.removeEventListener("keydown", releaseJump);
       if (frame) cancelAnimationFrame(frame);
     };
-  }, [active, rendered, mode, contentNode]);
+  }, [active, rendered, mode, contentNode, clearJumpHold]);
 
   // Mermaid ---------------------------------------------------------------
   useEffect(() => {

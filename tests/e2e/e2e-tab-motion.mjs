@@ -5,8 +5,12 @@
 // FLIP, drag make-way, indicator slide, kept-label crossfade, split pane
 // enter/exit). Reduced motion draws none of it.
 //
+// The drag cases drive page.mouse like a reader would: the gesture is pointer
+// driven (pointerdown/move/up), not HTML5 drag and drop, so Chromium and
+// WebKit exercise the same path the desktop WKWebView runs.
+//
 // Run with a dev server: LUME_URL=http://127.0.0.1:5189 node tests/e2e/e2e-tab-motion.mjs
-import { animationsDone, baseUrl, getBrowser, quiet, until, gotoApp } from "./harness.mjs";
+import { animationsDone, baseUrl, frames, getBrowser, quiet, until, gotoApp } from "./harness.mjs";
 
 const ATLAS = "/Users/demo/atlas";
 const results = [];
@@ -62,6 +66,70 @@ const tabBox = (id) =>
     return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
   }, id);
 
+const trackBox = () =>
+  page.evaluate(() => {
+    const rect = document.querySelector(".tabbar__track").getBoundingClientRect();
+    return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
+  });
+
+/**
+ * A real pointer drag: page.mouse down, a path of moves, release. The pause
+ * between steps is deliberate pacing — the gesture must span frames like a
+ * reader's hand so the make-way animation and auto-scroll are under test.
+ */
+async function pointerDrag(from, to, { steps = 14, pause = 10 } = {}) {
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  for (let index = 1; index <= steps; index += 1) {
+    await page.mouse.move(from.x + ((to.x - from.x) * index) / steps, from.y + ((to.y - from.y) * index) / steps);
+    await page.waitForTimeout(pause);
+  }
+}
+
+const dragState = () =>
+  page.evaluate(() => {
+    const track = document.querySelector(".tabbar__track");
+    const tabs = Array.from(track.querySelectorAll(":scope > [data-tab-id]"));
+    const offset = (tab) => (tab.style.translate || "").split(" ").map((value) => parseFloat(value) || 0);
+    return {
+      reordering: track.classList.contains("is-reordering"),
+      dragging: track.classList.contains("is-dragging"),
+      shifted: tabs.filter((tab) => offset(tab).some((value) => Math.abs(value) > 0.5)).length,
+      vertical: tabs.filter((tab) => Math.abs(offset(tab)[1] ?? 0) > 0.5).length,
+      source: document.querySelector(".tabbar__tab.is-drag-source")?.dataset.tabId ?? null,
+      userSelect: getComputedStyle(track).userSelect,
+      tooltips: tabs.filter((tab) => tab.hasAttribute("title")).length,
+      draggable: tabs.filter((tab) => tab.hasAttribute("draggable")).length,
+      order: tabs.map((tab) => tab.dataset.tabId),
+    };
+  });
+
+/**
+ * Watches the tab's own CSS transitions from the next frame on, so the cancel
+ * case can prove the dragged tab slides home instead of jumping.
+ */
+async function watchSlideBack(tabId) {
+  await page.evaluate((id) => {
+    window.__tabSlideBack = false;
+    const deadline = performance.now() + 1500;
+    const tick = () => {
+      const tab = Array.from(document.querySelectorAll(".tabbar__tab")).find((item) => item.dataset.tabId === id);
+      const sliding = tab?.getAnimations().some((animation) => animation.transitionProperty === "translate");
+      if (sliding) window.__tabSlideBack = true;
+      else if (performance.now() < deadline) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }, tabId);
+}
+
+/** Resolves when the bar has no drag classes or offsets left. */
+async function dragSettled(label) {
+  await until(async () => {
+    const settled = await dragState();
+    assert(!settled.reordering && !settled.dragging && settled.shifted === 0, label + ": " + JSON.stringify(settled));
+  }, { timeout: 2000 });
+}
+
 await step("close: the store drops the tab at once; a ghost fades while neighbours FLIP", async () => {
   await setup();
   const before = await ids();
@@ -109,57 +177,212 @@ await step("close: the store drops the tab at once; a ghost fades while neighbou
   await until(async () => assert((await page.locator(".tabbar__ghost").count()) === 0, "ghost left behind"), { timeout: 1000 });
 });
 
-await step("drag reorder: neighbours make way, the drop commits once and settles", async () => {
+await step("drag reorder: a real pointer drag follows, makes way and commits once", async () => {
+  await setup();
+  const before = await ids();
+  await activate(before[2]);
+  await animationsDone(page);
+  // Performance: the gesture may only write transforms that changed; the
+  // long-task timeline records any frame the drag blocked (WebKit has none).
+  await page.evaluate(() => {
+    window.__longTasks = [];
+    window.__longTaskObserver = null;
+    try {
+      const observer = new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) window.__longTasks.push(Math.round(entry.duration));
+      });
+      observer.observe({ type: "longtask", buffered: false });
+      window.__longTaskObserver = observer;
+    } catch {
+      // No long-task timeline on this engine: the assertion below is skipped.
+    }
+  });
+  const from = await tabBox(before[2]);
+  const to = await tabBox(before[4]);
+  const end = { x: to.x + 21, y: to.y };
+  const halfX = from.x + (end.x - from.x) / 2;
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  for (let index = 1; index <= 7; index += 1) await page.mouse.move(from.x + ((halfX - from.x) * index) / 7, from.y);
+  const mid = await dragState();
+  const half = await page.evaluate(
+    (id) => parseFloat(Array.from(document.querySelectorAll(".tabbar__tab")).find((item) => item.dataset.tabId === id).style.translate) || 0,
+    before[2],
+  );
+  for (let index = 1; index <= 7; index += 1) await page.mouse.move(halfX + ((end.x - halfX) * index) / 7, end.y);
+  const during = await dragState();
+  const followed = await page.evaluate(
+    (id) => parseFloat(Array.from(document.querySelectorAll(".tabbar__tab")).find((item) => item.dataset.tabId === id).style.translate) || 0,
+    before[2],
+  );
+  assert(mid.reordering && mid.dragging, "pointer moves past the threshold did not start a drag: " + JSON.stringify(mid));
+  assert(mid.source === before[2], "the wrong tab is dragged: " + mid.source);
+  assert(mid.shifted >= 2, "neighbours did not make way: " + JSON.stringify(mid));
+  assert(mid.userSelect === "none" && mid.tooltips === 0, "drag did not suppress text selection or tooltips: " + JSON.stringify(mid));
+  assert(mid.draggable === 0 && during.draggable === 0, "a tab still advertises HTML5 dragging: " + JSON.stringify(during));
+  // The dragged tab tracks the pointer one-for-one.
+  const travel = end.x - halfX;
+  assert(Math.abs(followed - half - travel) < 3, "the dragged tab does not follow the pointer: " + (followed - half) + "px for " + travel + "px");
+  await page.evaluate(async () => {
+    const { useAppStore } = await window.__store();
+    window.__orderCommits = 0;
+    window.__orderOff = useAppStore.subscribe((state, prev) => {
+      if (state.tabs.map((item) => item.id).join() !== prev.tabs.map((item) => item.id).join()) window.__orderCommits += 1;
+    });
+  });
+  await page.mouse.up();
+  const after = await until(async () => {
+    const list = await ids();
+    assert(list.indexOf(before[2]) === 4, "dropped at " + list.indexOf(before[2]) + " of " + JSON.stringify(list.map((id) => id.split("/").pop())));
+    return list;
+  }, { timeout: 2000 });
+  const commits = await page.evaluate(() => {
+    window.__orderOff?.();
+    return window.__orderCommits;
+  });
+  assert(commits === 1, "the drop changed the tab order " + commits + " times");
+  // Let the long-task observer deliver the entries queued for this gesture.
+  await frames(page, 2);
+  const perf = await page.evaluate(() => {
+    window.__longTaskObserver?.disconnect();
+    return { supported: Boolean(window.__longTaskObserver), tasks: window.__longTasks ?? [] };
+  });
+  const worst = perf.tasks.length ? Math.max(...perf.tasks) : 0;
+  assert(!perf.supported || worst < 120, "the drag blocked a frame for " + worst + " ms: " + JSON.stringify(perf.tasks));
+  console.log("INFO drag long tasks: " + JSON.stringify(perf));
+  await dragSettled("the drag state survived the drop");
+});
+
+await step("drag threshold: a press with a few pixels of tremor is still a click", async () => {
+  await setup();
+  const before = await ids();
+  await activate(before[2]);
+  await animationsDone(page);
+  const target = await tabBox(before[5]);
+  await page.mouse.move(target.x, target.y);
+  await page.mouse.down();
+  for (const [dx, dy] of [[1, 0], [2, 1], [0, 2]]) await page.mouse.move(target.x + dx, target.y + dy);
+  const during = await dragState();
+  assert(!during.reordering && !during.dragging, "a 2px tremor started a drag: " + JSON.stringify(during));
+  await page.mouse.up();
+  const active = await until(
+    async () => {
+      const current = await page.evaluate(async () => (await window.__store()).useAppStore.getState().activeTabId);
+      assert(current === before[5], "a press within the threshold no longer selects its tab (active " + current + ")");
+      return current;
+    },
+    { timeout: 2000 },
+  );
+  assert(active === before[5], "a press within the threshold no longer selects its tab");
+  await until(async () => assert((await ids()).join() === before.join(), "a press within the threshold reordered the tabs"));
+  assert((await dragState()).shifted === 0, "a press within the threshold left drag offsets behind");
+});
+
+await step("drag cancel: Escape abandons the reorder and slides the tabs home", async () => {
   await setup();
   const before = await ids();
   await activate(before[2]);
   await animationsDone(page);
   const from = await tabBox(before[2]);
   const to = await tabBox(before[4]);
-  // Playwright's emulated drag sometimes ends with dragend and no drop even on
-  // an idle machine (2 of 6 tries), so the gesture goes in as DOM drag events:
-  // the same React handlers, delivered in a fixed order.
-  const during = await page.evaluate(({ id, from, to }) => {
+  await watchSlideBack(before[2]);
+  await pointerDrag(from, { x: to.x + 21, y: to.y });
+  const during = await dragState();
+  assert(during.reordering && during.shifted >= 2, "the drag did not start before Escape: " + JSON.stringify(during));
+  await page.keyboard.press("Escape");
+  const cancelled = await page.evaluate((id) => {
     const track = document.querySelector(".tabbar__track");
-    const tab = Array.from(track.querySelectorAll(":scope > [data-tab-id]")).find((item) => item.dataset.tabId === id);
-    const data = new DataTransfer();
-    const fire = (target, type, x) =>
-      target.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: from.y, dataTransfer: data }));
-    const over = (x) => fire(document.elementFromPoint(x, from.y) ?? track, "dragover", x);
-    window.__tabDrag = { tab, track, fire, over, data };
-    fire(tab, "dragstart", from.x);
-    for (let i = 1; i <= 12; i++) over(from.x + ((to.x + 20 - from.x) * i) / 12);
+    const tab = Array.from(document.querySelectorAll(".tabbar__tab")).find((item) => item.dataset.tabId === id);
     return {
       reordering: track.classList.contains("is-reordering"),
-      shifted: Array.from(track.querySelectorAll(":scope > [data-tab-id]")).filter((item) => item.style.translate).length,
+      dragging: track.classList.contains("is-dragging"),
+      inlineTransition: tab?.style.transition ?? null,
+      translate: tab?.style.translate ?? null,
     };
-  }, { id: before[2], from, to });
-  assert(during.reordering && during.shifted >= 2, "neighbours did not make way: " + JSON.stringify(during));
-  const drop = await page.evaluate(async ({ x, y }) => {
-    const { useAppStore } = await window.__store();
-    const { tab, track, fire, over } = window.__tabDrag;
-    let commits = 0;
-    const off = useAppStore.subscribe((state, prev) => {
-      if (state.tabs.map((item) => item.id).join() !== prev.tabs.map((item) => item.id).join()) commits++;
+  }, before[2]);
+  await page.mouse.up();
+  assert(cancelled.reordering && !cancelled.dragging, "Escape did not end the gesture cleanly: " + JSON.stringify(cancelled));
+  assert(cancelled.inlineTransition === "" && cancelled.translate === "", "Escape left the dragged tab pinned: " + JSON.stringify(cancelled));
+  assert((await ids()).join() === before.join(), "Escape still committed a reorder");
+  assert(await page.evaluate(() => window.__tabSlideBack), "the dragged tab did not animate home");
+  await dragSettled("the tabs did not slide home after Escape");
+  const home = await tabBox(before[2]);
+  assert(Math.abs(home.x - from.x) < 1.5, "the dragged tab did not return to its slot: " + (home.x - from.x) + "px off");
+});
+
+await step("wrap bar: a drag to the second row reorders across rows", async () => {
+  await setup(18);
+  await page.evaluate(async () => (await window.__store()).useAppStore.getState().updateSettings({ tabBarMode: "wrap" }));
+  await page.locator(".tabbar--wrap").waitFor();
+  await animationsDone(page);
+  const geometry = () =>
+    page.evaluate(() => {
+      const tabs = Array.from(document.querySelectorAll(".tabbar__track > [data-tab-id]"));
+      return tabs.map((tab) => {
+        const rect = tab.getBoundingClientRect();
+        return { id: tab.dataset.tabId, x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, top: Math.round(tab.offsetTop) };
+      });
     });
-    over(x);
-    fire(document.elementFromPoint(x, y) ?? track, "drop", x);
-    await Promise.resolve();
-    fire(tab, "dragend", x);
-    await Promise.resolve();
-    off();
-    return { commits, ids: Array.from(track.querySelectorAll(":scope > [data-tab-id]")).map((node) => node.dataset.tabId) };
-  }, { x: to.x + 21, y: from.y });
-  const after = drop.ids;
-  assert(after.indexOf(before[2]) === 4, "dropped at " + after.indexOf(before[2]) + " of " + JSON.stringify(after.map((id) => id.split("/").pop())));
-  assert(drop.commits === 1, "the drop changed the tab order " + drop.commits + " times");
-  await until(async () => {
-    const settled = await page.evaluate(() => ({
-      reordering: document.querySelector(".tabbar__track").classList.contains("is-reordering"),
-      shifted: Array.from(document.querySelectorAll(".tabbar__track > [data-tab-id]")).filter((item) => item.style.translate).length,
-    }));
-    assert(!settled.reordering && settled.shifted === 0, "drag offsets survived the drop: " + JSON.stringify(settled));
-  }, { timeout: 2000 });
+  const rows = [...new Set((await geometry()).map((item) => item.top))].sort((left, right) => left - right);
+  assert(rows.length >= 2, "18 tabs did not wrap into rows: " + JSON.stringify(rows));
+  const start = await geometry();
+  const source = start.filter((item) => item.top === rows[0])[0];
+  const secondRow = start.filter((item) => item.top === rows[1]);
+  const target = secondRow[secondRow.length - 1];
+  const before = await ids();
+  await pointerDrag({ x: source.x, y: source.y }, { x: target.x, y: target.y }, { steps: 16, pause: 12 });
+  const during = await dragState();
+  assert(during.reordering && during.vertical >= 1, "the second row did not make way in both axes: " + JSON.stringify(during));
+  await page.mouse.up();
+  const landed = await until(
+    async () => {
+      const list = await ids();
+      assert(list.join() !== before.join(), "the second-row drop did not reorder");
+      const item = (await geometry()).find((entry) => entry.id === source.id);
+      assert(item.top === rows[1], "the dragged tab did not land on the second row: " + JSON.stringify({ top: item.top, rows }));
+      return item;
+    },
+    { timeout: 2000 },
+  );
+  assert(landed.top === rows[1], "the dragged tab did not land on the second row");
+  await dragSettled("the wrap drag state survived the drop");
+});
+
+await step("drag auto-scroll: holding a tab at the end of the strip scrolls it", async () => {
+  await setup(30);
+  const box = await trackBox();
+  const before = await ids();
+  const first = await tabBox(before[0]);
+  await page.evaluate(() => {
+    document.querySelector(".tabbar__track").scrollLeft = 0;
+  });
+  await animationsDone(page);
+  await page.mouse.move(first.x, first.y);
+  await page.mouse.down();
+  await page.mouse.move(first.x + 24, first.y);
+  await page.mouse.move(box.right - 6, first.y);
+  await until(
+    async () => assert((await page.evaluate(() => document.querySelector(".tabbar__track").scrollLeft)) > 120, "the strip did not auto-scroll"),
+    { timeout: 2500 },
+  );
+  assert((await dragState()).reordering, "auto-scroll ran without a drag");
+  await page.mouse.up();
+  const index = await until(
+    async () => {
+      const list = await ids();
+      assert(list.indexOf(before[0]) > 0, "the auto-scrolled drop did not reorder (index " + list.indexOf(before[0]) + ")");
+      return list.indexOf(before[0]);
+    },
+    { timeout: 2000 },
+  );
+  assert(index > 0, "the auto-scrolled drop did not reorder");
+  const resting = await page.evaluate(() => document.querySelector(".tabbar__track").scrollLeft);
+  // Absence check: a glide runs at most --motion-tab-slide, so 300 ms is the
+  // window in which a still-running auto-scroll would show up.
+  await page.waitForTimeout(300);
+  const later = await page.evaluate(() => document.querySelector(".tabbar__track").scrollLeft);
+  assert(Math.abs(later - resting) < 2, "auto-scroll kept running after the drop: " + resting + " -> " + later);
+  await dragSettled("the auto-scroll drag state survived the drop");
 });
 
 await step("select: one indicator slides to the clicked tab, then hands the highlight back", async () => {
@@ -367,4 +590,3 @@ const failed = results.filter((result) => !result.ok);
 console.log("\n" + (results.length - failed.length) + "/" + results.length + " passed");
 if (errors.length) console.log("page errors:\n" + errors.slice(0, 5).join("\n"));
 process.exit(failed.length || errors.length ? 1 : 0);
-

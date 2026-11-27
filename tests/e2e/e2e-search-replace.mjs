@@ -114,8 +114,18 @@ async function replaceCurrent() {
   await page.locator(".search-replace-current").click();
 }
 
+// Replace All always opens the confirmation dialog (VS Code semantics), even
+// when no tab has unsaved edits; the dialog lists the dirty files that will be
+// skipped. Callers either confirm right away or assert on the dialog first.
 async function replaceAll() {
   await page.locator(".search-replace-all").click();
+}
+
+async function confirmReplaceAll() {
+  const dialog = page.locator(".search-confirm");
+  await dialog.waitFor({ timeout: 6000 });
+  await dialog.locator(".lm-btn--primary").click();
+  await dialog.waitFor({ state: "detached", timeout: 6000 });
 }
 
 function assert(condition, message) {
@@ -180,6 +190,7 @@ await step("replace all rewrites every occurrence and restores cleanly", async (
   await waitHits(3);
   await replaceWith("browsing");
   await replaceAll();
+  await confirmReplaceAll();
   const text = await toastText();
   assert(text.includes("Replaced 3"), "unexpected toast: " + text);
   const saved = await savedContent(COMPARE);

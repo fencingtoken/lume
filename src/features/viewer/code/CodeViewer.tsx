@@ -8,13 +8,14 @@ import { useT } from "@/i18n";
 import { copyText, openPath, revealPath } from "@/lib/ipc";
 import { useAppStore } from "@/store/appStore";
 import { Menu } from "@/ui/Menu";
-import { FindPanel } from "./FindPanel";
 import { useDraftPersistence, useFileSave } from "./useFileSave";
 import { viewerMenuItems } from "./contextMenu";
 import { goBack, goForward } from "@/features/navigation/navigation";
 import { JsonTree } from "./json/JsonTreeView";
 import { JsonErrorChip } from "./json/JsonErrorChip";
 import { clearLineAnchor, codeFontStack, lineFromHash, loadLanguageForPath } from "./editor";
+import { fileEol, serializeEol } from "./editorHabits";
+import { openFind as openFindPanel } from "./editorKeys";
 import {
   codeEditorExtensions,
   codeSymbolCard,
@@ -46,6 +47,12 @@ import { useCodeContextMenu } from "./hooks/useCodeContextMenu";
 import { useReferences } from "./hooks/useReferences";
 import { ReferencesPanel } from "./ReferencesPanel";
 import { restoreReading, useReadingPersistence } from "./hooks/useReadingPosition";
+import {
+  applyRestoredView,
+  restoreSelection,
+  useRestoredView,
+  useSessionViewState,
+} from "./hooks/useSessionViewState";
 import { recordEditorConfig, useEditorCompartmentSync } from "./hooks/useEditorCompartmentSync";
 import { isOwnWrite, takeReloadPlan, useReloadBase } from "./hooks/useChangeHighlight";
 import { setChangeMarks } from "./changeMarks";
@@ -86,6 +93,9 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
         : null,
     [revisionTarget?.rootPath, revisionTarget?.relPath, revisionTarget?.rev],
   );
+  // Path-keyed cursor/scroll/folds. A live line target (revealToken !== 0)
+  // still wins; a tab restored from the session restores its saved view.
+  const restoreView = useRestoredView(path, tab.revealToken, tab.target.kind === "file");
   // Captured for the one-time editor mount decision. Reading the live state
   // here would recreate the editor when a line target is consumed.
   const initialTargetLineRef = useRef(targetLine);
@@ -101,7 +111,6 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
   const [retryToken, setRetryToken] = useState(0);
   const [docVersion, setDocVersion] = useState(0);
   const [findOpen, setFindOpen] = useState(false);
-  const [findSeed, setFindSeed] = useState("");
   const [goLineOpen, setGoLineOpen] = useState(false);
   const [anchor, setAnchor] = useState<{ line: number; nonce: number } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -112,6 +121,8 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
   const anchorNonceRef = useRef(0);
   const suppressDirtyRef = useRef(false);
   const lastDocRef = useRef<string | null>(null);
+  // CodeMirror stores LF internally; remember the file's EOL for saving.
+  const eolRef = useRef<"\n" | "\r\n">("\n");
   // Filled by useCodeNavigation on every render; read by definition jumps.
   const revealAtRef = useRef<RevealAt>(() => {});
   const originAtRef = useRef<OriginAt>(() => null);
@@ -155,7 +166,8 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
     getText: () => {
       const view = viewRef.current;
       if (!view || !editableRef.current) return null;
-      return view.state.doc.toString();
+      // Keep the file's original line endings and trailing newline.
+      return serializeEol(view.state.doc.toString(), eolRef.current);
     },
     onReload: handleReloaded,
   });
@@ -197,6 +209,16 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
 
   useEditorUndoRedo(tab.id, viewRef, hostRef);
 
+  // Keep the path-keyed view (cursor, scroll, folds) current. Declared before
+  // the mount effect so its cleanup writes the final position while the view
+  // still exists.
+  useSessionViewState({
+    path,
+    enabled: tab.target.kind === "file",
+    viewRef,
+    docVersion,
+  });
+
   const blame = useCodeBlame(tab, workspace, setToast);
   const createBlameExtension = blame.createExtension;
 
@@ -231,20 +253,12 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
   });
 
   const openFind = useCallback(() => {
-    const view = viewRef.current;
-    let seed = "";
-    if (view) {
-      const selection = view.state.selection.main;
-      if (!selection.empty) {
-        const text = view.state.sliceDoc(selection.from, selection.to);
-        if (text.length > 0 && text.length <= 160 && !text.includes("\n")) seed = text;
-      }
-    }
     setJsonMode("editor");
-    setFindSeed(seed);
-    setFindOpen(true);
     setGoLineOpen(false);
-  }, []);
+    const view = viewRef.current;
+    if (view) openFindPanel(view);
+    setFindOpen(true);
+  }, [setJsonMode]);
 
   const openGoToLine = useCallback(() => {
     setJsonMode("editor");
@@ -307,7 +321,7 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
     // Cmd / Ctrl + hover card, for languages whose provider describes symbols.
     const symbolCard = providerRef.current?.hover
       ? codeSymbolCard({
-          path,
+            path,
           providerRef,
           open: (location, offset) =>
             navigateRef.current(locationCandidate(location), originAtRef.current(offset)),
@@ -320,6 +334,7 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
         })
       : [];
 
+    eolRef.current = fileEol(content.content);
     const initial = settingsRef.current;
     const storedDraft = useAppStore.getState().drafts[tab.id];
     const initialDoc = typeof storedDraft === "string" ? storedDraft : content.content;
@@ -327,34 +342,46 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
     const state = EditorState.create({
       doc: initialDoc,
       extensions: codeEditorExtensions({
-        compartments,
-        lineNumbers: initial.lineNumbers,
-        wordWrap: initial.wordWrap,
-        dark: modeRef.current === "dark",
-        editable,
-        ariaLabel: tab.title,
-        symbolCard,
-        blame: createBlameExtension(),
-        onDefinitionClick: (event, view) => definitionClickRef.current(event, view),
-        onDocChanged: (text) => onDocChangedRef.current(text),
-        onSave: () => void saveRef.current(),
-        onFind: openFind,
-        onGoToLine: openGoToLine,
-        onClosePanels: closePanels,
-        onFindReferences: () => findReferencesRef.current(),
-        onGoToImplementation: () => implementationAtCursorRef.current(),
-      }),
+          compartments,
+          lineNumbers: initial.lineNumbers,
+          wordWrap: initial.wordWrap,
+          dark: modeRef.current === "dark",
+          editable,
+          ariaLabel: tab.title,
+          path,
+          text: content.content,
+          t: (key, params) => tRef.current(key, params),
+          onFindPanelChange: setFindOpen,
+          symbolCard,
+          blame: createBlameExtension(),
+          onDefinitionClick: (event, view) => definitionClickRef.current(event, view),
+          onDocChanged: (text) => onDocChangedRef.current(text),
+          onSave: () => void saveRef.current(),
+          onGoToLine: openGoToLine,
+          onClosePanels: closePanels,
+          onFindReferences: () => findReferencesRef.current(),
+          onGoToImplementation: () => implementationAtCursorRef.current(),
+        }),
     });
 
     // A tab opened at a line (definition jump, search hit, #L42 link) paints
     // its first frame there instead of at line 1. The line-target effect then
     // adds the anchor flash without moving the scroll position.
-    const mountLine = initialTargetLineRef.current ?? lineFromHash(window.location.hash);
-    const hasLineTarget = mountLine != null;
+    //
+    // A restored tab is the other case: its persisted target line is stale
+    // (it was a jump from the previous session), so the saved cursor wins and
+    // the line is consumed below. A live target (revealToken !== 0) always wins.
+    const restore = restoreView;
+    const staleLineTarget = tab.target.kind === "file" && tab.revealToken === 0;
+    const requestedLine = staleLineTarget ? undefined : initialTargetLineRef.current;
+    const mountLine = restore ? restore.line : (requestedLine ?? lineFromHash(window.location.hash));
+    const hasLineTarget = mountLine != null && !restore;
     let mountState = state;
     let scrollTo: ReturnType<typeof lineTargetScroll> | undefined;
-    if (mountLine != null) {
-      const column = initialTargetLineRef.current != null ? initialTargetColumnRef.current : undefined;
+    if (restore) {
+      mountState = state.update({ selection: EditorSelection.create([restoreSelection(state, restore)]) }).state;
+    } else if (mountLine != null) {
+      const column = requestedLine != null ? initialTargetColumnRef.current : undefined;
       const { range } = lineTargetSelection(state, mountLine, column);
       mountState = state.update({ selection: EditorSelection.create([range]) }).state;
       scrollTo = lineTargetScroll(range);
@@ -381,7 +408,13 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
       view.dispatch({ effects: setChangeMarks.of(reloadPlan.hunks) });
     }
 
-    if (!hasLineTarget && !reloadPlan?.scrollTo) {
+    if (restore) {
+      // Drop the session's stale jump target so later mounts stay on the
+      // saved position; the reading map is only a fallback for old sessions
+      // that predate the path-keyed view state.
+      if (initialTargetLineRef.current != null) useAppStore.getState().consumeLineTarget(tab.id);
+      if (!reloadPlan?.scrollTo && !reloadPlan?.selection) applyRestoredView(view, restore);
+    } else if (!hasLineTarget && !reloadPlan?.scrollTo) {
       window.requestAnimationFrame(() => {
         if (viewRef.current === view) restoreReading(view, "reading:" + tab.id);
       });
@@ -414,11 +447,21 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
     tabId: tab.id,
     docVersion,
     revealToken: tab.revealToken,
-    targetLine,
+    // A restored tab reads its saved cursor instead of the session's old jump
+    // target; the mount effect already consumed that target.
+    targetLine: restoreView || (tab.target.kind === "file" && tab.revealToken === 0) ? undefined : targetLine,
     targetColumn,
     revealAt,
     jumpToLine,
   });
+
+  // A session-restored tab (revealToken 0) keeps a stale jump target from the
+  // last run; drop it so it cannot override the saved view on the next mount
+  // or ship back to the state file.
+  useEffect(() => {
+    if (tab.target.kind !== "file" || tab.revealToken !== 0 || tab.target.line === undefined) return;
+    useAppStore.getState().consumeLineTarget(tab.id);
+  }, [tab.id, tab.revealToken, tab.target]);
 
   // Fade the anchor hint out after a few seconds.
   useEffect(() => {
@@ -445,8 +488,6 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
     wordWrap: settings.wordWrap,
     mode,
   });
-
-  const getView = useCallback(() => viewRef.current, []);
 
   const openDefaultApp = useCallback(() => {
     if (path) void openPath(path);
@@ -605,15 +646,6 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
 
           {jsonFlavor && jsonState.status === "invalid" && !findOpen && !goLineOpen ? (
             <JsonErrorChip error={jsonState.error} onJump={jumpToJsonError} />
-          ) : null}
-
-          {findOpen ? (
-            <FindPanel
-              initialQuery={findSeed}
-              docVersion={docVersion}
-              getView={getView}
-              onClose={() => setFindOpen(false)}
-            />
           ) : null}
 
           {goLineOpen ? (

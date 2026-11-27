@@ -172,6 +172,10 @@ export const createTabsSlice: StateCreator<AppState, [], [], TabsSlice> = (set, 
       : options.external
         ? { ...built, external: true }
         : built;
+    // A live "open at line" request must win over any view state saved for
+    // this path (quick open "name:12", search hits, definitions). Session
+    // restored tabs keep revealToken 0 and therefore restore their saved view.
+    if (options.line !== undefined) tab.revealToken = 1;
 
     set((s) => {
       let tabs = [...s.tabs];
@@ -281,6 +285,7 @@ export const createTabsSlice: StateCreator<AppState, [], [], TabsSlice> = (set, 
       return;
     }
     const tab = buildTab(workspace.id, target, false);
+    if (input.line !== undefined) tab.revealToken = 1;
     set((s) => ({
       tabs: [...s.tabs, tab],
       activeTabId: tab.id,

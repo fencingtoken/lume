@@ -24,7 +24,7 @@ import {
 } from "@codemirror/language";
 import { SearchQuery, selectNextOccurrence } from "@codemirror/search";
 import { getStyleTags, tags } from "@lezer/highlight";
-import { selectAllOccurrences } from "./editorHabits";
+import { guardedByComposition, selectAllOccurrences } from "./editorHabits";
 import { languages } from "@codemirror/language-data";
 import type { CodeFontId } from "@/types";
 import { isMac } from "@/lib/platform";
@@ -555,15 +555,16 @@ export const multiCursorExtensions = [
   keymap.of([
     {
       key: "Mod-d",
-      run: (view) =>
+      run: guardedByComposition((view) =>
         selectNextOccurrence({ state: view.state, dispatch: view.dispatch.bind(view) }),
+      ),
     },
     // VS Code: Shift+Cmd+L selects every occurrence; Shift+Alt+I puts a
     // cursor at the end of each selected line.
-    { key: "Mod-Shift-l", run: selectAllOccurrences, preventDefault: true },
-    { key: "Shift-Alt-i", run: splitSelectionIntoLines },
-    { key: "Mod-Alt-Up", run: addCursorAbove },
-    { key: "Mod-Alt-Down", run: addCursorBelow },
+    { key: "Mod-Shift-l", run: guardedByComposition(selectAllOccurrences), preventDefault: true },
+    { key: "Shift-Alt-i", run: guardedByComposition(splitSelectionIntoLines) },
+    { key: "Mod-Alt-Up", run: guardedByComposition(addCursorAbove) },
+    { key: "Mod-Alt-Down", run: guardedByComposition(addCursorBelow) },
   ]),
 ];
 /** Parses a line number from a location hash such as #L42 or #L42-L50. */

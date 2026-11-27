@@ -414,7 +414,30 @@ const browser = await getBrowser();
   const openTab200 = openTabFrames.find((frame) => frame.frame === 200)?.data;
   check("tab open: starts scaled/faded", openTab0.count === tabCountBefore + 1 && openTab0.opacity < 1 && openTab0.transform !== "none", JSON.stringify(openTab0));
   check("tab open: mid-frame is still settling", openTab60.opacity > 0 && openTab60.opacity < 1, JSON.stringify(openTab60));
-  check("tab open: settles visible, still draggable", openTab200.opacity === 1 && openTab200.draggable === "true", JSON.stringify(openTab200));
+  // Reordering is pointer-driven (TabBar + tabMotion.ts), not HTML5 drag and
+  // drop: the Tauri WKWebView's native drop handler swallows HTML5 drags, so
+  // no tab carries a draggable attribute and a real mouse drag must reorder.
+  check("tab open: settles visible, no HTML5 drag source", openTab200.opacity === 1 && openTab200.draggable === null, JSON.stringify(openTab200));
+  const dragTabs = page.locator(".tabbar__track > [data-tab-id]");
+  const dragCount = await dragTabs.count();
+  const orderBefore = await dragTabs.evaluateAll((tabs) => tabs.map((tab) => tab.dataset.tabId));
+  const firstTab = dragCount >= 2 ? await dragTabs.nth(0).boundingBox() : null;
+  const secondTab = dragCount >= 2 ? await dragTabs.nth(1).boundingBox() : null;
+  if (firstTab && secondTab) {
+    const start = { x: firstTab.x + firstTab.width / 2, y: firstTab.y + firstTab.height / 2 };
+    const end = { x: secondTab.x + secondTab.width / 2 + 20, y: secondTab.y + secondTab.height / 2 };
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    for (let step = 1; step <= 8; step += 1) await page.mouse.move(start.x + ((end.x - start.x) * step) / 8, start.y);
+    await page.mouse.up();
+    await page.waitForTimeout(300);
+  }
+  const orderAfter = await dragTabs.evaluateAll((tabs) => tabs.map((tab) => tab.dataset.tabId));
+  check(
+    "tab drag: a real pointer drag reorders",
+    Boolean(firstTab && secondTab) && orderAfter.length === orderBefore.length && orderAfter.join() !== orderBefore.join(),
+    JSON.stringify({ tabs: orderBefore.length, orderBefore, orderAfter }),
+  );
 
   // Close: the store drops the tab at once; a ghost copy fades where it was
   // and the neighbours FLIP into the gap (tabMotion.ts). No width collapse.

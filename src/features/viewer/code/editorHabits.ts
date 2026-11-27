@@ -2,6 +2,7 @@ import {
   EditorSelection,
   EditorState,
   RangeSet,
+  Prec,
   RangeValue,
   StateEffect,
   StateField,
@@ -225,6 +226,34 @@ export const indentOrInsertTab: StateCommand = (target) => {
 };
 
 export const outdentSelection: StateCommand = (target) => !target.state.readOnly && indentLess(target);
+
+/**
+ * Cmd+Left with the macOS "smart home" behaviour (VS Code, Xcode): the first
+ * press goes to the first non-whitespace column, the next press to column 0
+ * (and back). CodeMirror's default boundary command always jumps to column 0,
+ * which loses the indent target macOS editors put there first.
+ */
+export const lineStartSmart: StateCommand = ({ state, dispatch }) => {
+  if (!state.selection.ranges.some((range) => !range.empty) && state.selection.ranges.every((range) => {
+    const line = state.doc.lineAt(range.head);
+    const indent = /^[ \t]*/.exec(line.text)?.[0].length ?? 0;
+    return range.head === line.from + indent;
+  })) {
+    // Already at the first non-blank on every cursor: the toggle's second stop.
+    const ranges = state.selection.ranges.map((range) => EditorSelection.cursor(state.doc.lineAt(range.head).from));
+    dispatch(state.update({ selection: EditorSelection.create(ranges, state.selection.mainIndex) }));
+    return true;
+  }
+  const ranges = state.selection.ranges.map((range) => {
+    const line = state.doc.lineAt(range.head);
+    const indent = /^[ \t]*/.exec(line.text)?.[0].length ?? 0;
+    if (range.empty) return EditorSelection.cursor(line.from + indent);
+    // A real selection collapses to where the line's text starts.
+    return EditorSelection.cursor(line.from + indent);
+  });
+  dispatch(state.update({ selection: EditorSelection.create(ranges, state.selection.mainIndex) }));
+  return true;
+};
 
 export interface DetectedIndent {
   /** The indent unit: "\t" or a run of spaces. */
@@ -507,6 +536,59 @@ export const deleteBracketPair: StateCommand = ({ state, dispatch }) => {
   return true;
 };
 
+/* ------------------------------------------------------------------ */
+/* IME composition guard                                               */
+/* ------------------------------------------------------------------ */
+
+export const setComposing = StateEffect.define<boolean>();
+
+/** True from compositionstart until compositionend (or a blur). */
+const composingField = StateField.define<boolean>({
+  create: () => false,
+  update(value, tr) {
+    for (const effect of tr.effects) if (effect.is(setComposing)) return effect.value;
+    return value;
+  },
+});
+
+/**
+ * Remembers that an input method is composing, so custom shortcuts can bail out
+ * even before the first composition change lands (CodeMirror's own guard only
+ * kicks in once composing > 0). The field also resets on blur, because a lost
+ * compositionend would otherwise leave the editor deaf to keys.
+ */
+export const compositionGuard: Extension = [
+  composingField,
+  EditorView.domEventHandlers({
+    compositionstart: (_event, view) => {
+      view.dispatch({ effects: setComposing.of(true) });
+      return false;
+    },
+    compositionend: (_event, view) => {
+      view.dispatch({ effects: setComposing.of(false) });
+      return false;
+    },
+    blur: (_event, view) => {
+      if (view.state.field(composingField, false)) view.dispatch({ effects: setComposing.of(false) });
+      return false;
+    },
+  }),
+];
+
+/** True while an input method is composing in this editor. */
+export function isComposing(state: EditorState): boolean {
+  return state.field(composingField, false) ?? false;
+}
+
+/**
+ * Wrap a command so it reports "handled" (swallowing the keystroke) while an
+ * IME is composing: Cmd+D must not add cursors and Enter must not commit a
+ * candidate twice while the user is still composing CJK text.
+ */
+export function guardedByComposition(command: Command): Command {
+  return (target) => (isComposing(target.state) ? true : command(target));
+}
+
 /**
  * Auto-closing brackets and quotes. Skipped while an input method is composing
  * (CJK input commits through composition) and in read-only documents.
@@ -526,4 +608,45 @@ export function autoCloseBrackets(): Extension {
     }),
   ];
 }
+
+/* ------------------------------------------------------------------ */
+/* Line endings                                                        */
+/* ------------------------------------------------------------------ */
+
+/** "\r\n" when the file uses CRLF anywhere, otherwise "\n" (mixed falls back to LF). */
+export function fileEol(text: string): "\n" | "\r\n" {
+  return text.includes("\r\n") ? "\r\n" : "\n";
+}
+
+/**
+ * Serialise editor text with the file's original EOL. CodeMirror stores "\n"
+ * internally, so writing doc.toString() would silently turn a CRLF file into a
+ * LF one on the first save. The trailing newline is part of the document text
+ * and survives the conversion.
+ */
+export function serializeEol(text: string, eol: "\n" | "\r\n"): string {
+  const normalized = text.replace(/\r\n?/g, "\n");
+  return eol === "\n" ? normalized : normalized.replace(/\n/g, "\r\n");
+}
+
+/** Document text with the editor's configured line separator. */
+export function documentText(state: EditorState): string {
+  return state.doc.sliceString(0, state.doc.length, state.lineBreak);
+}
+
+/* ------------------------------------------------------------------ */
+/* Markdown comments                                                   */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Markdown has no line comment, so Cmd+/ follows VS Code and wraps the
+ * selection / line in an HTML comment. Lowest precedence: a language-provided
+ * commentTokens definition always wins.
+ */
+export function htmlCommentFallback(): Extension {
+  return Prec.lowest(
+    EditorState.languageData.of(() => [{ commentTokens: { block: { open: "<!--", close: "-->" } } }]),
+  );
+}
+
 

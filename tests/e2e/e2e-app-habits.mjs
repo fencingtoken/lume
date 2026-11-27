@@ -1,0 +1,508 @@
+// macOS app habits (audit: /tmp/app-habits/audit.md) — browser mock coverage.
+//
+// Covers the tab history (⇧⌘T with cursor and scroll, repeatable), ⌘1…⌘9,
+// ⌃Tab most-recently-used order, focus after close, quick-open ":line" and
+// "@symbol" targets, ⇧⌘F seeding the search field from the selection, F4
+// result stepping, the file tree keys (Enter/F2 rename, ⌘↓ open, ⌘⌫ trash,
+// ⌥⌘C / ⌥⇧⌘C copy paths), ⌃\` terminal and the path-keyed view state restored
+// after a restart.
+//
+// Run with the shared server: node tests/e2e/run-all.mjs app-habits
+import {
+  animationsDone,
+  appStore,
+  baseUrl,
+  clipboardPermissions,
+  frames,
+  getBrowser,
+  gotoApp,
+  persisted,
+  quiet,
+  resetApp,
+  suite,
+  until,
+} from "./harness.mjs";
+
+const base = baseUrl;
+const ATLAS = "/Users/demo/atlas";
+const README = "README.md";
+const MAIN = "src/main.rs";
+const ARCH = "docs/architecture.md";
+
+const tabId = (rel) => "file:" + ATLAS + "/" + rel;
+const tab = (page, rel) => page.locator('.tabbar__tab[data-tab-id="' + tabId(rel) + '"]').first();
+const row = (page, rel) => page.locator('[data-rel="' + rel + '"]').first();
+const dialog = (page) => page.locator(".lm-modal").first();
+
+/** Deterministic scene, fresh storage, motion settled. */
+async function reset(page, scene = "docs") {
+  await resetApp(page, base + "/?scene=" + scene + "&theme=ink&lang=en");
+  await page.locator("[data-rel]").first().waitFor();
+  await animationsDone(page);
+  await quiet(page, { idleMs: 150 });
+}
+
+async function openPermanent(page, rel) {
+  await row(page, rel).dblclick();
+  await until(async () => {
+    if ((await page.locator('.tabbar__tab[data-tab-id="' + tabId(rel) + '"]').count()) === 0) {
+      throw new Error("tab not open: " + rel);
+    }
+  });
+}
+
+/** Click a tab and wait until it owns the active state (no fixed sleeps). */
+async function activate(page, rel) {
+  await tab(page, rel).click();
+  await until(async () => {
+    const active = await page.locator('.tabbar__tab[aria-selected="true"]').first().getAttribute("data-tab-id").catch(() => null);
+    if (active !== tabId(rel)) throw new Error("active=" + active + " expected " + tabId(rel));
+  });
+}
+
+async function activeTabId(page) {
+  return page.locator('.tabbar__tab[aria-selected="true"]').first().getAttribute("data-tab-id").catch(() => null);
+}
+
+async function expectActive(page, rel, label) {
+  await until(async () => {
+    const active = await activeTabId(page);
+    if (active !== tabId(rel)) throw new Error((label ? label + ": " : "") + "active=" + active);
+  });
+}
+
+async function editorOf(page) {
+  return page.evaluate(async () => {
+    const { EditorView } = await window.__lumeE2e.module("codemirrorView");
+    const dom = document.querySelector(".cm-editor");
+    const view = dom && EditorView.findFromDOM(dom);
+    if (!view) return null;
+    const info = view.state.doc.lineAt(view.state.selection.main.head);
+    return {
+      line: info.number,
+      column: view.state.selection.main.head - info.from + 1,
+      scrollTop: Math.round(view.scrollDOM.scrollTop),
+      maxScroll: Math.max(0, view.scrollDOM.scrollHeight - view.scrollDOM.clientHeight),
+    };
+  });
+}
+
+async function setCursor(page, line, column = 1) {
+  await page.evaluate(async ({ line, column }) => {
+    const { EditorView } = await window.__lumeE2e.module("codemirrorView");
+    const view = EditorView.findFromDOM(document.querySelector(".cm-editor"));
+    if (!view) throw new Error("no editor");
+    const info = view.state.doc.line(line);
+    view.dispatch({ selection: { anchor: info.from + (column - 1) } });
+    view.focus();
+  }, { line, column });
+}
+
+async function scrollEditor(page, top) {
+  await page.evaluate(async (top) => {
+    const { EditorView } = await window.__lumeE2e.module("codemirrorView");
+    const view = EditorView.findFromDOM(document.querySelector(".cm-editor"));
+    view.scrollDOM.scrollTop = top;
+    view.scrollDOM.dispatchEvent(new Event("scroll"));
+  }, top);
+}
+
+const viewStateKey = "lume.code.viewState.v1";
+
+/** The saved path-keyed view, or null. */
+function savedView(page, path) {
+  return page.evaluate(({ key, path }) => {
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw)[path] ?? null;
+    } catch {
+      return null;
+    }
+  }, { key: viewStateKey, path });
+}
+
+await suite("tab-history", async () => {
+  const { step, watch, done } = (await import("./harness.mjs")).createRunner();
+  const browser = await getBrowser();
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, permissions: clipboardPermissions });
+  const page = watch(await context.newPage());
+
+  await step("⌘1…⌘9 pick the nth tab and the last tab", async () => {
+    await reset(page);
+    await openPermanent(page, MAIN);
+    await openPermanent(page, ARCH);
+    await activate(page, README);
+    await page.keyboard.press("Meta+2");
+    await expectActive(page, MAIN, "⌘2");
+    await page.keyboard.press("Meta+9");
+    await expectActive(page, ARCH, "⌘9 is the last tab");
+    await page.keyboard.press("Meta+1");
+    await expectActive(page, README, "⌘1");
+  });
+
+  await step("⌃Tab walks the most-recently-used order", async () => {
+    // Bar order README, main, architecture; activation order README → main →
+    // architecture → README leaves MRU = README, architecture, main. The bar
+    // neighbour would be main, so this distinguishes the two rules.
+    await activate(page, MAIN);
+    await activate(page, ARCH);
+    await activate(page, README);
+    // Hold ⌃ so the list paints, then release: the highlighted row commits.
+    await page.keyboard.down("Control");
+    await page.keyboard.press("Tab");
+    await page.locator(".tab-switcher").waitFor();
+    await until(async () => {
+      const label = await page.locator('.tab-switcher [aria-selected="true"]').first().innerText();
+      if (!label.includes("architecture")) throw new Error("highlighted=" + label);
+    });
+    await page.keyboard.up("Control");
+    await expectActive(page, ARCH, "⌃Tab MRU");
+  });
+
+  await step("⇧⌘[ / ⇧⌘] and ⌥⌘← / ⌥⌘→ switch neighbours", async () => {
+    await activate(page, MAIN);
+    await page.keyboard.press("Meta+Shift+]");
+    await expectActive(page, ARCH, "⇧⌘]");
+    await page.keyboard.press("Meta+Shift+[");
+    await expectActive(page, MAIN, "⇧⌘[");
+    await page.keyboard.press("Alt+Meta+ArrowRight");
+    await expectActive(page, ARCH, "⌥⌘→");
+    await page.keyboard.press("Alt+Meta+ArrowLeft");
+    await expectActive(page, MAIN, "⌥⌘←");
+  });
+
+  await step("⌘W closes the tab of the focused split pane", async () => {
+    await reset(page);
+    await openPermanent(page, MAIN);
+    await openPermanent(page, ARCH);
+    await activate(page, MAIN);
+    await page.keyboard.press("Meta+k");
+    const palette = page.locator(".palette__input").first();
+    await palette.waitFor();
+    await palette.fill("side");
+    const sideCommand = page.locator(".palette__item-label", { hasText: "Open Active Tab to Side" });
+    await sideCommand.waitFor();
+    await sideCommand.click();
+    await page.locator(".app-viewer__pane--secondary").waitFor();
+    await page.locator(".app-viewer__pane--secondary").click();
+    const before = await appStore(page, "return { active: s.activeTabId, secondary: s.secondaryTabId }");
+    if (!before.secondary) throw new Error("no split opened: " + JSON.stringify(before));
+    await page.keyboard.press("Meta+w");
+    await until(async () => {
+      const after = await appStore(page, "return { active: s.activeTabId, secondary: s.secondaryTabId, ids: s.tabs.map((t) => t.id) }");
+      if (after.ids.includes(before.secondary)) throw new Error("⌘W closed the wrong tab: " + JSON.stringify({ before, after }));
+    });
+  });
+
+  await step("closing a tab focuses the most recently used survivor", async () => {
+    await reset(page);
+    await openPermanent(page, MAIN);
+    await openPermanent(page, ARCH);
+    await activate(page, README);
+    await activate(page, MAIN);
+    await activate(page, ARCH);
+    await activate(page, README);
+    await page.keyboard.press("Meta+w");
+    await expectActive(page, ARCH, "focus after close");
+  });
+
+  await step("⇧⌘T reopens the closed tab with its cursor and scroll, repeatedly", async () => {
+    await reset(page);
+    await openPermanent(page, MAIN);
+    await page.locator(".cm-editor").first().waitFor();
+    await setCursor(page, 12, 4);
+    const geometry = await editorOf(page);
+    const scrollTop = Math.min(120, geometry.maxScroll);
+    await scrollEditor(page, scrollTop);
+    await until(async () => {
+      const saved = await savedView(page, ATLAS + "/" + MAIN);
+      if (!saved || saved.line !== 12 || Math.abs(saved.scrollTop - scrollTop) > 2) {
+        throw new Error("view state not saved yet: " + JSON.stringify(saved));
+      }
+    });
+    const before = await editorOf(page);
+
+    await page.keyboard.press("Meta+w");
+    await tab(page, MAIN).waitFor({ state: "detached" });
+    await page.keyboard.press("Meta+Shift+t");
+    await expectActive(page, MAIN, "reopened");
+    await page.locator(".cm-editor").first().waitFor();
+    await until(async () => {
+      const now = await editorOf(page);
+      if (!now) throw new Error("no editor");
+      if (now.line !== before.line) throw new Error("cursor " + JSON.stringify(now) + " expected line " + before.line);
+      if (Math.abs(now.scrollTop - before.scrollTop) > 2) {
+        throw new Error("scroll " + now.scrollTop + " expected " + before.scrollTop);
+      }
+    });
+
+    // A second close/reopen must keep walking the same history and restore again.
+    const again = await editorOf(page);
+    await page.keyboard.press("Meta+w");
+    await tab(page, MAIN).waitFor({ state: "detached" });
+    await page.keyboard.press("Meta+Shift+t");
+    await expectActive(page, MAIN, "reopened twice");
+    await page.locator(".cm-editor").first().waitFor();
+    await until(async () => {
+      const now = await editorOf(page);
+      if (!now || now.line !== again.line) throw new Error("second reopen cursor " + JSON.stringify(now));
+    });
+  });
+
+  done();
+  await browser.close();
+});
+
+await suite("quick-open-targets", async () => {
+  const { step, watch, done } = (await import("./harness.mjs")).createRunner();
+  const browser = await getBrowser();
+  const page = watch(await browser.newPage({ viewport: { width: 1440, height: 900 } }));
+
+  await step("⌘P \":line\" jumps inside the current file", async () => {
+    await reset(page);
+    await openPermanent(page, MAIN);
+    await page.locator(".cm-editor").first().waitFor();
+    await page.locator(".cm-content").click();
+    await page.keyboard.press("Meta+p");
+    const input = page.locator(".quickopen input").first();
+    await input.waitFor();
+    await input.fill(":12");
+    await until(async () => {
+      const text = await page.locator(".quickopen").innerText();
+      if (!/Go to line 12/i.test(text)) throw new Error("no line target: " + text.slice(0, 160));
+    });
+    await page.keyboard.press("Enter");
+    await until(async () => {
+      const now = await editorOf(page);
+      if (!now || now.line !== 12) throw new Error("cursor line " + JSON.stringify(now));
+    });
+  });
+
+  await step("⌘P \"@\" lists the current file's symbols", async () => {
+    await page.keyboard.press("Meta+p");
+    const input = page.locator(".quickopen input").first();
+    await input.waitFor();
+    await input.fill("@");
+    await until(async () => {
+      const count = await page.locator(".quickopen-item--location").count();
+      if (count === 0) throw new Error("no symbols: " + (await page.locator(".quickopen").innerText()).slice(0, 160));
+    });
+    await page.keyboard.press("Enter");
+    await until(async () => {
+      const now = await editorOf(page);
+      if (!now || now.line === 1) throw new Error("symbol did not move the cursor: " + JSON.stringify(now));
+    });
+  });
+
+  await step("⌘P recent files follow the most-recently-used order", async () => {
+    await reset(page);
+    await openPermanent(page, MAIN);
+    await openPermanent(page, ARCH);
+    await activate(page, MAIN);
+    await activate(page, ARCH);
+    await activate(page, README);
+    await page.keyboard.press("Meta+p");
+    await page.locator(".quickopen input").first().waitFor();
+    await until(async () => {
+      const labels = await page.locator(".quickopen-section").first().locator(".quickopen-item-name").allInnerTexts();
+      const expected = ["README.md", "architecture.md", "main.rs"];
+      if (labels.slice(0, 3).join("|") !== expected.join("|")) {
+        throw new Error("recent order " + JSON.stringify(labels.slice(0, 3)) + " expected " + JSON.stringify(expected));
+      }
+    });
+    await page.keyboard.press("Escape");
+  });
+
+  await step("⌘P \"name:line\" opens a file at that line", async () => {
+    await page.keyboard.press("Meta+p");
+    const input = page.locator(".quickopen input").first();
+    await input.waitFor();
+    await input.fill("architecture.md:5");
+    await until(async () => {
+      const text = await page.locator(".quickopen").innerText();
+      if (!/architecture\.md/i.test(text)) throw new Error("file result missing: " + text.slice(0, 160));
+    });
+    await page.keyboard.press("Enter");
+    await until(async () => {
+      const active = await activeTabId(page);
+      if (active !== tabId(ARCH)) throw new Error("active=" + active);
+    });
+  });
+
+  done();
+  await browser.close();
+});
+
+await suite("search-seed", async () => {
+  const { step, watch, done } = (await import("./harness.mjs")).createRunner();
+  const browser = await getBrowser();
+  const page = watch(await browser.newPage({ viewport: { width: 1440, height: 900 } }));
+
+  await step("⇧⌘F seeds the search field from a single-line selection", async () => {
+    await reset(page);
+    await openPermanent(page, MAIN);
+    await page.locator(".cm-editor").first().waitFor();
+    const selected = await page.evaluate(async () => {
+      const { EditorView } = await window.__lumeE2e.module("codemirrorView");
+      const view = EditorView.findFromDOM(document.querySelector(".cm-editor"));
+      const info = view.state.doc.line(3);
+      view.dispatch({ selection: { anchor: info.from, head: info.to } });
+      view.focus();
+      return view.state.sliceDoc(info.from, info.to);
+    });
+    if (!selected.trim()) throw new Error("empty fixture line");
+    await page.keyboard.press("Meta+Shift+f");
+    const input = page.locator(".search-input input");
+    await input.waitFor();
+    await until(async () => {
+      const value = await input.inputValue();
+      if (value !== selected) throw new Error("seed=" + JSON.stringify(value) + " expected " + JSON.stringify(selected));
+    });
+  });
+
+  await step("F4 / ⇧F4 step through the results", async () => {
+    const input = page.locator(".search-input input");
+    await input.fill("Lume");
+    await page.locator(".search-results").waitFor();
+    await until(async () => {
+      if ((await page.locator(".search-hit").count()) === 0) throw new Error("no hits");
+    });
+    const first = await page.locator(".search-hit.is-active").getAttribute("data-hit-index").catch(() => null);
+    await page.keyboard.press("F4");
+    await until(async () => {
+      const after = await page.locator(".search-hit.is-active").getAttribute("data-hit-index").catch(() => null);
+      if (after === first) throw new Error("F4 did not move: " + first);
+    });
+    await page.keyboard.press("Shift+F4");
+    await until(async () => {
+      const after = await page.locator(".search-hit.is-active").getAttribute("data-hit-index").catch(() => null);
+      if (after !== first) throw new Error("⇧F4 did not go back: " + after);
+    });
+  });
+
+  done();
+  await browser.close();
+});
+
+await suite("tree-keys", async () => {
+  const { step, watch, done } = (await import("./harness.mjs")).createRunner();
+  const browser = await getBrowser();
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, permissions: clipboardPermissions });
+  const page = watch(await context.newPage());
+
+  await step("Enter and F2 rename; ⌘↓ opens permanently", async () => {
+    await reset(page);
+    await row(page, README).click();
+    await row(page, README).focus();
+    await page.keyboard.press("Enter");
+    await dialog(page).waitFor();
+    if (!/rename/i.test(await dialog(page).innerText())) throw new Error("Enter did not open the rename dialog");
+    await page.keyboard.press("Escape");
+    await dialog(page).waitFor({ state: "detached" });
+    await row(page, README).focus();
+    await page.keyboard.press("F2");
+    await dialog(page).waitFor();
+    if (!/rename/i.test(await dialog(page).innerText())) throw new Error("F2 did not open the rename dialog");
+    await page.keyboard.press("Escape");
+    await dialog(page).waitFor({ state: "detached" });
+
+    await row(page, MAIN).click();
+    await row(page, MAIN).focus();
+    await page.keyboard.press("Meta+ArrowDown");
+    await until(async () => {
+      const preview = await appStore(page, "return s.tabs.find((t) => t.id === a)?.preview ?? null", tabId(MAIN));
+      if (preview !== false) throw new Error("preview=" + String(preview));
+    });
+  });
+
+  await step("⌘⌫ moves the focused file to the trash after confirmation", async () => {
+    await reset(page);
+    await row(page, "docs/product-notes.md").click();
+    await row(page, "docs/product-notes.md").focus();
+    await page.keyboard.press("Meta+Backspace");
+    await dialog(page).waitFor();
+    const text = await dialog(page).innerText();
+    if (!/trash/i.test(text)) throw new Error("not a trash confirmation: " + text.slice(0, 120));
+    await page.keyboard.press("Escape");
+    await dialog(page).waitFor({ state: "detached" });
+  });
+
+  await step("⌥⌘C / ⌥⇧⌘C copy the absolute and relative path", async () => {
+    await reset(page);
+    await row(page, README).click();
+    await row(page, README).focus();
+    await page.keyboard.press("Alt+Meta+c");
+    await until(async () => {
+      const text = await page.evaluate(() => navigator.clipboard.readText());
+      if (text !== ATLAS + "/" + README) throw new Error("absolute clipboard=" + JSON.stringify(text));
+    });
+    await row(page, README).click();
+    await row(page, README).focus();
+    await page.keyboard.press("Alt+Shift+Meta+c");
+    await until(async () => {
+      const text = await page.evaluate(() => navigator.clipboard.readText());
+      if (text !== README) throw new Error("relative clipboard=" + JSON.stringify(text));
+    });
+  });
+
+  await step("⌃\` toggles the bottom terminal panel", async () => {
+    await reset(page);
+    await page.keyboard.press("Control+\u0060");
+    await until(async () => {
+      const hidden = await page.locator(".app-terminal").first().getAttribute("data-hidden");
+      if (hidden !== "false") throw new Error("terminal not shown: " + hidden);
+    });
+    await page.keyboard.press("Control+\u0060");
+    await until(async () => {
+      const hidden = await page.locator(".app-terminal").first().getAttribute("data-hidden");
+      if (hidden !== "true") throw new Error("terminal not hidden: " + hidden);
+    });
+  });
+
+  done();
+  await browser.close();
+});
+
+await suite("session-view", async () => {
+  const { step, watch, done } = (await import("./harness.mjs")).createRunner();
+  const browser = await getBrowser();
+  const page = watch(await browser.newPage({ viewport: { width: 1000, height: 620 } }));
+
+  await step("a restart restores the cursor", async () => {
+    await reset(page);
+    await openPermanent(page, MAIN);
+    await page.locator(".cm-editor").first().waitFor();
+    await setCursor(page, 20, 4);
+    await until(async () => {
+      const saved = await savedView(page, ATLAS + "/" + MAIN);
+      if (!saved || saved.line !== 20) throw new Error("view state not saved: " + JSON.stringify(saved));
+    });
+    await persisted(page);
+    // Reload without ?scene: the mock restores the session written above.
+    await gotoApp(page, base + "/?theme=ink&lang=en");
+    await page.locator(".cm-editor").first().waitFor();
+    await until(async () => {
+      const now = await editorOf(page);
+      if (!now || now.line !== 20) throw new Error("restored cursor " + JSON.stringify(now));
+    });
+  });
+
+  await step("a restart restores scroll and folded blocks", async () => {
+    await page.evaluate(({ key, path }) => {
+      const map = JSON.parse(localStorage.getItem(key) ?? "{}");
+      map[path] = { line: 20, column: 4, scrollTop: 90, folds: [{ from: 8, to: 12 }], updatedAt: Date.now() };
+      localStorage.setItem(key, JSON.stringify(map));
+    }, { key: viewStateKey, path: ATLAS + "/" + MAIN });
+    await gotoApp(page, base + "/?theme=ink&lang=en");
+    await page.locator(".cm-editor").first().waitFor();
+    await until(async () => {
+      if ((await page.locator(".cm-foldPlaceholder").count()) === 0) throw new Error("folds not restored");
+      const now = await editorOf(page);
+      if (!now || Math.abs(now.scrollTop - 90) > 2) throw new Error("scroll " + JSON.stringify(now));
+    });
+  });
+
+  done();
+  await browser.close();
+});

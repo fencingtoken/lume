@@ -3,6 +3,7 @@ import { useAppStore } from "@/store/appStore";
 import { isTauri } from "@/lib/platform";
 import { zoomInterface } from "@/app/hooks/useUiZoom";
 import { runCliCommand } from "@/features/command/commands";
+import { goBack, goForward } from "@/features/navigation/navigation";
 
 /** Routes native macOS menu commands (and the browser mock's) to the store. */
 export function useNativeMenu(): void {
@@ -45,6 +46,18 @@ export function useNativeMenu(): void {
           }
           break;
         }
+        case "reopen-closed-tab":
+          void state.reopenClosedTab();
+          break;
+        case "toggle-terminal":
+          state.toggleTerminal();
+          break;
+        case "go-back":
+          goBack();
+          break;
+        case "go-forward":
+          goForward();
+          break;
         case "toggle-sidebar":
           state.toggleSidebar();
           break;

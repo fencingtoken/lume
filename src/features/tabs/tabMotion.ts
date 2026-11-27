@@ -30,7 +30,7 @@ const GHOST_CLASSES: Array<[string, string]> = [
   ["tabbar__dirty", "tabbar__ghost-dirty"],
   ["tabbar__split", "tabbar__ghost-split"],
 ];
-const IDENTITY_ATTRS = ["data-tab-id", "role", "aria-selected", "aria-label", "title", "tabindex", "draggable", "id"];
+const IDENTITY_ATTRS = ["data-tab-id", "role", "aria-selected", "aria-label", "title", "tabindex", "id"];
 
 interface Pending {
   /** Bar ids before the change, joined; the indicator only slides when unchanged. */
@@ -256,13 +256,27 @@ interface Slot {
   h: number;
 }
 
+/** Edge band (px) that starts the strip auto-scroll while a tab is dragged. */
+const DRAG_SCROLL_ZONE = 40;
+/** Strip distance the auto-scroll adds per frame at the edge. */
+const DRAG_SCROLL_STEP = 18;
+
 /**
- * Drag reorder "make way": while a tab is dragged, the others slide to where
- * they would sit if it were dropped at the hovered index. Positions come from
- * a flex-flow simulation over the layout boxes measured at drag start, so it
- * works for one scrolling row and for wrapped rows. Only the individual
- * `translate` property moves (CSS transition under .is-reordering); the store
- * changes once, on drop, and the commit's FLIP settles from what is on screen.
+ * Pointer-driven drag reorder. One gesture has two jobs:
+ *
+ * - "Make way": the other tabs slide to where they would sit if the dragged
+ *   tab were dropped at the hovered index. Positions come from a flex-flow
+ *   simulation over the layout boxes measured at drag start, so it works for
+ *   one scrolling row and for wrapped rows. Only the individual `translate`
+ *   property moves (CSS transition under .is-reordering); the store changes
+ *   once, on drop, and the commit's FLIP settles from what is on screen.
+ * - Follow: the dragged tab is translated with the pointer itself (no
+ *   transition), in the strip's scrolled content coordinates, so edge
+ *   auto-scrolling keeps it under the pointer while the strip moves.
+ *
+ * The strip's geometry is measured once: nothing about the bar changes during
+ * a gesture, and re-reading it on every pointermove/auto-scroll frame would
+ * force a layout after the make-way transforms were just written.
  */
 export class TabDragSession {
   readonly id: string;
@@ -272,14 +286,32 @@ export class TabDragSession {
   private readonly gap: number;
   private readonly rowGap: number;
   private readonly limit: number;
+  private readonly wrap: boolean;
+  private readonly source: Slot | undefined;
+  private readonly startX: number;
+  private readonly startY: number;
+  private readonly startScrollLeft: number;
+  private readonly startScrollTop: number;
+  private readonly left: number;
+  private readonly top: number;
+  private readonly right: number;
+  private readonly clientLeft: number;
+  private readonly clientTop: number;
+  private readonly maxScrollLeft: number;
+  private followValue = "";
 
   constructor(
     private readonly track: HTMLElement,
     id: string,
     wrap: boolean,
     private readonly animate: boolean,
+    startX = 0,
+    startY = 0,
   ) {
     this.id = id;
+    this.wrap = wrap;
+    this.startX = startX;
+    this.startY = startY;
     this.slots = tabElements(track).map((element) => ({
       id: element.dataset.tabId ?? "",
       element,
@@ -294,15 +326,24 @@ export class TabDragSession {
     this.gap = parseFloat(style.columnGap) || 0;
     this.rowGap = parseFloat(style.rowGap) || 0;
     this.limit = wrap ? track.clientWidth - (parseFloat(style.paddingRight) || 0) : Number.POSITIVE_INFINITY;
+    const box = track.getBoundingClientRect();
+    this.left = box.left;
+    this.top = box.top;
+    this.right = box.right;
+    this.clientLeft = track.clientLeft;
+    this.clientTop = track.clientTop;
+    this.startScrollLeft = track.scrollLeft;
+    this.startScrollTop = track.scrollTop;
+    this.maxScrollLeft = Math.max(0, track.scrollWidth - track.clientWidth);
+    this.source = this.slots.find((slot) => slot.id === id);
     if (animate) track.classList.add("is-reordering");
   }
 
   /** Hovered index in the list without the dragged tab (reorderTab's toIndex). */
   update(clientX: number, clientY: number): number {
     if (this.from < 0) return this.target;
-    const box = this.track.getBoundingClientRect();
-    const x = clientX - box.left - this.track.clientLeft + this.track.scrollLeft;
-    const y = clientY - box.top - this.track.clientTop + this.track.scrollTop;
+    const x = clientX - this.left - this.clientLeft + this.track.scrollLeft;
+    const y = clientY - this.top - this.clientTop + this.track.scrollTop;
     let target = 0;
     for (const slot of this.slots) {
       if (slot.id === this.id) continue;
@@ -314,7 +355,37 @@ export class TabDragSession {
       this.target = target;
       if (this.animate) this.apply();
     }
+    this.followPointer(clientX, clientY);
     return target;
+  }
+
+  /**
+   * Scrolls the strip while the pointer is held near either end. The caller
+   * drives this from a rAF loop, so a still pointer keeps scrolling. A wrapped
+   * bar has no strip to scroll. Returns whether a scroll was requested.
+   */
+  autoscroll(clientX: number, reduced: boolean): boolean {
+    if (this.wrap || this.maxScrollLeft <= 0) return false;
+    let direction = 0;
+    if (clientX < this.left + DRAG_SCROLL_ZONE) direction = -1;
+    else if (clientX > this.right - DRAG_SCROLL_ZONE) direction = 1;
+    if (!direction) return false;
+    const target = this.track.scrollLeft + direction * DRAG_SCROLL_STEP;
+    if (target < 0 || target > this.maxScrollLeft) return false;
+    glideScroll(this.track, target, reduced);
+    return true;
+  }
+
+  /** Moves the dragged tab with the pointer, in the strip's scrolled content. */
+  private followPointer(clientX: number, clientY: number): void {
+    const source = this.source;
+    if (!source) return;
+    const dx = clientX - this.startX + (this.track.scrollLeft - this.startScrollLeft);
+    const dy = this.wrap ? clientY - this.startY + (this.track.scrollTop - this.startScrollTop) : 0;
+    const value = Math.round(dx) + "px " + Math.round(dy) + "px";
+    if (value === this.followValue) return;
+    this.followValue = value;
+    source.element.style.translate = value;
   }
 
   private apply(): void {
@@ -329,9 +400,13 @@ export class TabDragSession {
         row++;
         x = originX;
       }
-      const dx = x - slot.x;
-      const dy = originY + row * (slot.h + this.rowGap) - slot.y;
-      slot.element.style.translate = Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5 ? "" : dx + "px " + dy + "px";
+      // The dragged tab is positioned by followPointer; the flex-flow
+      // simulation still accounts for its width when placing the others.
+      if (slot.id !== this.id) {
+        const dx = x - slot.x;
+        const dy = originY + row * (slot.h + this.rowGap) - slot.y;
+        slot.element.style.translate = Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5 ? "" : dx + "px " + dy + "px";
+      }
       x += slot.w + this.gap;
     }
   }
@@ -339,10 +414,18 @@ export class TabDragSession {
   /**
    * Ends the gesture. `instant` drops the offsets without a transition (the
    * reorder commit FLIPs from the measured on-screen boxes); otherwise the
-   * tabs slide back to their own slots.
+   * tabs slide back to their own slots, the dragged one included.
    */
   end(instant: boolean): void {
+    stopGlide(this.track);
     const elements = this.slots.map((slot) => slot.element);
+    this.followValue = "";
+    // Ending the gesture hands the dragged tab its own translate transition
+    // back (only .is-dragging excludes it, see tabs.css). Flush the class
+    // change first: a transition whose transition-property is restored in the
+    // same style update as the property change does not start.
+    this.track.classList.remove("is-dragging");
+    void this.track.offsetWidth;
     if (instant || !this.animate) {
       for (const element of elements) {
         element.style.transition = "none";
@@ -353,6 +436,8 @@ export class TabDragSession {
       for (const element of elements) element.style.transition = "";
       return;
     }
+    // Cancelled: clearing the offsets now animates every tab home, the
+    // dragged one included, with the make-way transition.
     for (const element of elements) element.style.translate = "";
     const track = this.track;
     void waitForAnimations(track, { subtree: true, timeoutMs: MOTION.tabSlide }).then(() => {
@@ -403,4 +488,3 @@ export function stopGlide(track: HTMLElement): void {
   if (running) cancelAnimationFrame(running);
   glides.delete(track);
 }
-

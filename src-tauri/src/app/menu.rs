@@ -155,6 +155,13 @@ pub fn build(app: &AppHandle, lang: &str) -> tauri::Result<Menu<Wry>> {
         .separator()
         .item(&custom(
             app,
+            "reopen-closed-tab",
+            text(lang, "重新打开关闭的标签", "Reopen Closed Tab"),
+            "CmdOrCtrl+Shift+T",
+        )?)
+        .separator()
+        .item(&custom(
+            app,
             "refresh",
             text(lang, "刷新工作区", "Refresh Workspace"),
             "CmdOrCtrl+R",
@@ -211,6 +218,26 @@ pub fn build(app: &AppHandle, lang: &str) -> tauri::Result<Menu<Wry>> {
             text(lang, "切换文档大纲", "Toggle Outline"),
             // ⌘⇧O is now "Open File…" (VS Code muscle memory); outline moved.
             "CmdOrCtrl+Shift+U",
+        )?)
+        .item(&custom(
+            app,
+            "toggle-terminal",
+            text(lang, "切换终端", "Toggle Terminal"),
+            "Ctrl+`",
+        )?)
+        .separator()
+        // History navigation, the VS Code macOS keys.
+        .item(&custom(
+            app,
+            "go-back",
+            text(lang, "后退", "Go Back"),
+            "Ctrl+-",
+        )?)
+        .item(&custom(
+            app,
+            "go-forward",
+            text(lang, "前进", "Go Forward"),
+            "Ctrl+Shift+-",
         )?)
         .separator()
         // Interface zoom. ⌘⇧= also zooms in, handled by the renderer; a viewer

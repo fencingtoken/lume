@@ -10,8 +10,8 @@ import {
   lineNumbers,
 } from "@codemirror/view";
 import { bracketMatching, foldGutter } from "@codemirror/language";
-import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
-import { highlightSelectionMatches } from "@codemirror/search";
+import { defaultKeymap, historyKeymap } from "@codemirror/commands";
+import type { TFn } from "@/i18n";
 import { isMac } from "@/lib/platform";
 import type {
   DefinitionLocation,
@@ -27,6 +27,7 @@ import {
   multiCursorExtensions,
   symbolRangeAt,
 } from "./editor";
+import { editingHabits, searchHabits, wordHistory } from "./editorKeys";
 import { changeMarksExtension } from "./changeMarks";
 import { jumpScrollTracker } from "./jumpScroll";
 import { toolbarClearance } from "./toolbarClearance";
@@ -93,13 +94,20 @@ export interface CodeEditorOptions {
   dark: boolean;
   editable: boolean;
   ariaLabel: string;
+  /** File path (comment fallbacks, find seeds). */
+  path: string;
+  /** Loaded text, for indentation detection. */
+  text: string;
+  /** Translator for the find panel. */
+  t: TFn;
+  /** Search panel opened/closed (toolbar state). */
+  onFindPanelChange: (open: boolean) => void;
   symbolCard: Extension;
   /** Git blame gutter, card and loader (blame/controller.ts). */
   blame?: Extension;
   onDefinitionClick: (event: MouseEvent, view: EditorView) => boolean;
   onDocChanged: (text: string) => void;
   onSave: () => void;
-  onFind: () => void;
   onGoToLine: () => void;
   onClosePanels: () => void;
   onFindReferences: () => boolean;
@@ -127,8 +135,13 @@ export function codeEditorExtensions(options: CodeEditorOptions): Extension[] {
     compartments.wrap.of(options.wordWrap ? EditorView.lineWrapping : []),
     compartments.theme.of(codeTheme(options.dark)),
     compartments.language.of([]),
-    ...(editable ? [history()] : []),
+    ...(editable ? [wordHistory()] : []),
     multiCursorExtensions,
+    // One find implementation for both editors (Cmd+F/E/G, Shift-Cmd-G,
+    // Cmd+Alt+F replace, live 3/12 count, Escape on the current match).
+    searchHabits({ t: options.t, useSelectionFind: true, onPanelChange: options.onFindPanelChange }),
+    // Line keys, detected indent, comment fallback, auto-closing brackets.
+    editingHabits({ path: options.path, text: options.text }),
     codeHighlightExtension,
     codeDecorationFields,
     definitionHintExtension,
@@ -136,9 +149,6 @@ export function codeEditorExtensions(options: CodeEditorOptions): Extension[] {
     highlightActiveLine(),
     highlightActiveLineGutter(),
     drawSelection(),
-    // Highlight repeated text only for a real selection. Highlighting the word
-    // under the cursor makes keywords look like they have a coloured shadow.
-    highlightSelectionMatches({ highlightWordAroundCursor: false, wholeWords: true, maxMatches: 120 }),
     bracketMatching(),
     foldGutter(),
     EditorView.domEventHandlers({
@@ -168,6 +178,9 @@ export function codeEditorExtensions(options: CodeEditorOptions): Extension[] {
       spellcheck: "false",
       autocorrect: "off",
       autocapitalize: "off",
+      // A read-only editor has contenteditable=false, which is not focusable;
+      // tabindex keeps Cmd+F (find, a non-modifying key) working there.
+      ...(editable ? {} : { tabindex: "0" }),
     }),
     keymap.of([
       ...(editable
@@ -181,15 +194,17 @@ export function codeEditorExtensions(options: CodeEditorOptions): Extension[] {
             },
           ]
         : []),
+      // Cmd+G is Find Next (Xcode); Go to Line moves to Ctrl+G (VS Code's
+      // macOS binding for it), so the two no longer fight over one chord.
       {
-        key: "Mod-f",
+        key: "Ctrl-g",
         run: () => {
-          options.onFind();
+          options.onGoToLine();
           return true;
         },
       },
       {
-        key: "Mod-g",
+        key: "Mod-Alt-g",
         run: () => {
           options.onGoToLine();
           return true;
@@ -221,7 +236,11 @@ export function codeEditorExtensions(options: CodeEditorOptions): Extension[] {
         },
       },
       { key: "Shift-F12", run: () => options.onFindReferences() },
-      ...(editable ? [...historyKeymap, ...defaultKeymap, indentWithTab] : []),
+      // Standard macOS editing keys stay available in read-only viewers too:
+      // movement and emacs keys keep working, while edit commands bail out on
+      // a read-only state. History is undo/redo only, so it stays editable-only.
+      ...(editable ? historyKeymap : []),
+      ...defaultKeymap,
     ]),
   ];
 }

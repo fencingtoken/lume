@@ -126,3 +126,37 @@
   letter-spacing: 0;
 }
 
+/* Pointer-driven drag reorder (TabBar + tabMotion.ts). Only while a gesture
+   runs: the strip must not select text, the cursor reads as a grab, and the
+   dragged tab lifts instead of fading (TabBar also drops the hover tooltips).
+   The tab that follows the pointer carries an inline transition:none, which
+   overrides the make-way transition in styles/shell/tabbar.css. */
+.tabbar__track.is-dragging {
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: grabbing;
+}
+
+.tabbar__track.is-dragging .tabbar__tab {
+  cursor: grabbing;
+}
+
+.tabbar__track.is-dragging .tabbar__tab.is-drag-source {
+  /* The dragged tab follows the pointer: no translate transition. Colour
+     changes keep theirs. Ending the gesture removes .is-dragging, which gives
+     the tab its translate transition back for the slide home. */
+  transition:
+    background var(--motion-base) var(--motion-ease-standard),
+    color var(--motion-base) var(--motion-ease-standard),
+    border-color var(--motion-base) var(--motion-ease-standard),
+    opacity var(--motion-fast) var(--motion-ease-standard);
+  opacity: 0.92;
+  z-index: 2;
+  transform: none;
+  box-shadow: var(--shadow-1), inset 0 1px 0 rgb(255 255 255 / 0.04);
+}
+
+/* No native image/link drag should compete with the pointer gesture. */
+.tabbar__tab {
+  -webkit-user-drag: none;
+}

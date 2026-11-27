@@ -1226,6 +1226,49 @@ export function ExplorerTree({
         return;
       }
     }
+    // VS Code macOS / Finder tree keys. Enter renames (the Finder default);
+    // ⌘↓ opens. These come before the arrow-key navigation below.
+    if (current?.type === "node") {
+      const node = current.node;
+      const target = fileOpTargetOf(node);
+      if (isModPressed(event) && event.altKey && !event.shiftKey && event.code === "KeyC") {
+        event.preventDefault();
+        event.stopPropagation();
+        copy(node.path);
+        return;
+      }
+      if (isModPressed(event) && event.altKey && event.shiftKey && event.code === "KeyC") {
+        event.preventDefault();
+        event.stopPropagation();
+        copy(node.relPath);
+        return;
+      }
+      if (isModPressed(event) && event.altKey && !event.shiftKey && event.code === "KeyR") {
+        // ⌥⌘R: reveal in Finder (same action as the context menu).
+        event.preventDefault();
+        event.stopPropagation();
+        if (isTauri) void revealPath(node.path).catch(() => undefined);
+        return;
+      }
+      if (isModPressed(event) && !event.altKey && !event.shiftKey && event.key === "ArrowDown") {
+        event.preventDefault();
+        event.stopPropagation();
+        activate(node, true);
+        return;
+      }
+      if (isModPressed(event) && !event.altKey && !event.shiftKey && event.key === "Backspace") {
+        event.preventDefault();
+        event.stopPropagation();
+        onDelete?.(target);
+        return;
+      }
+      if (event.key === "F2" || event.key === "Enter") {
+        event.preventDefault();
+        event.stopPropagation();
+        onRename?.(target);
+        return;
+      }
+    }
     if (!rows.length) return;
     switch (event.key) {
       case "ArrowDown":
@@ -1271,8 +1314,8 @@ export function ExplorerTree({
         break;
       }
       case "Enter":
+        // Enter renames (handled above); a non-node row has nothing to rename.
         event.preventDefault();
-        if (current?.type === "node") activate(current.node, true);
         break;
       case " ":
         event.preventDefault();

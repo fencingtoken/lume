@@ -363,6 +363,8 @@ export interface GitStatusEntry {
   relPath: string;
   status: GitFileStatus;
   staged: boolean;
+  /** Previous path of a renamed entry; commit rows need it for "old → new". */
+  oldPath?: string | null;
 }
 
 export interface GitInfo {

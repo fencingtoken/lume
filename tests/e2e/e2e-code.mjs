@@ -633,8 +633,11 @@ async function openFile(name, firstLine) {
   await input.fill(name);
   await page.locator(".quickopen", { hasText: name }).first().waitFor({ timeout: 4000 });
   await page.keyboard.press("Enter");
-  await page.locator('.tabbar__tab[aria-selected="true"]', { hasText: name }).first().waitFor({ timeout: 6000 });
-  await page.locator(".cm-content .cm-line", { hasText: firstLine }).first().waitFor({ timeout: 6000 });
+  // Opening a tab mounts a CodeMirror language and loads the provider. With
+  // six suites sharing the CPU that is not a 6 s operation; use the harness's
+  // own navigation allowance instead of a timeout that assumes an idle machine.
+  await page.locator('.tabbar__tab[aria-selected="true"]', { hasText: name }).first().waitFor({ timeout: 15000 });
+  await page.locator(".cm-content .cm-line", { hasText: firstLine }).first().waitFor({ timeout: 15000 });
 }
 
 async function expectAt(tab, line) {
@@ -712,7 +715,7 @@ if (results.some((result) => !result.ok) || errors.length > 0) harness.markFaile
 //
 // Run with the shared dev server: node tests/e2e/e2e-outline-virtual.mjs
 await harness.suite("outline-virtual", async () => {
-const { appStore, baseUrl, frames, getBrowser, isWebKit, openApp, until } = harness;
+const { appStore, baseUrl, frames, getBrowser, isWebKit, openApp, scrollSettled, until } = harness;
 const ATLAS = "/Users/demo/atlas";
 const results = [];
 const errors = [];
@@ -788,18 +791,43 @@ const outlineState = () =>
     };
   });
 
+// The visible Markdown scroller, once the document has been laid out into it.
+// While a tab opens, the visible cache layer can briefly hold a scroller with
+// no layout (scrollHeight 0); a scrollTop written into that one is lost.
+async function docScroller() {
+  const scroller = page.locator('[data-viewer-cache-layer][data-visible="true"] .md-scroll').first();
+  await scroller.waitFor({ timeout: 10000 });
+  await until(async () => {
+    const size = await scroller.evaluate((element) => ({
+      connected: element.isConnected,
+      height: element.scrollHeight,
+      viewport: element.clientHeight,
+    }));
+    if (!size.connected || size.viewport <= 0 || size.height <= size.viewport) {
+      throw new Error("document scroller not laid out: " + JSON.stringify(size));
+    }
+  }, { timeout: 10000 });
+  return scroller;
+}
+
 await step("long Markdown outline renders a window of rows at a uniform pitch", async () => {
   await appStore(page, "s.openFile(a)", ATLAS + "/docs/long-outline.md");
-  await until(async () => assert((await outlineState()).count === HEADINGS, "outline count"), { timeout: 10000 });
-  const state = await outlineState();
-  assert(state.rendered < 160, "rendered " + state.rendered + " of " + state.count);
-  assert(state.heights.length === 1 && state.heights[0] === state.pitch - 1, "row heights " + state.heights + " pitch " + state.pitch);
-  for (let k = 1; k < state.tops.length; k++) assert(Math.abs(state.tops[k] - state.tops[k - 1] - state.pitch) < 0.5, "pitch " + state.tops);
-  assert(state.scrollHeight > state.count * state.pitch, "spacer holds every row: " + state.scrollHeight);
+  // The count, the window and the measured row box land in separate commits
+  // (the heading is published by an effect, the viewport by a ResizeObserver).
+  // Wait for the settled list instead of reading once when the count appears.
+  await until(async () => {
+    const state = await outlineState();
+    assert(state.count === HEADINGS, "outline count " + state.count);
+    assert(state.rendered > 0 && state.rendered < 160, "rendered " + state.rendered + " of " + state.count);
+    assert(state.heights.length === 1 && state.heights[0] === state.pitch - 1, "row heights " + state.heights + " pitch " + state.pitch);
+    for (let k = 1; k < state.tops.length; k++) assert(Math.abs(state.tops[k] - state.tops[k - 1] - state.pitch) < 0.5, "pitch " + state.tops);
+    assert(state.scrollHeight > state.count * state.pitch, "spacer holds every row: " + state.scrollHeight);
+  }, { timeout: 10000 });
 });
 
 await step("the active heading is followed when the document scrolls far", async () => {
-  await page.locator('[data-viewer-cache-layer][data-visible="true"] .md-scroll').first().evaluate((scroller) => {
+  const document = await docScroller();
+  await document.evaluate((scroller) => {
     scroller.scrollTop = scroller.scrollHeight;
   });
   await until(async () => {
@@ -807,35 +835,58 @@ await step("the active heading is followed when the document scrolls far", async
     assert(state.activeId && /section-299/.test(state.activeId), "active " + state.activeId);
     assert(state.activeVisible, "active row off screen at scrollTop " + state.scrollTop);
   }, { timeout: 5000 });
-  await page.locator('[data-viewer-cache-layer][data-visible="true"] .md-scroll').first().evaluate((scroller) => {
+  await document.evaluate((scroller) => {
     scroller.scrollTop = 0;
   });
   await until(async () => {
     const state = await outlineState();
     assert(state.activeVisible && state.scrollTop < 3 * state.pitch, "back at top: " + state.scrollTop + " " + state.activeId);
   }, { timeout: 5000 });
+  // Following the active heading scrolls the outline in a frame callback; a
+  // late follow would otherwise move the rows the next step clicks.
+  await scrollSettled(page, ".outline__nav", { stableFrames: 4, timeout: 3000 });
 });
 
 await step("scrolling the outline fills the window and a far row still jumps", async () => {
-  await nav.evaluate((scroller) => {
-    scroller.scrollTop = scroller.scrollHeight;
-  });
-  await frames(page, 3);
-  const state = await outlineState();
-  assert(state.indices.includes(HEADINGS - 1), "last row not rendered: " + state.indices.slice(-3));
-  assert(state.rendered < 160, "rendered " + state.rendered);
-  await rows.filter({ hasText: "Section 290" }).first().click();
-  await until(async () => assert(/section-290/.test((await outlineState()).activeId ?? ""), "active after click"), { timeout: 5000 });
-  // The jump is a smooth scroll; wait for it to land so the next step's
-  // scroll to the top is not swallowed by it.
-  const docScroll = page.locator('[data-viewer-cache-layer][data-visible="true"] .md-scroll').first();
-  let last = -1;
+  // The virtual window follows the scroll event's commit, not the scrollTop
+  // assignment; wait for the settled window instead of a fixed frame count.
   await until(async () => {
-    const top = await docScroll.evaluate((scroller) => scroller.scrollTop);
-    const settled = top > 0 && top === last;
-    last = top;
-    assert(settled, "document still scrolling: " + top);
-  }, { timeout: 5000, interval: 120 });
+    await nav.evaluate((scroller) => {
+      scroller.scrollTop = scroller.scrollHeight;
+    });
+    const state = await outlineState();
+    assert(state.indices.includes(HEADINGS - 1), "last row not rendered: " + state.indices.slice(-3));
+    assert(state.rendered < 160, "rendered " + state.rendered);
+  }, { timeout: 8000 });
+  // A follow scheduled by the previous step can still land and scroll the
+  // outline away; let the nav hold still, then make sure the bottom window is
+  // the one on screen before clicking a row in it.
+  await scrollSettled(page, ".outline__nav", { stableFrames: 4, timeout: 3000 });
+  await until(async () => {
+    const state = await outlineState();
+    if (!state.indices.includes(HEADINGS - 1)) {
+      await nav.evaluate((scroller) => {
+        scroller.scrollTop = scroller.scrollHeight;
+      });
+      throw new Error("outline window moved: " + state.indices.slice(-3));
+    }
+    assert(state.rendered < 160, "rendered " + state.rendered);
+  }, { timeout: 8000 });
+  await rows.filter({ hasText: "Section 290" }).first().click();
+  // The click activates the row and jumps the document there; a far jump is
+  // direct, so the row's active state and a still document are the state to
+  // wait for (WebKit takes its own time to dispatch the landing scroll).
+  const document = await docScroller();
+  let previous = -1;
+  let still = 0;
+  await until(async () => {
+    const state = await outlineState();
+    assert(/section-290/.test(state.activeId ?? ""), "active after click " + state.activeId);
+    const top = await document.evaluate((scroller) => Math.round(scroller.scrollTop));
+    still = top > 0 && top === previous ? still + 1 : 0;
+    previous = top;
+    assert(still >= 2, "document still scrolling: " + top);
+  }, { timeout: 10000, interval: 80 });
 });
 
 await step("Tab walks the rows in order and the focused row stays rendered", async () => {
@@ -870,12 +921,13 @@ await step("1500 code symbols render a window and reach the last symbol", async 
   await until(async () => assert((await outlineState()).count === SYMBOLS, "symbol count " + (await outlineState()).count), { timeout: 15000 });
   const state = await outlineState();
   assert(state.rendered < 160, "rendered " + state.rendered);
-  await nav.evaluate((scroller) => {
-    scroller.scrollTop = scroller.scrollHeight;
-  });
-  await frames(page, 3);
-  const end = await outlineState();
-  assert(end.indices.includes(SYMBOLS - 1), "last symbol missing");
+  await until(async () => {
+    await nav.evaluate((scroller) => {
+      scroller.scrollTop = scroller.scrollHeight;
+    });
+    const end = await outlineState();
+    assert(end.indices.includes(SYMBOLS - 1), "last symbol missing: " + end.indices.slice(-3));
+  }, { timeout: 8000 });
   await rows.filter({ hasText: "fn1499" }).first().click();
   await until(async () => {
     const line = await page.evaluate(() => document.querySelector('[data-viewer-cache-layer][data-visible="true"] .cm-activeLine')?.textContent ?? "");

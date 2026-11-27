@@ -33,7 +33,7 @@ import {
 } from "./fixtures";
 import { bigTreeFiles } from "./bigtree";
 import { benchListDir, benchTreeFiles } from "./bench";
-import { benchGitStatuses } from "./bench-git";
+import { benchCommitFiles, benchGitStatuses } from "./bench-git";
 import {
   mockBlameCommit,
   mockBlameDelay,
@@ -1360,12 +1360,15 @@ const mockHeads: Record<string, string> = {
   "/Users/demo/research": mockCommits[2].id,
 };
 
-const COMMIT_FILES: GitCommitFile[] = [
+const DEFAULT_COMMIT_FILES: GitCommitFile[] = [
   { path: "src/app/reading.ts", oldPath: null, status: "added", additions: 64, deletions: 0, binary: false },
   { path: "src/features/viewer/markdown/MarkdownViewer.tsx", oldPath: null, status: "modified", additions: 38, deletions: 12, binary: false },
   { path: "docs/architecture.md", oldPath: null, status: "modified", additions: 7, deletions: 2, binary: false },
   { path: "assets/outline.png", oldPath: null, status: "added", additions: 0, deletions: 0, binary: true },
 ];
+
+/** `?benchcommit=N` swaps in an N-file commit for tree screenshots/benchmarks. */
+const COMMIT_FILES: GitCommitFile[] = benchCommitFiles(params.get("benchcommit")) ?? DEFAULT_COMMIT_FILES;
 
 function worktreeDiff(relPath: string): GitDiff {
   const base = relPath.slice(relPath.lastIndexOf("/") + 1);

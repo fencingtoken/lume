@@ -346,6 +346,30 @@ export function SearchPanel() {
     [activeIndex, expandGroup, flatHits, groupKeyForHit],
   );
 
+  // F4 / ⇧F4: jump to the next / previous result and open it, wrapping at the
+  // ends (VS Code). The search pane is always mounted, so the listener only
+  // acts while the search view is the visible sidebar.
+  useEffect(() => {
+    if (!hasResult || flatHits.length === 0) return;
+    const handler = (event: KeyboardEvent) => {
+      if (event.key !== "F4" || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.defaultPrevented) return;
+      const state = useAppStore.getState();
+      if (!state.sidebarOpen || state.sidebarView !== "search") return;
+      const length = flatHits.length;
+      const next = (activeIndex + (event.shiftKey ? -1 : 1) + length) % length;
+      event.preventDefault();
+      setActiveIndex(next);
+      const hit = flatHits[next];
+      if (hit) {
+        expandGroup(groupKeyForHit(hit));
+        openHit(hit);
+      }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [activeIndex, expandGroup, flatHits, groupKeyForHit, hasResult, openHit]);
+
   const clearQuery = useCallback(() => {
     setQuery("");
     setResult(null);

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type DragEvent as ReactDragEvent, type WheelEvent as ReactWheelEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from "react";
 import {
   Columns2,
   Ellipsis,
@@ -63,6 +63,20 @@ function tabElement(track: HTMLElement | null, tabId: string): HTMLElement | nul
   );
 }
 
+/** Movement past this many CSS px starts a drag; below it the press is a click. */
+const DRAG_THRESHOLD = 4;
+
+/** The primary pointer that may still become a tab drag. */
+interface DragCandidate {
+  pointerId: number;
+  tabId: string;
+  startX: number;
+  startY: number;
+  lastX: number;
+  lastY: number;
+  session: TabDragSession | null;
+}
+
 export function TabBar() {
   const t = useT();
   const language = useLanguage();
@@ -86,7 +100,8 @@ export function TabBar() {
   const [moreMenu, setMoreMenu] = useState<{ x: number; y: number } | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const trackRef = useRef<HTMLDivElement>(null);
-  const dragSession = useRef<TabDragSession | null>(null);
+  const drag = useRef<DragCandidate | null>(null);
+  const autoScrollFrame = useRef<number | null>(null);
   const reducedMotion = useReducedMotion();
 
   const visibleTabs = tabs.filter((tab) => tab.workspaceId === activeWorkspaceId);
@@ -138,35 +153,6 @@ export function TabBar() {
     return () => observer.disconnect();
   }, [activeTabId, tabBarMode, reducedMotion]);
 
-  const endDrag = useCallback((instant: boolean) => {
-    dragSession.current?.end(instant);
-    dragSession.current = null;
-    setDraggingId(null);
-  }, []);
-
-  const handleTrackDragOver = useCallback((event: ReactDragEvent<HTMLDivElement>) => {
-    const session = dragSession.current;
-    if (!session) return;
-    event.preventDefault();
-    event.dataTransfer.dropEffect = "move";
-    session.update(event.clientX, event.clientY);
-  }, []);
-
-  const handleTrackDrop = useCallback(
-    (event: ReactDragEvent<HTMLDivElement>) => {
-      const session = dragSession.current;
-      if (!session) return;
-      event.preventDefault();
-      const target = session.update(event.clientX, event.clientY);
-      const moved = session.from >= 0 && target !== session.from;
-      // Store first: its subscription measures the tabs where they are drawn,
-      // offsets included; then the offsets go and the commit FLIPs from there.
-      if (moved) reorderTab(session.id, target);
-      endDrag(moved);
-    },
-    [endDrag, reorderTab],
-  );
-
   const selectTab = useCallback(
     (tabId: string) => {
       // Clicking the already-active tab must not start a view transition; its
@@ -179,6 +165,176 @@ export function TabBar() {
       runViewTransition(() => activateTab(tabId));
     },
     [activeTabId, activateTab, reducedMotion],
+  );
+
+  const stopAutoScroll = useCallback(() => {
+    if (autoScrollFrame.current !== null) cancelAnimationFrame(autoScrollFrame.current);
+    autoScrollFrame.current = null;
+  }, []);
+
+  /**
+   * While a drag runs, one rAF loop keeps auto-scroll alive at the ends of the
+   * strip and re-reads the hovered slot as the content moves under a still
+   * pointer: pointermove only fires when the pointer itself moves, so a
+   * pointer parked at the edge would scroll once and stop without this.
+   */
+  const autoScrollStep = useCallback(() => {
+    autoScrollFrame.current = null;
+    const state = drag.current;
+    if (!state?.session) return;
+    state.session.autoscroll(state.lastX, reducedMotion);
+    state.session.update(state.lastX, state.lastY);
+    autoScrollFrame.current = requestAnimationFrame(autoScrollStep);
+  }, [reducedMotion]);
+
+  /**
+   * Ends the gesture. A press that never crossed the threshold is a click and
+   * selects its tab here, on release. A real drag commits reorderTab once: the
+   * store update measures the bar synchronously, then the commit FLIPs from
+   * the drawn positions. A cancelled one slides every tab home.
+   */
+  const endDrag = useCallback(
+    (commit: boolean, clientX: number, clientY: number) => {
+      const state = drag.current;
+      drag.current = null;
+      stopAutoScroll();
+      const track = trackRef.current;
+      track?.classList.remove("is-dragging");
+      if (state && track?.hasPointerCapture?.(state.pointerId)) {
+        track.releasePointerCapture(state.pointerId);
+      }
+      const session = state?.session ?? null;
+      if (!session) {
+        // A press that never became a drag is a click: select on release.
+        if (commit && state) selectTab(state.tabId);
+        return;
+      }
+      const target = commit ? session.update(clientX, clientY) : session.target;
+      const moved = commit && session.from >= 0 && target !== session.from;
+      if (moved) reorderTab(session.id, target);
+      session.end(moved);
+      setDraggingId(null);
+    },
+    [reorderTab, selectTab, stopAutoScroll],
+  );
+
+  const cancelDrag = useCallback(() => {
+    const state = drag.current;
+    if (!state) return;
+    endDrag(false, state.lastX, state.lastY);
+  }, [endDrag]);
+
+  const handleTabPointerDown = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>, tab: Tab) => {
+      if (event.button === 1) {
+        event.preventDefault();
+        requestClose(tab.id);
+        return;
+      }
+      if (event.button !== 0) return;
+      // Ctrl+click is the macOS secondary click; the menu owns it.
+      if (event.ctrlKey) return;
+      // The tab is selected on release (see endDrag): selecting on press
+      // starts a View Transition whose snapshot can swallow the pointerup, and
+      // a gesture that never sees its release could arm a drag forever.
+      drag.current = {
+        pointerId: event.pointerId,
+        tabId: tab.id,
+        startX: event.clientX,
+        startY: event.clientY,
+        lastX: event.clientX,
+        lastY: event.clientY,
+        session: null,
+      };
+    },
+    [requestClose],
+  );
+
+  const handleTrackPointerMove = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      const state = drag.current;
+      if (!state || event.pointerId !== state.pointerId) return;
+      if (event.buttons === 0) {
+        // The release was lost (a View Transition snapshot or another app took
+        // it): finish the gesture instead of keeping a drag armed.
+        if (state.session) cancelDrag();
+        else drag.current = null;
+        return;
+      }
+      state.lastX = event.clientX;
+      state.lastY = event.clientY;
+      if (!state.session) {
+        const dx = event.clientX - state.startX;
+        const dy = event.clientY - state.startY;
+        // A few pixels of hand tremor must stay a click.
+        if (dx * dx + dy * dy <= DRAG_THRESHOLD * DRAG_THRESHOLD) return;
+        const track = trackRef.current;
+        if (!track) return;
+        const session = new TabDragSession(
+          track,
+          state.tabId,
+          tabBarMode === "wrap",
+          !reducedMotion,
+          state.startX,
+          state.startY,
+        );
+        if (session.from < 0) {
+          drag.current = null;
+          return;
+        }
+        state.session = session;
+        // Capture on the strip: the pointer may leave the tab, or the bar,
+        // while the gesture continues.
+        try {
+          track.setPointerCapture(event.pointerId);
+        } catch {
+          // The pointer was released between the event and this call.
+        }
+        track.classList.add("is-dragging");
+        setDraggingId(state.tabId);
+        autoScrollFrame.current = requestAnimationFrame(autoScrollStep);
+        event.preventDefault();
+      }
+      state.session.update(event.clientX, event.clientY);
+    },
+    [autoScrollStep, cancelDrag, reducedMotion, tabBarMode],
+  );
+
+  const handleTrackPointerUp = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      const state = drag.current;
+      if (!state || event.pointerId !== state.pointerId) return;
+      endDrag(true, event.clientX, event.clientY);
+    },
+    [endDrag],
+  );
+
+  const handleTrackPointerCancel = useCallback(() => {
+    cancelDrag();
+  }, [cancelDrag]);
+
+  // Esc cancels an in-flight drag before any overlay sees the key.
+  useEffect(() => {
+    if (!draggingId) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      cancelDrag();
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [cancelDrag, draggingId]);
+
+  // A bar that unmounts mid-gesture must not leave a rAF loop or offsets.
+  useEffect(
+    () => () => {
+      stopAutoScroll();
+      trackRef.current?.classList.remove("is-dragging");
+      drag.current?.session?.end(true);
+      drag.current = null;
+    },
+    [stopAutoScroll],
   );
 
   const handleWheel = useCallback(
@@ -270,13 +426,16 @@ export function TabBar() {
 
   return (
     <div className={"tabbar tabbar--" + tabBarMode} data-tab-mode={tabBarMode}>
+      {/* A constant className: is-reordering/is-dragging are toggled by the
+          gesture itself, and a React className change would wipe one of them. */}
       <div
         className="tabbar__track"
         ref={trackRef}
         role="tablist"
         onWheel={handleWheel}
-        onDragOver={handleTrackDragOver}
-        onDrop={handleTrackDrop}
+        onPointerMove={handleTrackPointerMove}
+        onPointerUp={handleTrackPointerUp}
+        onPointerCancel={handleTrackPointerCancel}
       >
         {visibleTabs.map((tab) => {
           const active = tab.id === activeTabId;
@@ -287,9 +446,10 @@ export function TabBar() {
               data-tab-id={tab.id}
               role="tab"
               aria-selected={active}
-              title={tabTooltip(tab, language)}
+              // A drag gesture is pointer-driven; the tooltip is suppressed
+              // while one runs so hovering neighbours shows nothing.
+              title={draggingId ? undefined : tabTooltip(tab, language)}
               tabIndex={active ? 0 : -1}
-              draggable
               className={
                 "tabbar__tab" +
                 (active ? " is-active" : "") +
@@ -297,15 +457,7 @@ export function TabBar() {
                 (inSplit ? " is-split" : "") +
                 (draggingId === tab.id ? " is-drag-source" : "")
               }
-              onMouseDown={(event) => {
-                if (event.button === 1) {
-                  event.preventDefault();
-                  requestClose(tab.id);
-                  return;
-                }
-                if (event.button !== 0) return;
-                selectTab(tab.id);
-              }}
+              onPointerDown={(event) => handleTabPointerDown(event, tab)}
               onDoubleClick={() => keepTab(tab.id)}
               onContextMenu={(event) => {
                 event.preventDefault();
@@ -316,21 +468,6 @@ export function TabBar() {
                   event.preventDefault();
                   selectTab(tab.id);
                 }
-              }}
-              onDragStart={(event) => {
-                const track = trackRef.current;
-                dragSession.current?.end(true);
-                dragSession.current = track
-                  ? new TabDragSession(track, tab.id, tabBarMode === "wrap", !reducedMotion)
-                  : null;
-                setDraggingId(tab.id);
-                event.dataTransfer.effectAllowed = "move";
-                event.dataTransfer.setData("text/plain", tab.id);
-              }}
-              // A drop already ended the session; this covers Escape and
-              // drops outside the bar: the tabs slide back to their slots.
-              onDragEnd={() => {
-                if (dragSession.current) endDrag(false);
               }}
             >
               {tab.target.kind === "file" && tab.outside ? (
@@ -398,7 +535,7 @@ export function TabBar() {
                 type="button"
                 className="tabbar__close"
                 aria-label={t("tabs.close")}
-                onMouseDown={(event) => event.stopPropagation()}
+                onPointerDown={(event) => event.stopPropagation()}
                 onClick={(event) => {
                   event.stopPropagation();
                   requestClose(tab.id);
