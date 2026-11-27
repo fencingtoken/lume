@@ -38,6 +38,7 @@ import { Menu, type MenuEntry } from "@/ui/Menu";
 import { buildCommitPatch, commitAuthorTime, shortCommitHash } from "./commitActions";
 import { useGitCopy } from "./useGitCopy";
 import { ChangesSection, type GitRowAction, type GitSectionId } from "./ChangesTree";
+import { useChangesView } from "./changesView";
 import { cachedGitTree } from "./gitTreeReuse";
 import { CommitRefs } from "./CommitRefs";
 import { CommitComposer, type CommitRootOption } from "./CommitComposer";
@@ -48,18 +49,6 @@ import { LineIcon } from "@/ui/icon";
 import { ACTION_ICON } from "@/ui/actionIcons";
 
 type PanelTab = "changes" | "history";
-type ChangesView = "tree" | "flat";
-
-/** Directory tree is the default; the flat list keeps the same sections. */
-const CHANGES_VIEW_KEY = "lume.git.changesView";
-
-function readChangesView(): ChangesView {
-  try {
-    return window.localStorage.getItem(CHANGES_VIEW_KEY) === "flat" ? "flat" : "tree";
-  } catch {
-    return "tree";
-  }
-}
 
 interface ContextState {
   x: number;
@@ -177,7 +166,8 @@ export function GitPanel() {
   // the same folder can be open in Staged and closed in Untracked.
   const [expandedDirs, setExpandedDirs] = useState<Record<string, boolean>>({});
   const [collapsedGitRoots, setCollapsedGitRoots] = useState<ReadonlySet<string>>(() => new Set());
-  const [changesView, setChangesView] = useState<ChangesView>(() => readChangesView());
+  // Shared with the commit view; persisted by changesView.ts (localStorage).
+  const [changesView, setChangesView] = useChangesView();
   const [writeBusy, setWriteBusy] = useState(false);
   const [writeError, setWriteError] = useState<string | null>(null);
   const [commitMessage, setCommitMessage] = useState("");
@@ -228,14 +218,6 @@ export function GitPanel() {
       cancelled = true;
     };
   }, [workspaceId, refreshToken, refreshGit]);
-
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(CHANGES_VIEW_KEY, changesView);
-    } catch {
-      // Persisting the layout preference is best effort.
-    }
-  }, [changesView]);
 
   useEffect(() => {
     if (tab !== "history" || !historyWorkspacePath || !historyIsRepo) return;

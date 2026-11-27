@@ -187,7 +187,7 @@ const FileRow = memo(function FileRow({
         {dir}
       </span>
       <RowActions
-        node={{ kind: "file", name, relPath: entry.relPath, entry }}
+        node={{ kind: "file", name, relPath: entry.relPath, entry, oldPath: entry.oldPath ?? null }}
         folder={false}
         actions={actions}
         api={api}

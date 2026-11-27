@@ -108,7 +108,7 @@
   top: -2px;
   z-index: 2;
   padding: 5px 6px;
-  background: var(--bg-elev);
+  background: var(--panel-elev);
 }
 
 .git-tree {
@@ -371,8 +371,8 @@
   flex-direction: column;
   gap: 6px;
   padding: 8px 12px 10px;
-  border-top: 1px solid var(--border);
-  background: var(--bg-elev);
+  border-top: 1px solid var(--shell-divider);
+  background: var(--shell-elev);
 }
 
 .git-commit-box__head {

@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import clsx from "clsx";
 import {
   Binary,
   Calendar,
   Check,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   CircleAlert,
   Columns2,
@@ -11,11 +13,13 @@ import {
   FileDiff,
   GitCommitHorizontal,
   Hash,
+  List,
+  ListTree,
   MessageSquare,
   RefreshCw,
   Rows2,
 } from "lucide-react";
-import type { GitCommitDetail, GitDiff, ViewerProps } from "@/types";
+import type { GitCommitDetail, GitCommitFile, GitDiff, ViewerProps } from "@/types";
 import { useLanguage, useT } from "@/i18n";
 import { api } from "@/lib/ipc";
 import { formatDateTime, formatTime } from "@/lib/format";
@@ -27,6 +31,14 @@ import { DiffSurface, type DiffNavState, type DiffSurfaceHandle } from "./DiffSu
 import { buildCommitPatch } from "./commitActions";
 import { CommitRefs } from "./CommitRefs";
 import { useGitCopy } from "./useGitCopy";
+import { useChangesView } from "./changesView";
+import {
+  buildCommitTree,
+  pathAncestors,
+  visibleTreeRows,
+  type GitTreeDir,
+  type GitTreeNode,
+} from "./gitTree";
 import {
   countLineStats,
   fileBase,
@@ -191,17 +203,6 @@ export function CommitView({ tab, workspace }: ViewerProps) {
     }
   };
 
-  const focusFileRow = (event: React.KeyboardEvent<HTMLButtonElement>) => {
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    const container = event.currentTarget.parentElement;
-    if (!container) return;
-    const rows = Array.from(container.querySelectorAll<HTMLButtonElement>("[data-commit-file]"));
-    const index = rows.indexOf(event.currentTarget);
-    if (index < 0) return;
-    event.preventDefault();
-    rows[Math.min(rows.length - 1, Math.max(0, index + (event.key === "ArrowDown" ? 1 : -1)))]?.focus();
-  };
-
   if (loading) {
     return (
       <div className="commit-root">
@@ -315,56 +316,7 @@ export function CommitView({ tab, workspace }: ViewerProps) {
             </div>
           </section>
 
-          <section className="commit-files" aria-label={t("git.commitView.changes")}>
-            <header className="commit-files__head">
-              <span>{t("git.commitView.changes")}</span>
-              <span className="commit-files__count">{detail.files.length}</span>
-            </header>
-            {detail.files.length === 0 ? (
-              <EmptyState icon={FileDiff} title={t("git.diffNoChanges")} compact />
-            ) : (
-              <div className="commit-files__list">
-                {detail.files.map((file) => {
-                  const active = file.path === selected;
-                  return (
-                    <button
-                      key={file.path + ":" + (file.oldPath ?? "")}
-                      type="button"
-                      data-commit-file
-                      className={"commit-file" + (active ? " is-active" : "")}
-                      data-status={file.status}
-                      title={file.oldPath ? file.oldPath + " → " + file.path : file.path}
-                      onClick={() => setSelected(file.path)}
-                      onKeyDown={focusFileRow}
-                      aria-pressed={active}
-                    >
-                      <span className={"commit-file__badge commit-file__badge--" + file.status} aria-hidden="true">
-                        {STATUS_LETTER[file.status]}
-                      </span>
-                      <span className="commit-file__text">
-                        <span className="commit-file__name">{fileBase(file.path)}</span>
-                        {fileDir(file.path) ? <span className="commit-file__dir">{fileDir(file.path)}</span> : null}
-                      </span>
-                      <span className="commit-file__stats">
-                        {file.binary ? (
-                          <LineIcon icon={Binary} size={12} aria-label={t("git.binary")} />
-                        ) : (
-                          <>
-                            {file.additions > 0 ? (
-                              <span className="commit-file__add">{t("git.additions", { n: file.additions })}</span>
-                            ) : null}
-                            {file.deletions > 0 ? (
-                              <span className="commit-file__del">{t("git.deletions", { n: file.deletions })}</span>
-                            ) : null}
-                          </>
-                        )}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </section>
+          <CommitFilesSection files={detail.files} selected={selected} onSelect={setSelected} />
         </aside>
 
         <section className="commit-diff" aria-label={t("git.tabTitle")}>
@@ -488,5 +440,523 @@ export function CommitView({ tab, workspace }: ViewerProps) {
         </div>
       ) : null}
     </div>
+  );
+}
+
+/** Large commits start one folder level deep so the pane stays scannable. */
+const COMMIT_TREE_COLLAPSE_THRESHOLD = 200;
+
+/** Both layouts place rows on a 28px row + 1px gap grid. */
+const COMMIT_ROW_PITCH = 29;
+const FLAT_RENDER_COUNT = 40;
+const FLAT_OVERSCAN = 8;
+/** Sticky "changed files" header above the rows, in px. */
+const FLAT_HEADER_ESTIMATE = 34;
+
+/** "a/b/c.ts" -> "a/b"; null for a top-level file. */
+function parentDirPath(path: string): string | null {
+  const slash = path.lastIndexOf("/");
+  return slash > 0 ? path.slice(0, slash) : null;
+}
+
+/**
+ * Everything a row needs, translated once for the whole list. Rows then mount
+ * without a store subscription or t() call each, which is what keeps a 275-row
+ * flat/tree switch inside one frame.
+ */
+interface CommitFileView {
+  file: GitCommitFile;
+  name: string;
+  dir: string;
+  title: string;
+  statusLetter: string;
+  statusLabel: string;
+  binaryLabel: string;
+  additions: string;
+  deletions: string;
+}
+
+function commitFileView(file: GitCommitFile, t: ReturnType<typeof useT>): CommitFileView {
+  return {
+    file,
+    name: fileBase(file.path),
+    dir: fileDir(file.path),
+    title: file.oldPath ? file.oldPath + " → " + file.path : file.path,
+    statusLetter: STATUS_LETTER[file.status],
+    statusLabel: t(STATUS_LABEL_KEY[file.status]),
+    binaryLabel: t("git.binary"),
+    additions: file.additions > 0 ? t("git.additions", { n: file.additions }) : "",
+    deletions: file.deletions > 0 ? t("git.deletions", { n: file.deletions }) : "",
+  };
+}
+
+const CommitFileRow = memo(function CommitFileRow({
+  view,
+  depth,
+  showDir,
+  active,
+  top,
+  onSelect,
+}: {
+  view: CommitFileView;
+  depth: number;
+  showDir: boolean;
+  active: boolean;
+  /** Flat virtual rows are absolutely positioned at this offset. */
+  top?: number;
+  onSelect: (path: string) => void;
+}) {
+  const { file } = view;
+  const indent = showDir ? undefined : { paddingLeft: 20 + depth * 14 };
+  const style: React.CSSProperties = top === undefined
+    ? (indent ?? {})
+    : { position: "absolute", top, left: 0, right: 0, ...indent };
+  return (
+    <button
+      type="button"
+      data-commit-file
+      data-commit-row
+      data-row-key={"f:" + file.path}
+      data-file-path={file.path}
+      data-depth={depth}
+      data-status={file.status}
+      data-selected={active ? "true" : undefined}
+      className={clsx("commit-file", "git-row", "git-tree__file", active && "is-active")}
+      style={style}
+      title={view.title}
+      aria-label={view.title + " — " + view.statusLabel}
+      aria-pressed={active}
+      onClick={() => onSelect(file.path)}
+    >
+      <span className={"commit-file__badge commit-file__badge--" + file.status} aria-hidden="true">
+        {view.statusLetter}
+      </span>
+      <span className="commit-file__text">
+        <span className="commit-file__name">{view.name}</span>
+        {showDir && view.dir ? <span className="commit-file__dir">{view.dir}</span> : null}
+      </span>
+      <span className="commit-file__stats">
+        {file.binary ? (
+          <LineIcon icon={Binary} size={12} aria-label={view.binaryLabel} />
+        ) : (
+          <>
+            {view.additions ? <span className="commit-file__add">{view.additions}</span> : null}
+            {view.deletions ? <span className="commit-file__del">{view.deletions}</span> : null}
+          </>
+        )}
+      </span>
+    </button>
+  );
+});
+
+const CommitDirRow = memo(function CommitDirRow({
+  node,
+  depth,
+  open,
+  top,
+  t,
+  onToggle,
+}: {
+  node: GitTreeDir;
+  depth: number;
+  open: boolean;
+  /** Absolute row offset inside the tree canvas (same 29px pitch as files). */
+  top: number;
+  t: ReturnType<typeof useT>;
+  onToggle: (path: string, open: boolean) => void;
+}) {
+  const statuses = node.statuses.map((status) => t(STATUS_LABEL_KEY[status])).join(" / ");
+  const summary =
+    node.count === 1
+      ? t("git.folderStatusOne", { statuses })
+      : t("git.folderStatus", { count: node.count, statuses });
+  return (
+    <button
+      type="button"
+      data-commit-row
+      data-row-key={"d:" + node.path}
+      data-dir-path={node.path}
+      data-depth={depth}
+      data-dir-toggle
+      className="git-tree__dir-main commit-tree__dir"
+      aria-expanded={open}
+      aria-label={node.name + " — " + summary}
+      title={node.path + " — " + summary}
+      style={{ position: "absolute", top, left: 0, right: 0, paddingLeft: 4 + depth * 14 }}
+      onClick={() => onToggle(node.path, open)}
+    >
+      {/* Two static icons instead of a rotating one: no transform layer. */}
+      <LineIcon
+        icon={open ? ChevronDown : ChevronRight}
+        size={12}
+        className="git-tree__chevron"
+        aria-hidden="true"
+      />
+      <span className="git-tree__dir-name">{node.name}</span>
+      <span className="git-tree__count" aria-hidden="true">
+        {node.count}
+      </span>
+    </button>
+  );
+});
+
+/**
+ * Changed files of one commit, with the tree/flat toggle in the section head.
+ *
+ * The tree is memoized on the (immutable) file list; collapsing only remounts
+ * the rows below one folder. File rows are memoized and keyed by path, so
+ * selecting another file re-renders two rows instead of all 275.
+ */
+function CommitFilesSection({
+  files,
+  selected,
+  onSelect,
+}: {
+  files: GitCommitFile[];
+  selected: string | null;
+  onSelect: (path: string) => void;
+}) {
+  const t = useT();
+  const [view, setView] = useChangesView();
+  const treeListRef = useRef<HTMLDivElement>(null);
+  const flatListRef = useRef<HTMLDivElement>(null);
+  // Flat lists can hold hundreds of rows; only a window around the viewport is
+  // rendered, positioned inside a fixed-height canvas so the scroll height never
+  // changes. Toggling to the tree then swaps 40 rows instead of 275, which is
+  // the difference between 24 ms and under 16 ms in WebKit.
+  const sectionRef = useRef<HTMLElement>(null);
+  const [flatScroll, setFlatScroll] = useState(0);
+  // Only the flat list virtualizes on scroll. Ignoring scroll events while the
+  // tree is active avoids a hidden flat re-render every time the shorter tree
+  // clamps the section's scrollTop.
+  useEffect(() => {
+    if (view !== "flat") return;
+    const section = sectionRef.current;
+    if (section) setFlatScroll(section.scrollTop);
+  }, [view]);
+
+  const tree = useMemo(() => buildCommitTree(files), [files]);
+  const [fileViews, flatViews] = useMemo(() => {
+    const byPath = new Map<string, CommitFileView>();
+    const flat: CommitFileView[] = [];
+    for (const file of files) {
+      const entry = commitFileView(file, t);
+      byPath.set(file.path, entry);
+      flat.push(entry);
+    }
+    flat.sort((a, b) => a.file.path.toLowerCase().localeCompare(b.file.path.toLowerCase()));
+    return [byPath, flat] as const;
+  }, [files, t]);
+
+  // A 200+ file commit starts one level down; smaller ones open fully.
+  const oneLevel = files.length > COMMIT_TREE_COLLAPSE_THRESHOLD;
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+
+  const isDirOpen = useCallback(
+    (node: GitTreeDir, depth: number) => expanded[node.path] ?? (oneLevel ? depth === 0 : true),
+    [expanded, oneLevel],
+  );
+  const onToggleDir = useCallback((path: string, open: boolean) => {
+    setExpanded((current) => ({ ...current, [path]: !open }));
+  }, []);
+
+  const rows = useMemo(
+    () => (view === "tree" ? visibleTreeRows(tree, isDirOpen) : []),
+    [view, tree, isDirOpen],
+  );
+
+  // The window is kept small even while the tree is active: the hidden flat
+  // list should not recreate 275 rows just because the tree is on screen.
+  const flatWindow = useMemo(() => {
+    const total = flatViews.length;
+    if (total <= FLAT_RENDER_COUNT) return { start: 0, end: total };
+    const first = Math.max(
+      0,
+      Math.floor(Math.max(0, flatScroll - FLAT_HEADER_ESTIMATE) / COMMIT_ROW_PITCH) - FLAT_OVERSCAN,
+    );
+    return { start: first, end: Math.min(total, first + FLAT_RENDER_COUNT) };
+  }, [flatViews.length, flatScroll]);
+
+  // A selection made elsewhere (first file after load, keyboard) may sit inside
+  // a folder the user collapsed. Open just its ancestors, once per selection.
+  useEffect(() => {
+    if (!selected) return;
+    const ancestors = pathAncestors(selected);
+    if (ancestors.length === 0) return;
+    setExpanded((current) => {
+      let changed = false;
+      const next = { ...current };
+      for (const path of ancestors) {
+        if (next[path] !== true) {
+          next[path] = true;
+          changed = true;
+        }
+      }
+      return changed ? next : current;
+    });
+  }, [selected]);
+
+  // A selected file outside the flat virtual window scrolls the section once,
+  // when the selection changes. Manual scrolling must not pull it back here.
+  const revealed = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (!selected || view !== "flat") return;
+    const index = flatViews.findIndex((entry) => entry.file.path === selected);
+    const section = sectionRef.current;
+    if (index < 0 || !section) return;
+    const top = FLAT_HEADER_ESTIMATE + index * COMMIT_ROW_PITCH;
+    const visibleTop = section.scrollTop;
+    if (top < visibleTop || top + 28 > visibleTop + section.clientHeight) {
+      const next = Math.max(0, top - section.clientHeight / 2);
+      section.scrollTop = next;
+      setFlatScroll(next);
+    }
+  }, [selected, view, flatViews]);
+
+  // Once the row exists (tree expansion or flat window), bring it into view.
+  useLayoutEffect(() => {
+    const key = view + ":" + (selected ?? "");
+    if (!selected) {
+      revealed.current = null;
+      return;
+    }
+    if (revealed.current === key) return;
+    const container = view === "tree" ? treeListRef.current : flatListRef.current;
+    const row = container?.querySelector<HTMLElement>('[data-commit-file][data-selected="true"]');
+    if (!row) return;
+    row.scrollIntoView({ block: "nearest" });
+    revealed.current = key;
+  }, [selected, rows, view, flatScroll, flatWindow, flatViews]);
+
+  // Virtualized flat rows re-render on scroll; keyboard boundary moves queue the
+  // next path here so focus lands once the row exists.
+  const [pendingFocus, setPendingFocus] = useState<string | null>(null);
+  useEffect(() => {
+    if (!pendingFocus) return;
+    const container = view === "flat" ? flatListRef.current : treeListRef.current;
+    const target = Array.from(
+      container?.querySelectorAll<HTMLElement>("[data-commit-file]") ?? [],
+    ).find((item) => item.dataset.filePath === pendingFocus);
+    if (!target) return;
+    setPendingFocus(null);
+    target.focus();
+  }, [pendingFocus, flatScroll, view]);
+
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    const container = event.currentTarget;
+    const rowElements = Array.from(container.querySelectorAll<HTMLElement>("[data-commit-row]"));
+    const index = rowElements.indexOf(document.activeElement as HTMLElement);
+    if (index < 0) return;
+    const row = rowElements[index];
+    const depth = Number(row.dataset.depth ?? "0");
+    const focusAt = (next: number) => rowElements[next]?.focus();
+
+    // Flat lists are windowed at 40+ rows; moving past the window edge scrolls
+    // one row and focuses the target when it mounts. Home/End jump the whole
+    // list instead of the rendered window.
+    if (view === "flat") {
+      const flatIndex = flatViews.findIndex((entry) => entry.file.path === row.dataset.filePath);
+      const section = sectionRef.current;
+      if (event.key === "ArrowDown" && index === rowElements.length - 1 && flatIndex < flatViews.length - 1) {
+        event.preventDefault();
+        setPendingFocus(flatViews[flatIndex + 1].file.path);
+        if (section) section.scrollTop += COMMIT_ROW_PITCH;
+        return;
+      }
+      if (event.key === "ArrowUp" && index === 0 && flatIndex > 0) {
+        event.preventDefault();
+        setPendingFocus(flatViews[flatIndex - 1].file.path);
+        if (section) section.scrollTop = Math.max(0, section.scrollTop - COMMIT_ROW_PITCH);
+        return;
+      }
+      if (event.key === "Home" || event.key === "End") {
+        event.preventDefault();
+        const target = event.key === "Home" ? flatViews[0] : flatViews[flatViews.length - 1];
+        setPendingFocus(target.file.path);
+        if (section) section.scrollTop = event.key === "Home" ? 0 : section.scrollHeight;
+        return;
+      }
+    }
+
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      focusAt(Math.min(rowElements.length - 1, index + 1));
+      return;
+    }
+    if (event.key === "ArrowUp") {
+      event.preventDefault();
+      focusAt(Math.max(0, index - 1));
+      return;
+    }
+    if (event.key === "Home") {
+      event.preventDefault();
+      focusAt(0);
+      return;
+    }
+    if (event.key === "End") {
+      event.preventDefault();
+      focusAt(rowElements.length - 1);
+      return;
+    }
+    if (event.key === "ArrowLeft") {
+      if (view !== "tree") return;
+      const dirPath = row.dataset.dirPath;
+      if (!dirPath) {
+        const filePath = row.dataset.filePath;
+        const parent = filePath ? parentDirPath(filePath) : null;
+        if (!parent) return;
+        const parentRow = rowElements.find((item) => item.dataset.dirPath === parent);
+        if (!parentRow) return;
+        event.preventDefault();
+        parentRow.focus();
+        return;
+      }
+      if (row.getAttribute("aria-expanded") === "true") {
+        event.preventDefault();
+        onToggleDir(dirPath, true);
+        return;
+      }
+      const parent = parentDirPath(dirPath);
+      if (!parent) return;
+      const parentRow = rowElements.find((item) => item.dataset.dirPath === parent);
+      if (!parentRow) return;
+      event.preventDefault();
+      parentRow.focus();
+      return;
+    }
+    if (event.key === "ArrowRight") {
+      if (view !== "tree") return;
+      const dirPath = row.dataset.dirPath;
+      if (!dirPath) return;
+      const open = row.getAttribute("aria-expanded") === "true";
+      if (!open) {
+        event.preventDefault();
+        onToggleDir(dirPath, false);
+        // The children mount after this commit; focus the first one then.
+        requestAnimationFrame(() => {
+          const nextRows = Array.from(container.querySelectorAll<HTMLElement>("[data-commit-row]"));
+          const at = nextRows.indexOf(row);
+          const child = at >= 0 ? nextRows[at + 1] : undefined;
+          if (child && Number(child.dataset.depth) === depth + 1) child.focus();
+        });
+        return;
+      }
+      const child = rowElements[index + 1];
+      if (child && Number(child.dataset.depth) === depth + 1) {
+        event.preventDefault();
+        child.focus();
+      }
+    }
+  };
+
+  const toggle = (
+    <div className="git-view-toggle" role="group" aria-label={t("git.changesView")}>
+      <button
+        type="button"
+        className={clsx("git-view-btn", view === "tree" && "is-active")}
+        data-view="tree"
+        aria-pressed={view === "tree"}
+        aria-label={t("git.viewTree")}
+        title={t("git.viewTree")}
+        onClick={() => setView("tree")}
+      >
+        <LineIcon icon={ListTree} size={14} aria-hidden="true" />
+      </button>
+      <button
+        type="button"
+        className={clsx("git-view-btn", view === "flat" && "is-active")}
+        data-view="flat"
+        aria-pressed={view === "flat"}
+        aria-label={t("git.viewFlat")}
+        title={t("git.viewFlat")}
+        onClick={() => setView("flat")}
+      >
+        <LineIcon icon={List} size={14} aria-hidden="true" />
+      </button>
+    </div>
+  );
+
+  return (
+    <section
+      ref={sectionRef}
+      className="commit-files"
+      data-mode={view}
+      aria-label={t("git.commitView.changes")}
+      onScroll={(event) => {
+        if (view === "flat") setFlatScroll(event.currentTarget.scrollTop);
+      }}
+    >
+      <header className="commit-files__head">
+        <span>{t("git.commitView.changes")}</span>
+        <div className="commit-files__head-end">
+          {toggle}
+          <span className="commit-files__count">{files.length}</span>
+        </div>
+      </header>
+      {files.length === 0 ? (
+        <EmptyState icon={FileDiff} title={t("git.diffNoChanges")} compact />
+      ) : view === "tree" ? (
+        <div
+          ref={treeListRef}
+          className="commit-files__list git-tree"
+          data-layout="tree"
+          onKeyDown={handleKeyDown}
+        >
+          <div
+            className="commit-tree__canvas"
+            style={{ height: rows.length * COMMIT_ROW_PITCH }}
+          >
+            {rows.map(({ node, depth }: { node: GitTreeNode; depth: number }, index) => {
+              const top = index * COMMIT_ROW_PITCH;
+              return node.kind === "dir" ? (
+                <CommitDirRow
+                  key={"d:" + node.path}
+                  node={node}
+                  depth={depth}
+                  open={isDirOpen(node, depth)}
+                  top={top}
+                  t={t}
+                  onToggle={onToggleDir}
+                />
+              ) : (
+                <CommitFileRow
+                  key={"f:" + node.relPath}
+                  view={fileViews.get(node.relPath) as CommitFileView}
+                  depth={depth}
+                  showDir={false}
+                  top={top}
+                  active={node.relPath === selected}
+                  onSelect={onSelect}
+                />
+              );
+            })}
+          </div>
+        </div>
+      ) : (
+        <div
+          ref={flatListRef}
+          className="commit-files__list"
+          data-layout="flat"
+          onKeyDown={handleKeyDown}
+        >
+          <div
+            className="commit-files__flat"
+            style={{ height: flatViews.length * COMMIT_ROW_PITCH }}
+          >
+            {flatViews.slice(flatWindow.start, flatWindow.end).map((entry, offset) => (
+              <CommitFileRow
+                key={"f:" + entry.file.path}
+                view={entry}
+                depth={0}
+                showDir
+                top={(flatWindow.start + offset) * COMMIT_ROW_PITCH}
+                active={entry.file.path === selected}
+                onSelect={onSelect}
+              />
+            ))}
+          </div>
+        </div>
+      )}
+    </section>
   );
 }

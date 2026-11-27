@@ -3,16 +3,39 @@
    left of the line numbers. Every line shows "date author" on one line; a
    block (one commit) reads as one through the age bar and the rule above it. */
 
+.cm-blame-gutter {
+  /* One subtle step away from the line-number gutter: 4% of the theme's text
+     colour is ~3-4 L* darker on light themes and lighter on dark ones. A 1px
+     seam at the right edge keeps the two columns readable as two. */
+  background: color-mix(in srgb, var(--code-gutter) 96%, var(--text) 4%);
+  box-shadow: inset -1px 0 0 color-mix(in srgb, var(--border) 60%, transparent);
+}
+
 .cm-blame-gutter .cm-gutterElement {
   position: relative;
   padding: 0;
 }
 
-/* Width from the longest label (blame/model.ts), capped to a share of the
-   editor (--blame-max-w, blame/controller.ts); longer names end in "…". */
+/* GoLand density: next to the annotations the line-number column takes only
+   the room its widest number needs (it stays right-aligned), so an author name
+   is followed by about one space instead of the column's reserved width. Only
+   when the annotation gutter is present: without blame the numbers are as
+   before. The separator between the two columns is the blame gutter's seam. */
+.cm-gutters .cm-blame-gutter + .cm-lineNumbers .cm-gutterElement {
+  min-width: 0;
+  padding: 0 4px 0 3px;
+}
+
+/* Width from the measured columns (blame/controller.ts), capped to a share of
+   the editor (--blame-max-w); longer names end in "…". The spacer sets the
+   gutter width in "ch", so it carries the cell's font: one ch here is one ch
+   of the date/author text, not the wider code font of the line numbers. */
 .cm-blame-spacer {
   height: 0;
   max-width: var(--blame-max-w, none);
+  font-family: var(--font-ui);
+  font-size: clamp(var(--fs-10), calc(var(--code-font-size, 13px) * 0.85), var(--fs-13));
+  font-variant-numeric: tabular-nums;
 }
 
 .cm-blame-cell {
@@ -24,7 +47,7 @@
      code line, set by blame/controller.ts). */
   align-items: flex-start;
   gap: 1ch;
-  padding: 0 1.2ch 0 calc(3px + 0.9ch);
+  padding: 0 0.4ch 0 calc(3px + 0.9ch);
   overflow: hidden;
   color: var(--text-2);
   font-family: var(--font-ui);
@@ -61,18 +84,44 @@
   white-space: nowrap;
 }
 
-/* One date column per file, so author names line up. */
+/* One date column per file: every label is the fixed "2026/11/13" format, so
+   the column is exactly as wide as the text (--blame-date-w is measured). */
 .cm-blame-date {
   flex: none;
-  width: var(--blame-date-w, 9ch);
+  width: var(--blame-date-w, 8.6ch);
   color: var(--text-2);
 }
 
-/* Never wraps: too long a name ends in "…" (the card shows it in full). */
+/* Max-content up to the file's p80 author column (measured, --blame-author-w):
+   rarer longer names end in "…" (the card shows them in full). No fixed
+   column padding, so "date author" reads as one tight line. */
 .cm-blame-author {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
+  width: max-content;
+  max-width: var(--blame-author-w, none);
   min-width: 0;
   text-overflow: ellipsis;
+}
+
+/* Status text ("未提交", "Uncommitted") has no date column and may be wider
+   than the p80 author column; the gutter is already sized for it. */
+.cm-blame-cell--uncommitted .cm-blame-author,
+.cm-blame-cell--unsaved .cm-blame-author {
+  max-width: none;
+  flex: 1 1 auto;
+}
+
+/* Off-screen probe of blame/controller.ts: text widths in the cell font. */
+.cm-blame-cell.cm-blame-measure {
+  inset: auto;
+  top: 0;
+  left: 0;
+  display: inline-block;
+  width: max-content;
+  padding: 0;
+  gap: 0;
+  visibility: hidden;
+  pointer-events: none;
 }
 
 /* Age tiers: the theme accent, strongest for the newest commit, fading

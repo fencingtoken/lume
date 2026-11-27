@@ -138,7 +138,7 @@ await suite("blame", async () => {
     assert(firsts.length >= 3, "expected several blocks");
     // Every committed line shows "date author", not only the first of a block.
     const committed = cells.filter((cell) => cell && /--commit/.test(cell.cls));
-    for (const cell of committed) assert(/^(\d{1,2}月\d{1,2}日|\d{4}年\d{1,2}月)\S/.test(cell.text), "date label: " + cell.text);
+    for (const cell of committed) assert(/^\d{4}\/\d{2}\/\d{2}\S/.test(cell.text), "date label: " + cell.text);
     assert(committed.some((cell) => !/is-first/.test(cell.cls)), "no continuation lines in this file");
     // Lines of one block repeat the same label; blocks are told apart by the rule.
     for (let i = 1; i < cells.length; i += 1) {
@@ -154,6 +154,49 @@ await suite("blame", async () => {
     await frames(page, 3);
     const after = await page.evaluate(() => document.querySelector('[data-pane="primary"] .cm-blame-gutter').getBoundingClientRect().width);
     assert(Math.abs(width - after) < 0.5, "gutter width changed on scroll " + width + " -> " + after);
+    // GoLand density: the author text ends about one space before the line
+    // numbers, and "date author" is one gap apart (no reserved author column).
+    const density = await page.evaluate(() => {
+      const host = [...document.querySelectorAll('[data-pane="primary"] .code-editor')].find((el) => el.getClientRects().length > 0);
+      const gutter = host.querySelector(".cm-blame-gutter");
+      const cells = [...gutter.querySelectorAll(".cm-blame-cell")];
+      const probe = document.createElement("span");
+      probe.className = "cm-blame-author";
+      probe.textContent = "0";
+      host.append(probe);
+      const ch = probe.getBoundingClientRect().width;
+      probe.remove();
+      const rect = (node) => { const range = document.createRange(); range.selectNodeContents(node); return range.getBoundingClientRect(); };
+      const numberColumnLeft = host.querySelector(".cm-lineNumbers").getBoundingClientRect().left;
+      const gaps = { authorToNumber: [], dateToAuthor: [] };
+      for (const cell of cells) {
+        const author = cell.querySelector(".cm-blame-author");
+        const date = cell.querySelector(".cm-blame-date");
+        if (!author || !date) continue;
+        const authorRight = author.scrollWidth > author.clientWidth + 1 ? author.getBoundingClientRect().right : rect(author).right;
+        gaps.authorToNumber.push(numberColumnLeft - authorRight);
+        gaps.dateToAuthor.push(rect(author).left - rect(date).right);
+      }
+      const blameBg = getComputedStyle(gutter).backgroundColor;
+      const numberStyle = getComputedStyle(host.querySelector(".cm-lineNumbers .cm-gutterElement"));
+      return {
+        ch,
+        minAuthorToNumber: Math.min(...gaps.authorToNumber),
+        maxDateToAuthor: Math.max(...gaps.dateToAuthor),
+        numberAlign: numberStyle.textAlign,
+        blameBg,
+        gutterBgSurvives:
+          getComputedStyle(host.querySelector(".cm-gutters")).backgroundColor === blameBg
+            ? false
+            : blameBg !== "rgba(0, 0, 0, 0)",
+        seam: getComputedStyle(gutter).boxShadow.includes("inset"),
+      };
+    });
+    assert(density.minAuthorToNumber <= density.ch * 0.8 + 1, "author-to-line gap " + density.minAuthorToNumber.toFixed(2) + "px (" + density.ch.toFixed(2) + "px/ch)");
+    assert(density.maxDateToAuthor <= density.ch * 1.5, "date-to-author gap " + density.maxDateToAuthor.toFixed(2) + "px");
+    assert(density.numberAlign === "right", "line numbers are not right-aligned: " + density.numberAlign);
+    // The annotation column reads as its own column, not an invisible extension.
+    assert(density.gutterBgSurvives && density.seam, "blame column has no background separation " + JSON.stringify(density));
   });
 
   await step("long and Chinese names stay on one line, cut with an ellipsis", async () => {

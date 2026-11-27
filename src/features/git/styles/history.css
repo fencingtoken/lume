@@ -12,7 +12,7 @@
   top: 0;
   z-index: 2;
   margin: 0 2px;
-  background: var(--bg-elev);
+  background: var(--panel-elev);
 }
 
 .git-history__error {

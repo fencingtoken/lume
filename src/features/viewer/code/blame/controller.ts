@@ -18,10 +18,17 @@ import {
   setBlameEnabled,
   setBlameLabels,
   setBlameLoading,
-  dateWidthFor,
-  widthFor,
+  type BlameData,
   type BlameLabels,
 } from "./state";
+import {
+  AGE_BAR_PX,
+  AUTHOR_COVERAGE,
+  CELL_LEFT_COLS,
+  CELL_RIGHT_COLS,
+  blameWidthCh,
+  weightedQuantile,
+} from "./model";
 
 /** Where the annotations come from: the saved worktree file or one revision. */
 export interface BlameSource {
@@ -62,6 +69,73 @@ const BLAME_MAX_SHARE = 0.3;
 const BLAME_MIN_WIDTH_PX = 170;
 /** Below this many lines a range request saves nothing. */
 const RANGE_MIN_LINES = 400;
+
+/** Measured layout of one file: columns and total gutter width, all in "ch". */
+interface BlameLayout {
+  dateCh: number;
+  authorCh: number;
+  widthCh: number;
+}
+
+/**
+ * Width in "ch" of each text in the cell's own font, measured off-screen.
+ * "ch" is the width of "0", so the columns and the CSS text agree exactly
+ * (the spacer gets the same font in blame.css).
+ */
+function cellTextChs(view: EditorView, texts: string[]): { widths: number[]; ch: number } {
+  const probe = document.createElement("div");
+  probe.className = "cm-blame-cell cm-blame-measure";
+  probe.setAttribute("aria-hidden", "true");
+  const span = document.createElement("span");
+  probe.append(span);
+  view.dom.append(probe);
+  const widths: number[] = [];
+  for (const text of texts) {
+    span.textContent = text;
+    widths.push(span.getBoundingClientRect().width);
+  }
+  span.textContent = "0";
+  const ch = span.getBoundingClientRect().width || 1;
+  probe.remove();
+  return { widths: widths.map((width) => width / ch), ch };
+}
+
+/**
+ * Column widths of one file, from the real text in the real font: the date
+ * column is the widest fixed-format date, the author column the p80 of the
+ * names by line coverage (longer names are cut with "…" by CSS). One long
+ * name no longer widens every row.
+ */
+function layoutFor(view: EditorView, data: BlameData, labels: BlameLabels): BlameLayout {
+  const slots = data.slots;
+  const lines = new Array<number>(slots.length).fill(0);
+  data.hunks.forEach((hunk, index) => {
+    const slot = data.hunkSlot[index];
+    if (slot >= 0 && slot < lines.length) lines[slot] += hunk.endLine - hunk.startLine + 1;
+  });
+  const byAuthor = new Map<string, number>();
+  slots.forEach((slot, index) => byAuthor.set(slot.author, (byAuthor.get(slot.author) ?? 0) + lines[index]));
+  const authors = [...byAuthor.entries()];
+  const dates = [...new Set(slots.map((slot) => slot.date))];
+  const { widths, ch } = cellTextChs(view, [
+    ...dates,
+    ...authors.map(([author]) => author),
+    labels.uncommitted,
+    labels.unsaved,
+  ]);
+  const dateCh = widths.slice(0, dates.length).reduce((max, width) => Math.max(max, width), 0);
+  const authorCh = weightedQuantile(
+    authors.map(([, covered], index) => ({ cols: widths[dates.length + index], lines: covered })),
+    AUTHOR_COVERAGE,
+  );
+  const statusCh = widths.slice(dates.length + authors.length).reduce((max, width) => Math.max(max, width), 0);
+  const leftCh = AGE_BAR_PX / ch + CELL_LEFT_COLS;
+  return {
+    dateCh,
+    authorCh,
+    widthCh: blameWidthCh({ dateCh, authorCh, statusCh, leftCh, rightCh: CELL_RIGHT_COLS }),
+  };
+}
 
 interface ShownCard {
   line: number;
@@ -130,9 +204,8 @@ class BlameController {
     if (lastActive === this) lastActive = null;
   }
 
-  /** Last values written to the editor's CSS variables (cells read them). */
+  /** Last value written to the editor's CSS variables (cells read it). */
   lineHeight = 0;
-  dateCh = 0;
 
   maxWidth = 0;
 
@@ -268,17 +341,27 @@ class BlameController {
       { partial: partial || result.partial, relPath: result.relPath, rev: result.rev },
       this.host.language(),
     );
-    const widthCh = widthFor(data, labels, view.state.field(blameField).widthCh);
-    // Author names line up on one date column; it only grows, like the width.
-    const dateCh = Math.max(this.dateCh, dateWidthFor(data));
-    if (dateCh !== this.dateCh) {
-      this.dateCh = dateCh;
-      view.dom.style.setProperty("--blame-date-w", dateCh + "ch");
+    // Columns come from the whole file. A range answer would size them once for
+    // the range and once more for the file (a visible resize), so the
+    // placeholder width stays until the full answer is in; then columns,
+    // spacer and cells change in the same dispatch.
+    if (data.partial) {
+      view.dispatch({
+        effects: [setBlameLabels.of(labels), setBlameData.of({ data, map }), setBlameLoading.of(true)],
+      });
+      return;
     }
-    this.syncLineHeight();
+    const layout = layoutFor(view, data, labels);
+    view.dom.style.setProperty("--blame-date-w", layout.dateCh + "ch");
+    view.dom.style.setProperty("--blame-author-w", layout.authorCh + "ch");
     view.dispatch({
-      effects: [setBlameLabels.of(labels), setBlameData.of({ data, map, widthCh }), setBlameLoading.of(partial)],
+      effects: [
+        setBlameLabels.of(labels),
+        setBlameData.of({ data, map, widthCh: layout.widthCh }),
+        setBlameLoading.of(false),
+      ],
     });
+    this.syncLineHeight();
   }
 
   unavailable(state: GitBlameState | "error") {

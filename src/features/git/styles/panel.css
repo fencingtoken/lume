@@ -5,7 +5,8 @@
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  background: var(--bg-elev);
+  /* The sidebar carries the shell surface; the panel stays transparent. */
+  background: transparent;
 }
 
 .git-head {
@@ -100,7 +101,7 @@
 .git-root-section {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  background: var(--surface);
+  background: var(--panel-elev);
   overflow: hidden;
 }
 
@@ -255,6 +256,8 @@
   min-height: 0;
   overflow: auto;
   padding: 2px 8px 14px;
+  border-top: 1px solid var(--shell-divider);
+  background: var(--panel-bg);
 }
 
 .git-loading {

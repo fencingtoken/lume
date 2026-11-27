@@ -4,29 +4,38 @@ import { EditorState, Text } from "@codemirror/state";
 import type { GitBlameCommit, GitBlameHunk } from "@/types";
 import {
   AGE_TIERS,
-  AUTHOR_MAX_COLS,
+  AUTHOR_COVERAGE,
+  CELL_LEFT_COLS,
+  CELL_RIGHT_COLS,
+  COLUMN_GAP_COLS,
+  DATE_LABEL_CHARS,
   ageTiers,
   blameWidthCh,
-  dateColumnCh,
   displayCols,
   formatBlameDate,
   formatBlameTime,
   truncateAuthor,
   visualBlocks,
+  weightedQuantile,
 } from "./model";
 import { NONE, UNSAVED, buildLineMap, mapLineMap } from "./lineMap";
 import { KEY_UNCOMMITTED, blameData, blockAround, emptyLabels, lineKey, lineOrigin, type BlameValue } from "./state";
 
 const at = (y: number, m: number, d: number, h = 12) => new Date(y, m - 1, d, h, 0).getTime();
+const near = (actual: number, expected: number) => assert.ok(Math.abs(actual - expected) < 1e-9, actual + " != " + expected);
 
-test("short dates: day and month this year, month and year before", () => {
+test("gutter dates: one fixed numeric yyyy/mm/dd format for both languages", () => {
   const now = at(2026, 11, 26);
-  assert.equal(formatBlameDate(at(2026, 11, 3), now, "zh"), "11月3日");
-  assert.equal(formatBlameDate(at(2026, 11, 3), now, "en"), "Nov 3");
-  assert.equal(formatBlameDate(at(2026, 1, 1, 0), now, "zh"), "1月1日");
-  assert.equal(formatBlameDate(at(2023, 5, 20), now, "zh"), "2023年5月");
-  assert.equal(formatBlameDate(at(2023, 5, 20), now, "en"), "May 2023");
-  assert.equal(formatBlameDate(at(2025, 12, 31, 23), now, "en"), "Dec 2025");
+  assert.equal(formatBlameDate(at(2026, 11, 3), now, "zh"), "2026/11/03");
+  assert.equal(formatBlameDate(at(2026, 11, 3), now, "en"), "2026/11/03");
+  assert.equal(formatBlameDate(at(2026, 1, 1, 0), now, "zh"), "2026/01/01");
+  assert.equal(formatBlameDate(at(2023, 5, 20), now, "zh"), "2023/05/20");
+  assert.equal(formatBlameDate(at(2023, 5, 20), now, "en"), "2023/05/20");
+  assert.equal(formatBlameDate(at(2025, 12, 31, 23), now, "en"), "2025/12/31");
+  // Same width in every row and every year: no date column wider than its text.
+  for (const time of [at(2026, 11, 3), at(2023, 5, 20), at(2025, 12, 31, 23)]) {
+    assert.equal(formatBlameDate(time, now, "zh").length, DATE_LABEL_CHARS);
+  }
 });
 
 test("full time for the card", () => {
@@ -48,27 +57,59 @@ test("age tiers: newest is the top tier, ranks spread evenly", () => {
 });
 
 test("author names are cut by display width with an ellipsis", () => {
-  assert.equal(truncateAuthor("Mira Chen"), "Mira Chen");
-  const long = truncateAuthor("Alexandria Montgomery-Whitfield");
+  assert.equal(truncateAuthor("Mira Chen", 14), "Mira Chen");
+  const long = truncateAuthor("Alexandria Montgomery-Whitfield", 14);
   assert.ok(long.endsWith("…"));
-  assert.ok(displayCols(long) <= AUTHOR_MAX_COLS);
-  assert.equal(truncateAuthor("李明"), "李明");
-  const wide = truncateAuthor("欧阳司马上官诸葛东方慕容");
-  assert.ok(displayCols(wide) <= AUTHOR_MAX_COLS && wide.endsWith("…"));
-  assert.equal(truncateAuthor("   "), "?");
+  assert.ok(displayCols(long) <= 14);
+  assert.equal(truncateAuthor("李明", 14), "李明");
+  const wide = truncateAuthor("欧阳司马上官诸葛东方慕容", 14);
+  assert.ok(displayCols(wide) <= 14 && wide.endsWith("…"));
+  assert.equal(truncateAuthor("   ", 14), "?");
+  // The cell cap is the file p80; truncation starts there, not at a fixed 14.
+  assert.equal(truncateAuthor("dingkaipei", 10), "dingkaipei");
+  assert.equal(truncateAuthor("luohq-bytedance", 10), "luohq-byt…");
 });
 
-test("gutter width follows the longest date and author and stays capped", () => {
-  const short = blameWidthCh(["11月3日"], ["Li"], ["未提交", "未保存"]);
-  const long = blameWidthCh(["11月3日"], ["Alexandria Montgomery-Whitfield", "Li"], ["Uncommitted"]);
-  assert.ok(long > short);
-  // Names past the cap share one width; CSS cuts them with an ellipsis.
-  assert.equal(long, blameWidthCh(["11月3日"], ["A very very very very long name indeed"], []));
-  assert.equal(long - short, AUTHOR_MAX_COLS - 4);
-  // A wider date column ("2023年10月") widens the gutter by the difference.
-  const older = blameWidthCh(["11月3日", "2023年10月"], ["Li"], []);
-  assert.equal(older - short, dateColumnCh(["2023年10月"]) - dateColumnCh(["11月3日"]));
-  assert.equal(dateColumnCh(["2023年10月", "May 2023"]), displayCols("2023年10月"));
+test("author column is the line-weighted p80, not the longest name", () => {
+  const authors = [
+    { cols: 3, lines: 60 },
+    { cols: 9, lines: 30 },
+    { cols: 15, lines: 10 },
+  ];
+  // 90% of the lines are at most 9 columns wide: that is the column.
+  assert.equal(weightedQuantile(authors, AUTHOR_COVERAGE), 9);
+  assert.equal(weightedQuantile(authors, 0.5), 3);
+  assert.equal(weightedQuantile(authors, 1), 15);
+  assert.equal(weightedQuantile([], 0.8), 0);
+  assert.equal(weightedQuantile([{ cols: 4, lines: 0 }, { cols: 7, lines: 2 }], 0.8), 7);
+});
+
+test("short names do not reserve a whole author column", () => {
+  const leftCh = 1.35; // 3px age bar + 0.9ch breathing, at ~7px/ch
+  const shortNames = weightedQuantile([{ cols: 3, lines: 80 }, { cols: 15, lines: 20 }], AUTHOR_COVERAGE);
+  assert.equal(shortNames, 3);
+  const tight = blameWidthCh({ dateCh: 8.6, authorCh: shortNames, leftCh });
+  near(tight, blameWidthCh({ dateCh: 8.6, authorCh: 3, leftCh }));
+  const withLongest = blameWidthCh({ dateCh: 8.6, authorCh: 15, leftCh });
+  assert.ok(withLongest - tight >= 10);
+  // The tail is one small breathing space: author text ends <= 1ch before the
+  // line numbers on rows that fill the p80 column.
+  near(tight - (leftCh + 8.6 + COLUMN_GAP_COLS + 3), CELL_RIGHT_COLS);
+});
+
+test("gutter width: date column + gap + author column + a small tail", () => {
+  const leftCh = 1.35;
+  const width = blameWidthCh({ dateCh: 8.6, authorCh: 9.4, leftCh, statusCh: 10 });
+  near(width, leftCh + 8.6 + COLUMN_GAP_COLS + 9.4 + CELL_RIGHT_COLS);
+  // A wider date only counts once; the date column is the measured one.
+  const widerDate = blameWidthCh({ dateCh: 9.4, authorCh: 9.4, leftCh });
+  near(widerDate - width, 9.4 - 8.6);
+  // Status text can be wider than the date+author line: it takes the width.
+  const status = blameWidthCh({ dateCh: 8.6, authorCh: 3, leftCh, statusCh: 14 });
+  assert.equal(status, leftCh + 14 + CELL_RIGHT_COLS);
+  // Defaults are the CSS paddings of blame.css.
+  const defaults = blameWidthCh({ dateCh: 8.6, authorCh: 9 });
+  near(defaults, CELL_LEFT_COLS + 8.6 + COLUMN_GAP_COLS + 9 + CELL_RIGHT_COLS);
 });
 
 test("visual blocks merge consecutive lines with one key", () => {

@@ -187,6 +187,9 @@
   min-height: 0;
   overflow: auto;
   padding: 0 8px 12px;
+  /* The flat list swaps its virtual window while scrolling; browser scroll
+     anchoring would otherwise fight the spacer height changes. */
+  overflow-anchor: none;
 }
 
 .commit-files__head {
@@ -205,6 +208,19 @@
   text-transform: uppercase;
 }
 
+.commit-files__head-end {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+/* The commit head lays out its own right side; the shared toggle does not need
+   the sidebar's auto margin. */
+.commit-files__head .git-view-toggle {
+  margin-left: 0;
+}
+
 .commit-files__count {
   font-family: var(--font-mono);
   font-size: var(--fs-11);
@@ -215,6 +231,55 @@
   display: flex;
   flex-direction: column;
   gap: 1px;
+}
+
+/* Tree rows reuse the Changes pane's folder chrome (changes.css); only the
+   commit-side padding differs because there are no hover action slots. */
+.commit-files__list.git-tree {
+  margin-top: 1px;
+}
+
+/* Both layouts are fixed-pitch canvases: rows are absolutely positioned so a
+   show/hide pass lays out nothing but the visible row boxes. */
+.commit-tree__canvas {
+  position: relative;
+  flex: 0 0 auto;
+}
+
+.commit-tree__dir {
+  height: 28px;
+  min-height: 28px;
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+
+.commit-file.git-tree__file {
+  gap: 7px;
+  padding-right: 6px;
+}
+
+/* Rows are one line and a fixed 28px, so the flat list's virtual window can
+   translate scrollTop into rows without measuring the DOM. */
+.commit-files .commit-file {
+  height: 28px;
+  /* Commit rows are small and few (the tree shows one expanded level); the
+     content-visibility containers cost more in WebKit's layout pass than they
+     save. */
+  content-visibility: visible;
+  contain-intrinsic-size: none;
+}
+
+/* Fixed-height virtual canvas: rows are absolutely positioned inside it, so
+   swapping the window never changes the scroll height (WebKit scroll
+   anchoring otherwise fights the top spacer). */
+.commit-files__flat {
+  position: relative;
+  flex: 0 0 auto;
+}
+
+.commit-file.git-tree__file .commit-file__text {
+  flex: 1 1 auto;
 }
 
 .commit-file {

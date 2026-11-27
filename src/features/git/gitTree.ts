@@ -1,4 +1,4 @@
-import type { GitFileStatus, GitStatusEntry } from "@/types";
+import type { GitCommitFile, GitFileStatus, GitStatusEntry } from "@/types";
 
 /** Stable severity order used for folder aggregates. */
 const STATUS_ORDER: GitFileStatus[] = [
@@ -15,6 +15,8 @@ export interface GitTreeFile {
   name: string;
   relPath: string;
   entry: GitStatusEntry;
+  /** Original path of a rename (commit rows show "old → new"); null otherwise. */
+  oldPath: string | null;
 }
 
 export interface GitTreeDir {
@@ -99,7 +101,7 @@ export function buildGitTree(entries: GitStatusEntry[]): GitTreeNode[] {
     const name = segments[segments.length - 1];
     if (dir.names.has(name)) continue;
     dir.names.add(name);
-    dir.files.push({ kind: "file", name, relPath: entry.relPath, entry });
+    dir.files.push({ kind: "file", name, relPath: entry.relPath, entry, oldPath: entry.oldPath ?? null });
   }
   const finalized = finalizeDir(root);
   finalized.dirs.sort(compareName);
@@ -110,4 +112,63 @@ export function buildGitTree(entries: GitStatusEntry[]): GitTreeNode[] {
 export function filesInNode(node: GitTreeNode): GitTreeFile[] {
   if (node.kind === "file") return [node];
   return filesOfDir(node);
+}
+
+/**
+ * buildGitTree for a commit's changed-file list.
+ *
+ * A commit carries two paths that a working-tree entry does not: `path` (the
+ * new path; renames are grouped by it) and `oldPath` (the pre-rename path,
+ * kept on the file node for the row title). Deleted files still group by their
+ * last known path, and the folder status aggregates are the same six statuses.
+ */
+export function commitTreeEntries(files: GitCommitFile[]): GitStatusEntry[] {
+  return files.map((file) => ({
+    path: file.path,
+    relPath: file.path,
+    status: file.status,
+    staged: false,
+    oldPath: file.oldPath,
+  }));
+}
+
+/** Collapsible directory tree for a commit's changed files. */
+export function buildCommitTree(files: GitCommitFile[]): GitTreeNode[] {
+  return buildGitTree(commitTreeEntries(files));
+}
+
+export interface GitTreeRow {
+  node: GitTreeNode;
+  /** 0 for a top-level folder/file. */
+  depth: number;
+}
+
+/**
+ * Flatten the nodes that are currently visible, depth-first, skipping the
+ * children of closed folders. The caller supplies the open state so the same
+ * traversal serves the default-expanded and >200-file one-level trees.
+ */
+export function visibleTreeRows(
+  nodes: GitTreeNode[],
+  isOpen: (node: GitTreeDir, depth: number) => boolean,
+  depth = 0,
+  out: GitTreeRow[] = [],
+): GitTreeRow[] {
+  for (const node of nodes) {
+    out.push({ node, depth });
+    if (node.kind === "dir" && isOpen(node, depth)) {
+      visibleTreeRows([...node.dirs, ...node.files], isOpen, depth + 1, out);
+    }
+  }
+  return out;
+}
+
+/** Folder paths above a file, outermost first: "a/b/c.ts" -> ["a", "a/b"]. */
+export function pathAncestors(relPath: string): string[] {
+  const segments = relPath.split("/").filter(Boolean);
+  const paths: string[] = [];
+  for (let index = 0; index < segments.length - 1; index += 1) {
+    paths.push(segments.slice(0, index + 1).join("/"));
+  }
+  return paths;
 }
