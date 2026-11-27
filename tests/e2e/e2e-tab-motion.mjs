@@ -105,20 +105,26 @@ const dragState = () =>
   });
 
 /**
- * Watches the tab's own CSS transitions from the next frame on, so the cancel
- * case can prove the dragged tab slides home instead of jumping.
+ * Watches the tab's own CSS transitions, so the cancel case can prove the
+ * dragged tab slides home instead of jumping. The `transitionrun` event is
+ * used rather than a rAF frame probe: under load a frame can be more than the
+ * whole --motion-tab-slide apart, and a 160 ms transition can start and finish
+ * between two sampled frames.
  */
 async function watchSlideBack(tabId) {
   await page.evaluate((id) => {
     window.__tabSlideBack = false;
-    const deadline = performance.now() + 1500;
-    const tick = () => {
-      const tab = Array.from(document.querySelectorAll(".tabbar__tab")).find((item) => item.dataset.tabId === id);
-      const sliding = tab?.getAnimations().some((animation) => animation.transitionProperty === "translate");
-      if (sliding) window.__tabSlideBack = true;
-      else if (performance.now() < deadline) requestAnimationFrame(tick);
+    const onTransition = (event) => {
+      if (event.propertyName !== "translate") return;
+      const tab = event.target?.closest?.("[data-tab-id]");
+      if (tab?.dataset.tabId === id) window.__tabSlideBack = true;
     };
-    requestAnimationFrame(tick);
+    document.addEventListener("transitionrun", onTransition, true);
+    document.addEventListener("transitionstart", onTransition, true);
+    window.__tabSlideWatchOff = () => {
+      document.removeEventListener("transitionrun", onTransition, true);
+      document.removeEventListener("transitionstart", onTransition, true);
+    };
   }, tabId);
 }
 
@@ -301,11 +307,17 @@ await step("drag cancel: Escape abandons the reorder and slides the tabs home", 
     };
   }, before[2]);
   await page.mouse.up();
-  assert(cancelled.reordering && !cancelled.dragging, "Escape did not end the gesture cleanly: " + JSON.stringify(cancelled));
+  // Synchronous state only: waiting for is-reordering here would be racy under
+  // load, where the 160 ms slide can finish before this round trip lands.
+  assert(!cancelled.dragging, "Escape did not end the gesture: " + JSON.stringify(cancelled));
   assert(cancelled.inlineTransition === "" && cancelled.translate === "", "Escape left the dragged tab pinned: " + JSON.stringify(cancelled));
   assert((await ids()).join() === before.join(), "Escape still committed a reorder");
-  assert(await page.evaluate(() => window.__tabSlideBack), "the dragged tab did not animate home");
+  await until(
+    async () => assert(await page.evaluate(() => window.__tabSlideBack), "the dragged tab did not animate home"),
+    { timeout: 3000 },
+  );
   await dragSettled("the tabs did not slide home after Escape");
+  await page.evaluate(() => window.__tabSlideWatchOff?.());
   const home = await tabBox(before[2]);
   assert(Math.abs(home.x - from.x) < 1.5, "the dragged tab did not return to its slot: " + (home.x - from.x) + "px off");
 });
