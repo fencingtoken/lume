@@ -260,6 +260,18 @@ fn serve_git_blob(name: &str, query: Option<&str>) -> Response<Cow<'static, [u8]
         .unwrap_or_else(|_| error_response(StatusCode::INTERNAL_SERVER_ERROR, "response error"))
 }
 
+/// The file path of a decoded lume:// URL path. A Windows path arrives as
+/// "/C:/dir/file" (fileUrl in src/lib/ipc.ts puts it after a slash); the
+/// slash before the drive letter is dropped.
+fn uri_file_path(decoded: &str) -> PathBuf {
+    let bytes = decoded.as_bytes();
+    let drive = bytes.len() >= 3 && bytes[0] == b'/' && bytes[1].is_ascii_alphabetic() && bytes[2] == b':';
+    if cfg!(windows) && drive {
+        return PathBuf::from(&decoded[1..]);
+    }
+    PathBuf::from(decoded)
+}
+
 fn serve(request: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
     let raw_path = request.uri().path();
     if raw_path.is_empty() || raw_path == "/" {
@@ -272,7 +284,7 @@ fn serve(request: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
         Ok(path) => path.to_string(),
         Err(_) => return error_response(StatusCode::BAD_REQUEST, "invalid path encoding"),
     };
-    let path = PathBuf::from(&decoded);
+    let path = uri_file_path(&decoded);
     let path = match path.canonicalize() {
         Ok(path) => path,
         Err(_) => return error_response(StatusCode::NOT_FOUND, "file not found"),
@@ -411,8 +423,19 @@ mod tests {
         dir
     }
 
+    /// The URL path fileUrl (src/lib/ipc.ts) builds: forward slashes, and a
+    /// Windows drive path after a leading slash.
+    fn url_path(path: &std::path::Path) -> String {
+        let path = path.to_string_lossy().replace('\\', "/");
+        if path.starts_with('/') {
+            path
+        } else {
+            format!("/{path}")
+        }
+    }
+
     fn request(path: &std::path::Path) -> Request<Vec<u8>> {
-        let uri = format!("lume://localhost{}", path.to_string_lossy());
+        let uri = format!("lume://localhost{}", url_path(path));
         Request::builder().uri(uri).body(Vec::new()).unwrap()
     }
 
@@ -508,7 +531,7 @@ mod tests {
 
     fn get(path: &Path, range: Option<&str>, origin: Option<&str>) -> Request<Vec<u8>> {
         let mut builder =
-            Request::builder().uri(format!("lume://localhost{}", path.to_string_lossy()));
+            Request::builder().uri(format!("lume://localhost{}", url_path(path)));
         if let Some(range) = range {
             builder = builder.header("range", range);
         }
@@ -611,7 +634,7 @@ mod tests {
 
         let preflight = Request::builder()
             .method("OPTIONS")
-            .uri(format!("lume://localhost{}", pdf.to_string_lossy()))
+            .uri(format!("lume://localhost{}", url_path(&pdf)))
             .header("origin", "tauri://localhost")
             .header("access-control-request-headers", "range")
             .body(Vec::new())
@@ -650,7 +673,7 @@ mod tests {
 
         let escape = format!(
             "lume://localhost{}/docs/..%2F..%2F{}/secret.md",
-            workspace.to_string_lossy(),
+            url_path(&workspace),
             outside.file_name().unwrap().to_string_lossy()
         );
         let request = Request::builder().uri(escape).body(Vec::new()).unwrap();
@@ -658,7 +681,7 @@ mod tests {
 
         let encoded = format!(
             "lume://localhost{}/docs/a%20b.md",
-            workspace.to_string_lossy()
+            url_path(&workspace)
         );
         let request = Request::builder().uri(encoded).body(Vec::new()).unwrap();
         assert_eq!(handle(request).status(), 200);

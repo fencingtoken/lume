@@ -871,6 +871,9 @@ mod tests {
     use super::*;
     use std::time::{Duration, Instant};
 
+    // Unix only: drives a POSIX /bin/sh through the PTY. Windows has no
+    // /bin/sh; its ConPTY path with cmd.exe is not covered by these tests.
+    #[cfg(unix)]
     #[test]
     fn pty_streams_output_and_reports_exit() {
         let cwd = std::env::temp_dir();
@@ -904,6 +907,7 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(10));
     }
 
+    #[cfg(unix)]
     fn drain_output(reader: &mut dyn Read) -> Vec<u8> {
         let started = Instant::now();
         let mut output = Vec::new();
@@ -923,6 +927,7 @@ mod tests {
         output
     }
 
+    #[cfg(unix)]
     fn send(process: &mut PtyProcess, text: &str) {
         process
             .writer
@@ -931,6 +936,8 @@ mod tests {
             .expect("write to the PTY");
     }
 
+    // Unix only: /bin/sh, see pty_streams_output_and_reports_exit.
+    #[cfg(unix)]
     #[test]
     fn pty_sessions_run_independently() {
         let cwd = std::env::temp_dir();
@@ -1019,6 +1026,8 @@ mod tests {
         let _ = process.child.wait();
     }
 
+    // Unix only: /bin/sh, see pty_streams_output_and_reports_exit.
+    #[cfg(unix)]
     #[test]
     fn pty_accepts_input_and_resize() {
         let cwd = std::env::temp_dir();
@@ -1152,6 +1161,8 @@ mod tests {
         assert!(events <= 40, "{events} events for 400 chunks");
     }
 
+    // Unix only: /bin/sh, see pty_streams_output_and_reports_exit.
+    #[cfg(unix)]
     #[test]
     fn input_writer_delivers_a_paste_in_order_without_blocking_the_caller() {
         let cwd = std::env::temp_dir();

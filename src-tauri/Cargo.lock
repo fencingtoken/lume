@@ -2375,6 +2375,7 @@ dependencies = [
  "tauri-plugin-opener",
  "tauri-plugin-os",
  "trash",
+ "windows-sys 0.61.2",
  "zip",
 ]
 
