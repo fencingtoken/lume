@@ -21,6 +21,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { mockInvoke } from "./index";
+import { setMockUpdateScenario } from "./updater";
 
 const ATLAS = "/Users/demo/atlas";
 
@@ -196,6 +197,11 @@ const CASES: Record<string, Args | (() => Promise<Args>)> = {
   workspace_open: { path: ATLAS },
   terminal_create: { cwd: null, cols: 80, rows: 24 },
   terminal_foreground: { id: "mock-terminal" },
+  update_check: async () => {
+    setMockUpdateScenario({ version: "0.2.0" });
+    return {};
+  },
+  update_location: {},
 };
 
 /**

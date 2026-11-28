@@ -59,6 +59,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   uiZoom: 100,
   uiTextSize: "standard",
   terminalFontSize: 13,
+  autoCheckUpdates: true,
+  skippedUpdateVersion: "",
+  lastUpdateCheckAt: 0,
 };
 
 export const DEFAULT_SESSION = {

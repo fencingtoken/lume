@@ -53,4 +53,10 @@ export interface AppSettings {
   uiTextSize: "small" | "standard" | "large";
   /** Terminal font size in px (11–20). */
   terminalFontSize: number;
+  /** Read latest.json from GitHub at launch and every 6 h (manual checks always work). */
+  autoCheckUpdates: boolean;
+  /** Version the user chose "Skip this version" for; "" when none. Kept by Reset. */
+  skippedUpdateVersion: string;
+  /** Epoch ms of the last successful update check; 0 = never. Kept by Reset. */
+  lastUpdateCheckAt: number;
 }
