@@ -1,5 +1,9 @@
 # Lume
 
+[![CI](https://github.com/fencingtoken/lume/actions/workflows/ci.yml/badge.svg)](https://github.com/fencingtoken/lume/actions/workflows/ci.yml) [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+
+[English](README.en.md) · 中文
+
 > 为代码与文档留一间安静的阅览室。
 > A quiet reading room for code, docs and AI artifacts — text editable, previews read-only.
 
@@ -92,24 +96,22 @@ Tauri 2 · Rust · React 19 · TypeScript · Vite · Zustand · CodeMirror 6 · 
 
 ## 开发
 
-要求：macOS 11+、Node.js 20+、Rust 1.99+（见 rust-toolchain.toml）、Xcode Command Line Tools。
+要求：macOS 11+、Node.js 24、pnpm（版本见 package.json 的 packageManager）、Rust（见 rust-toolchain.toml）、Xcode Command Line Tools。
 
 ```bash
 pnpm install
 pnpm tauri dev        # 开发（真实 Tauri 窗口）
 pnpm dev              # 纯浏览器 + Mock 数据，便于 UI 调试
 pnpm typecheck        # TypeScript 检查
-pnpm check:structure  # 目录边界检查（ui/lib/features 依赖方向）
-pnpm test:ui          # 浏览器 e2e
-LUME_E2E_GREP=office-pdf node tests/e2e/e2e-office.mjs && LUME_E2E_GREP=office-archive node tests/e2e/e2e-office.mjs
-node tests/e2e/e2e-media.mjs && node tests/e2e/e2e-terminal.mjs
-node tests/e2e/e2e-open.mjs     # 打开文件 / 打开工作区文件 / 单文件侧栏
-LUME_E2E_GREP=multiroot node tests/e2e/e2e-workspace.mjs # 多根工作区：3 个 root、统一标签、跨根搜索/快速打开/Git、水合
-node tests/e2e/e2e-edit.mjs      # 编辑与保存：脏标记、⌘S、冲突、Markdown 编辑/预览、文档宽度
-node tests/e2e/e2e-fileops.mjs   # 文件操作：新建/重命名/移动/废纸篓、标签同步、校验错误、双主题截图
-cd src-tauri && cargo test   # Rust 测试（含 PTY）
+pnpm check:structure  # 目录边界与动效 token 检查
+pnpm test:unit        # 单元测试（含 IPC 契约测试）
+cd src-tauri && cargo test --lib   # Rust 测试
+LUME_E2E_TIER=fast node tests/e2e/run-all.mjs e2e-git-read   # 按脚本名跑相关 e2e（fast 档）
+LUME_E2E_TIER=full node tests/e2e/run-all.mjs                # 全量 e2e，数分钟
 pnpm build:app        # 打包 .app
 ```
+
+e2e 的三档（fast / full / release）与等待工具见 [tests/e2e/README.md](tests/e2e/README.md)，贡献流程见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 浏览器调试场景：
 
@@ -146,7 +148,8 @@ src/
 ├── store/              # Zustand 应用状态
 ├── styles/             # 设计令牌与全局样式
 ├── assets/             # 静态资源
-└── types.ts            # 跨域类型
+├── types.ts            # 跨域类型入口（按领域拆在 types/ 下）
+└── types/
 tests/
 └── e2e/                # Playwright 流程测试（含动效帧检查 e2e-motion-check.mjs）
 scripts/

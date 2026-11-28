@@ -105,3 +105,21 @@ olive ring around the square for contrast.
     LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
     OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
     THE SOFTWARE.
+
+## Bundled dependencies
+
+The app bundles open-source npm packages and Rust crates under their own licences. Each
+package's licence text ships in its source (`node_modules/<name>/LICENSE`, or the crate on
+crates.io). Audit with `pnpm licenses list --prod` and `cargo metadata`.
+
+Almost all of them are MIT, Apache-2.0, BSD, ISC or similar permissive licences. Ones with
+extra conditions:
+
+| Component | Licence | Note |
+| --- | --- | --- |
+| Inter, JetBrains Mono, Newsreader (`@fontsource-variable/*`) | SIL OFL 1.1 | Fonts are bundled unmodified; the OFL text is in each package. |
+| elkjs (via Mermaid) | EPL-2.0 OR GPL-3.0-or-later | Used under EPL-2.0, unmodified; source at https://github.com/kieler/elkjs. |
+| DOMPurify | MPL-2.0 OR Apache-2.0 | Used under Apache-2.0. |
+| JSZip | MIT OR GPL-3.0-or-later | Used under MIT. |
+| Some Rust crates (e.g. `cssparser`, `selectors` via Tauri) | MPL-2.0 | Unmodified; sources on crates.io. |
+
