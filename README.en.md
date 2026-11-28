@@ -85,7 +85,9 @@ See [CONTRIBUTING.md](CONTRIBUTING.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE
 
 ## Status
 
-Lume is pre-1.0 and macOS-only. Builds are not yet signed or notarised.
+Lume is pre-1.0. Releases are DMGs for Apple silicon Macs (macOS 11+); Intel Macs are not
+supported. Builds are not yet signed or notarised: see the release notes for the first launch.
+Download: [Releases](https://github.com/fencingtoken/lume/releases).
 
 ## License
 

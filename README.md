@@ -94,6 +94,10 @@ AI 写代码的速度已经超过了人读代码的速度。我们缺的不是�
 
 Tauri 2 · Rust · React 19 · TypeScript · Vite · Zustand · CodeMirror 6 · markdown-it · Mermaid · KaTeX · highlight.js · libgit2 · pdf.js · docx-preview · pptx-preview · JSZip · xterm.js · portable-pty · notify · trash
 
+## 下载
+
+从 [Releases](https://github.com/fencingtoken/lume/releases) 下载 DMG。只支持 Apple 芯片（M1 及以后）的 Mac，macOS 11 及以上，不支持 Intel 芯片。安装包没有签名和公证，首次打开的放行方法见 Release 说明。
+
 ## 开发
 
 要求：macOS 11+、Node.js 24、pnpm（版本见 package.json 的 packageManager）、Rust（见 rust-toolchain.toml）、Xcode Command Line Tools。

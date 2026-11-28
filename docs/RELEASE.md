@@ -93,9 +93,16 @@ An ad-hoc DMG is fine for internal trials but **not** a public release:
   **Open**, or clear quarantine explicitly:
   `xattr -dr com.apple.quarantine /Applications/Lume.app`
 - It is not notarized, so `spctl` rejects it.
-- It is arm64-only. For Intel Macs build a universal app:
-  `rustup target add x86_64-apple-darwin` then
+- It is arm64-only. Intel Macs are not supported; a universal app would need
+  `rustup target add x86_64-apple-darwin` and
   `pnpm tauri build --target universal-apple-darwin --bundles app`.
+
+### GitHub release
+
+Pushing a tag `v<version>` (matching `tauri.conf.json`) runs
+`.github/workflows/release.yml`: it builds the ad-hoc DMG with this script on a
+macOS runner and publishes a GitHub Release with the DMG, its `.sha256` and the
+notes in `.github/release-notes.md`.
 
 ### Proper signed distribution
 
