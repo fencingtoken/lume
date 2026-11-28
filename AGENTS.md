@@ -11,7 +11,7 @@
 | 档位 | 用途 | 页面来源 | 动效 / mock 延迟 | 页面复用 | suite 范围 | 用时量级 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `fast` | 日常开发、成员自测（团队默认档） | `dist-e2e` 静态构建 | 1 ms / random 0–5 ms | opt-in | 仅 `FAST_FILTERS`：7 个脚本、134 步（9 个过滤项，脚本名精确匹配；`e2e-edit` 不再连带 `e2e-editor-habits`） | 约 20–45 秒 |
-| `full` | 提交前 / 合并前（lead 执行） | 同上 | 同上 | opt-in | 全部 37 个脚本（合并脚本内共 42 个具名 suite，约 68 个 suite 级用例） | 约 2–4 分钟 |
+| `full` | 提交前 / 合并前（lead 执行） | 同上 | 同上 | opt-in | 全部 37 个脚本（合并脚本内共 43 个具名 suite，约 69 个 suite 级用例） | 约 2–4 分钟 |
 | `release` | 打包前（lead 执行） | vite dev server | 真实 `--motion-*` / 固定 25 ms | 关闭（每 suite 新页面） | 全部 37 个脚本 | 约 5–8 分钟/浏览器 |
 
 - 用时以本机实测和已有日志为准：fast 在 `--jobs 4` 下实测 wall 17.8 s（7 个脚本 134 步，load 11.4→12.2）；修正过滤前是 8 个脚本 163 步、wall 44.9 s（`e2e-edit` 子串误命中 `e2e-editor-habits`）；full 在 Chromium `--jobs 6` 下 wall 147–191 s（高负载时可到 ~5 分钟），默认 `--jobs 4` 约 3–4 分钟；release 需 Chromium + WebKit 各一次，合计预算 10 分钟以上（WebKit 明显更慢）。

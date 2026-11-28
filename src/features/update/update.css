@@ -1,0 +1,183 @@
+/* ---------- in-app update: status bar button and popover ---------- */
+
+/* Accent text and icon only, no fill; the 24px hit area comes from
+   .statusbar__item (its ::before pill shows on hover like the other items). */
+.statusbar__update {
+  color: var(--accent);
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+}
+
+.statusbar__update:hover {
+  color: var(--accent);
+}
+
+.statusbar__update[aria-expanded="true"]::before {
+  background: var(--surface-2);
+}
+
+.statusbar__update-label {
+  white-space: nowrap;
+}
+
+/* Reuses the .lm-menu surface (material, hairline, shadow, pop-in), anchored
+   above the button and growing from its corner. */
+.update-pop.lm-menu {
+  width: 340px;
+  max-width: calc(100vw - 16px);
+  padding: 14px 14px 12px;
+  transform-origin: bottom right;
+  color: var(--text);
+  font-size: var(--fs-12);
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.update-pop__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.update-pop__version {
+  font-size: var(--fs-13);
+  font-weight: 600;
+}
+
+.update-pop__date,
+.update-pop__current {
+  color: var(--text-3);
+  font-size: var(--fs-11);
+}
+
+.update-pop__current {
+  margin-top: 2px;
+}
+
+.update-pop__notes {
+  max-height: 220px;
+  margin-top: 10px;
+  overflow: auto;
+  color: var(--text-2);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+/* The document viewer's heading styles (serif, large margins) are global. */
+.update-pop .update-pop__notes :is(h1, h2, h3, h4, h5, h6) {
+  margin: 10px 0 4px;
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: var(--fs-12);
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.update-pop .update-pop__notes > :first-child {
+  margin-top: 0;
+}
+
+.update-pop__notes p,
+.update-pop__notes ul,
+.update-pop__notes ol {
+  margin: 4px 0;
+}
+
+.update-pop__notes ul,
+.update-pop__notes ol {
+  padding-left: 18px;
+}
+
+.update-pop__notes code {
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+}
+
+.update-pop__notes pre {
+  overflow: auto;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.update-pop__notes a,
+.update-pop__link {
+  color: var(--accent);
+}
+
+.update-pop__empty {
+  margin: 10px 0 0;
+  color: var(--text-3);
+}
+
+.update-pop__link {
+  display: inline-flex;
+  min-height: 24px;
+  align-items: center;
+  margin-top: 4px;
+  padding: 0;
+  font-size: var(--fs-11);
+}
+
+.update-pop__link:hover {
+  text-decoration: underline;
+}
+
+.update-pop__progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.update-pop__bar {
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--surface-2);
+}
+
+.update-pop__bar-fill {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transform-origin: left center;
+  transition: transform var(--motion-fast) var(--motion-ease-standard);
+}
+
+.update-pop__status {
+  margin: 10px 0 0;
+  color: var(--text-2);
+  line-height: 1.5;
+}
+
+.update-pop__error {
+  color: var(--git-deleted);
+}
+
+.update-pop__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.update-pop__actions:empty {
+  display: none;
+}
+
+/* "Skip this version" is the least common choice: it sits first, apart. */
+.update-pop__skip {
+  order: -1;
+  margin-right: auto;
+}
+
+/* ---------- settings: privacy ---------- */
+
+.settings-update__result {
+  color: var(--text-2);
+}

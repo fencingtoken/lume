@@ -34,6 +34,7 @@ import { CommandPalette } from "@/features/command/CommandPalette";
 import { QuickOpen } from "@/features/search/QuickOpen";
 import { SettingsModal } from "@/features/settings/SettingsModal";
 import { ShortcutsModal } from "@/features/settings/ShortcutsModal";
+import { useUpdateScheduler } from "@/features/update/useUpdateScheduler";
 import { isMarkdownPath, viewerKindForPath } from "@/lib/language";
 import { isCodeSymbolPath } from "@/features/codeintel/symbols";
 import { useReducedMotion } from "@/hooks/useMotion";
@@ -126,6 +127,7 @@ export default function App() {
   );
   useNativeMenu();
   useOpenRequests(hydrated);
+  useUpdateScheduler(hydrated);
   useWorkspaceErrorTimer(workspaceError, setWorkspaceError);
   useWindowCloseGuard();
   const split = useSplitResize(splitRatio, setSplitRatio);

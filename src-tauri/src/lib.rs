@@ -125,6 +125,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_os::init())
+        // Reached only through app::updater's commands (no updater:* permission).
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .on_menu_event(|app, event| {
             let id = event.id().as_ref();
             if id == "quit" {
@@ -179,6 +181,8 @@ pub fn run() {
             app.manage(terminal::TerminalState::default());
             // Read-only filesystem watchers, one per opened workspace.
             app.manage(files::watcher::WatchState::default());
+            // The update the status bar offers, and its bytes once downloaded.
+            app.manage(app::updater::UpdateState::default());
             // Go cross-references: per-workspace checker sessions, kept in
             // step with the watcher's change events.
             let xref_state = lang::go::xref::app_state();
@@ -218,6 +222,12 @@ pub fn run() {
             app::cli_install::cli_uninstall,
             app::state::state_load,
             app::state::state_save,
+            app::updater::update_check,
+            app::updater::update_download,
+            app::updater::update_cancel,
+            app::updater::update_install,
+            app::updater::update_restart,
+            app::updater::update_location,
             workspace::workspace_open,
             workspace::workspace_close,
             workspace::workspace_read_spec,

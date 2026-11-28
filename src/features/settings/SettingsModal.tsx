@@ -21,6 +21,7 @@ import {
   RotateCcw,
   Search,
   SearchX,
+  ShieldCheck,
   SunMoon,
   X,
   type LucideIcon,
@@ -43,6 +44,7 @@ import { UI_ZOOM_DEFAULT, UI_ZOOM_LEVELS } from "@/lib/uiZoom";
 import { normalizeUiTextSize, UI_TEXT_SIZES, type UiTextSize } from "@/lib/uiTextSize";
 import { LineIcon } from "@/ui/icon";
 import { TerminalGlyph } from "@/features/terminal/TerminalGlyph";
+import { UpdateCheckRow } from "@/features/update/UpdateCheckRow";
 
 const UI_TEXT_SIZE_LABELS: Record<UiTextSize, TKey> = {
   small: "settings.uiTextSize.small",
@@ -50,7 +52,7 @@ const UI_TEXT_SIZE_LABELS: Record<UiTextSize, TKey> = {
   large: "settings.uiTextSize.large",
 };
 
-type SectionId = "appearance" | "code" | "reading" | "editing" | "terminal" | "files" | "about";
+type SectionId = "appearance" | "code" | "reading" | "editing" | "terminal" | "files" | "privacy" | "about";
 
 interface SearchRow {
   key: string;
@@ -67,7 +69,7 @@ interface SettingsSectionModel {
   rows: SearchRow[];
 }
 
-const SECTION_IDS: SectionId[] = ["appearance", "code", "reading", "editing", "terminal", "files", "about"];
+const SECTION_IDS: SectionId[] = ["appearance", "code", "reading", "editing", "terminal", "files", "privacy", "about"];
 
 /** Id of a row's hint; the row's control points at it with aria-describedby. */
 const hintId = (key: string) => "settings-hint-" + key;
@@ -834,6 +836,35 @@ export const SettingsModal = memo(function SettingsModal() {
               />
             </Block>
           ),
+        },
+      ],
+    },
+    {
+      id: "privacy",
+      title: t("settings.nav.privacy"),
+      icon: ShieldCheck,
+      rows: [
+        {
+          key: "auto-update",
+          label: t("settings.autoUpdate"),
+          hint: t("settings.autoUpdate.desc"),
+          keywords: [t("settings.checkUpdates"), "update", "updates", "upgrade", "version", "github", "network", "privacy", "更新", "升级", "版本", "网络", "隐私"],
+          content: (
+            <Row label={t("settings.autoUpdate")} hint={t("settings.autoUpdate.desc")} hintKey="auto-update">
+              <Switch
+                checked={settings.autoCheckUpdates}
+                onChange={(autoCheckUpdates) => updateSettings({ autoCheckUpdates })}
+                label={t("settings.autoUpdate")}
+                aria-describedby={hintId("auto-update")}
+              />
+            </Row>
+          ),
+        },
+        {
+          key: "check-updates",
+          label: t("settings.checkUpdates"),
+          keywords: ["update", "check", "version", APP_VERSION, "更新", "检查", "版本"],
+          content: <UpdateCheckRow label={t("settings.checkUpdates")} />,
         },
       ],
     },

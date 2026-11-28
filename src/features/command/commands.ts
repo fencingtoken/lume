@@ -25,6 +25,7 @@ import {
   GitCommitHorizontal,
   History,
   LocateFixed,
+  CircleArrowUp,
   LogOut,
   Redo2,
   Scan,
@@ -45,6 +46,7 @@ import type { ThemeId } from "@/types";
 import { ACTION_ICON } from "@/ui/actionIcons";
 import { TerminalGlyph } from "@/features/terminal/TerminalGlyph";
 import { revealActiveInExplorer } from "@/features/explorer/revealInExplorer";
+import { useUpdateStore } from "@/features/update/updateStore";
 
 export type CommandGroup = "navigation" | "view" | "workspace" | "appearance" | "help";
 
@@ -182,6 +184,18 @@ const MENU_FALLBACK_COMMANDS: CommandDef[] = [
     run: () => menuCommand("quit"),
   },
 ];
+
+/**
+ * Command palette "Check for updates": an offered update opens the status bar
+ * popover; "up to date" and failures answer in the app toast.
+ */
+export async function runUpdateCheck(): Promise<void> {
+  const t = (key: TKey, params?: Record<string, string>) => translate(store().settings.language, key, params);
+  const result = await useUpdateStore.getState().check("manual");
+  if (result?.kind === "found") useUpdateStore.getState().setPopoverOpen(true);
+  else if (result?.kind === "upToDate") store().setWorkspaceError(t("update.upToDate", { version: result.version }));
+  else if (result?.kind === "failed") store().setWorkspaceError(t("update.checkFailed"));
+}
 
 export const COMMANDS: CommandDef[] = [
   {
@@ -471,6 +485,14 @@ export const COMMANDS: CommandDef[] = [
     icon: SquareTerminal,
     keywords: "shell command terminal path code cli uninstall remove",
     run: () => void runCliCommand("uninstall"),
+  },
+  {
+    id: "check-updates",
+    group: "help",
+    titleKey: "cmd.checkUpdates",
+    icon: CircleArrowUp,
+    keywords: "update upgrade new version release download 更新 升级 新版本",
+    run: () => void runUpdateCheck(),
   },
   {
     id: "shortcuts",

@@ -10,6 +10,7 @@ import { en as media } from "./media";
 import { en as terminal } from "./terminal";
 import { en as mdToolbar } from "./mdToolbar";
 import { en as mdLive } from "./mdLive";
+import { en as update } from "./update";
 
 export const en = {
   ...core,
@@ -24,4 +25,5 @@ export const en = {
   ...terminal,
   ...mdToolbar,
   ...mdLive,
+  ...update,
 };

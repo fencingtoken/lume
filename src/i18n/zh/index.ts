@@ -10,6 +10,7 @@ import { zh as media } from "./media";
 import { zh as terminal } from "./terminal";
 import { zh as mdToolbar } from "./mdToolbar";
 import { zh as mdLive } from "./mdLive";
+import { zh as update } from "./update";
 import type { en } from "../en/index";
 
 export const zh: Record<keyof typeof en, string> = {
@@ -25,4 +26,5 @@ export const zh: Record<keyof typeof en, string> = {
   ...terminal,
   ...mdToolbar,
   ...mdLive,
+  ...update,
 };

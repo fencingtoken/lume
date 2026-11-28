@@ -126,6 +126,22 @@ fn samples() -> Vec<Sample> {
         },
     ));
     all.push(sample(
+        "update_check",
+        Some(crate::app::updater::UpdateInfo {
+            version: "0.2.0".into(),
+            current_version: "0.1.0".into(),
+            date: Some("2026-12-01T00:00:00Z".into()),
+            notes: Some("Notes".into()),
+        }),
+    ));
+    all.push(sample(
+        "update_location",
+        crate::app::updater::UpdateLocation {
+            writable: false,
+            reason: Some("dmg".into()),
+        },
+    ));
+    all.push(sample(
         "terminal_foreground",
         crate::terminal::TerminalForeground {
             busy: true,

@@ -549,6 +549,26 @@
     "optional": [],
     "maps": []
   },
+  "update_check": {
+    "fields": {
+      "$": "object",
+      "$.currentVersion": "string",
+      "$.date": "string",
+      "$.notes": "string",
+      "$.version": "string"
+    },
+    "optional": [],
+    "maps": []
+  },
+  "update_location": {
+    "fields": {
+      "$": "object",
+      "$.reason": "string",
+      "$.writable": "boolean"
+    },
+    "optional": [],
+    "maps": []
+  },
   "workspace_open": {
     "fields": {
       "$": "object",
