@@ -88,7 +88,7 @@ export function useCodeFileLoad({
     }
     const prefetched = takePrefetchedFile(path);
     if (prefetched) {
-      useAppStore.getState().setTabMtime(tabId, prefetched.mtime);
+      useAppStore.getState().setTabMtime(tabId, prefetched.mtime, prefetched.size);
       setContent(prefetched);
       setStatus("ready");
       return () => {
@@ -100,7 +100,7 @@ export function useCodeFileLoad({
       .then((result) => {
         if (cancelled) return;
         // Baseline mtime for optimistic saves and crash-recovered drafts.
-        useAppStore.getState().setTabMtime(tabId, result.mtime);
+        useAppStore.getState().setTabMtime(tabId, result.mtime, result.size);
         setContent(result);
         setStatus("ready");
       })

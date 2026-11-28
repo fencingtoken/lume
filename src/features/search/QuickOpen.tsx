@@ -281,10 +281,16 @@ export function QuickOpen() {
 
   const cacheKey = workspace ? workspace.id + "|" + rootsKey : "";
 
+  // Reset on close, not on open: the open effect is passive and can run after
+  // the first keystroke already reached the input (Cmd+P, then typing right
+  // away). Clearing the query then emptied what was typed, and Enter opened
+  // the top recent file instead.
   useEffect(() => {
-    if (!open) return;
-    setQuery("");
-    setActiveIndex(0);
+    if (!open) {
+      setQuery("");
+      setActiveIndex(0);
+      return;
+    }
     const handle = window.setTimeout(() => inputRef.current?.focus(), 16);
     return () => window.clearTimeout(handle);
   }, [open]);
@@ -670,6 +676,42 @@ export function QuickOpen() {
     store.setQuickOpenOpen(false);
   };
 
+  // Enter / Tab act on what was typed. The list renders from the deferred
+  // query, which can still hold the previous text when Enter follows the
+  // last keystroke (or a paste) at once; acting then would open the previous
+  // list's top row, often the file already in front. The key is replayed
+  // once the list has caught up with the input.
+  const pendingCommitRef = useRef<"Enter" | "Tab" | null>(null);
+  useEffect(() => {
+    if (!open) pendingCommitRef.current = null;
+  }, [open]);
+  useEffect(() => {
+    const key = pendingCommitRef.current;
+    if (!key || query !== deferredQuery) return;
+    pendingCommitRef.current = null;
+    commit(key);
+  });
+
+  /** Enter or Tab on the current list; true when the key was used. */
+  const commit = (key: "Enter" | "Tab"): boolean => {
+    if (workspaceSymbolMode) {
+      const entry = wsSymbols[activeIndex] ?? wsSymbols[0];
+      if (!entry) return false;
+      openWorkspaceSymbol(entry, key === "Tab");
+      return true;
+    }
+    if (locationMode) {
+      if (key !== "Enter") return false;
+      const entry = locations[activeIndex] ?? locations[0];
+      if (entry) openLocation(entry);
+      return true;
+    }
+    const entry = flat[activeIndex] ?? flat[0];
+    if (!entry) return false;
+    openEntry(entry, key === "Tab");
+    return true;
+  };
+
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (event.key === "Escape") {
       event.preventDefault();
@@ -696,39 +738,13 @@ export function QuickOpen() {
       if (itemCount) setActiveIndex(itemCount - 1);
       return;
     }
-    if (workspaceSymbolMode) {
-      if (event.key === "Enter" || event.key === "Tab") {
-        const entry = wsSymbols[activeIndex] ?? wsSymbols[0];
-        if (entry) {
-          event.preventDefault();
-          openWorkspaceSymbol(entry, event.key === "Tab");
-        }
-      }
+    if (event.key !== "Enter" && event.key !== "Tab") return;
+    if (query !== deferredQuery) {
+      event.preventDefault();
+      pendingCommitRef.current = event.key;
       return;
     }
-    if (locationMode) {
-      if (event.key === "Enter") {
-        event.preventDefault();
-        const entry = locations[activeIndex] ?? locations[0];
-        if (entry) openLocation(entry);
-      }
-      return;
-    }
-    if (event.key === "Enter") {
-      const entry = flat[activeIndex] ?? flat[0];
-      if (entry) {
-        event.preventDefault();
-        openEntry(entry, false);
-      }
-      return;
-    }
-    if (event.key === "Tab") {
-      const entry = flat[activeIndex] ?? flat[0];
-      if (entry) {
-        event.preventDefault();
-        openEntry(entry, true);
-      }
-    }
+    if (commit(event.key)) event.preventDefault();
   };
 
   if (!open) return null;

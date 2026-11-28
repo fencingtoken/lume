@@ -2,6 +2,7 @@
   "name": "lume",
   "private": true,
   "version": "0.1.0",
+  "license": "Apache-2.0",
   "type": "module",
   "description": "Lume: read quietly, edit lightly. A code viewer, doc browser and light Git review for macOS.",
   "scripts": {

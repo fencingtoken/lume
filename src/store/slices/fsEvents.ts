@@ -71,6 +71,62 @@ export function classifyWatchedChange(
   return { verdict: "own-stale", matched };
 }
 
+/**
+ * True only when the disk provably still holds the version the tab shows: the
+ * viewer recorded the mtime and size it read (readStat), savedMtime still names
+ * that read (a save or a re-check moves savedMtime on), and the stat matches
+ * both. Anything else, a missing stat included, counts as changed.
+ */
+export function unchangedSinceRead(
+  tab: Pick<Tab, "savedMtime" | "readStat">,
+  disk: Pick<FileStat, "mtime" | "size"> | null,
+): boolean {
+  const read = tab.readStat;
+  if (!read || !disk || tab.savedMtime !== read.mtime) return false;
+  return disk.mtime === read.mtime && disk.size === read.size;
+}
+
+/** A clean tab that knows what it read: reloaded only if the disk moved on. */
+interface PendingProbe {
+  reloadToken: number;
+  path: string;
+}
+
+/**
+ * Second half of applyFsChange for clean file tabs with a recorded read: a
+ * batch can describe a write the tab's read already saw (it was opened right
+ * after the write, before the watcher reported it). Reloading then remounts
+ * the viewer and drops the reader's scroll position for nothing. Stat the
+ * files (metadata only) and reload only the tabs whose disk version differs.
+ */
+async function settleUnchanged(set: StoreSet, pending: Map<string, PendingProbe>): Promise<void> {
+  const paths = [...new Set([...pending.values()].map((entry) => entry.path))];
+  const stats = await api.statPaths(paths).catch(() => paths.map(() => null));
+  const disk = new Map(paths.map((path, index) => [path, stats[index] ?? null]));
+  set((current) => {
+    let touched = false;
+    let notice = false;
+    const tabs = current.tabs.map((tab) => {
+      const entry = pending.get(tab.id);
+      // A tab reloaded meanwhile is left to its new read.
+      if (!entry || (tab.reloadToken ?? 0) !== entry.reloadToken) return tab;
+      if (unchangedSinceRead(tab, disk.get(entry.path) ?? null)) return tab;
+      // Edits started while the disk was checked: flag, never reload under them.
+      if (tab.dirty) {
+        if (tab.externalChange) return tab;
+        touched = true;
+        return { ...tab, externalChange: true };
+      }
+      if (!current.settings.autoRefresh) return tab;
+      touched = true;
+      notice = true;
+      return { ...tab, reloadToken: (tab.reloadToken ?? 0) + 1, externalChange: false };
+    });
+    if (!touched) return current;
+    return { tabs, fsNotice: notice ? Date.now() : current.fsNotice };
+  });
+}
+
 /** A touched tab whose paths Lume wrote recently: judged after a stat probe. */
 interface PendingEcho {
   reloadToken: number;
@@ -175,6 +231,8 @@ export const createFsEventsSlice: StateCreator<AppState, [], [], FsEventsSlice> 
     const now = Date.now();
     // Tabs whose files Lume itself wrote recently wait for a stat probe.
     const echoes = new Map<string, PendingEcho>();
+    // Clean tabs that recorded what they read wait for one too.
+    const probes = new Map<string, PendingProbe>();
 
     set((previous) => {
       let reloaded = false;
@@ -217,6 +275,10 @@ export const createFsEventsSlice: StateCreator<AppState, [], [], FsEventsSlice> 
         // Mark it stale instead so the editor can offer Reload / Overwrite.
         if (tab.dirty) return tab.externalChange ? tab : { ...tab, externalChange: true };
         if (!autoRefresh) return tab;
+        if (tab.readStat && tab.readStat.mtime === tab.savedMtime) {
+          probes.set(tab.id, { reloadToken: tab.reloadToken ?? 0, path: tab.target.path });
+          return tab;
+        }
         reloaded = true;
         return { ...tab, reloadToken: (tab.reloadToken ?? 0) + 1, externalChange: false };
       });
@@ -242,6 +304,7 @@ export const createFsEventsSlice: StateCreator<AppState, [], [], FsEventsSlice> 
       };
     });
     if (echoes.size > 0) void settleOwnWrites(set, echoes).catch(() => undefined);
+    if (probes.size > 0) void settleUnchanged(set, probes).catch(() => undefined);
     // A full batch may have dropped other open files: compare them with the disk.
     if (changed.size >= WATCH_PATH_CAP) scheduleCappedRecheck(get, set, rootKey);
 

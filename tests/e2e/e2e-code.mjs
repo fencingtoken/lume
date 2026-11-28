@@ -633,6 +633,11 @@ async function openFile(name, firstLine) {
   await input.fill(name);
   await page.locator(".quickopen", { hasText: name }).first().waitFor({ timeout: 4000 });
   await page.keyboard.press("Enter");
+  // Enter acts once the list has caught up with the typed query, and closing
+  // the dialog is what says it did: when the file is already in front, the
+  // tab and first-line checks below hold before Enter has been handled, and
+  // a Cmd+Click sent then lands while Quick Open is still up.
+  await page.locator(".quickopen").first().waitFor({ state: "detached", timeout: 4000 });
   // Opening a tab mounts a CodeMirror language and loads the provider. With
   // six suites sharing the CPU that is not a 6 s operation; use the harness's
   // own navigation allowance instead of a timeout that assumes an idle machine.
@@ -781,24 +786,17 @@ const RS = [
 
 await openApp(page, baseUrl + "/?scene=docs&theme=ink&lang=en");
 await page.locator(".explorer-tree [data-rel]").first().waitFor();
-// The fixtures are written behind the app's back, so each fs_write would
-// report a "modified" batch 120 ms later, like the native watcher. When that
-// batch lands after a step has opened the file, the tab reloads (a new viewer
-// at the top) and a scroll written into the old viewer is lost: the "scrolls
-// far" step then saw "active section-1". Seeding files is not a change under
-// test, so the writes stay silent.
+// Each fs_write reports a "modified" batch 120 ms later, like the native
+// watcher, and it can land after a step has already opened (and read) the
+// file. The batch then describes the version the tab shows, so the tab must
+// not reload: a reload would remount the viewer at the top and lose the
+// "scrolls far" step's scroll (it used to fail with "active section-1").
 await page.evaluate(
   async (files) => {
     const { mockInvoke } = await window.__lumeE2e.module("mock");
-    const events = window.__lumeMockWriteEvents;
-    window.__lumeMockWriteEvents = false;
-    try {
-      for (const [path, content] of files) {
-        await mockInvoke("fs_create", { path, kind: "file" });
-        await mockInvoke("fs_write", { path, content });
-      }
-    } finally {
-      window.__lumeMockWriteEvents = events;
+    for (const [path, content] of files) {
+      await mockInvoke("fs_create", { path, kind: "file" });
+      await mockInvoke("fs_write", { path, content });
     }
   },
   [

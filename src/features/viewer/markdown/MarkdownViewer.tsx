@@ -212,7 +212,7 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
     setLoad({ status: "loading" });
     const prefetched = takePrefetchedFile(filePath);
     if (prefetched) {
-      useAppStore.getState().setTabMtime(tab.id, prefetched.mtime);
+      useAppStore.getState().setTabMtime(tab.id, prefetched.mtime, prefetched.size);
       const storedDraft = useAppStore.getState().drafts[tab.id];
       const initialText = typeof storedDraft === "string" ? storedDraft : prefetched.content;
       latestTextRef.current = initialText;
@@ -239,7 +239,7 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
         }
         // Baseline mtime for optimistic saves and crash-recovered drafts; a
         // dirty tab (restored draft) keeps the mtime recorded with the draft.
-        useAppStore.getState().setTabMtime(tab.id, file.mtime);
+        useAppStore.getState().setTabMtime(tab.id, file.mtime, file.size);
         const storedDraft = useAppStore.getState().drafts[tab.id];
         const initialText = typeof storedDraft === "string" ? storedDraft : file.content;
         latestTextRef.current = initialText;

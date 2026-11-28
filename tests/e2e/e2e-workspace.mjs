@@ -896,6 +896,8 @@ await step("git history can be scoped to a chosen root", async () => {
 /* ------------------------------------------------------------------ */
 await step("a filesystem change in one root refreshes the group tab and notice", async () => {
   await page.evaluate(() => {
+    // Another program saved the file (a batch for the version the tab read is ignored).
+    window.__lumeMockTouch?.("/Users/demo/research/docs/plan.md");
     window.dispatchEvent(
       new CustomEvent("lume:fs-change", {
         detail: { workspace: "/Users/demo/research", paths: ["docs/plan.md"], kind: "modified" },

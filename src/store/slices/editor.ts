@@ -28,7 +28,7 @@ export interface EditorSlice {
    * dirty flag. It is the baseline for optimistic saves and rides along with a
    * persisted draft so a restart can still detect an external change.
    */
-  setTabMtime: (tabId: string, mtime: number) => void;
+  setTabMtime: (tabId: string, mtime: number, size?: number) => void;
   /** Ask the active editor for a tab to save (increments saveToken). */
   requestSave: (tabId: string) => void;
   /** Ask every dirty text tab in the active workspace to save. */
@@ -79,15 +79,20 @@ export const createEditorSlice: StateCreator<AppState, [], [], EditorSlice> = (s
     schedulePersist(DRAFT_FLUSH_DELAY);
   },
 
-  setTabMtime(tabId, mtime) {
+  setTabMtime(tabId, mtime, size) {
     if (!Number.isFinite(mtime)) return;
     const tab = get().tabs.find((item) => item.id === tabId);
     // A dirty tab is a restored draft: its recorded baseline mtime is what makes
     // the next save detect an external change, so the freshly read disk mtime
     // must not replace it.
-    if (!tab || tab.dirty || tab.savedMtime === mtime) return;
+    if (!tab || tab.dirty) return;
+    const readStat = typeof size === "number" && Number.isFinite(size) ? { mtime, size } : undefined;
+    const sameStat = readStat
+      ? tab.readStat?.mtime === mtime && tab.readStat.size === readStat.size
+      : tab.readStat === undefined;
+    if (tab.savedMtime === mtime && sameStat) return;
     set((state) => ({
-      tabs: state.tabs.map((item) => (item.id === tabId ? { ...item, savedMtime: mtime } : item)),
+      tabs: state.tabs.map((item) => (item.id === tabId ? { ...item, savedMtime: mtime, readStat } : item)),
     }));
   },
 

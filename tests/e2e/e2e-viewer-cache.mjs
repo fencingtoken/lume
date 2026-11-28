@@ -284,6 +284,8 @@ await step("an external file change remounts the cached viewer", async () => {
     return window.__layerBefore.dataset.cacheToken;
   });
   await page.evaluate(() => {
+    // Another program saved the file (a batch for the version the tab read is ignored).
+    window.__lumeMockTouch?.("/Users/demo/atlas/src/main.rs");
     window.dispatchEvent(
       new CustomEvent("lume:fs-change", {
         detail: { workspace: "/Users/demo/atlas", paths: ["src/main.rs"], kind: "modified" },

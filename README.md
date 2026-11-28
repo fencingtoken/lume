@@ -175,4 +175,4 @@ docs/
 
 ## License
 
-MIT
+[Apache License 2.0](LICENSE)。第三方图标与素材的授权见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。

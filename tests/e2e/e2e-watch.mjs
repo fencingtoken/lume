@@ -27,9 +27,12 @@ async function step(name, fn) {
   }
 }
 
+// An external change is a new version on disk plus the watcher batch: an open
+// tab compares the disk with what it read and ignores a batch for that version.
 async function dispatchChange(paths, kind = "modified") {
   await page.evaluate(
     ({ workspace, paths, kind }) => {
+      for (const path of paths) window.__lumeMockTouch?.(workspace + "/" + path);
       window.dispatchEvent(new CustomEvent("lume:fs-change", { detail: { workspace, paths, kind } }));
     },
     { workspace: WORKSPACE, paths, kind },

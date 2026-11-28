@@ -94,6 +94,12 @@ export interface Tab {
   /** mtime (ms) of the version the editor last read/saved, for conflict detection. */
   savedMtime?: number;
   /**
+   * mtime and size of the version the viewer last read from disk. A watcher
+   * batch whose disk stat still equals it (while savedMtime still names that
+   * read) is not a change, so the tab is not reloaded under the reader.
+   */
+  readStat?: { mtime: number; size: number };
+  /**
    * The reloadToken of a reload the capped-batch recheck caused. That reload
    * records the disk mtime up front, so without this mark the remounted viewer
    * would take the new text for the reader's own write and show no change.
