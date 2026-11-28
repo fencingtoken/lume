@@ -104,6 +104,74 @@ Pushing a tag `v<version>` (matching `tauri.conf.json`) runs
 macOS runner and publishes a GitHub Release with the DMG, its `.sha256` and the
 notes in `.github/release-notes.md`.
 
+### In-app updates
+
+Lume checks
+`https://github.com/fencingtoken/lume/releases/latest/download/latest.json`
+(`plugins.updater` in `src-tauri/tauri.conf.json`) and installs an update
+only after the user clicks **Update and restart** in the status bar. Every
+update package carries a minisign signature made with the updater key; the
+public half is `plugins.updater.pubkey`, so a package signed with any other
+key is refused ("signature did not verify").
+
+Keys and secrets:
+
+- The key pair was made once with
+  `pnpm tauri signer generate --ci -w ~/.tauri/lume-updater.key -p <password>`.
+  The private key and its password stay outside the repository; losing them
+  means existing installs can no longer be updated.
+- GitHub environment `release` (deployable from `v*` tags only) holds
+  `TAURI_SIGNING_PRIVATE_KEY` (the content of the `.key` file) and
+  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. The release jobs declare
+  `environment: release`; the secrets are passed to the signing step only.
+
+Order on the macOS runner, and why:
+
+1. `scripts/release-dmg.sh`: `tauri build --bundles app`, then `codesign`
+   (ad-hoc or Developer ID) on `Lume.app` in place, then the DMG from that
+   bundle. `bundle.createUpdaterArtifacts` stays off: the archive `tauri
+   build` would make holds the bundle before this codesign, and with it on
+   every local `tauri build` fails without the private key.
+2. `scripts/updater-archive.sh`: tars the signed `Lume.app` into
+   `release/Lume-<version>-<arch>.app.tar.gz`, extracts it again and checks
+   that `codesign --verify` passes and the CDHash equals the app's, then signs
+   it with `pnpm tauri signer sign --app-version <version>` (`.sig` next to
+   it). It exits with an error when either secret is missing, so a tag never
+   publishes a release that installed copies cannot update to.
+3. `scripts/updater-manifest.mjs`: writes `release/latest.json` (version,
+   notes from GitHub's generated "What's Changed", `pub_date`,
+   `platforms.darwin-aarch64.{signature,url}`). It fails when a required
+   platform has no signed asset or an asset's version differs from the tag.
+4. `gh release create` uploads the DMG, its checksum, the archive, its `.sig`
+   and `latest.json` in one go.
+
+Windows (`windows-x86_64`): the NSIS installer is the update package. Its
+`.sig` is made the same way (`tauri signer sign` on the renamed
+`Lume-<version>-x64-setup.exe`), and `updater-manifest.mjs` adds the
+`windows-x86_64` entry when that file and its `.sig` are in `release/`;
+add `windows-x86_64` to `--require` once the Windows job publishes. On
+Windows the install runs the installer (the plugin's default passive mode),
+which closes Lume, so the app installs only after the restart click.
+
+The app refuses to install from a read-only location (the mounted DMG, or a
+quarantined copy macOS runs from AppTranslocation) and asks the user to move
+Lume to Applications first. With a Developer ID, staple the app before step 2
+(`xcrun stapler staple Lume.app` after notarizing it) so the updated bundle
+opens offline too.
+
+Testing an update locally (nothing of this is committed):
+
+1. Build the "new" version normally (0.1.0) and run steps 2–3 with the key from
+   `~/.tauri` exported, a `--repo`/URL pointing at a local server, e.g.
+   `python3 -m http.server -d release 8765`, and rewrite the `url` fields of
+   `latest.json` to `http://127.0.0.1:8765/...`.
+2. Set `version` to `0.0.9`, point `plugins.updater.endpoints` at
+   `http://127.0.0.1:8765/latest.json`, add
+   `"dangerousInsecureTransportProtocol": true`, build with
+   `pnpm build:qa`, copy the QA app to `/tmp` and open it from there.
+3. The status bar offers 0.1.0; Update and restart, then Restart to finish
+   update. Revert the config afterwards.
+
 ### Proper signed distribution
 
 Requires an Apple Developer Program account and a **Developer ID Application**
