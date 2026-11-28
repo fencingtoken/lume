@@ -83,14 +83,22 @@ jobs:
           name="Lume-${version}-x64-setup.exe"
           mkdir -p release
           cp "${installers[0]}" "release/$name"
+          # The updater signature (tauri signer, only when updater artifacts
+          # are enabled) covers the file's bytes, so it follows the rename.
+          if [ -f "${installers[0]}.sig" ]; then
+            cp "${installers[0]}.sig" "release/$name.sig"
+          fi
           # Relative name, so `sha256sum -c` works in the download folder.
           (cd release && sha256sum "$name" | tee "$name.sha256")
+      # Later jobs (publish, an updater manifest) read the installer, its
+      # .sha256 and, when present, its .sig from this artifact.
       - uses: actions/upload-artifact@v7
         with:
           name: release-windows
           path: |
             release/*-setup.exe
             release/*-setup.exe.sha256
+            release/*-setup.exe.sig
           if-no-files-found: error
           retention-days: 7
 
