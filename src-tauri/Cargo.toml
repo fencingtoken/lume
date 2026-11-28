@@ -27,6 +27,8 @@ ignore = "0.4"
 globset = "0.4"
 regex = "1"
 chardetng = "0.1"
+# canonicalize without Windows' \\?\ prefix (plain std::fs::canonicalize elsewhere).
+dunce = "1"
 encoding_rs = "0.8"
 mime_guess = "2"
 percent-encoding = "2"
@@ -39,6 +41,9 @@ zip = { version = "9.8", default-features = false, features = ["deflate"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

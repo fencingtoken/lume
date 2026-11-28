@@ -77,7 +77,7 @@ fn state() -> &'static Mutex<State> {
 }
 
 fn canon(p: &str) -> PathBuf {
-    std::fs::canonicalize(p).unwrap_or_else(|_| PathBuf::from(p))
+    dunce::canonicalize(p).unwrap_or_else(|_| PathBuf::from(p))
 }
 
 fn text_hash(t: &str) -> u64 {

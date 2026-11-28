@@ -1,5 +1,6 @@
 use tauri::menu::{
-    AboutMetadata, Menu, MenuBuilder, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder,
+    AboutMetadata, Menu, MenuBuilder, MenuItemBuilder, PredefinedMenuItem, Submenu,
+    SubmenuBuilder,
 };
 use tauri::{AppHandle, Wry};
 
@@ -36,6 +37,7 @@ pub fn refresh(app: &AppHandle) {
     });
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn cli_install_label(lang: &str, installed: bool) -> String {
     if installed {
         text(lang, "已安装 'lume' 命令，重新安装…", "Reinstall 'lume' Command… (Installed)")
@@ -55,7 +57,8 @@ fn custom(
         .build(app)
 }
 
-/// Build the native macOS menu in the app's current UI language.
+/// Build the native menu in the app's current UI language: the macOS menu
+/// bar, or the window menu bar on Windows and Linux.
 ///
 /// Role-based items keep their native behaviour (copy/paste, hide, quit, …);
 /// only their titles are localized.
@@ -64,9 +67,37 @@ pub fn build(app: &AppHandle, lang: &str) -> tauri::Result<Menu<Wry>> {
     if let Ok(mut current) = MENU_LANGUAGE.lock() {
         *current = lang.to_string();
     }
-    let cli_installed = super::cli_install::is_installed(app);
+    let app_menu = app_submenu(app, lang)?;
+    let file_menu = file_submenu(app, lang)?;
+    let edit_menu = edit_submenu(app, lang)?;
+    let view_menu = view_submenu(app, lang)?;
+    let window_menu = window_submenu(app, lang)?;
 
-    let app_menu = SubmenuBuilder::new(app, "Lume")
+    let help_menu = SubmenuBuilder::new(app, if zh { "帮助" } else { "Help" })
+        .item(&custom(
+            app,
+            "shortcuts",
+            text(lang, "键盘快捷键", "Keyboard Shortcuts"),
+            "CmdOrCtrl+/",
+        )?)
+        .build()?;
+
+    MenuBuilder::new(app)
+        .item(&app_menu)
+        .item(&file_menu)
+        .item(&edit_menu)
+        .item(&view_menu)
+        .item(&window_menu)
+        .item(&help_menu)
+        .build()
+}
+
+/// The macOS application menu: About, the 'lume' command, Services, Hide, Quit.
+#[cfg(target_os = "macos")]
+fn app_submenu(app: &AppHandle, lang: &str) -> tauri::Result<Submenu<Wry>> {
+    let zh = lang == "zh";
+    let cli_installed = super::cli_install::is_installed(app);
+    SubmenuBuilder::new(app, "Lume")
         .item(&PredefinedMenuItem::about(
             app,
             Some(if zh { "关于 Lume" } else { "About Lume" }),
@@ -111,9 +142,36 @@ pub fn build(app: &AppHandle, lang: &str) -> tauri::Result<Menu<Wry>> {
             text(lang, "退出 Lume", "Quit Lume"),
             "CmdOrCtrl+Q",
         )?)
-        .build()?;
+        .build()
+}
 
-    let file_menu = SubmenuBuilder::new(app, if zh { "文件" } else { "File" })
+/// Windows and Linux have no application menu, no Services/Hide items and no
+/// 'lume' shell command (cli_install.rs is macOS-only), so the menu bar starts
+/// with a plain "Lume" menu holding About and Quit.
+#[cfg(not(target_os = "macos"))]
+fn app_submenu(app: &AppHandle, lang: &str) -> tauri::Result<Submenu<Wry>> {
+    let zh = lang == "zh";
+    SubmenuBuilder::new(app, "Lume")
+        .item(&PredefinedMenuItem::about(
+            app,
+            Some(if zh { "关于 Lume" } else { "About Lume" }),
+            Some(AboutMetadata::default()),
+        )?)
+        .separator()
+        // Custom like on macOS: closing the windows runs the renderer's
+        // unsaved-changes prompt and final persist.
+        .item(&custom(
+            app,
+            "quit",
+            text(lang, "退出 Lume", "Quit Lume"),
+            "CmdOrCtrl+Q",
+        )?)
+        .build()
+}
+
+fn file_submenu(app: &AppHandle, lang: &str) -> tauri::Result<Submenu<Wry>> {
+    let zh = lang == "zh";
+    SubmenuBuilder::new(app, if zh { "文件" } else { "File" })
         .item(&custom(
             app,
             "open-file",
@@ -166,12 +224,26 @@ pub fn build(app: &AppHandle, lang: &str) -> tauri::Result<Menu<Wry>> {
             text(lang, "刷新工作区", "Refresh Workspace"),
             "CmdOrCtrl+R",
         )?)
-        .build()?;
+        .build()
+}
 
-    // AppKit appends AutoFill / Dictation / Emoji to a submenu whose title is
-    // exactly "Edit" (or its localized equivalent). A zero-width space keeps the
-    // visible label while avoiding that exact match.
-    let edit_menu = SubmenuBuilder::new(app, if zh { "编辑\u{200b}" } else { "Edit\u{200b}" })
+/// Title of the Edit menu.
+///
+/// AppKit appends AutoFill / Dictation / Emoji to a submenu whose title is
+/// exactly "Edit" (or its localized equivalent). A zero-width space keeps the
+/// visible label while avoiding that exact match. Other platforms add nothing.
+fn edit_title(zh: bool) -> &'static str {
+    match (cfg!(target_os = "macos"), zh) {
+        (true, true) => "编辑\u{200b}",
+        (true, false) => "Edit\u{200b}",
+        (false, true) => "编辑",
+        (false, false) => "Edit",
+    }
+}
+
+fn edit_submenu(app: &AppHandle, lang: &str) -> tauri::Result<Submenu<Wry>> {
+    let zh = lang == "zh";
+    SubmenuBuilder::new(app, edit_title(zh))
         // Custom items: CodeMirror owns its own history, while the native
         // undo:/redo: roles only reach WebKit's text fields.
         .item(&custom(
@@ -210,9 +282,24 @@ pub fn build(app: &AppHandle, lang: &str) -> tauri::Result<Menu<Wry>> {
             text(lang, "查找…", "Find…"),
             "CmdOrCtrl+F",
         )?)
-        .build()?;
+        .build()
+}
 
-    let view_menu = SubmenuBuilder::new(app, if zh { "显示" } else { "View" })
+/// History navigation keys: the VS Code ones of each platform. On Windows and
+/// Linux Ctrl+- is Zoom Out, so Back/Forward use Alt+Left/Right there, the
+/// same keys the renderer handles (src/app/shortcuts.ts).
+fn history_accelerators() -> (&'static str, &'static str) {
+    if cfg!(target_os = "macos") {
+        ("Ctrl+-", "Ctrl+Shift+-")
+    } else {
+        ("Alt+Left", "Alt+Right")
+    }
+}
+
+fn view_submenu(app: &AppHandle, lang: &str) -> tauri::Result<Submenu<Wry>> {
+    let zh = lang == "zh";
+    let (back, forward) = history_accelerators();
+    let menu = SubmenuBuilder::new(app, if zh { "显示" } else { "View" })
         .item(&custom(
             app,
             "toggle-sidebar",
@@ -233,18 +320,17 @@ pub fn build(app: &AppHandle, lang: &str) -> tauri::Result<Menu<Wry>> {
             "Ctrl+`",
         )?)
         .separator()
-        // History navigation, the VS Code macOS keys.
         .item(&custom(
             app,
             "go-back",
             text(lang, "后退", "Go Back"),
-            "Ctrl+-",
+            back,
         )?)
         .item(&custom(
             app,
             "go-forward",
             text(lang, "前进", "Go Forward"),
-            "Ctrl+Shift+-",
+            forward,
         )?)
         .separator()
         // Interface zoom. ⌘⇧= also zooms in, handled by the renderer; a viewer
@@ -266,19 +352,23 @@ pub fn build(app: &AppHandle, lang: &str) -> tauri::Result<Menu<Wry>> {
             "zoom-out",
             text(lang, "缩小", "Zoom Out"),
             "CmdOrCtrl+-",
-        )?)
-        .separator()
-        .item(&PredefinedMenuItem::fullscreen(
-            app,
-            Some(if zh {
-                "进入全屏幕"
-            } else {
-                "Enter Full Screen"
-            }),
-        )?)
-        .build()?;
+        )?);
+    // The predefined full-screen item exists only on macOS.
+    #[cfg(target_os = "macos")]
+    let menu = menu.separator().item(&PredefinedMenuItem::fullscreen(
+        app,
+        Some(if zh {
+            "进入全屏幕"
+        } else {
+            "Enter Full Screen"
+        }),
+    )?);
+    menu.build()
+}
 
-    let window_menu = SubmenuBuilder::new(app, if zh { "窗口" } else { "Window" })
+fn window_submenu(app: &AppHandle, lang: &str) -> tauri::Result<Submenu<Wry>> {
+    let zh = lang == "zh";
+    let menu = SubmenuBuilder::new(app, if zh { "窗口" } else { "Window" })
         .item(&PredefinedMenuItem::minimize(
             app,
             Some(if zh { "最小化" } else { "Minimize" }),
@@ -286,35 +376,18 @@ pub fn build(app: &AppHandle, lang: &str) -> tauri::Result<Menu<Wry>> {
         .item(&PredefinedMenuItem::maximize(
             app,
             Some(if zh { "缩放" } else { "Zoom" }),
-        )?)
-        .separator()
-        .item(&PredefinedMenuItem::bring_all_to_front(
-            app,
-            Some(if zh {
-                "全部置于顶层"
-            } else {
-                "Bring All to Front"
-            }),
-        )?)
-        .build()?;
-
-    let help_menu = SubmenuBuilder::new(app, if zh { "帮助" } else { "Help" })
-        .item(&custom(
-            app,
-            "shortcuts",
-            text(lang, "键盘快捷键", "Keyboard Shortcuts"),
-            "CmdOrCtrl+/",
-        )?)
-        .build()?;
-
-    MenuBuilder::new(app)
-        .item(&app_menu)
-        .item(&file_menu)
-        .item(&edit_menu)
-        .item(&view_menu)
-        .item(&window_menu)
-        .item(&help_menu)
-        .build()
+        )?);
+    // "Bring All to Front" is an AppKit action; Windows and Linux have none.
+    #[cfg(target_os = "macos")]
+    let menu = menu.separator().item(&PredefinedMenuItem::bring_all_to_front(
+        app,
+        Some(if zh {
+            "全部置于顶层"
+        } else {
+            "Bring All to Front"
+        }),
+    )?);
+    menu.build()
 }
 
 /// Close every window like its close button does, so the renderer's close flow

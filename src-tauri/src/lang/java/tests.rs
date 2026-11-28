@@ -21,7 +21,7 @@ impl Ws {
             std::fs::write(&p, text).unwrap();
         }
         Ws {
-            root: root.canonicalize().unwrap(),
+            root: dunce::canonicalize(&root).unwrap(),
         }
     }
     fn path(&self, rel: &str) -> PathBuf {
@@ -61,10 +61,11 @@ impl Ws {
             .map(|l| {
                 let p = Path::new(&l.path);
                 (
+                    // Forward slashes, so expectations read the same on Windows.
                     p.strip_prefix(&self.root)
                         .unwrap_or(p)
                         .to_string_lossy()
-                        .to_string(),
+                        .replace('\\', "/"),
                     l.line,
                 )
             })

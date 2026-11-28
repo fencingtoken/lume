@@ -21,10 +21,7 @@ use std::time::Instant;
 use super::query::{definition_sync, reset_caches};
 
 fn repo() -> std::path::PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .canonicalize()
-        .unwrap()
+    dunce::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join("..")).unwrap()
 }
 
 #[test]
@@ -114,14 +111,14 @@ fn run_set(repo: &Path, raw: &str, set: &str) {
             .map(|t| {
                 let p = repo.join(t["file"].as_str().unwrap());
                 (
-                    p.canonicalize().unwrap_or(p).to_string_lossy().to_string(),
+                    dunce::canonicalize(&p).unwrap_or(p).to_string_lossy().to_string(),
                     t["line"].as_u64().unwrap(),
                 )
             })
             .collect();
         let on_truth = |path: &str, line: u32| {
             let p = Path::new(path);
-            let p = p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+            let p = dunce::canonicalize(&p).unwrap_or_else(|_| p.to_path_buf());
             let p = p.to_string_lossy();
             truth.iter().any(|(t, l)| *t == p && *l == line as u64)
         };

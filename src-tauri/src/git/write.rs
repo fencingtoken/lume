@@ -84,7 +84,7 @@ fn resolve_write_target(
     }
     let existing = existing.ok_or_else(|| coded(E_PATH, "This path is outside the workspace"))?;
     let canonical =
-        fs::canonicalize(&existing).map_err(|_| coded(E_PATH, "This path cannot be resolved"))?;
+        dunce::canonicalize(&existing).map_err(|_| coded(E_PATH, "This path cannot be resolved"))?;
     if !canonical.starts_with(workspace_root) {
         return Err(coded(E_PATH, "This path is outside the workspace"));
     }
@@ -111,7 +111,7 @@ fn resolve_write_targets(
         return Err(coded(E_TOO_MANY, "Too many paths in one request"));
     }
     // Canonicalised once per request rather than once per path.
-    let workspace_root = fs::canonicalize(workspace).unwrap_or_else(|_| workspace.to_path_buf());
+    let workspace_root = dunce::canonicalize(workspace).unwrap_or_else(|_| workspace.to_path_buf());
     let mut seen = std::collections::BTreeSet::new();
     let mut targets = Vec::new();
     for raw in paths {
@@ -707,7 +707,7 @@ pub(crate) fn git_apply_hunk_sync(
         _ => return Err(coded(E_HUNK, "This hunk action does not apply to that side")),
     };
     let (repo, workspace, prefix) = open_repo(&workspace_path)?;
-    let workspace_root = fs::canonicalize(&workspace).unwrap_or_else(|_| workspace.clone());
+    let workspace_root = dunce::canonicalize(&workspace).unwrap_or_else(|_| workspace.clone());
     let target = resolve_write_target(&workspace, &workspace_root, &prefix, &rel_path)?;
     if let Some(reason) = hunk_support(&repo, &target.repo_rel) {
         return Err(coded(
@@ -1023,18 +1023,24 @@ mod tests {
         let temp = TempDir::new();
         let repo = init_repo(&temp);
         let workdir = repo.workdir().expect("workdir").to_path_buf();
-        for name in ["a1.txt", "a[1].txt", "*.txt", "x.txt", "!x.txt"] {
+        // "*" cannot appear in a Windows file name; the other patterns can.
+        let names: &[&str] = if cfg!(windows) {
+            &["a1.txt", "a[1].txt", "x.txt", "!x.txt"]
+        } else {
+            &["a1.txt", "a[1].txt", "*.txt", "x.txt", "!x.txt"]
+        };
+        for name in names {
             write_file(&repo, name, "original\n");
         }
         commit_all(&repo, "initial");
-        for name in ["a1.txt", "a[1].txt", "*.txt", "x.txt", "!x.txt"] {
+        for name in names {
             write_file(&repo, name, "edited\n");
         }
         let read = |name: &str| fs::read_to_string(workdir.join(name)).unwrap();
 
         // As pathspecs these also matched a1.txt, every .txt file, or
         // everything but x.txt.
-        for name in ["a[1].txt", "*.txt", "!x.txt"] {
+        for name in names.iter().copied().filter(|name| !matches!(*name, "a1.txt" | "x.txt")) {
             git_discard(temp.display(), vec![name.into()], false).expect("discard");
             assert_eq!(read(name), "original\n", "{name} is restored");
         }

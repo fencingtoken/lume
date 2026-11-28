@@ -818,9 +818,12 @@ export function fileUrl(absolutePath: string): string {
     .split("/")
     .map((segment) => encodeURIComponent(segment))
     .join("/");
+  // A Windows path ("C:/dir/file") goes after a slash like a POSIX one; the
+  // handler drops that slash again (uri_file_path in files/protocol.rs).
+  const rooted = encoded.startsWith("/") ? encoded : "/" + encoded;
   // Windows WebView2 maps custom schemes to http://<scheme>.localhost.
   const host = platform === "windows" ? "http://lume.localhost" : "lume://localhost";
-  return host + encoded;
+  return host + rooted;
 }
 
 /** Resolves true when the text reached the clipboard; never rejects. */

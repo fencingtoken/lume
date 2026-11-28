@@ -2,6 +2,8 @@ import { useAppStore } from "@/store/appStore";
 import type { Language } from "@/types";
 import { en } from "./en/index";
 import { zh } from "./zh/index";
+import { WINDOWS_TEXT } from "./windows";
+import { platform, platformShortcutText } from "@/lib/platform";
 
 export type TKey = keyof typeof en;
 export type TParams = Record<string, string | number>;
@@ -17,8 +19,9 @@ function interpolate(text: string, params?: TParams): string {
 
 export function translate(lang: Language, key: TKey, params?: TParams): string {
   const table = dictionaries[lang] ?? en;
-  const value = table[key] ?? en[key];
-  return interpolate(value ?? key, params);
+  const windows = platform === "windows" ? (WINDOWS_TEXT[lang] ?? WINDOWS_TEXT.en)[key] : undefined;
+  const value = windows ?? table[key] ?? en[key];
+  return interpolate(platformShortcutText(value ?? key), params);
 }
 
 export type TFn = (key: TKey, params?: TParams) => string;

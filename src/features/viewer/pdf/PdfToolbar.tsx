@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, ExternalLink, FileText, Maximize2, Minus, Pl
 import { useT } from "@/i18n";
 import { IconButton } from "@/ui/IconButton";
 import { LineIcon } from "@/ui/icon";
+import { shortcut } from "@/lib/platform";
 
 interface PdfToolbarProps {
   title: string;
@@ -183,7 +184,7 @@ export function PdfToolbar({
               icon={Search}
               size="sm"
               label={t("code.find")}
-              tip={t("code.find") + " · ⌘F"}
+              tip={t("code.find") + " · " + shortcut("mod+f")}
               active={findOpen}
               onClick={onFind}
             />

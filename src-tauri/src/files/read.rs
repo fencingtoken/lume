@@ -88,9 +88,7 @@ pub(crate) fn fs_list_dir_sync(
         root.clone()
     } else {
         let candidate = root.join(rel_path.trim_start_matches('/'));
-        candidate
-            .canonicalize()
-            .map_err(|e| format!("无法访问该目录（{e}）"))?
+        dunce::canonicalize(&candidate).map_err(|e| format!("无法访问该目录（{e}）"))?
     };
     if !target.starts_with(&root) {
         return Err("目录越界".into());
@@ -160,7 +158,7 @@ pub(crate) fn fs_read_binary_sync(
     max_bytes: Option<u64>,
 ) -> Result<BinaryFile, String> {
     use base64::Engine as _;
-    let canonical = fs::canonicalize(path.trim()).map_err(|e| format!("无法访问该文件（{e}）"))?;
+    let canonical = dunce::canonicalize(path.trim()).map_err(|e| format!("无法访问该文件（{e}）"))?;
     crate::files::scope::require_readable_file(&canonical)?;
     if !canonical.is_file() {
         return Err("该路径不是文件".into());
@@ -204,7 +202,7 @@ pub(crate) fn fs_read_file_sync(
     path: String,
     max_bytes: Option<u64>,
 ) -> Result<FileContent, String> {
-    let canonical = fs::canonicalize(path.trim()).map_err(|e| format!("无法访问该文件（{e}）"))?;
+    let canonical = dunce::canonicalize(path.trim()).map_err(|e| format!("无法访问该文件（{e}）"))?;
     crate::files::scope::require_readable_file(&canonical)?;
     if !canonical.is_file() {
         return Err("该路径不是文件".into());
@@ -444,7 +442,9 @@ mod tests {
         // Same length, possibly the same mtime: the explicit invalidation that
         // the watcher performs makes the next listing parse the file again.
         fs::write(root.join("pkg/.gitignore"), "other/\n").unwrap();
-        ignore_rules::invalidate(&root.join("pkg/.gitignore"));
+        // Listings key the cache by canonical path; on Windows the temp dir
+        // is an 8.3 short name (RUNNER~1) until canonicalized.
+        ignore_rules::invalidate(&dunce::canonicalize(root.join("pkg/.gitignore")).unwrap());
         assert!(names(&root, "pkg").contains(&"build".to_string()));
         fs::remove_file(root.join("pkg/.gitignore")).unwrap();
         assert!(names(&root, "pkg").contains(&"build".to_string()));

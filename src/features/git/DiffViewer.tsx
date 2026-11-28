@@ -59,6 +59,7 @@ import { gitErrorText } from "./gitErrors";
 import { useGitCopy } from "./useGitCopy";
 import "./git.css";
 import { LineIcon } from "@/ui/icon";
+import { shortcut } from "@/lib/platform";
 
 const EMPTY_PATHS: string[] = [];
 const EMPTY_ENTRIES: GitStatusEntry[] = [];
@@ -516,7 +517,7 @@ export function DiffViewer({ tab, workspace }: ViewerProps) {
                     icon={CircleCheck}
                     size="sm"
                     className="diff-review__toggle is-viewed"
-                    label={t("git.review.viewed") + " · " + t("git.review.unmarkViewed") + " · ⌥V"}
+                    label={t("git.review.viewed") + " · " + t("git.review.unmarkViewed") + " · " + shortcut("alt+v")}
                     data-action="review-unmark"
                     aria-pressed="true"
                     onClick={toggleViewed}
@@ -526,7 +527,7 @@ export function DiffViewer({ tab, workspace }: ViewerProps) {
                     <IconButton
                       icon={Circle}
                       size="sm"
-                      label={t("git.review.markViewed") + " · ⌥V"}
+                      label={t("git.review.markViewed") + " · " + shortcut("alt+v")}
                       data-action="review-mark"
                       onClick={toggleViewed}
                     />
@@ -537,7 +538,7 @@ export function DiffViewer({ tab, workspace }: ViewerProps) {
                       className="lm-btn lm-btn--primary lm-btn--sm diff-review__next"
                       aria-label={t("git.review.markAndNext")}
                       aria-keyshortcuts="Alt+Shift+BracketRight"
-                      title={t("git.review.markAndNext") + " · ⌥⇧]"}
+                      title={t("git.review.markAndNext") + " · " + shortcut("alt+shift+]")}
                       data-action="review-mark-next"
                       disabled={reviewBusy}
                       onClick={() => void markAndNext()}

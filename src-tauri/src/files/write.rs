@@ -159,7 +159,7 @@ pub(crate) fn fs_write_sync(
     content: String,
     expected_mtime: Option<i64>,
 ) -> Result<WriteResult, String> {
-    let canonical = fs::canonicalize(path.trim()).map_err(|e| format!("无法访问该文件（{e}）"))?;
+    let canonical = dunce::canonicalize(path.trim()).map_err(|e| format!("无法访问该文件（{e}）"))?;
     // Saves need a workspace: a read grant (dependency source) stays read-only.
     crate::files::scope::require_workspace(&canonical)?;
     let metadata = fs::metadata(&canonical).map_err(|e| format!("无法读取文件信息（{e}）"))?;
@@ -211,7 +211,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             result.path,
-            path.canonicalize().unwrap().to_string_lossy().to_string()
+            dunce::canonicalize(&path).unwrap().to_string_lossy().to_string()
         );
         assert_eq!(result.size, "# new\n\n你好\n".len() as u64);
         assert_eq!(fs::read_to_string(&path).unwrap(), "# new\n\n你好\n");

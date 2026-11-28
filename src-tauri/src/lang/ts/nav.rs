@@ -1438,7 +1438,7 @@ impl<'c> Session<'c> {
         let mut seen = std::collections::HashSet::new();
         let lib_dir = super::resolve::ts_lib_dir(ws);
         while let Some(p) = queue.pop() {
-            let p = std::fs::canonicalize(&p).unwrap_or(p);
+            let p = dunce::canonicalize(&p).unwrap_or(p);
             if seen.len() > MAX_GLOBAL_FILES || !seen.insert(p.clone()) {
                 continue;
             }

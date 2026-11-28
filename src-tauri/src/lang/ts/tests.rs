@@ -130,7 +130,7 @@ mod nav_tests {
             .as_nanos();
         let d = std::env::temp_dir().join(format!("lume-ts-nav-{label}-{n}"));
         fs::create_dir_all(&d).unwrap();
-        d.canonicalize().unwrap()
+        dunce::canonicalize(&d).unwrap()
     }
 
     pub(super) fn put(root: &Path, rel: &str, text: &str) {
@@ -163,11 +163,13 @@ mod nav_tests {
         r.locations
             .iter()
             .map(|l| {
+                // Forward slashes, so expectations read the same on Windows.
                 format!(
                     "{}:{}",
                     l.path
                         .strip_prefix(&*root.to_string_lossy())
                         .unwrap_or(&l.path)
+                        .replace('\\', "/")
                         .trim_start_matches('/'),
                     l.line
                 )

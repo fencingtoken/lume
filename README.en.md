@@ -6,7 +6,8 @@ English · [中文](README.md)
 
 > A quiet reading room for code, docs and AI artifacts: text is editable, previews are read-only.
 
-Lume is a macOS app for reading a folder of code and documents and reviewing its Git changes.
+Lume is a macOS app (with an untested Windows preview, see [Status](#status)) for reading a folder
+of code and documents and reviewing its Git changes.
 Open a folder and read its Markdown, code, diffs, Office files, archives and media. Text files
 can be edited and saved with ⌘S; images, PDF, Office, archives and media stay read-only previews.
 Git writes are limited to stage, unstage, discard and commit inside the workspace: no push,
@@ -88,6 +89,14 @@ See [CONTRIBUTING.md](CONTRIBUTING.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE
 Lume is pre-1.0. Releases are DMGs for Apple silicon Macs (macOS 11+); Intel Macs are not
 supported. Builds are not yet signed or notarised: see the release notes for the first launch.
 Download: [Releases](https://github.com/fencingtoken/lume/releases).
+
+A Windows (x64) preview ships as `Lume-<version>-x64-setup.exe`. It has **only been compiled,
+unit-tested (Rust) and packaged on GitHub Actions' windows-latest runner; nobody has run it on a
+real Windows machine yet**. The installer is unsigned, so SmartScreen warns on first run (see the
+release notes). The Windows build has no system file clipboard (pasting files or screenshots
+copied in File Explorer, copying files out to File Explorer), no `lume` command and no file
+associations, and it uses the standard Windows title bar and menu bar. Details:
+[docs/RELEASE.md](docs/RELEASE.md#windows).
 
 ## License
 

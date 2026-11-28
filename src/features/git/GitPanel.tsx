@@ -57,6 +57,7 @@ import type { GitTreeFile } from "./gitTree";
 import "./git.css";
 import { LineIcon } from "@/ui/icon";
 import { ACTION_ICON } from "@/ui/actionIcons";
+import { shortcut } from "@/lib/platform";
 
 type PanelTab = "changes" | "history";
 
@@ -651,7 +652,7 @@ export function GitPanel() {
             ? t("git.review.unmarkViewed")
             : t("git.review.markViewed"),
           icon: reviewMarks[menu.rootPath]?.[menu.entry.relPath] ? Circle : CircleCheck,
-          shortcut: "⌥V",
+          shortcut: shortcut("alt+v"),
           onSelect: () => toggleViewedRow(menu.entry, menu.rootPath),
         },
         { id: "sep-write", separator: true },

@@ -121,7 +121,7 @@ fn declared_central_directory(file: &mut fs::File) -> Option<u64> {
 }
 
 fn open_archive(path: &str) -> Result<Archive, String> {
-    let canonical = fs::canonicalize(path.trim()).map_err(read_error)?;
+    let canonical = dunce::canonicalize(path.trim()).map_err(read_error)?;
     crate::files::scope::require(&canonical)?;
     if !canonical.is_file() {
         return Err("This path is not a file".into());

@@ -19,9 +19,12 @@ fn outside_dir(name: &str) -> PathBuf {
             .unwrap_or(0)
     ));
     fs::create_dir_all(&dir).unwrap();
-    fs::canonicalize(dir).unwrap()
+    dunce::canonicalize(dir).unwrap()
 }
 
+// Unix only: creating a symlink on Windows needs Developer Mode or admin
+// rights, which CI runners and most users do not have.
+#[cfg(unix)]
 #[test]
 fn resolve_source_keeps_the_final_symlink_and_rejects_relative_paths() {
     let outside = outside_dir("resolve");
@@ -59,6 +62,8 @@ fn imports_only_granted_sources_and_never_overwrites() {
     assert!(!workspace.join("secret.txt").exists());
 }
 
+// Unix only: the fixture creates symlinks (see above).
+#[cfg(unix)]
 #[test]
 fn imports_folders_recursively_and_copies_links_as_links() {
     let workspace = temp_dir("clip-folder");
@@ -138,7 +143,7 @@ fn only_workspace_entries_go_to_the_system_pasteboard() {
     let workspace = temp_dir("clip-write");
     fs::write(workspace.join("a.md"), "a").unwrap();
     let entries = workspace_entries(&[path_str(&workspace.join("a.md"))]).unwrap();
-    assert_eq!(entries, vec![fs::canonicalize(workspace.join("a.md")).unwrap()]);
+    assert_eq!(entries, vec![dunce::canonicalize(workspace.join("a.md")).unwrap()]);
     let outside = outside_dir("write");
     fs::write(outside.join("b.md"), "b").unwrap();
     assert!(workspace_entries(&[path_str(&outside.join("b.md"))]).is_err());
@@ -209,7 +214,7 @@ mod pasteboard {
         let before = board.change_count();
         let after = board.write_file_urls(&paths).unwrap();
         assert!(after > before);
-        let read: Vec<PathBuf> = board.file_paths().iter().map(|path| fs::canonicalize(path).unwrap()).collect();
+        let read: Vec<PathBuf> = board.file_paths().iter().map(|path| dunce::canonicalize(path).unwrap()).collect();
         assert_eq!(read, paths);
         assert!(!board.has_image());
     }

@@ -24,10 +24,7 @@ fn norm(s: &str) -> String {
 #[test]
 #[ignore]
 fn ts_eval() {
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .canonicalize()
-        .unwrap();
+    let repo = dunce::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join("..")).unwrap();
     for set in ["cases.json", "holdout.json"] {
         if let Ok(raw) = std::fs::read_to_string(repo.join("tests/ts-eval").join(set)) {
             println!(
@@ -89,7 +86,7 @@ fn run_set(repo: &Path, raw: &str, set: &str) {
             .map(|t| {
                 let p = repo.join(t["file"].as_str().unwrap());
                 (
-                    p.canonicalize().unwrap_or(p).to_string_lossy().to_string(),
+                    dunce::canonicalize(&p).unwrap_or(p).to_string_lossy().to_string(),
                     t["line"].as_u64().unwrap(),
                 )
             })
@@ -188,10 +185,7 @@ fn run_set(repo: &Path, raw: &str, set: &str) {
 #[ignore]
 fn ts_first_jump() {
     use super::query::{prime_sync, reset_caches};
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .canonicalize()
-        .unwrap();
+    let repo = dunce::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join("..")).unwrap();
     let ws = repo.to_string_lossy().to_string();
     let file = repo.join("src/ui/Modal.tsx");
     let text = std::fs::read_to_string(&file).unwrap();

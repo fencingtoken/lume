@@ -44,7 +44,7 @@ fn lock() -> MutexGuard<'static, Registry> {
 /// scope. A file is never a workspace root; it only receives the read-only
 /// grant of [`grant_read`].
 pub fn register(path: &Path) {
-    let Ok(canonical) = path.canonicalize() else {
+    let Ok(canonical) = dunce::canonicalize(&path) else {
         return;
     };
     if !canonical.is_dir() {
@@ -62,7 +62,7 @@ pub fn register(path: &Path) {
 /// parent folder), and it stays read-only: saves and file operations check
 /// [`require_workspace`], which ignores grants.
 pub fn grant_read(path: &Path) {
-    if let Ok(canonical) = path.canonicalize() {
+    if let Ok(canonical) = dunce::canonicalize(&path) {
         grant_canonical_file(canonical);
     }
 }
@@ -75,14 +75,14 @@ fn grant_canonical_file(canonical: PathBuf) {
 
 /// Remove a workspace root when the user removes the workspace from the app.
 pub fn unregister(path: &Path) {
-    let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let canonical = dunce::canonicalize(&path).unwrap_or_else(|_| path.to_path_buf());
     lock().roots.retain(|root| root != &canonical);
 }
 
 /// True when the canonical path may be read: it lives inside one of the
 /// registered workspaces or is a file granted by [`grant_read`].
 pub fn is_allowed(path: &Path) -> bool {
-    let Ok(canonical) = path.canonicalize() else {
+    let Ok(canonical) = dunce::canonicalize(&path) else {
         return false;
     };
     let registry = lock();
@@ -117,7 +117,7 @@ pub fn is_readable_file(path: &Path) -> bool {
     if is_allowed(path) {
         return true;
     }
-    let Ok(canonical) = path.canonicalize() else {
+    let Ok(canonical) = dunce::canonicalize(&path) else {
         return false;
     };
     if !canonical.is_file() {
@@ -138,7 +138,7 @@ pub fn require_readable_file(path: &Path) -> Result<(), String> {
 /// True when the canonical path lives inside a registered workspace folder.
 /// Unlike [`is_allowed`], read grants do not count.
 pub fn is_in_workspace(path: &Path) -> bool {
-    let Ok(canonical) = path.canonicalize() else {
+    let Ok(canonical) = dunce::canonicalize(&path) else {
         return false;
     };
     lock().roots.iter().any(|root| canonical.starts_with(root))
@@ -160,7 +160,7 @@ pub fn require_workspace(path: &Path) -> Result<(), String> {
 /// and (b) reject deleting or renaming a workspace root itself. Read commands do
 /// not need it, so it lives here next to the containment check.
 pub fn root_for(path: &Path) -> Option<PathBuf> {
-    let canonical = path.canonicalize().ok()?;
+    let canonical = dunce::canonicalize(&path).ok()?;
     let registry = lock();
     let mut best: Option<&PathBuf> = None;
     for root in registry.roots.iter() {
@@ -179,7 +179,7 @@ pub fn root_for(path: &Path) -> Option<PathBuf> {
 
 /// True when `path` is exactly one of the opened workspace roots.
 pub fn is_root(path: &Path) -> bool {
-    let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let canonical = dunce::canonicalize(&path).unwrap_or_else(|_| path.to_path_buf());
     lock().roots.iter().any(|root| root == &canonical)
 }
 #[cfg(test)]
