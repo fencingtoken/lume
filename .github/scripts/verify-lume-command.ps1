@@ -9,7 +9,13 @@
 $ErrorActionPreference = "Stop"
 
 $cli = Join-Path (Get-Location) "src-tauri/target/release/lume-cli.exe"
-if (-not (Test-Path $cli)) { throw "missing built command: $cli" }
+if (-not (Test-Path $cli)) {
+    # The build also stages the command for the installer; it is the same
+    # binary, so the test can fall back to it (e.g. if a cache step rebuilt
+    # the target directory after the command was built).
+    $cli = Join-Path (Get-Location) "src-tauri/bin/lume.exe"
+}
+if (-not (Test-Path $cli)) { throw "missing built command (target/release/lume-cli.exe and bin/lume.exe)" }
 
 function Assert-Exit([string[]]$arguments, [int]$expected, [string]$label) {
     $process = Start-Process -FilePath $cli -ArgumentList $arguments -NoNewWindow -Wait -PassThru

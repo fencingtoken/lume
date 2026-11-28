@@ -82,13 +82,19 @@ jobs:
       - run: pnpm install --frozen-lockfile
       # tauri::generate_context! embeds ../dist at compile time.
       - run: pnpm exec vite build
-      # Bundle resources are copied while the app compiles, so stage the
-      # Windows `lume` command first (also gives the tests below a binary).
-      - name: build lume command
-        run: node scripts/build-cli.mjs
+      # Restore the build cache first: on a partial match (this lockfile is
+      # new) rust-cache cleans the target directory, which would delete a
+      # binary built by an earlier step.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
+      # Bundle resources are copied while the app compiles, so stage the
+      # Windows `lume` command before anything compiles the app (it also gives
+      # the registry test below its binary).
+      - name: build lume command
+        run: node scripts/build-cli.mjs
+      - name: lume command was built and staged
+        run: ls -l src-tauri/target/release/lume-cli.exe src-tauri/bin/lume.exe
       - name: cargo test
         working-directory: src-tauri
         run: node ../.github/scripts/annotate.mjs --root src-tauri -- cargo test --lib --locked --message-format=short
