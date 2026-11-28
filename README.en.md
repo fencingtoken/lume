@@ -91,11 +91,13 @@ supported. Builds are not yet signed or notarised: see the release notes for the
 Download: [Releases](https://github.com/fencingtoken/lume/releases).
 
 A Windows (x64) preview ships as `Lume-<version>-x64-setup.exe`. It has **only been compiled,
-unit-tested (Rust) and packaged on GitHub Actions' windows-latest runner; nobody has run it on a
-real Windows machine yet**. The installer is unsigned, so SmartScreen warns on first run (see the
-release notes). The Windows build has no system file clipboard (pasting files or screenshots
-copied in File Explorer, copying files out to File Explorer), no `lume` command and no file
-associations, and it uses the standard Windows title bar and menu bar. Details:
+unit-tested (Rust), UI-tested (fast e2e on a real Windows Chromium) and silently installed on
+GitHub Actions' windows-latest runner; nobody has run it on a real Windows machine yet**. The
+installer is unsigned, so SmartScreen warns on first run (see the release notes). Windows now
+matches macOS as far as the platform allows: a system file clipboard (files both ways, screenshots
+pasted as PNG), the `lume` command installed on `PATH`, file associations for about 90
+extensions, and a self-drawn title bar with window controls (no native menu bar; its commands live
+in the command palette). Remaining differences and the real-machine acceptance steps are in
 [docs/RELEASE.md](docs/RELEASE.md#windows).
 
 ## License

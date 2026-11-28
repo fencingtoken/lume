@@ -98,7 +98,7 @@ Tauri 2 · Rust · React 19 · TypeScript · Vite · Zustand · CodeMirror 6 · 
 
 从 [Releases](https://github.com/fencingtoken/lume/releases) 下载 DMG。只支持 Apple 芯片（M1 及以后）的 Mac，macOS 11 及以上，不支持 Intel 芯片。安装包没有签名和公证，首次打开的放行方法见 Release 说明。
 
-Windows（x64）版是预览：Release 里的 `Lume-<版本>-x64-setup.exe` 安装包**只在 GitHub Actions 的 windows-latest 上编译、跑过 Rust 单测并打包，还没有在真机上用过**。安装包没有签名，SmartScreen 会拦下，放行方法见 Release 说明。Windows 版目前没有这些功能：系统文件剪贴板（在资源管理器里复制的文件或截图粘贴进 Lume、把文件复制给资源管理器）、`lume` 命令、文件关联（"打开方式"）；窗口使用 Windows 自带的标题栏和菜单栏。详见 [docs/RELEASE.md](docs/RELEASE.md#windows)。
+Windows（x64）版是预览：Release 里的 `Lume-<版本>-x64-setup.exe` 安装包**只在 GitHub Actions 的 windows-latest 上编译、跑过 Rust 单测、跑过真实 Windows 渲染的 e2e、并静默安装验证过安装包，但还没有人在真机上用过**。安装包没有签名，SmartScreen 会拦下，放行方法见 Release 说明。功能上与 macOS 尽量对齐：系统文件剪贴板（在资源管理器里复制文件或截图粘贴进 Lume、把文件复制给资源管理器）、安装时附带并加入 PATH 的 `lume` 命令、约 90 种扩展名的文件关联（"打开方式"）、自绘标题栏（无原生菜单栏，菜单命令都在命令面板里）。仍有的差异（文件夹不关联、贴边缩放等窗口细节未人工验证）与真机验收步骤见 [docs/RELEASE.md](docs/RELEASE.md#windows)。
 
 ## 开发
 
