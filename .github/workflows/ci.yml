@@ -16,7 +16,7 @@ concurrency:
 jobs:
   frontend:
     name: Frontend (types, structure, unit tests)
-    # Lume targets macOS only; the CLI unit tests shell out to macOS tools.
+    # macOS CI; the Windows job covers the Windows build and shell.
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
@@ -94,17 +94,33 @@ jobs:
         run: node ../.github/scripts/annotate.mjs --root src-tauri -- cargo test --lib --locked --message-format=short
       - name: cargo test (lume command)
         working-directory: src-tauri
-        run: cargo test -p lume-cli --locked
+        run: node ../.github/scripts/annotate.mjs --root src-tauri -- cargo test -p lume-cli --locked --message-format=short
       - name: lume command smoke (path management)
         shell: pwsh
-        run: ./.github/scripts/verify-lume-command.ps1
+        # Annotate the failure so it is readable without GitHub login.
+        run: |
+          try {
+            ./.github/scripts/verify-lume-command.ps1
+          } catch {
+            Write-Host "::error::lume command verification failed: $($_ | Out-String)"
+            exit 1
+          }
       # Real Windows rendering: the app is driven through the browser mock
       # (LUME_E2E_TIER=fast), so user-agent dependent shell code runs for real.
       # Playwright uses the runner's Google Chrome (no browser download).
       - name: e2e (fast tier, Windows Chromium)
         env:
           LUME_E2E_TIER: fast
-        run: node tests/e2e/run-all.mjs --jobs 4 e2e-windows smoke md-images
+        run: |
+          log="$RUNNER_TEMP/lume-e2e.log"
+          node tests/e2e/run-all.mjs --jobs 4 e2e-windows smoke md-images 2>&1 | tee "$log"
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            # Public annotations: the job log needs a GitHub login to read.
+            grep -E '^(FAIL|SUITE|page errors)' "$log" | tail -30 | while IFS= read -r line; do echo "::error::$line"; done || true
+            echo "::error::e2e exited $status"
+            exit "$status"
+          fi
       # tauri.windows.conf.json selects the NSIS bundle, the .ico icon, the
       # file associations and the installer hooks that put bin on PATH.
       - name: tauri build (NSIS)
@@ -123,7 +139,14 @@ jobs:
       # the PATH entry, smoke-test the installed command and uninstall.
       - name: NSIS install / associations / PATH / uninstall
         shell: pwsh
-        run: ./.github/scripts/verify-windows-installer.ps1
+        # Annotate the failure so it is readable without GitHub login.
+        run: |
+          try {
+            ./.github/scripts/verify-windows-installer.ps1
+          } catch {
+            Write-Host "::error::NSIS verification failed: $($_ | Out-String)"
+            exit 1
+          }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: lume-windows-nsis
