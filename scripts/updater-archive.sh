@@ -8,23 +8,13 @@ set -euo pipefail
 # hold the app as it was before codesign. This archive is made from the same
 # bundle the DMG copied.
 #
-# Requires TAURI_SIGNING_PRIVATE_KEY (the key file's content) and
-# TAURI_SIGNING_PRIVATE_KEY_PASSWORD; fails when either is missing, so a
-# release cannot ship without an update signature.
+# Signs with scripts/updater-sign.sh, which fails when
+# TAURI_SIGNING_PRIVATE_KEY or TAURI_SIGNING_PRIVATE_KEY_PASSWORD is missing.
 #
 # Output: release/Lume-<version>-<arch>.app.tar.gz and its .sig
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
-
-if [[ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]]; then
-  echo "::error::TAURI_SIGNING_PRIVATE_KEY is not set: the release would ship without an updater signature" >&2
-  exit 1
-fi
-if [[ -z "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD+set}" || -z "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD}" ]]; then
-  echo "::error::TAURI_SIGNING_PRIVATE_KEY_PASSWORD is not set" >&2
-  exit 1
-fi
 
 VERSION="$(node -p "require('./src-tauri/tauri.conf.json').version")"
 ARCH="$(uname -m)"
@@ -54,8 +44,5 @@ if [[ "$(cdhash "$APP")" != "$(cdhash "$WORK/Lume.app")" ]]; then
 fi
 
 echo "==> sign"
-# The key arrives as a string in the environment; --app-version binds the
-# signature to this release like `tauri build` does.
-pnpm exec tauri signer sign --app-version "$VERSION" "$ARCHIVE" >/dev/null
-[[ -s "$ARCHIVE.sig" ]] || { echo "no signature written" >&2; exit 1; }
+bash "$ROOT/scripts/updater-sign.sh" "$ARCHIVE" "$VERSION"
 echo "Updater archive: $ARCHIVE"

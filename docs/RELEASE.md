@@ -106,8 +106,11 @@ Pushing a tag `v<version>` (matching `tauri.conf.json`) runs
 1. `macos` builds the ad-hoc DMG with this script on a macOS runner;
 2. `windows` builds the NSIS installer on windows-latest and names it
    `Lume-<version>-x64-setup.exe` with a `.sha256` beside it;
-3. `publish` runs after both, downloads their artifacts and creates the GitHub
-   Release with all four files and the notes in `.github/release-notes.md`.
+3. `publish` runs after both, downloads their artifacts, writes the updater
+   manifest `latest.json` and creates the GitHub Release with the DMG, the
+   installer, their checksums, the updater packages' `.sig` files and
+   `latest.json`, with the notes in `.github/release-notes.md` (see
+   [In-app updates](#in-app-updates)).
 
 Only `publish` creates the release, so the two builds never race to create it,
 and a failed build publishes nothing. Re-running a failed workflow is safe as
@@ -134,32 +137,35 @@ Keys and secrets:
   `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. The release jobs declare
   `environment: release`; the secrets are passed to the signing step only.
 
-Order on the macOS runner, and why:
+Order in `release.yml`, and why:
 
 1. `scripts/release-dmg.sh`: `tauri build --bundles app`, then `codesign`
    (ad-hoc or Developer ID) on `Lume.app` in place, then the DMG from that
    bundle. `bundle.createUpdaterArtifacts` stays off: the archive `tauri
    build` would make holds the bundle before this codesign, and with it on
    every local `tauri build` fails without the private key.
-2. `scripts/updater-archive.sh`: tars the signed `Lume.app` into
-   `release/Lume-<version>-<arch>.app.tar.gz`, extracts it again and checks
-   that `codesign --verify` passes and the CDHash equals the app's, then signs
-   it with `pnpm tauri signer sign --app-version <version>` (`.sig` next to
-   it). It exits with an error when either secret is missing, so a tag never
-   publishes a release that installed copies cannot update to.
-3. `scripts/updater-manifest.mjs`: writes `release/latest.json` (version,
-   notes from GitHub's generated "What's Changed", `pub_date`,
-   `platforms.darwin-aarch64.{signature,url}`). It fails when a required
-   platform has no signed asset or an asset's version differs from the tag.
-4. `gh release create` uploads the DMG, its checksum, the archive, its `.sig`
-   and `latest.json` in one go.
+2. `macos`, step "Sign the updater archive": `scripts/updater-archive.sh`
+   tars the signed `Lume.app` into `release/Lume-<version>-<arch>.app.tar.gz`,
+   extracts it again and checks that `codesign --verify` passes and the
+   CDHash equals the app's, then signs it with `scripts/updater-sign.sh`
+   (`pnpm exec tauri signer sign --app-version <version>`, `.sig` next to it).
+3. `windows`, step "Sign the updater installer": the NSIS installer is the
+   Windows update package. `scripts/updater-sign.sh` signs the renamed
+   `Lume-<version>-x64-setup.exe` (the signature covers the bytes, so the
+   rename does not matter). No `createUpdaterArtifacts` here either.
+4. `publish`: `scripts/updater-manifest.mjs` writes `release/latest.json`
+   (version, notes from GitHub's generated "What's Changed", `pub_date`,
+   `platforms.darwin-aarch64` and `platforms.windows-x86_64` with
+   `{signature,url}`). It fails when either platform has no signed package
+   or a package's version differs from the tag. `gh release create` then
+   uploads everything in one go.
 
-Windows (`windows-x86_64`): the NSIS installer is the update package. Its
-`.sig` is made the same way (`tauri signer sign` on the renamed
-`Lume-<version>-x64-setup.exe`), and `updater-manifest.mjs` adds the
-`windows-x86_64` entry when that file and its `.sig` are in `release/`;
-add `windows-x86_64` to `--require` once the Windows job publishes. On
-Windows the install runs the installer (the plugin's default passive mode),
+Both signing steps are the only steps that get the secrets, and
+`updater-sign.sh` exits with an error when either is missing: the job fails,
+`publish` never runs, and no release ships that installed copies cannot
+update to.
+
+On Windows the install runs the installer (the plugin's default passive mode),
 which closes Lume, so the app installs only after the restart click.
 
 The app refuses to install from a read-only location (the mounted DMG, or a
