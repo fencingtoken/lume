@@ -711,7 +711,8 @@ if (results.some((result) => !result.ok) || errors.length > 0) harness.markFaile
 // Outline panel virtualization (outline-perf): long outlines render only a
 // window of rows, the active heading is followed by setting scrollTop (no
 // scrollIntoView), Tab still walks the rows, and rows keep a uniform pitch
-// from --outline-row-h at every interface text size.
+// from --outline-row-h at every interface text size. Also checks the Rust
+// outline built from the Lezer tree.
 //
 // Run with the shared dev server: node tests/e2e/e2e-outline-virtual.mjs
 await harness.suite("outline-virtual", async () => {
@@ -750,20 +751,60 @@ for (let i = 1; i < HEADINGS; i++) md += (i % 4 === 0 ? "### " : "## ") + "Secti
 const SYMBOLS = 1500;
 let ts = "";
 for (let i = 0; i < SYMBOLS; i++) ts += "export function fn" + i + "(value: number): number {\n  return value + " + i + ";\n}\n";
+// Rust outline from the Lezer tree: impl blocks hold their methods, a
+// signature split over lines is still a method, and a fn inside a body is not
+// listed (the line regex got all three wrong).
+const RS = [
+  "#[derive(Debug)]",
+  "pub struct Point<T> {",
+  "    x: T,",
+  "}",
+  "",
+  "impl<T: Copy> Point<T> {",
+  "    pub const fn new(",
+  "        x: T,",
+  "    ) -> Self {",
+  "        fn helper() {}",
+  "        Point { x }",
+  "    }",
+  "}",
+  "",
+  "pub mod geometry {",
+  "    pub static ORIGIN: u8 = 0;",
+  "}",
+  "",
+  "macro_rules! square {",
+  "    ($x:expr) => { $x * $x };",
+  "}",
+  "",
+].join("\n");
 
 await openApp(page, baseUrl + "/?scene=docs&theme=ink&lang=en");
 await page.locator(".explorer-tree [data-rel]").first().waitFor();
+// The fixtures are written behind the app's back, so each fs_write would
+// report a "modified" batch 120 ms later, like the native watcher. When that
+// batch lands after a step has opened the file, the tab reloads (a new viewer
+// at the top) and a scroll written into the old viewer is lost: the "scrolls
+// far" step then saw "active section-1". Seeding files is not a change under
+// test, so the writes stay silent.
 await page.evaluate(
   async (files) => {
     const { mockInvoke } = await window.__lumeE2e.module("mock");
-    for (const [path, content] of files) {
-      await mockInvoke("fs_create", { path, kind: "file" });
-      await mockInvoke("fs_write", { path, content });
+    const events = window.__lumeMockWriteEvents;
+    window.__lumeMockWriteEvents = false;
+    try {
+      for (const [path, content] of files) {
+        await mockInvoke("fs_create", { path, kind: "file" });
+        await mockInvoke("fs_write", { path, content });
+      }
+    } finally {
+      window.__lumeMockWriteEvents = events;
     }
   },
   [
     [ATLAS + "/docs/long-outline.md", md],
     [ATLAS + "/src/long-symbols.ts", ts],
+    [ATLAS + "/src/shapes.rs", RS],
   ],
 );
 
@@ -932,6 +973,33 @@ await step("1500 code symbols render a window and reach the last symbol", async 
   await until(async () => {
     const line = await page.evaluate(() => document.querySelector('[data-viewer-cache-layer][data-visible="true"] .cm-activeLine')?.textContent ?? "");
     assert(line.includes("fn1499"), "editor line " + line);
+  }, { timeout: 5000 });
+});
+
+await step("rust outline comes from the syntax tree", async () => {
+  await appStore(page, "s.openFile(a)", ATLAS + "/src/shapes.rs");
+  const expected = [
+    "struct:Point:2 0",
+    "type:Point<T>:6 0",
+    "method:new:7 1",
+    "module:geometry:15 0",
+    "constant:ORIGIN:16 1",
+    "function:square:19 0",
+  ];
+  // The regex outline is published first and replaced once the Rust
+  // language chunk has loaded; wait for the tree's list.
+  await until(async () => {
+    const got = await page.evaluate(() =>
+      [...document.querySelectorAll(".outline__item--symbol")].map(
+        (row) => row.getAttribute("data-outline-id") + " " + Math.round((parseFloat(row.style.paddingLeft) - 12) / 13),
+      ),
+    );
+    assert(JSON.stringify(got) === JSON.stringify(expected), "rust outline " + JSON.stringify(got));
+  }, { timeout: 10000 });
+  await rows.filter({ hasText: "new" }).first().click();
+  await until(async () => {
+    const line = await page.evaluate(() => document.querySelector('[data-viewer-cache-layer][data-visible="true"] .cm-activeLine')?.textContent ?? "");
+    assert(line.includes("pub const fn new("), "editor line " + line);
   }, { timeout: 5000 });
 });
 

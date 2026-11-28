@@ -6,6 +6,7 @@ import { extractCodeSymbols, type CodeSymbol } from "@/features/codeintel/symbol
 import { tsOutlineSymbols } from "@/features/codeintel/ts/tsProvider";
 import { isTsPath } from "@/features/codeintel/ts/tsResolve";
 import { isJavaPath, javaOutlineSymbols } from "@/features/codeintel/java/javaProvider";
+import { isLezerOutlinePath, lezerCodeSymbols } from "@/features/codeintel/symbols/lezer";
 import { activeSymbolForLine } from "@/features/outline/outlineTree";
 
 interface CodeSymbolsOptions {
@@ -64,6 +65,19 @@ export function useCodeSymbols({ path, tabId, status, content, docVersion, viewR
       symbolsRef.current = initial;
       useOutlineStore.getState().setCodeSymbols(tabId, initial);
       syncActiveSymbol();
+      if (isLezerOutlinePath(path)) {
+        // The regex outline above stays until the language package has
+        // loaded and the tree is parsed; null keeps it (load failure, or a
+        // file too large to parse on the main thread).
+        void lezerCodeSymbols(path, text, viewRef.current?.state).then((symbols) => {
+          if (symbols && seq === outlineSeqRef.current) {
+            symbolsRef.current = symbols;
+            useOutlineStore.getState().setCodeSymbols(tabId, symbols);
+            syncActiveSymbol();
+          }
+        });
+        return;
+      }
       if (!isTsPath(path) && !isJavaPath(path)) return;
       void (isJavaPath(path) ? javaOutlineSymbols(path, text) : tsOutlineSymbols(path, text)).then((symbols) => {
         if (symbols && seq === outlineSeqRef.current) {
@@ -73,7 +87,7 @@ export function useCodeSymbols({ path, tabId, status, content, docVersion, viewR
         }
       });
     },
-    [path, tabId, syncActiveSymbol],
+    [path, tabId, syncActiveSymbol, viewRef],
   );
 
   const scheduleSymbols = useCallback(

@@ -1,15 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ArrowLeftRight,
-  Binary,
-  ChevronDown,
-  ChevronUp,
   CircleAlert,
-  Columns2,
   FileDiff,
   GitPullRequestArrow,
   RefreshCw,
-  Rows2,
   ScrollText,
   X,
 } from "lucide-react";
@@ -24,20 +19,11 @@ import { Segmented } from "@/ui/Segmented";
 import { Spinner } from "@/ui/Spinner";
 import { LineIcon } from "@/ui/icon";
 import { CommitFilesSection } from "./CommitView";
-import { DiffSurface, type DiffNavState, type DiffSurfaceHandle } from "./DiffSurface";
-import { ImageDiffSurface, isImageDiffPath } from "./ImageDiffSurface";
+import { ChangesetDiffPane } from "./ChangesetDiffPane";
+import type { DiffSideLabels } from "./DiffSurface";
 import { StoryDiffList, type StoryFileItem } from "./StoryDiffList";
 import { gitErrorText } from "./gitErrors";
-import {
-  countLineStats,
-  fileBase,
-  fileDir,
-  readDiffMode,
-  STATUS_LABEL_KEY,
-  STATUS_LETTER,
-  writeDiffMode,
-  type DiffMode,
-} from "./diffModel";
+import { readDiffMode, writeDiffMode, type DiffMode } from "./diffModel";
 import "./git.css";
 import "./styles/compare.css";
 
@@ -71,8 +57,6 @@ export function CompareView({ tab }: ViewerProps) {
 
   const [mode, setMode] = useState<DiffMode>(readDiffMode);
   const [layout, setLayout] = useState<"single" | "story">("single");
-  const surfaceRef = useRef<DiffSurfaceHandle>(null);
-  const [nav, setNav] = useState<DiffNavState>({ index: -1, count: 0 });
 
   useEffect(() => {
     if (!rootPath || !base || !head) return;
@@ -149,10 +133,6 @@ export function CompareView({ tab }: ViewerProps) {
     api.gitDiffRangeFile(rootPath, base, head, rangeMode, item.relPath);
 
   const selectedFile = range?.files.find((file) => file.path === selected) ?? null;
-  const diffStats = useMemo(() => {
-    if (diff && !diff.binary) return countLineStats(diff.original, diff.modified);
-    return { additions: selectedFile?.additions ?? 0, deletions: selectedFile?.deletions ?? 0 };
-  }, [diff, selectedFile]);
 
   const changeMode = (next: DiffMode) => {
     setMode(next);
@@ -237,8 +217,20 @@ export function CompareView({ tab }: ViewerProps) {
     );
   }
 
-  const unchanged = Boolean(diff) && !diff!.binary && diff!.original === diff!.modified && !diff!.oldPath;
   const sinceFork = rangeMode === "mergeBase";
+  // Since the fork, the old side is the merge base, not the base branch's tip:
+  // label it with its short id so it is not mistaken for base as it is now.
+  const forkId = range.mergeBase?.slice(0, 7) ?? range.base.shortId;
+  const sideLabels: DiffSideLabels = {
+    original: sinceFork ? forkId : labels.base,
+    originalTitle: sinceFork
+      ? t("git.diff.sideForkTitle", { id: forkId, base: labels.base })
+      : t("git.diff.sideRevTitle", { rev: labels.base, id: range.base.shortId }),
+    modified: range.head.worktree ? t("git.diff.sideWorktree") : labels.head,
+    modifiedTitle: range.head.worktree
+      ? t("git.diff.sideWorktreeTitle")
+      : t("git.diff.sideRevTitle", { rev: labels.head, id: range.head.shortId }),
+  };
   const hasUntracked = range.head.worktree && range.files.some((file) => file.status === "added");
 
   return (
@@ -335,113 +327,17 @@ export function CompareView({ tab }: ViewerProps) {
             <CommitFilesSection files={range.files} selected={selected} onSelect={setSelected} />
           </aside>
 
-          <section className="commit-diff" aria-label={t("git.tabTitle")}>
-            {!selectedFile ? (
-              <EmptyState icon={FileDiff} title={t("git.commitView.selectFile")} />
-            ) : (
-              <>
-                <header className="commit-diff__head">
-                  <span className="diff-badge" data-status={selectedFile.status} aria-hidden="true">
-                    {STATUS_LETTER[selectedFile.status]}
-                  </span>
-                  <div className="commit-diff__names">
-                    <span className="commit-diff__name">{fileBase(selectedFile.path)}</span>
-                    {selectedFile.oldPath ? (
-                      <span className="commit-diff__dir">← {selectedFile.oldPath}</span>
-                    ) : fileDir(selectedFile.path) ? (
-                      <span className="commit-diff__dir">{fileDir(selectedFile.path)}</span>
-                    ) : null}
-                  </div>
-                  <span className="commit-diff__status" data-status={selectedFile.status}>
-                    {t(STATUS_LABEL_KEY[selectedFile.status])}
-                  </span>
-                  {!selectedFile.binary ? (
-                    <span className="commit-stats">
-                      <span className="commit-stats__add">{t("git.additions", { n: diffStats.additions })}</span>
-                      <span className="commit-stats__del">{t("git.deletions", { n: diffStats.deletions })}</span>
-                    </span>
-                  ) : null}
-                  <div className="commit-diff__actions">
-                    <div className="diff-nav" role="group">
-                      <IconButton
-                        icon={ChevronUp}
-                        size="sm"
-                        label={t("git.prevChange")}
-                        onClick={() => surfaceRef.current?.prevChange()}
-                        disabled={nav.count === 0 || nav.index <= 0}
-                      />
-                      <span className="diff-nav__count" aria-live="polite">
-                        {t("git.changeCount", { current: Math.max(0, nav.index + 1), total: nav.count })}
-                      </span>
-                      <IconButton
-                        icon={ChevronDown}
-                        size="sm"
-                        label={t("git.nextChange")}
-                        onClick={() => surfaceRef.current?.nextChange()}
-                        disabled={nav.count === 0 || nav.index >= nav.count - 1}
-                      />
-                    </div>
-                    <Segmented
-                      size="sm"
-                      value={mode}
-                      onChange={changeMode}
-                      options={[
-                        { value: "split", label: t("git.diffSplit"), icon: Columns2 },
-                        { value: "unified", label: t("git.diffUnified"), icon: Rows2 },
-                      ]}
-                    />
-                    <IconButton
-                      icon={RefreshCw}
-                      size="sm"
-                      label={t("common.refresh")}
-                      onClick={() => setDiffReload((value) => value + 1)}
-                      className={diffLoading ? "is-busy" : undefined}
-                    />
-                  </div>
-                </header>
-                <div className="commit-diff__body" data-range-diff={selectedFile.path}>
-                  {diffLoading ? (
-                    <div className="diff-state">
-                      <Spinner size={15} />
-                      <span>{t("common.loading")}</span>
-                    </div>
-                  ) : diffError ? (
-                    <div className="diff-state diff-state--error">
-                      <LineIcon icon={CircleAlert} size={20} />
-                      <div className="diff-state__title">{t("git.diffLoadError")}</div>
-                      <p className="diff-state__detail">{diffError}</p>
-                      <button
-                        type="button"
-                        className="lm-btn lm-btn--soft lm-btn--sm"
-                        onClick={() => setDiffReload((value) => value + 1)}
-                      >
-                        {t("common.retry")}
-                      </button>
-                    </div>
-                  ) : diff && (diff.originalImage || diff.modifiedImage) && (selectedFile.binary || diff.binary || isImageDiffPath(selectedFile.path)) ? (
-                    <ImageDiffSurface
-                      originalSrc={diff.originalImage}
-                      modifiedSrc={diff.modifiedImage}
-                      alt={fileBase(selectedFile.path)}
-                    />
-                  ) : selectedFile.binary || diff?.binary ? (
-                    <EmptyState icon={Binary} title={t("git.diffBinary")} description={selectedFile.path} />
-                  ) : !diff || unchanged ? (
-                    <EmptyState icon={FileDiff} title={t("git.diffNoChanges")} description={selectedFile.path} />
-                  ) : (
-                    <DiffSurface
-                      ref={surfaceRef}
-                      original={diff.original}
-                      modified={diff.modified}
-                      path={selectedFile.path}
-                      mode={mode}
-                      onNavChange={setNav}
-                    />
-                  )}
-                </div>
-              </>
-            )}
-          </section>
+          <ChangesetDiffPane
+            file={selectedFile}
+            diff={diff}
+            loading={diffLoading}
+            error={diffError}
+            onReload={() => setDiffReload((value) => value + 1)}
+            mode={mode}
+            onModeChange={changeMode}
+            sideLabels={sideLabels}
+            markRangeDiff
+          />
         </div>
       )}
     </div>

@@ -6,9 +6,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  ChevronUp,
   CircleAlert,
-  Columns2,
   Copy,
   FileDiff,
   GitCommitHorizontal,
@@ -16,8 +14,6 @@ import {
   List,
   ListTree,
   MessageSquare,
-  RefreshCw,
-  Rows2,
   ScrollText,
 } from "lucide-react";
 import type { GitCommitDetail, GitCommitFile, GitDiff, ViewerProps } from "@/types";
@@ -28,8 +24,7 @@ import { EmptyState } from "@/ui/EmptyState";
 import { IconButton } from "@/ui/IconButton";
 import { Segmented } from "@/ui/Segmented";
 import { Spinner } from "@/ui/Spinner";
-import { DiffSurface, type DiffNavState, type DiffSurfaceHandle } from "./DiffSurface";
-import { ImageDiffSurface, isImageDiffPath } from "./ImageDiffSurface";
+import { ChangesetDiffPane } from "./ChangesetDiffPane";
 import { StoryDiffList, type StoryFileItem } from "./StoryDiffList";
 import { buildCommitPatch, commitMessageText } from "./commitActions";
 import { CommitRefs } from "./CommitRefs";
@@ -43,7 +38,6 @@ import {
   type GitTreeNode,
 } from "./gitTree";
 import {
-  countLineStats,
   fileBase,
   fileDir,
   readDiffMode,
@@ -94,10 +88,7 @@ export function CommitView({ tab, workspace }: ViewerProps) {
   const [mode, setMode] = useState<DiffMode>(readDiffMode);
   const [layout, setLayout] = useState<"single" | "story">("single");
   const [diffCopying, setDiffCopying] = useState(false);
-  const surfaceRef = useRef<DiffSurfaceHandle>(null);
-  const [nav, setNav] = useState<DiffNavState>({ index: -1, count: 0 });
   const { toast, show, copy } = useGitCopy();
-  const hasChanges = nav.count > 0;
 
   useEffect(() => {
     if (!commitId) return;
@@ -192,11 +183,6 @@ export function CommitView({ tab, workspace }: ViewerProps) {
     );
   }, [detail]);
 
-  const diffStats = useMemo(() => {
-    if (diff && !diff.binary) return countLineStats(diff.original, diff.modified);
-    return { additions: selectedFile?.additions ?? 0, deletions: selectedFile?.deletions ?? 0 };
-  }, [diff, selectedFile]);
-
   const changeMode = (next: DiffMode) => {
     setMode(next);
     writeDiffMode(next);
@@ -258,8 +244,6 @@ export function CommitView({ tab, workspace }: ViewerProps) {
   const commit = detail.commit;
   const body = commit.body.trim();
   const initial = (commit.author.trim()[0] ?? "?").toUpperCase();
-  const unchanged =
-    Boolean(diff) && !diff!.binary && diff!.original === diff!.modified;
 
   return (
     <div className="commit-root">
@@ -358,129 +342,24 @@ export function CommitView({ tab, workspace }: ViewerProps) {
           <CommitFilesSection files={detail.files} selected={selected} onSelect={setSelected} />
         </aside>
 
-        <section className="commit-diff" aria-label={t("git.tabTitle")}>
-          {!selectedFile ? (
-            <EmptyState icon={FileDiff} title={t("git.commitView.selectFile")} />
-          ) : (
-            <>
-              <header className="commit-diff__head">
-                <span className="diff-badge" data-status={selectedFile.status} aria-hidden="true">
-                  {STATUS_LETTER[selectedFile.status]}
-                </span>
-                <div className="commit-diff__names">
-                  <span className="commit-diff__name">{fileBase(selectedFile.path)}</span>
-                  {fileDir(selectedFile.path) ? (
-                    <span className="commit-diff__dir">{fileDir(selectedFile.path)}</span>
-                  ) : null}
-                </div>
-                <span className="commit-diff__status" data-status={selectedFile.status}>
-                  {t(STATUS_LABEL_KEY[selectedFile.status])}
-                </span>
-                {!selectedFile.binary ? (
-                  <span className="commit-stats">
-                    <span className="commit-stats__add">{t("git.additions", { n: diffStats.additions })}</span>
-                    <span className="commit-stats__del">{t("git.deletions", { n: diffStats.deletions })}</span>
-                  </span>
-                ) : null}
-                <div className="commit-diff__actions">
-                  <div
-                    className="diff-nav"
-                    role="group"
-                    aria-label={t("git.changeCount", {
-                      current: Math.max(0, nav.index + 1),
-                      total: nav.count,
-                    })}
-                  >
-                    <IconButton
-                      icon={ChevronUp}
-                      size="sm"
-                      label={t("git.prevChange")}
-                      onClick={() => surfaceRef.current?.prevChange()}
-                      disabled={!hasChanges || nav.index <= 0}
-                    />
-                    <span className="diff-nav__count" aria-live="polite">
-                      {t("git.changeCount", { current: Math.max(0, nav.index + 1), total: nav.count })}
-                    </span>
-                    <IconButton
-                      icon={ChevronDown}
-                      size="sm"
-                      label={t("git.nextChange")}
-                      onClick={() => surfaceRef.current?.nextChange()}
-                      disabled={!hasChanges || nav.index >= nav.count - 1}
-                    />
-                  </div>
-                  <Segmented
-                    size="sm"
-                    value={mode}
-                    onChange={changeMode}
-                    options={[
-                      { value: "split", label: t("git.diffSplit"), icon: Columns2 },
-                      { value: "unified", label: t("git.diffUnified"), icon: Rows2 },
-                    ]}
-                  />
-                  <IconButton
-                    icon={RefreshCw}
-                    size="sm"
-                    label={t("common.refresh")}
-                    onClick={() => setDiffReload((value) => value + 1)}
-                    className={diffLoading ? "is-busy" : undefined}
-                  />
-                </div>
-              </header>
-              <div className="commit-diff__body">
-                {diffLoading ? (
-                  <div className="diff-state">
-                    <Spinner size={15} />
-                    <span>{t("common.loading")}</span>
-                  </div>
-                ) : diffError ? (
-                  <div className="diff-state diff-state--error">
-                    <LineIcon icon={CircleAlert} size={20} />
-                    <div className="diff-state__title">{t("git.diffLoadError")}</div>
-                    <p className="diff-state__detail">{diffError}</p>
-                    <button
-                      type="button"
-                      className="lm-btn lm-btn--soft lm-btn--sm"
-                      onClick={() => setDiffReload((value) => value + 1)}
-                    >
-                      {t("common.retry")}
-                    </button>
-                  </div>
-                ) : diff && (diff.originalImage || diff.modifiedImage) && (selectedFile.binary || diff.binary || isImageDiffPath(selectedFile.path)) ? (
-                  <ImageDiffSurface
-                    originalSrc={diff.originalImage}
-                    modifiedSrc={diff.modifiedImage}
-                    alt={fileBase(selectedFile.path)}
-                  />
-                ) : selectedFile.binary || diff?.binary ? (
-                  <EmptyState icon={Binary} title={t("git.diffBinary")} description={selectedFile.path} />
-                ) : !diff ? (
-                  <EmptyState icon={FileDiff} title={t("git.diffNoChanges")} />
-                ) : unchanged ? (
-                  <EmptyState icon={FileDiff} title={t("git.diffNoChanges")} description={selectedFile.path} />
-                ) : (
-                  <DiffSurface
-                    ref={surfaceRef}
-                    original={diff.original}
-                    modified={diff.modified}
-                    path={selectedFile.path}
-                    mode={mode}
-                    sideLabels={{
-                      original: commit.parents[0]?.slice(0, 7) ?? t("git.diff.sideNoParent"),
-                      modified: commit.shortId,
-                      originalTitle: commit.parents[0]
-                        ? t("git.diff.sideParentTitle", { id: commit.parents[0].slice(0, 7) })
-                        : t("git.diff.sideNoParent"),
-                      modifiedTitle: t("git.diff.sideCommitTitle", { id: commit.shortId }),
-                    }}
-                    autoFocusFirstChunk
-                    onNavChange={setNav}
-                  />
-                )}
-              </div>
-            </>
-          )}
-        </section>
+        <ChangesetDiffPane
+          file={selectedFile}
+          diff={diff}
+          loading={diffLoading}
+          error={diffError}
+          onReload={() => setDiffReload((value) => value + 1)}
+          mode={mode}
+          onModeChange={changeMode}
+          sideLabels={{
+            original: commit.parents[0]?.slice(0, 7) ?? t("git.diff.sideNoParent"),
+            modified: commit.shortId,
+            originalTitle: commit.parents[0]
+              ? t("git.diff.sideParentTitle", { id: commit.parents[0].slice(0, 7) })
+              : t("git.diff.sideNoParent"),
+            modifiedTitle: t("git.diff.sideCommitTitle", { id: commit.shortId }),
+          }}
+          autoFocusFirstChunk
+        />
       </div>
       )}
 

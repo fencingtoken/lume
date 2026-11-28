@@ -198,6 +198,8 @@ export const zh: Record<keyof typeof en, string> = {
   "git.diff.sideParentTitle": "父提交 {id}",
   "git.diff.sideCommitTitle": "提交 {id}",
   "git.diff.sideNoParent": "无父提交",
+  "git.diff.sideForkTitle": "与 {base} 的分叉点（{id}），对比从这里开始",
+  "git.diff.sideRevTitle": "{rev}（{id}）",
   "git.diff.fileNav": "变更文件",
   "git.diff.fileNavShort": "文件",
   "git.diff.fileActions": "文件操作",

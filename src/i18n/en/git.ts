@@ -196,6 +196,8 @@ export const en = {
   "git.diff.sideParentTitle": "Parent commit {id}",
   "git.diff.sideCommitTitle": "Commit {id}",
   "git.diff.sideNoParent": "No parent",
+  "git.diff.sideForkTitle": "Fork point with {base} ({id}), where this comparison starts",
+  "git.diff.sideRevTitle": "{rev} ({id})",
   "git.diff.fileNav": "Changed files",
   "git.diff.fileNavShort": "File",
   "git.diff.fileActions": "File actions",
