@@ -1,8 +1,9 @@
 # Build, install and distribute
 
-Lume ships as a macOS `.app` inside a `.dmg`. Development, install testing and
-public distribution are three different gates; do not use a dev build to judge
-an installer.
+Lume ships as a macOS `.app` inside a `.dmg`, plus an untested Windows NSIS
+installer (see [Windows](#windows)). Development, install testing and public
+distribution are three different gates; do not use a dev build to judge an
+installer.
 
 ## 1. Local development
 
@@ -100,9 +101,17 @@ An ad-hoc DMG is fine for internal trials but **not** a public release:
 ### GitHub release
 
 Pushing a tag `v<version>` (matching `tauri.conf.json`) runs
-`.github/workflows/release.yml`: it builds the ad-hoc DMG with this script on a
-macOS runner and publishes a GitHub Release with the DMG, its `.sha256` and the
-notes in `.github/release-notes.md`.
+`.github/workflows/release.yml`:
+
+1. `macos` builds the ad-hoc DMG with this script on a macOS runner;
+2. `windows` builds the NSIS installer on windows-latest and names it
+   `Lume-<version>-x64-setup.exe` with a `.sha256` beside it;
+3. `publish` runs after both, downloads their artifacts and creates the GitHub
+   Release with all four files and the notes in `.github/release-notes.md`.
+
+Only `publish` creates the release, so the two builds never race to create it,
+and a failed build publishes nothing. Re-running a failed workflow is safe as
+long as no release for the tag exists yet; delete a half-made one first.
 
 ### Proper signed distribution
 
@@ -129,3 +138,67 @@ hdiutil verify Lume.dmg
 
 Until a Developer ID is available, label distributed builds as **unsigned
 internal preview** and include the right-click / quarantine instructions.
+
+## Windows
+
+**Status: the Windows build has only been compiled and packaged on CI. Nobody
+has installed or run it on a real Windows machine yet.** Treat every release
+installer as untested until someone does.
+
+What CI checks (`.github/workflows/ci.yml`, job `windows`, on pull requests and
+pushes to main):
+
+- `cargo test --lib --locked` on windows-latest;
+- `pnpm tauri build --ci` produces exactly one `*-setup.exe` under
+  `src-tauri/target/release/bundle/nsis/` (uploaded as the
+  `lume-windows-nsis` artifact for 7 days).
+
+Job logs need a GitHub login, so the steps run through
+`.github/scripts/annotate.mjs`, which turns compiler errors, test panics and
+the output tail into check-run annotations that anyone can read:
+`GET https://api.github.com/repos/fencingtoken/lume/check-runs/<job id>/annotations`.
+
+Tests that are Unix-only on purpose (`#[cfg(unix)]`, each with a comment):
+the PTY tests that drive `/bin/sh`, the tests that create symlinks (Windows
+needs Developer Mode or admin rights for them), and the `lume` command tests
+(Unix modes under `/tmp`). The ConPTY terminal with `cmd.exe` has no test.
+
+Configuration: `src-tauri/tauri.windows.conf.json` is merged over
+`tauri.conf.json` on Windows only. It selects the `nsis` bundle, swaps
+`icon.icns` for `icons/icon.ico` (made by `scripts/assets/make-app-icon.py`)
+and drops the macOS-only resources (`zh-Hans.lproj`, `bin/lume`) and the file
+associations. macOS builds read neither file.
+
+What is missing or different on Windows:
+
+| Feature | Windows |
+| --- | --- |
+| System file clipboard (paste files or a screenshot copied in File Explorer, copy files out to File Explorer) | Not implemented: the clipboard commands report "nothing on the system clipboard"; Lume's own copy/paste and drag-and-drop import still work |
+| `lume` shell command | Not offered: the menu has no items for it; the command palette entry says it is macOS-only |
+| File associations / "Open with" | Not registered; Lume does not read files passed on the command line yet |
+| Title bar | The standard Windows title bar and a menu bar under it (the overlay title bar is macOS-only) |
+| Menu | No Services, Hide, Bring All to Front or full-screen items; Back/Forward are Alt+Left/Right because Ctrl+- is Zoom Out |
+| Wording | Shortcuts read Ctrl+…, Finder reads File Explorer (资源管理器), Trash reads Recycle Bin (回收站) |
+| Terminal | `%COMSPEC%` (cmd.exe) through ConPTY; untested |
+
+### Unsigned installer
+
+No code-signing certificate is configured, so Windows SmartScreen shows
+"Windows protected your PC" (“Windows 已保护你的电脑”) on first run. Click
+**More info** → **Run anyway** (“更多信息”→“仍要运行”). Check the download first:
+
+```powershell
+Get-FileHash .\Lume-<version>-x64-setup.exe -Algorithm SHA256
+# compare with the first field of Lume-<version>-x64-setup.exe.sha256
+```
+
+The installer needs the WebView2 runtime; Tauri's default NSIS setup
+downloads it when it is missing (needs a network connection).
+
+### Before calling Windows supported
+
+Install the CI artifact on a real Windows 10/11 machine and go through the
+install-form checklist in section 2 (open a folder, edit and save, Git
+status/diff/commit, terminal, PDF/Office/ZIP previews, external file changes,
+move to Recycle Bin, quit with unsaved changes), then update this section and
+the READMEs.

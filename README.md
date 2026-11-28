@@ -98,6 +98,8 @@ Tauri 2 · Rust · React 19 · TypeScript · Vite · Zustand · CodeMirror 6 · 
 
 从 [Releases](https://github.com/fencingtoken/lume/releases) 下载 DMG。只支持 Apple 芯片（M1 及以后）的 Mac，macOS 11 及以上，不支持 Intel 芯片。安装包没有签名和公证，首次打开的放行方法见 Release 说明。
 
+Windows（x64）版是预览：Release 里的 `Lume-<版本>-x64-setup.exe` 安装包**只在 GitHub Actions 的 windows-latest 上编译、跑过 Rust 单测并打包，还没有在真机上用过**。安装包没有签名，SmartScreen 会拦下，放行方法见 Release 说明。Windows 版目前没有这些功能：系统文件剪贴板（在资源管理器里复制的文件或截图粘贴进 Lume、把文件复制给资源管理器）、`lume` 命令、文件关联（"打开方式"）；窗口使用 Windows 自带的标题栏和菜单栏。详见 [docs/RELEASE.md](docs/RELEASE.md#windows)。
+
 ## 开发
 
 要求：macOS 11+、Node.js 24、pnpm（版本见 package.json 的 packageManager）、Rust（见 rust-toolchain.toml）、Xcode Command Line Tools。
