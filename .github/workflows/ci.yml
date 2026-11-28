@@ -52,3 +52,51 @@ jobs:
       - name: cargo test
         working-directory: src-tauri
         run: cargo test --lib --locked
+
+  windows:
+    # Windows is built and packaged here only; nobody has run it on a real
+    # Windows machine yet (README, docs/RELEASE.md). Raw job logs need a
+    # GitHub login, so annotate.mjs turns failures into public annotations.
+    name: Windows (cargo test, NSIS installer)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # Keep LF line endings: Rust tests compare fixture text byte for byte.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # tauri::generate_context! embeds ../dist at compile time.
+      - run: pnpm exec vite build
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: cargo test
+        working-directory: src-tauri
+        run: node ../.github/scripts/annotate.mjs --root src-tauri -- cargo test --lib --locked --message-format=short
+      # tauri.windows.conf.json selects the NSIS bundle and the .ico icon.
+      - name: tauri build (NSIS)
+        run: node .github/scripts/annotate.mjs --root src-tauri -- pnpm tauri build --ci
+      - name: NSIS installer exists
+        run: |
+          shopt -s nullglob
+          installers=(src-tauri/target/release/bundle/nsis/*-setup.exe)
+          if [ ${#installers[@]} -ne 1 ]; then
+            echo "::error::expected one NSIS installer, found ${#installers[@]}: $(ls -R src-tauri/target/release/bundle 2>&1 | head -40 | tr '\n' ' ')"
+            exit 1
+          fi
+          ls -l "${installers[0]}"
+          echo "::notice::NSIS installer: $(basename "${installers[0]}") ($(stat -c %s "${installers[0]}") bytes)"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: lume-windows-nsis
+          path: src-tauri/target/release/bundle/nsis/*-setup.exe
+          retention-days: 7
+          if-no-files-found: error
