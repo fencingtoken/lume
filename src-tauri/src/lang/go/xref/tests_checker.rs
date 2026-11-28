@@ -45,11 +45,12 @@ fn at(root: &Path, file: &str, text: Option<String>, needle: &str, nth: usize) -
 }
 
 fn short(root: &Path, path: &str, line: u32) -> String {
+    // Forward slashes, so expectations read the same on Windows.
     let rel = Path::new(path)
         .strip_prefix(root)
         .unwrap()
         .to_string_lossy()
-        .into_owned();
+        .replace('\\', "/");
     format!("{rel}:{}", line + 1)
 }
 

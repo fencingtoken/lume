@@ -442,7 +442,9 @@ mod tests {
         // Same length, possibly the same mtime: the explicit invalidation that
         // the watcher performs makes the next listing parse the file again.
         fs::write(root.join("pkg/.gitignore"), "other/\n").unwrap();
-        ignore_rules::invalidate(&root.join("pkg/.gitignore"));
+        // Listings key the cache by canonical path; on Windows the temp dir
+        // is an 8.3 short name (RUNNER~1) until canonicalized.
+        ignore_rules::invalidate(&dunce::canonicalize(root.join("pkg/.gitignore")).unwrap());
         assert!(names(&root, "pkg").contains(&"build".to_string()));
         fs::remove_file(root.join("pkg/.gitignore")).unwrap();
         assert!(names(&root, "pkg").contains(&"build".to_string()));

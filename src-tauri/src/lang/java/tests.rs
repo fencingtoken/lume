@@ -61,10 +61,11 @@ impl Ws {
             .map(|l| {
                 let p = Path::new(&l.path);
                 (
+                    // Forward slashes, so expectations read the same on Windows.
                     p.strip_prefix(&self.root)
                         .unwrap_or(p)
                         .to_string_lossy()
-                        .to_string(),
+                        .replace('\\', "/"),
                     l.line,
                 )
             })

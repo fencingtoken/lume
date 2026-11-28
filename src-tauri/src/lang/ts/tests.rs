@@ -163,11 +163,13 @@ mod nav_tests {
         r.locations
             .iter()
             .map(|l| {
+                // Forward slashes, so expectations read the same on Windows.
                 format!(
                     "{}:{}",
                     l.path
                         .strip_prefix(&*root.to_string_lossy())
                         .unwrap_or(&l.path)
+                        .replace('\\', "/")
                         .trim_start_matches('/'),
                     l.line
                 )
