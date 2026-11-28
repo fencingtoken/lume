@@ -19,7 +19,7 @@ fn outside_dir(name: &str) -> PathBuf {
             .unwrap_or(0)
     ));
     fs::create_dir_all(&dir).unwrap();
-    fs::canonicalize(dir).unwrap()
+    dunce::canonicalize(dir).unwrap()
 }
 
 // Unix only: creating a symlink on Windows needs Developer Mode or admin
@@ -143,7 +143,7 @@ fn only_workspace_entries_go_to_the_system_pasteboard() {
     let workspace = temp_dir("clip-write");
     fs::write(workspace.join("a.md"), "a").unwrap();
     let entries = workspace_entries(&[path_str(&workspace.join("a.md"))]).unwrap();
-    assert_eq!(entries, vec![fs::canonicalize(workspace.join("a.md")).unwrap()]);
+    assert_eq!(entries, vec![dunce::canonicalize(workspace.join("a.md")).unwrap()]);
     let outside = outside_dir("write");
     fs::write(outside.join("b.md"), "b").unwrap();
     assert!(workspace_entries(&[path_str(&outside.join("b.md"))]).is_err());
@@ -214,7 +214,7 @@ mod pasteboard {
         let before = board.change_count();
         let after = board.write_file_urls(&paths).unwrap();
         assert!(after > before);
-        let read: Vec<PathBuf> = board.file_paths().iter().map(|path| fs::canonicalize(path).unwrap()).collect();
+        let read: Vec<PathBuf> = board.file_paths().iter().map(|path| dunce::canonicalize(path).unwrap()).collect();
         assert_eq!(read, paths);
         assert!(!board.has_image());
     }

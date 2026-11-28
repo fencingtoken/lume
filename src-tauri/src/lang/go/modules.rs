@@ -78,10 +78,10 @@ impl<'a> ResolveContext<'a> {
             .or_else(|| borrowed.then(|| nearest_go_work(workspace_path)).flatten());
         let workspace_path = workspace_path.trim();
         let workspace_root = (!workspace_path.is_empty())
-            .then(|| Path::new(workspace_path).canonicalize().ok())
+            .then(|| dunce::canonicalize(Path::new(workspace_path)).ok())
             .flatten();
         let inside = workspace_root.as_ref().is_some_and(|root| {
-            Path::new(file_path).canonicalize().is_ok_and(|file| file.starts_with(root))
+            dunce::canonicalize(Path::new(file_path)).is_ok_and(|file| file.starts_with(root))
         });
         let main_versions = match &work {
             Some(work) => (work.go_version.clone(), work.toolchain.clone()),
@@ -242,7 +242,7 @@ impl<'a> ResolveContext<'a> {
     /// Whether a resolved directory lies outside the workspace and therefore
     /// opens as a read-only external tab.
     fn is_external(&self, dir: &Path) -> bool {
-        match (&self.workspace_root, dir.canonicalize()) {
+        match (&self.workspace_root, dunce::canonicalize(&dir)) {
             (Some(root), Ok(dir)) => !dir.starts_with(root),
             _ => true,
         }
@@ -1073,6 +1073,12 @@ mod tests {
     use super::*;
     use crate::lang::go::test_support::{env_map, put, resolve_in, temp_dir, text};
 
+    /// A resolved dir as a path, so the comparison ignores separators: on
+    /// Windows the folders use `\` and the import path segments `/`.
+    fn as_path<S: AsRef<str>>(dir: Option<S>) -> Option<PathBuf> {
+        dir.map(|dir| PathBuf::from(dir.as_ref()))
+    }
+
     #[test]
     fn package_name_skips_tests_and_excluded_files() {
         let root = temp_dir("pkgname");
@@ -1123,8 +1129,8 @@ mod tests {
         .unwrap();
         assert!(!result.external);
         assert_eq!(
-            result.dir.as_deref(),
-            Some(root.join("internal/cfg").to_string_lossy().as_ref())
+            as_path(result.dir.as_deref()),
+            as_path(Some(root.join("internal/cfg").to_string_lossy().as_ref()))
         );
         assert_eq!(result.package_name.as_deref(), Some("cfg"));
     }
@@ -1142,8 +1148,8 @@ mod tests {
         .unwrap();
         assert!(result.external);
         assert_eq!(
-            result.dir.as_deref(),
-            Some(root.join("src/fmt").to_string_lossy().as_ref())
+            as_path(result.dir.as_deref()),
+            as_path(Some(root.join("src/fmt").to_string_lossy().as_ref()))
         );
     }
 
@@ -1166,13 +1172,13 @@ mod tests {
         .unwrap();
         assert!(result.external);
         assert_eq!(
-            result.dir.as_deref(),
-            Some(
+            as_path(result.dir.as_deref()),
+            as_path(Some(
                 cache
                     .join("github.com/acme/lib@v1.2.3/pkg")
                     .to_string_lossy()
                     .as_ref()
-            )
+            ))
         );
     }
 
@@ -1192,8 +1198,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            result.dir.as_deref(),
-            Some(root.join("service/local").to_string_lossy().as_ref())
+            as_path(result.dir.as_deref()),
+            as_path(Some(root.join("service/local").to_string_lossy().as_ref()))
         );
     }
 
@@ -1235,8 +1241,8 @@ mod tests {
         // Without modules.txt the directory is not a vendor tree.
         let cached = resolve_in(&root, &main, "github.com/acme/lib/pkg", &env);
         assert_eq!(
-            cached.dir,
-            Some(text(&cache.join("github.com/acme/lib@v1.2.3/pkg")))
+            as_path(cached.dir),
+            as_path(Some(text(&cache.join("github.com/acme/lib@v1.2.3/pkg"))))
         );
 
         put(
@@ -1246,8 +1252,8 @@ mod tests {
         );
         let vendored = resolve_in(&root, &main, "github.com/acme/lib/pkg", &env);
         assert_eq!(
-            vendored.dir,
-            Some(text(&root.join("vendor/github.com/acme/lib/pkg")))
+            as_path(vendored.dir),
+            as_path(Some(text(&root.join("vendor/github.com/acme/lib/pkg"))))
         );
         assert!(vendored.external);
         assert_eq!(vendored.module.as_deref(), Some("github.com/acme/lib"));
@@ -1279,16 +1285,22 @@ mod tests {
 
         let guts = resolve_in(&goroot, &server, "golang.org/x/net/http/httpguts", &env);
         assert_eq!(
-            guts.dir,
-            Some(text(
+            as_path(guts.dir),
+            as_path(Some(text(
                 &goroot.join("src/vendor/golang.org/x/net/http/httpguts")
-            ))
+            )))
         );
         assert_eq!(guts.module.as_deref(), Some("golang.org/x/net"));
         let fmt = resolve_in(&goroot, &server, "fmt", &env);
-        assert_eq!(fmt.dir, Some(text(&goroot.join("src/fmt"))));
+        assert_eq!(
+            as_path(fmt.dir),
+            as_path(Some(text(&goroot.join("src/fmt"))))
+        );
         let from_cmd = resolve_in(&goroot, &tool, "fmt", &env);
-        assert_eq!(from_cmd.dir, Some(text(&goroot.join("src/fmt"))));
+        assert_eq!(
+            as_path(from_cmd.dir),
+            as_path(Some(text(&goroot.join("src/fmt"))))
+        );
     }
 
     #[test]
@@ -1322,7 +1334,10 @@ mod tests {
         assert_eq!(parsed.uses, vec!["./app", "./lib", "./tools"]);
 
         let util = resolve_in(&ws, &main, "example.com/lib/util", &env);
-        assert_eq!(util.dir, Some(text(&ws.join("lib/util"))));
+        assert_eq!(
+            as_path(util.dir),
+            as_path(Some(text(&ws.join("lib/util"))))
+        );
         assert_eq!(util.module.as_deref(), Some("example.com/lib"));
         assert!(!util.external);
         // Opened from the app folder alone, ../lib is outside the workspace.
@@ -1330,7 +1345,10 @@ mod tests {
         assert!(outside.external);
 
         let fork = resolve_in(&ws, &main, "github.com/acme/fork/x", &env);
-        assert_eq!(fork.dir, Some(text(&ws.join("forks/fork/x"))));
+        assert_eq!(
+            as_path(fork.dir),
+            as_path(Some(text(&ws.join("forks/fork/x"))))
+        );
         assert!(!fork.external);
     }
 
@@ -1371,20 +1389,20 @@ mod tests {
         // No go.mod at all: releases beat the newer release candidate.
         let newest = resolve_in(&root, &main, "github.com/acme/lib/pkg", &env);
         assert_eq!(
-            newest.dir,
-            Some(text(&cache.join("github.com/acme/lib@v1.10.0/pkg")))
+            as_path(newest.dir),
+            as_path(Some(text(&cache.join("github.com/acme/lib@v1.10.0/pkg"))))
         );
         assert_eq!(newest.module.as_deref(), Some("github.com/acme/lib"));
         // A package removed in later versions still resolves.
         let old = resolve_in(&root, &main, "github.com/acme/lib/old", &env);
         assert_eq!(
-            old.dir,
-            Some(text(&cache.join("github.com/acme/lib@v1.2.0/old")))
+            as_path(old.dir),
+            as_path(Some(text(&cache.join("github.com/acme/lib@v1.2.0/old"))))
         );
         let major = resolve_in(&root, &main, "github.com/acme/lib/v2/pkg", &env);
         assert_eq!(
-            major.dir,
-            Some(text(&cache.join("github.com/acme/lib/v2@v2.1.0/pkg")))
+            as_path(major.dir),
+            as_path(Some(text(&cache.join("github.com/acme/lib/v2@v2.1.0/pkg"))))
         );
         assert_eq!(major.module.as_deref(), Some("github.com/acme/lib/v2"));
         let escaped = resolve_in(&root, &main, "github.com/BurntSushi/toml", &env);
@@ -1398,8 +1416,8 @@ mod tests {
         );
         let missing = resolve_in(&root, &main, "github.com/acme/lib/pkg", &env);
         assert_eq!(
-            missing.dir,
-            Some(text(&cache.join("github.com/acme/lib@v1.10.0/pkg")))
+            as_path(missing.dir),
+            as_path(Some(text(&cache.join("github.com/acme/lib@v1.10.0/pkg"))))
         );
         let absent = resolve_in(&root, &main, "github.com/acme/none/pkg", &env);
         assert_eq!(absent.dir, None);

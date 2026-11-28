@@ -106,7 +106,7 @@ impl XrefState {
     }
 
     fn session(&self, root: &Path) -> Arc<Session> {
-        let canonical = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        let canonical = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
         let mut sessions = lock(&self.inner.sessions);
         if let Some(i) = sessions.iter().position(|s| s.canonical == canonical) {
             let s = sessions.remove(i);
@@ -132,7 +132,7 @@ impl XrefState {
     /// Drop a closed workspace's session (and its memory).
     pub fn close(&self, workspace: &str) {
         let root = Path::new(workspace.trim());
-        let canonical = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        let canonical = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
         lock(&self.inner.sessions).retain(|s| s.canonical != canonical && s.root != root);
     }
 

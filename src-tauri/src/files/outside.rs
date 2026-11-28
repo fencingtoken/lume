@@ -83,7 +83,7 @@ impl Grants {
     /// current native drop; otherwise it must be in the persisted list.
     /// Returns true when the folder (not only the file) became readable.
     pub(super) fn grant(&mut self, file: &Path, dropped: bool) -> Result<bool, String> {
-        let canonical = file.canonicalize().map_err(|e| format!("无法访问该文件（{e}）"))?;
+        let canonical = dunce::canonicalize(&file).map_err(|e| format!("无法访问该文件（{e}）"))?;
         if !canonical.is_file() {
             return Err("Not a file".into());
         }
@@ -105,7 +105,7 @@ impl Grants {
     pub(super) fn retain(&mut self, keep: &[PathBuf]) -> bool {
         let keep: BTreeSet<PathBuf> = keep
             .iter()
-            .flat_map(|path| [Some(path.clone()), path.canonicalize().ok()])
+            .flat_map(|path| [Some(path.clone()), dunce::canonicalize(&path).ok()])
             .flatten()
             .collect();
         let before = (self.allowed.len(), self.active.len());
@@ -141,7 +141,7 @@ impl Grants {
 fn home_dir() -> Option<PathBuf> {
     std::env::var_os("HOME")
         .map(PathBuf::from)
-        .map(|home| home.canonicalize().unwrap_or(home))
+        .map(|home| dunce::canonicalize(&home).unwrap_or(home))
 }
 
 fn grants() -> MutexGuard<'static, Grants> {
@@ -210,7 +210,7 @@ mod tests {
                 .unwrap_or(0)
         ));
         fs::create_dir_all(&dir).unwrap();
-        dir.canonicalize().unwrap()
+        dunce::canonicalize(&dir).unwrap()
     }
 
     #[test]

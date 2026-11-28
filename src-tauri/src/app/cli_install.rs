@@ -112,7 +112,7 @@ fn link_points_to(link: &Path, target: &Path, script: &Path) -> bool {
     } else {
         link.parent().unwrap_or(Path::new("/")).join(target)
     };
-    match (std::fs::canonicalize(&resolved), std::fs::canonicalize(script)) {
+    match (dunce::canonicalize(&resolved), dunce::canonicalize(script)) {
         (Ok(a), Ok(b)) => a == b,
         _ => normalize(&resolved) == normalize(script),
     }

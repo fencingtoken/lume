@@ -201,7 +201,7 @@ fn resolve_cwd(requested: Option<&str>) -> PathBuf {
         if !trimmed.is_empty() {
             let path = PathBuf::from(trimmed);
             if path.is_dir() {
-                return std::fs::canonicalize(&path).unwrap_or(path);
+                return dunce::canonicalize(&path).unwrap_or(path);
             }
         }
     }
@@ -1273,7 +1273,7 @@ mod tests {
         let (mut command, _) = shell_command();
         // A known shell keeps the test independent of the developer's profile.
         command.env("SHELL", "/bin/sh");
-        let cwd = std::fs::canonicalize(std::env::temp_dir()).unwrap();
+        let cwd = dunce::canonicalize(std::env::temp_dir()).unwrap();
         let mut process =
             spawn_command(command, "/bin/sh", &cwd, 80, 24).expect("spawn the login shell");
         send(&mut process, "echo \"[$0]\"; echo \"[$(pwd -P)]\"; exit\n");

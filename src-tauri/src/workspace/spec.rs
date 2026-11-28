@@ -165,7 +165,7 @@ pub(super) fn prepare_create_target(path: &str) -> Result<PathBuf, String> {
         _ => std::env::current_dir().map_err(|e| format!("无法定位工作区文件所在目录（{e}）"))?,
     };
     let parent =
-        fs::canonicalize(&parent).map_err(|e| format!("工作区文件所在目录不存在（{e}）"))?;
+        dunce::canonicalize(&parent).map_err(|e| format!("工作区文件所在目录不存在（{e}）"))?;
     if !parent.is_dir() {
         return Err("工作区文件所在目录不是文件夹".into());
     }
@@ -206,7 +206,7 @@ pub(super) fn resolve_spec_folders(
         } else {
             base.join(&requested)
         };
-        let (path, available) = match fs::canonicalize(&candidate) {
+        let (path, available) = match dunce::canonicalize(&candidate) {
             Ok(canonical) if canonical.is_dir() => (canonical.to_string_lossy().to_string(), true),
             _ => (raw.to_string(), false),
         };

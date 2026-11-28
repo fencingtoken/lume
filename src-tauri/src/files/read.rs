@@ -88,9 +88,7 @@ pub(crate) fn fs_list_dir_sync(
         root.clone()
     } else {
         let candidate = root.join(rel_path.trim_start_matches('/'));
-        candidate
-            .canonicalize()
-            .map_err(|e| format!("无法访问该目录（{e}）"))?
+        dunce::canonicalize(&candidate).map_err(|e| format!("无法访问该目录（{e}）"))?
     };
     if !target.starts_with(&root) {
         return Err("目录越界".into());
@@ -160,7 +158,7 @@ pub(crate) fn fs_read_binary_sync(
     max_bytes: Option<u64>,
 ) -> Result<BinaryFile, String> {
     use base64::Engine as _;
-    let canonical = fs::canonicalize(path.trim()).map_err(|e| format!("无法访问该文件（{e}）"))?;
+    let canonical = dunce::canonicalize(path.trim()).map_err(|e| format!("无法访问该文件（{e}）"))?;
     crate::files::scope::require_readable_file(&canonical)?;
     if !canonical.is_file() {
         return Err("该路径不是文件".into());
@@ -204,7 +202,7 @@ pub(crate) fn fs_read_file_sync(
     path: String,
     max_bytes: Option<u64>,
 ) -> Result<FileContent, String> {
-    let canonical = fs::canonicalize(path.trim()).map_err(|e| format!("无法访问该文件（{e}）"))?;
+    let canonical = dunce::canonicalize(path.trim()).map_err(|e| format!("无法访问该文件（{e}）"))?;
     crate::files::scope::require_readable_file(&canonical)?;
     if !canonical.is_file() {
         return Err("该路径不是文件".into());

@@ -21,7 +21,7 @@ pub(super) fn temp_dir(label: &str) -> PathBuf {
         .as_nanos();
     let dir = std::env::temp_dir().join(format!("lume-go-xref-{label}-{unique}"));
     fs::create_dir_all(&dir).unwrap();
-    fs::canonicalize(&dir).unwrap()
+    dunce::canonicalize(&dir).unwrap()
 }
 
 pub(super) fn put(root: &Path, rel: &str, text: &str) -> PathBuf {

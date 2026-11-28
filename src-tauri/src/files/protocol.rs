@@ -285,7 +285,7 @@ fn serve(request: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
         Err(_) => return error_response(StatusCode::BAD_REQUEST, "invalid path encoding"),
     };
     let path = uri_file_path(&decoded);
-    let path = match path.canonicalize() {
+    let path = match dunce::canonicalize(&path) {
         Ok(path) => path,
         Err(_) => return error_response(StatusCode::NOT_FOUND, "file not found"),
     };

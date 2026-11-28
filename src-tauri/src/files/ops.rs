@@ -51,7 +51,7 @@ fn locate_entry(raw: &str) -> Result<Entry, String> {
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty());
     if let (Some(parent), Some(name)) = (parent, requested.file_name()) {
-        let candidate = fs::canonicalize(parent).map_err(access)?.join(name);
+        let candidate = dunce::canonicalize(parent).map_err(access)?.join(name);
         let metadata = fs::symlink_metadata(&candidate).map_err(access)?;
         if metadata.file_type().is_symlink() {
             return Ok(Entry {
@@ -61,7 +61,7 @@ fn locate_entry(raw: &str) -> Result<Entry, String> {
         }
     }
     // Not a link: the canonical path also carries the on-disk letter case.
-    let path = fs::canonicalize(requested).map_err(access)?;
+    let path = dunce::canonicalize(requested).map_err(access)?;
     Ok(Entry {
         path,
         is_link: false,
@@ -88,21 +88,31 @@ fn is_case_only_rename(source: &Path, target: &Path, existing: &fs::Metadata) ->
         }
         _ => false,
     };
-    same_name
-        && source.parent() == target.parent()
-        && fs::symlink_metadata(source)
-            .map(|metadata| same_inode(&metadata, existing))
-            .unwrap_or(false)
+    same_name && source.parent() == target.parent() && same_entry(source, target, existing)
 }
 
+/// Both names reach one entry: same device and inode.
 #[cfg(unix)]
-fn same_inode(left: &fs::Metadata, right: &fs::Metadata) -> bool {
+fn same_entry(source: &Path, _target: &Path, existing: &fs::Metadata) -> bool {
     use std::os::unix::fs::MetadataExt;
-    left.dev() == right.dev() && left.ino() == right.ino()
+    fs::symlink_metadata(source)
+        .map(|metadata| metadata.dev() == existing.dev() && metadata.ino() == existing.ino())
+        .unwrap_or(false)
 }
 
-#[cfg(not(unix))]
-fn same_inode(_left: &fs::Metadata, _right: &fs::Metadata) -> bool {
+/// Windows: std has no stable file id, but canonicalize returns the final
+/// path with the on-disk name, so two spellings of one entry resolve to the
+/// same path (NTFS folders are case-insensitive by default).
+#[cfg(windows)]
+fn same_entry(source: &Path, target: &Path, _existing: &fs::Metadata) -> bool {
+    match (dunce::canonicalize(source), dunce::canonicalize(target)) {
+        (Ok(left), Ok(right)) => left == right,
+        _ => false,
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+fn same_entry(_source: &Path, _target: &Path, _existing: &fs::Metadata) -> bool {
     false
 }
 
@@ -172,7 +182,7 @@ pub(crate) fn fs_create_sync(path: String, kind: String) -> Result<FileNode, Str
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .ok_or_else(|| "需要提供父目录".to_string())?;
-    let parent = fs::canonicalize(parent_raw).map_err(|e| format!("无法访问该目录（{e}）"))?;
+    let parent = dunce::canonicalize(parent_raw).map_err(|e| format!("无法访问该目录（{e}）"))?;
     if !parent.is_dir() {
         return Err("父路径不是文件夹".into());
     }
@@ -241,7 +251,7 @@ pub(crate) fn fs_rename_sync(path: String, new_path: String) -> Result<FileNode,
         .filter(|parent| !parent.as_os_str().is_empty())
         .ok_or_else(|| "需要提供目标文件夹".to_string())?;
     let destination_parent =
-        fs::canonicalize(destination_parent_raw).map_err(|_| "目标文件夹不存在".to_string())?;
+        dunce::canonicalize(destination_parent_raw).map_err(|_| "目标文件夹不存在".to_string())?;
     if !destination_parent.is_dir() {
         return Err("目标路径不是文件夹".into());
     }
@@ -354,7 +364,7 @@ pub(crate) fn fs_copy_sync(
         return Err("需要提供源路径".into());
     }
     let source =
-        fs::canonicalize(source_raw).map_err(|e| format!("无法访问该文件或文件夹（{e}）"))?;
+        dunce::canonicalize(source_raw).map_err(|e| format!("无法访问该文件或文件夹（{e}）"))?;
     crate::files::scope::require_workspace(&source)?;
     if crate::files::scope::is_root(&source) {
         return Err("不能复制工作区根目录".into());
@@ -385,7 +395,7 @@ pub(super) fn copy_into_workspace(
         return Err("目标路径必须是绝对路径".into());
     }
     let destination_dir =
-        fs::canonicalize(&destination_dir).map_err(|_| "目标文件夹不存在".to_string())?;
+        dunce::canonicalize(&destination_dir).map_err(|_| "目标文件夹不存在".to_string())?;
     if !destination_dir.is_dir() {
         return Err("目标路径不是文件夹".into());
     }
@@ -663,7 +673,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             moved.path,
-            fs::canonicalize(root.join("docs/note.md"))
+            dunce::canonicalize(root.join("docs/note.md"))
                 .unwrap()
                 .to_string_lossy()
         );

@@ -191,8 +191,8 @@ pub(super) fn resolve_source(raw: &Path) -> Result<PathBuf, String> {
         return Err("源路径必须是绝对路径".into());
     }
     let resolved = match (raw.parent(), raw.file_name()) {
-        (Some(parent), Some(name)) => fs::canonicalize(parent).map_err(access)?.join(name),
-        _ => fs::canonicalize(raw).map_err(access)?,
+        (Some(parent), Some(name)) => dunce::canonicalize(parent).map_err(access)?.join(name),
+        _ => dunce::canonicalize(raw).map_err(access)?,
     };
     fs::symlink_metadata(&resolved).map_err(access)?;
     Ok(resolved)
@@ -262,7 +262,7 @@ pub(super) fn write_png(destination: &str, name: &str, png: &[u8]) -> Result<Fil
     if !name.to_ascii_lowercase().ends_with(".png") {
         return Err("图片文件名必须以 .png 结尾".into());
     }
-    let dir = fs::canonicalize(destination.trim()).map_err(|_| "目标文件夹不存在".to_string())?;
+    let dir = dunce::canonicalize(destination.trim()).map_err(|_| "目标文件夹不存在".to_string())?;
     if !dir.is_dir() {
         return Err("目标路径不是文件夹".into());
     }

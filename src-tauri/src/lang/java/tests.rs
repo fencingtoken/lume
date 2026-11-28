@@ -21,7 +21,7 @@ impl Ws {
             std::fs::write(&p, text).unwrap();
         }
         Ws {
-            root: root.canonicalize().unwrap(),
+            root: dunce::canonicalize(&root).unwrap(),
         }
     }
     fn path(&self, rel: &str) -> PathBuf {

@@ -30,7 +30,7 @@ pub async fn workspace_open(path: String) -> Result<WorkspaceInfo, String> {
 
 fn workspace_open_sync(path: &str) -> Result<WorkspaceInfo, String> {
     let canonical =
-        std::fs::canonicalize(path.trim()).map_err(|e| format!("无法访问该路径（{e}）"))?;
+        dunce::canonicalize(path.trim()).map_err(|e| format!("无法访问该路径（{e}）"))?;
     if !canonical.is_dir() {
         return Err("该路径不是文件夹".into());
     }
@@ -106,7 +106,7 @@ pub fn workspace_close(path: String) -> Result<(), String> {
 #[tauri::command]
 pub fn workspace_read_spec(path: String) -> Result<WorkspaceSpecInfo, String> {
     let canonical =
-        std::fs::canonicalize(path.trim()).map_err(|e| format!("无法访问该路径（{e}）"))?;
+        dunce::canonicalize(path.trim()).map_err(|e| format!("无法访问该路径（{e}）"))?;
     if !canonical.is_file() {
         return Err("该路径不是文件".into());
     }
@@ -150,7 +150,7 @@ pub fn workspace_read_spec(path: String) -> Result<WorkspaceSpecInfo, String> {
         } else {
             base.join(requested)
         };
-        match std::fs::canonicalize(&candidate) {
+        match dunce::canonicalize(&candidate) {
             Ok(directory) if directory.is_dir() => {
                 let path = directory.to_string_lossy().to_string();
                 let name = explicit_name
@@ -252,7 +252,7 @@ pub fn workspace_update_spec(
     if !has_spec_extension(&requested) {
         return Err("工作区文件必须以 .code-workspace 结尾".into());
     }
-    let canonical = fs::canonicalize(&requested).map_err(|e| format!("无法访问该路径（{e}）"))?;
+    let canonical = dunce::canonicalize(&requested).map_err(|e| format!("无法访问该路径（{e}）"))?;
     if canonical.is_dir() {
         return Err("该路径是文件夹，无法作为工作区文件".into());
     }
@@ -310,7 +310,7 @@ pub fn workspace_update_spec(
 
 pub fn canonical_dir(path: &str) -> Result<PathBuf, String> {
     let canonical =
-        std::fs::canonicalize(path.trim()).map_err(|e| format!("无法访问该路径（{e}）"))?;
+        dunce::canonicalize(path.trim()).map_err(|e| format!("无法访问该路径（{e}）"))?;
     if !canonical.is_dir() {
         return Err("该路径不是文件夹".into());
     }
@@ -420,14 +420,14 @@ mod tests {
         // The group identity in the renderer is the canonical spec path.
         assert_eq!(
             info.spec_path,
-            std::fs::canonicalize(&spec)
+            dunce::canonicalize(&spec)
                 .unwrap()
                 .to_string_lossy()
                 .to_string()
         );
         assert_eq!(
             info.folders[0].path,
-            std::fs::canonicalize(&alpha)
+            dunce::canonicalize(&alpha)
                 .unwrap()
                 .to_string_lossy()
                 .to_string()
@@ -435,7 +435,7 @@ mod tests {
         assert_eq!(info.folders[1].name, "Beta");
         assert_eq!(
             info.folders[1].path,
-            std::fs::canonicalize(&beta)
+            dunce::canonicalize(&beta)
                 .unwrap()
                 .to_string_lossy()
                 .to_string()
@@ -456,7 +456,7 @@ mod tests {
         assert_eq!(info.folders.len(), 1);
         assert_eq!(
             info.folders[0].path,
-            docs.canonicalize().unwrap().to_string_lossy().to_string()
+            dunce::canonicalize(&docs).unwrap().to_string_lossy().to_string()
         );
         assert_eq!(info.folders[0].name, "docs");
         assert_eq!(info.skipped, 0);
@@ -510,7 +510,7 @@ mod tests {
     }
 
     fn path_of(path: &Path) -> String {
-        path.canonicalize().unwrap().to_string_lossy().to_string()
+        dunce::canonicalize(&path).unwrap().to_string_lossy().to_string()
     }
 
     fn parse_spec_text(text: &str) -> serde_json::Value {

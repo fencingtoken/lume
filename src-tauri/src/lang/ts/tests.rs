@@ -130,7 +130,7 @@ mod nav_tests {
             .as_nanos();
         let d = std::env::temp_dir().join(format!("lume-ts-nav-{label}-{n}"));
         fs::create_dir_all(&d).unwrap();
-        d.canonicalize().unwrap()
+        dunce::canonicalize(&d).unwrap()
     }
 
     pub(super) fn put(root: &Path, rel: &str, text: &str) {
