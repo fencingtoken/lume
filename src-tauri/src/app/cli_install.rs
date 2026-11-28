@@ -1,3 +1,4 @@
+#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 //! "Install 'lume' Command": a `/usr/local/bin/lume` symlink to the script
 //! shipped in this app bundle (`Contents/Resources/bin/lume`).
 //!
@@ -7,6 +8,9 @@
 //! through `osascript … with administrator privileges`, running only
 //! `mkdir -p` and `ln -sfn`. Uninstall removes the link only when it points at
 //! this bundle's script; a link to anything else is reported and left alone.
+//!
+//! This file is macOS-only; Windows manages the `PATH` entry of the command
+//! the installer ships (`cli_install_windows.rs`).
 
 use serde::Serialize;
 use std::io::ErrorKind;
@@ -312,33 +316,52 @@ pub(crate) fn is_installed(app: &tauri::AppHandle) -> bool {
 
 async fn run_command(app: tauri::AppHandle, install: bool) -> Result<CliOutcome, String> {
     let zh = super::menu::current_language() == "zh";
-    // The command is a POSIX script linked into /usr/local/bin; Windows has
-    // neither. The menu leaves the items out there; the command palette
-    // still lists them, so say why nothing happens.
-    if !cfg!(target_os = "macos") {
+    // Windows: the NSIS installer puts `<install>\\bin\\lume.exe` on the user
+    // PATH; these actions repair that entry or remove it on request.
+    #[cfg(target_os = "windows")]
+    {
+        use tauri::Manager;
+        let resource_dir = app.path().resource_dir().ok();
+        let outcome = crate::blocking::run(move || {
+            let Some(resource_dir) = resource_dir else {
+                return Ok(CliOutcome::NotBundled);
+            };
+            super::cli_install_windows::run(&resource_dir, install, zh)
+        })
+        .await;
+        super::menu::refresh(&app);
+        return outcome;
+    }
+    // Other Unix systems have no /usr/local/bin/lume script in the bundle.
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let _ = (&app, install);
         return Err(if zh {
-            "当前系统不支持安装 'lume' 命令，目前只有 macOS 版提供。".into()
+            "当前系统不支持安装 'lume' 命令。".into()
         } else {
-            "The 'lume' command is only available on macOS for now.".into()
+            "The 'lume' command is not available on this system.".into()
         });
     }
-    let script = script_for(&app);
-    let outcome = crate::blocking::run(move || {
-        let Some(script) = script else {
-            return Ok(CliOutcome::NotBundled);
-        };
-        let link = Path::new(LINK_PATH);
-        let admin = |shell: &str| run_admin(shell, admin_prompt(zh, install));
-        if install {
-            install_at(&script, link, &admin)
-        } else {
-            uninstall_at(&script, link, &admin)
-        }
-    })
-    .await;
-    // The menu label shows whether the command is installed.
-    super::menu::refresh(&app);
-    outcome
+    #[cfg(target_os = "macos")]
+    {
+        let script = script_for(&app);
+        let outcome = crate::blocking::run(move || {
+            let Some(script) = script else {
+                return Ok(CliOutcome::NotBundled);
+            };
+            let link = Path::new(LINK_PATH);
+            let admin = |shell: &str| run_admin(shell, admin_prompt(zh, install));
+            if install {
+                install_at(&script, link, &admin)
+            } else {
+                uninstall_at(&script, link, &admin)
+            }
+        })
+        .await;
+        // The menu label shows whether the command is installed.
+        super::menu::refresh(&app);
+        outcome
+    }
 }
 
 #[tauri::command]

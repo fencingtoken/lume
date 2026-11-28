@@ -2,6 +2,7 @@ import type { StateCreator } from "zustand";
 import type { ClipboardItem, FileClipboard, FileNode, FileOpNotice } from "@/types";
 import { api } from "@/lib/ipc";
 import { baseName } from "@/lib/path";
+import { isMac } from "@/lib/platform";
 import type { AppState } from "@/store/appState";
 import {
   clipboardLabel,
@@ -136,8 +137,18 @@ export const createExplorerSlice: StateCreator<AppState, [], [], ExplorerSlice> 
     // pasteboard as Lume's until another app copies.
     void api
       .osClipboardWriteFiles(items.map((item) => item.path))
-      .catch(() => null)
-      .then((pasteboardChange) => recordPasteboardChange(clipboard, pasteboardChange));
+      .then((pasteboardChange) => recordPasteboardChange(clipboard, pasteboardChange))
+      .catch((error: unknown) => {
+        // Lume's own clipboard already holds the copy, so the action itself
+        // succeeded; only other apps cannot paste it. On Windows the system
+        // clipboard can genuinely be unavailable (another app holds it open,
+        // the desktop is locked), so say why instead of failing silently.
+        // macOS keeps its old silent fallback: its write cannot fail there.
+        recordPasteboardChange(clipboard, null);
+        if (isMac) return;
+        const message = error instanceof Error ? error.message : String(error);
+        if (message) set({ workspaceError: message });
+      });
   },
 
   cutSelection(items) {

@@ -1,5 +1,21 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Lume",
+        "width": 1280,
+        "height": 800,
+        "minWidth": 980,
+        "minHeight": 620,
+        "center": true,
+        "decorations": false,
+        "backgroundColor": "#191b20",
+        "dragDropEnabled": true
+      }
+    ]
+  },
   "bundle": {
     "targets": [
       "nsis"
@@ -10,8 +26,169 @@
       "icons/128x128@2x.png",
       "icons/icon.ico"
     ],
-    "resources": [],
-    "fileAssociations": [],
-    "longDescription": "Lume: read quietly, edit lightly. A code viewer, doc browser and light Git review."
+    "resources": [
+      "bin"
+    ],
+    "fileAssociations": [
+      {
+        "name": "Text file",
+        "description": "Text file",
+        "ext": [
+          "txt",
+          "text"
+        ]
+      },
+      {
+        "name": "Source file",
+        "description": "Source code file",
+        "ext": [
+          "go",
+          "rs",
+          "ts",
+          "tsx",
+          "jsx",
+          "mjs",
+          "cjs",
+          "py",
+          "rb",
+          "java",
+          "kt",
+          "kts",
+          "swift",
+          "c",
+          "h",
+          "cc",
+          "cpp",
+          "hpp",
+          "cs",
+          "php",
+          "sh",
+          "bash",
+          "zsh",
+          "fish",
+          "ps1",
+          "sql",
+          "toml",
+          "yaml",
+          "yml",
+          "ini",
+          "conf",
+          "cfg",
+          "env",
+          "lock",
+          "jsonc",
+          "jsonl",
+          "ndjson",
+          "vue",
+          "svelte",
+          "lua",
+          "dart",
+          "scala",
+          "proto",
+          "graphql",
+          "gradle",
+          "tf",
+          "patch",
+          "diff",
+          "log",
+          "tsv",
+          "css",
+          "scss",
+          "less"
+        ]
+      },
+      {
+        "name": "Markdown file",
+        "description": "Markdown document",
+        "ext": [
+          "md",
+          "markdown",
+          "mdown",
+          "mkd",
+          "mdx"
+        ]
+      },
+      {
+        "name": "JSON document",
+        "description": "JSON document",
+        "ext": [
+          "json"
+        ]
+      },
+      {
+        "name": "Image",
+        "description": "Image file",
+        "ext": [
+          "png",
+          "jpg",
+          "jpeg",
+          "gif",
+          "webp",
+          "avif",
+          "bmp",
+          "ico",
+          "svg",
+          "tif",
+          "tiff"
+        ]
+      },
+      {
+        "name": "PDF document",
+        "description": "PDF document",
+        "ext": [
+          "pdf"
+        ]
+      },
+      {
+        "name": "Office document",
+        "description": "Word, Excel or PowerPoint document",
+        "ext": [
+          "docx",
+          "xlsx",
+          "pptx"
+        ]
+      },
+      {
+        "name": "Zip archive",
+        "description": "Zip archive",
+        "ext": [
+          "zip"
+        ]
+      },
+      {
+        "name": "Audio and video",
+        "description": "Audio or video file",
+        "ext": [
+          "mp3",
+          "m4a",
+          "mp4",
+          "wav",
+          "aiff",
+          "aac",
+          "flac",
+          "ogg",
+          "m4v",
+          "webm",
+          "avi",
+          "mpg",
+          "mpeg",
+          "3gp",
+          "mov"
+        ]
+      },
+      {
+        "name": "Jupyter notebook",
+        "description": "Jupyter notebook",
+        "ext": [
+          "ipynb"
+        ]
+      }
+    ],
+    "longDescription": "Lume: read quietly, edit lightly. A code viewer, doc browser and light Git review.",
+    "windows": {
+      "nsis": {
+        "installerHooks": "windows/installer-hooks.nsh"
+      }
+    }
   }
 }

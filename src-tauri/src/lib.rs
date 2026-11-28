@@ -21,11 +21,23 @@ struct AppInfo {
 
 #[tauri::command]
 fn set_app_language(app: tauri::AppHandle, language: String) -> Result<(), String> {
-    let menu = app::menu::build(&app, &language).map_err(|error| error.to_string())?;
-    app.set_menu(menu).map_err(|error| error.to_string())?;
-    #[cfg(target_os = "macos")]
-    app::menu::remove_system_edit_items();
-    Ok(())
+    // Windows has no native menu bar (the renderer draws the title bar), so
+    // there is nothing to rebuild; remembering the language keeps localized
+    // command errors right.
+    #[cfg(target_os = "windows")]
+    {
+        let _ = &app;
+        app::menu::remember_language(&language);
+        return Ok(());
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let menu = app::menu::build(&app, &language).map_err(|error| error.to_string())?;
+        app.set_menu(menu).map_err(|error| error.to_string())?;
+        #[cfg(target_os = "macos")]
+        app::menu::remove_system_edit_items();
+        Ok(())
+    }
 }
 
 /// Perform the macOS titlebar double-click action on the key window.
@@ -95,7 +107,21 @@ fn app_info(app: tauri::AppHandle) -> AppInfo {
 }
 
 pub fn run() {
-    let app = tauri::Builder::default()
+    // Windows launches a second process for every Explorer association and
+    // `lume <path>`; the plugin forwards its arguments to the running window
+    // instead. Registered first so the second process exits before it builds a
+    // window. macOS keeps its own behavior: the OS routes opens through
+    // `RunEvent::Opened` and the same bundle is not launched twice, so the
+    // plugin stays off there.
+    #[allow(unused_mut)]
+    let mut builder = tauri::Builder::default();
+    #[cfg(target_os = "windows")]
+    {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
+            app::open_request::handle_second_instance(app, &argv, &cwd);
+        }));
+    }
+    let app = builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_os::init())
@@ -158,16 +184,27 @@ pub fn run() {
             let xref_state = lang::go::xref::app_state();
             lang::go::xref::listen_fs_changes(app.handle(), xref_state.clone());
             app.manage(xref_state);
-            // Localized menu; rebuilt by set_app_language when the UI language changes.
-            let menu = app::menu::build(app.handle(), "zh")?;
-            app.set_menu(menu)?;
-            #[cfg(target_os = "macos")]
-            app::menu::remove_system_edit_items();
+            // Localized menu; rebuilt by set_app_language when the UI language
+            // changes. Windows draws its own title bar, so it has no native
+            // menu bar at all: every menu command also lives in the command
+            // palette (src/features/command/commands.ts).
+            #[cfg(not(target_os = "windows"))]
+            {
+                let menu = app::menu::build(app.handle(), "zh")?;
+                app.set_menu(menu)?;
+                #[cfg(target_os = "macos")]
+                app::menu::remove_system_edit_items();
+            }
+            #[cfg(target_os = "windows")]
+            app::menu::remember_language("zh");
             // Dock/AppleScript quits run the same close flow as the Quit item.
             #[cfg(target_os = "macos")]
             app::menu::install_terminate_hook(app.handle());
             // Persisted read grants for files dropped from outside the workspaces.
             files::outside::init(app);
+            // Windows: paths passed on this cold launch (Explorer association,
+            // `lume <path>`). They queue until the renderer reports ready.
+            app::open_request::handle_launch_args(app.handle());
             Ok(())
         })
         .register_asynchronous_uri_scheme_protocol("lume", |_ctx, request, responder| {

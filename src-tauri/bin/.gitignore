@@ -1,0 +1,4 @@
+# Build output of scripts/build-cli.mjs: the bundled `lume` command that the
+# Windows installer puts on PATH (installer-hooks.nsh).
+*
+!.gitignore

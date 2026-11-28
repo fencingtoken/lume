@@ -11,6 +11,7 @@ import { api } from "@/lib/ipc";
 import { translate } from "@/i18n";
 import { baseName, dirName, relativePath } from "@/lib/path";
 import { requestExplorerFocus } from "@/lib/explorerFocus";
+import { isMac } from "@/lib/platform";
 import type { AppState } from "@/store/appState";
 import { DRAFT_FLUSH_DELAY, schedulePersist, withoutDrafts } from "@/store/persistence";
 import {
@@ -392,12 +393,16 @@ function clipErrorNotice(language: Language, path: string, error: unknown): Part
   };
 }
 
-/** System pasteboard snapshot, or null when it cannot be read. */
-async function readSystemClipboard(): Promise<OsClipboard | null> {
+/**
+ * System pasteboard snapshot, or the reason it could not be read. Windows can
+ * genuinely refuse (another app holds the clipboard open, the desktop is
+ * locked); callers fall back to Lume's own clipboard and may report the error.
+ */
+async function readSystemClipboard(): Promise<{ board: OsClipboard | null; error: string | null }> {
   try {
-    return await api.osClipboardRead();
-  } catch {
-    return null;
+    return { board: await api.osClipboardRead(), error: null };
+  } catch (error) {
+    return { board: null, error: error instanceof Error ? error.message : String(error) };
   }
 }
 
@@ -472,14 +477,20 @@ export async function pasteClipboardInto(
   targetDir: string,
   options?: FileOpOptions,
 ): Promise<FileNode | null> {
-  const system = await readSystemClipboard();
+  const { board: system, error: systemError } = await readSystemClipboard();
   const before = get();
   const clipboard = before.clipboard;
   const source = choosePasteSource(clipboard, system);
   if (source === "system" && system) {
     return importExternalEntries(get, set, targetDir, system, options);
   }
-  if (!clipboard || clipboard.items.length === 0) return null;
+  if (!clipboard || clipboard.items.length === 0) {
+    // Nothing to paste. On Windows the reason may be a system clipboard that
+    // could not be read; say so instead of doing nothing. macOS keeps its
+    // silent no-op (its pasteboard read does not fail in practice).
+    if (systemError && !isMac) set({ workspaceError: systemError });
+    return null;
+  }
   const language = before.settings.language;
 
   let target: { workspace: Workspace; rootPath: string };

@@ -1,7 +1,9 @@
 //! Files and folders the system asks Lume to open: Finder's "Open With",
 //! `open -a Lume <path>` and the `lume` command (which calls `open`). macOS
 //! delivers them through `application:openURLs:`, surfaced by Tauri as
-//! `RunEvent::Opened`.
+//! `RunEvent::Opened`; Windows delivers them as command-line paths (Explorer
+//! association, `lume <path>`) and, for a running app, through the
+//! single-instance plugin which hands the second process's arguments over.
 //!
 //! Each path counts as a deliberate user choice, like a Finder drop on the
 //! window: it is granted through `clipboard::grant_opened` (so
@@ -15,7 +17,7 @@
 //! (reload) makes the renderer "not ready" again, so nothing is emitted into a
 //! page that is not listening yet.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use serde::Serialize;
@@ -91,6 +93,69 @@ pub(crate) fn file_paths(urls: &[tauri::Url]) -> Vec<PathBuf> {
         .filter(|url| url.scheme() == "file")
         .filter_map(|url| url.to_file_path().ok())
         .collect()
+}
+
+/// Paths in a launch command line: relative arguments resolve against `cwd`,
+/// `--` ends options, unknown `-…` options are skipped (the `lume` CLI already
+/// validated them; Explorer passes bare paths) and `-` alone is a path.
+///
+/// Nothing is read from disk here: existence and canonicalization happen in
+/// `accept` (`grant_opened`), so a missing path is simply not granted.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub(crate) fn paths_from_args(args: &[String], cwd: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut after_separator = false;
+    for arg in args {
+        if !after_separator && arg == "--" {
+            after_separator = true;
+            continue;
+        }
+        if arg.is_empty() {
+            continue;
+        }
+        if !after_separator && arg.len() > 1 && arg.starts_with('-') {
+            continue;
+        }
+        let path = Path::new(arg);
+        out.push(if path.is_absolute() { path.to_path_buf() } else { cwd.join(path) });
+    }
+    out
+}
+
+/// Deliver one request: queued before the renderer is listening, emitted after.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn deliver(app: &tauri::AppHandle, paths: &[PathBuf]) {
+    if paths.is_empty() {
+        return;
+    }
+    if let Some(now) = accept(paths) {
+        let _ = app.emit(EVENT, to_request(&now));
+    }
+    bring_to_front(app);
+}
+
+/// Windows cold launch (`lume <path>`, Explorer double-click): the paths are
+/// command-line arguments. No-op on macOS, which keeps using `RunEvent::Opened`.
+pub(crate) fn handle_launch_args(app: &tauri::AppHandle) {
+    #[cfg(target_os = "windows")]
+    {
+        let cwd = std::env::current_dir().unwrap_or_default();
+        let args: Vec<String> = std::env::args_os()
+            .skip(1)
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        deliver(app, &paths_from_args(&args, &cwd));
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = app;
+}
+
+/// Windows second launch: the running instance receives the other process's
+/// arguments (executable first) and its working directory to resolve them.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub(crate) fn handle_second_instance(app: &tauri::AppHandle, argv: &[String], cwd: &str) {
+    let args: Vec<String> = argv.iter().skip(1).cloned().collect();
+    deliver(app, &paths_from_args(&args, Path::new(cwd)));
 }
 
 /// Grant the paths and queue or deliver them. Returns the paths to emit now.
@@ -212,6 +277,60 @@ mod tests {
         assert!(crate::files::clipboard::is_drop_granted(&dir.join("folder")));
         assert!(!crate::files::clipboard::is_drop_granted(&dir.join("other.md")));
         assert!(!crate::files::clipboard::is_drop_granted(&missing));
+    }
+
+    #[test]
+    fn launch_arguments_resolve_relative_and_absolute_paths() {
+        let cwd = Path::new("/Users/demo/project");
+        assert_eq!(
+            paths_from_args(&["notes.md".into(), "docs/a b.md".into()], cwd),
+            vec![cwd.join("notes.md"), cwd.join("docs/a b.md")]
+        );
+        // Absolute arguments are kept as they are, spaces and all.
+        #[cfg(unix)]
+        assert_eq!(
+            paths_from_args(&["/Users/demo/My Notes/x.md".into()], cwd),
+            vec![PathBuf::from("/Users/demo/My Notes/x.md")]
+        );
+        #[cfg(windows)]
+        assert_eq!(
+            paths_from_args(&["C:\\Users\\demo\\a.md".into(), "D:\\b.md".into()], cwd),
+            vec![PathBuf::from("C:\\Users\\demo\\a.md"), PathBuf::from("D:\\b.md")]
+        );
+    }
+
+    #[test]
+    fn launch_arguments_honor_the_separator_and_skip_options() {
+        let cwd = Path::new("/w");
+        assert_eq!(
+            paths_from_args(&["--flag".into(), "a.md".into(), "--".into(), "-b.md".into(), "-".into()], cwd),
+            vec![cwd.join("a.md"), cwd.join("-b.md"), cwd.join("-")]
+        );
+        // Nothing after the separator is read as an option.
+        assert_eq!(paths_from_args(&["--".into(), "--weird".into()], cwd), vec![cwd.join("--weird")]);
+        assert!(paths_from_args(&["--only-options".into()], cwd).is_empty());
+    }
+
+    #[test]
+    fn launch_arguments_keep_several_files_and_quotes_in_names() {
+        let cwd = Path::new("/w");
+        // A shell strips the quotes before the process starts; the argument
+        // still contains the spaces, and quotes inside a name on macOS survive.
+        let parsed = paths_from_args(
+            &["a b.md".into(), "it's \"quoted\".txt".into(), "two/three.md".into()],
+            cwd,
+        );
+        assert_eq!(parsed.len(), 3);
+        assert_eq!(parsed[0], cwd.join("a b.md"));
+        assert_eq!(parsed[1], cwd.join("it's \"quoted\".txt"));
+        assert_eq!(parsed[2], cwd.join("two/three.md"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn launch_arguments_keep_windows_drive_paths() {
+        let parsed = paths_from_args(&["C:\\Users\\demo\\a.md".into()], Path::new("C:\\Users\\demo"));
+        assert_eq!(parsed, vec![PathBuf::from("C:\\Users\\demo\\a.md")]);
     }
 
     #[test]
