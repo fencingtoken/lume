@@ -74,7 +74,7 @@ async function openEditor(theme) {
   await page.locator(".md-toolbar .lm-segmented__item", { hasText: "Edit" }).first().click();
   await page.locator(editor).waitFor();
   await page.locator(editor + " .cm-content").click();
-  await page.keyboard.press("Meta+End");
+  await page.keyboard.press("ControlOrMeta+End");
   await page.keyboard.insertText("\n\n");
 }
 
