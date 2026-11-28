@@ -9,7 +9,7 @@ import type { StoreGet, StoreSet } from "@/store/types";
 import { expandPathIn, isSameOrInside, rootsOf } from "@/store/workspaceRoots";
 
 /** Expand `path` and every folder above it inside its owning root. */
-function expandChain(expanded: AppState["expanded"], workspace: Workspace, path: string): AppState["expanded"] {
+export function expandChain(expanded: AppState["expanded"], workspace: Workspace, path: string): AppState["expanded"] {
   const root = rootsOf(workspace).find((item) => isSameOrInside(path, item.path));
   if (!root) return expanded;
   const chain: string[] = [];

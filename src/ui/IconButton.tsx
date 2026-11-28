@@ -1,5 +1,6 @@
 import {
   forwardRef,
+  useEffect,
   useImperativeHandle,
   useRef,
   useState,
@@ -9,6 +10,8 @@ import { createPortal } from "react-dom";
 import type { LucideIcon } from "lucide-react";
 import clsx from "clsx";
 import { ICON, iconStroke, type IconPx } from "./icon";
+import { MOTION } from "@/lib/motion";
+import { tipWarmth } from "./tooltipWarmth";
 
 export interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   icon: LucideIcon;
@@ -51,16 +54,24 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
 ) {
   const buttonRef = useRef<HTMLButtonElement>(null);
   const [portalTipState, setPortalTipState] = useState<PortalTipState | null>(null);
+  const showTimer = useRef<number | null>(null);
+  // Whether this button's tip counts as visible in tipWarmth (set on show,
+  // cleared on hide, so shown/hidden calls always pair up).
+  const counted = useRef(false);
   useImperativeHandle(ref, () => buttonRef.current as HTMLButtonElement);
 
   const tipText = tip === false ? null : tip ?? label;
   const glyphSize: IconPx = iconSize ?? (size === "sm" ? ICON.sm : ICON.md);
 
-  const showPortalTip = () => {
-    if (!portalTip || !tipText || props.disabled) return;
+  const placePortalTip = () => {
+    showTimer.current = null;
     const element = buttonRef.current;
     if (!element) return;
     const rect = element.getBoundingClientRect();
+    if (!counted.current) {
+      counted.current = true;
+      tipWarmth.shown();
+    }
     if (tipPos === "right") {
       setPortalTipState({ left: rect.right + 8, top: rect.top + rect.height / 2, side: "right" });
       return;
@@ -72,9 +83,43 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
     setPortalTipState({ left, top: rect.bottom + 7, side: "bottom" });
   };
 
-  const hidePortalTip = () => {
-    if (portalTip) setPortalTipState(null);
+  // Hover waits the intent delay unless a tip is showing or just closed
+  // (tipWarmth); keyboard focus shows at once, as the reader asked for it.
+  const showPortalTip = (immediate: boolean) => {
+    if (!portalTip || !tipText || props.disabled) return;
+    if (showTimer.current !== null) return;
+    if (immediate || tipWarmth.isWarm()) {
+      placePortalTip();
+      return;
+    }
+    showTimer.current = window.setTimeout(placePortalTip, MOTION.hoverDelay);
   };
+
+  const hidePortalTip = () => {
+    if (!portalTip) return;
+    if (showTimer.current !== null) {
+      window.clearTimeout(showTimer.current);
+      showTimer.current = null;
+    }
+    if (counted.current) {
+      counted.current = false;
+      tipWarmth.hidden();
+    }
+    setPortalTipState(null);
+  };
+
+  // Unmounting while a tip is up (a toolbar re-rendering away) still closes
+  // it in tipWarmth, so the visible count never leaks.
+  useEffect(
+    () => () => {
+      if (showTimer.current !== null) window.clearTimeout(showTimer.current);
+      if (counted.current) {
+        counted.current = false;
+        tipWarmth.hidden();
+      }
+    },
+    [],
+  );
 
   return (
     <>
@@ -95,7 +140,7 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
         {...props}
         onMouseEnter={(event) => {
           props.onMouseEnter?.(event);
-          showPortalTip();
+          showPortalTip(false);
         }}
         onMouseLeave={(event) => {
           props.onMouseLeave?.(event);
@@ -105,7 +150,7 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
           props.onFocus?.(event);
           // A dialog's initial programmatic focus should not pop a tooltip;
           // only real hover / keyboard navigation does.
-          if (event.relatedTarget) showPortalTip();
+          if (event.relatedTarget) showPortalTip(true);
         }}
         onBlur={(event) => {
           props.onBlur?.(event);

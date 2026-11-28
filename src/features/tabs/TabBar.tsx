@@ -8,6 +8,7 @@ import {
   GitCommitHorizontal,
   GitCompareArrows,
   GitPullRequestArrow,
+  LocateFixed,
   PanelRightClose,
   ScrollText,
   X,
@@ -30,6 +31,7 @@ import "./tabs.css";
 import { TabSwitcher } from "./TabSwitcher";
 import { LineIcon } from "@/ui/icon";
 import { ACTION_ICON } from "@/ui/actionIcons";
+import { canRevealTab, revealInExplorer } from "@/features/explorer/revealInExplorer";
 
 /** Full-path tooltip for a tab; a comparison shows both sides. */
 function tabTooltip(tab: Tab, language: Language): string {
@@ -97,6 +99,7 @@ export function TabBar() {
   const reorderTab = useAppStore((state) => state.reorderTab);
   const closeAllTabs = useAppStore((state) => state.closeAllTabs);
   const closeOtherTabs = useAppStore((state) => state.closeOtherTabs);
+  const closeTabsToRight = useAppStore((state) => state.closeTabsToRight);
   const secondaryTabId = useAppStore((state) => state.secondaryTabId);
   const openInSplit = useAppStore((state) => state.openInSplit);
   const closeSplit = useAppStore((state) => state.closeSplit);
@@ -375,6 +378,7 @@ export function TabBar() {
 
   const tabMenuItems = (tab: Tab): MenuEntry[] => {
     const pathTarget = pathTargetOf(tab);
+    const isLast = visibleTabs[visibleTabs.length - 1]?.id === tab.id;
     return [
       {
         id: "close",
@@ -386,6 +390,12 @@ export function TabBar() {
         id: "close-others",
         label: t("tabs.closeOthers"),
         onSelect: () => closeOtherTabs(tab.id),
+      },
+      {
+        id: "close-right",
+        label: t("tabs.closeRight"),
+        disabled: isLast,
+        onSelect: () => closeTabsToRight(tab.id),
       },
       {
         id: "close-all",
@@ -419,6 +429,16 @@ export function TabBar() {
           ]
         : []),
       { id: "sep-2", separator: true },
+      {
+        id: "reveal-in-tree",
+        label: t("tabs.revealInTree"),
+        icon: LocateFixed,
+        // Only a file inside the workspace has a row; outside / diff tabs do not.
+        disabled: !canRevealTab(tab.id),
+        onSelect: () => {
+          if (tab.target.kind === "file") revealInExplorer(tab.target.path, { explicit: true });
+        },
+      },
       {
         id: "copy-path",
         label: t("tabs.copyPath"),
@@ -604,6 +624,12 @@ export function TabBar() {
               label: t("tabs.closeOthers"),
               disabled: !activeTabId,
               onSelect: () => activeTabId && closeOtherTabs(activeTabId),
+            },
+            {
+              id: "close-right",
+              label: t("tabs.closeRight"),
+              disabled: !activeTabId || visibleTabs[visibleTabs.length - 1]?.id === activeTabId,
+              onSelect: () => activeTabId && closeTabsToRight(activeTabId),
             },
           ]}
           onClose={() => setMoreMenu(null)}

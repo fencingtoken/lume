@@ -5,7 +5,10 @@
 //! command registration surface; the implementation is split by behaviour.
 
 mod blame;
+mod blob;
 mod branch;
+#[cfg(test)]
+pub(crate) mod contract;
 mod diff;
 mod history;
 mod range;
@@ -28,6 +31,8 @@ pub use branch::{
     __tauri_command_name_git_checkout,
 };
 pub use branch::{git_branches, git_checkout};
+/// Raw image blobs for the image diff, served by the `lume://` protocol.
+pub(crate) use blob::{read_image_blob, BlobError, BLOB_ROUTE};
 pub use diff::{
     __cmd__git_commit_diff, __cmd__git_worktree_diff, __tauri_command_name_git_commit_diff,
     __tauri_command_name_git_worktree_diff,
@@ -50,6 +55,10 @@ pub use status::{
     __tauri_command_name_git_status,
 };
 pub use status::{git_info, git_status};
+pub use status::{
+    __cmd__git_head_text, __cmd__git_status_and_info, __tauri_command_name_git_head_text,
+    __tauri_command_name_git_status_and_info, git_head_text, git_status_and_info,
+};
 pub use types::{
     GitBranch, GitBranches, GitCheckoutResult, GitCommit, GitCommitDetail, GitCommitFile,
     GitCommitRef, GitCommitResult, GitDiff, GitInfo, GitStatusEntry,

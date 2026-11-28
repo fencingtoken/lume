@@ -7,6 +7,8 @@
 pub(crate) mod archive;
 pub(crate) mod assets;
 pub(crate) mod clipboard;
+#[cfg(test)]
+pub(crate) mod contract;
 mod encoding;
 pub(crate) mod ignore_rules;
 mod ops;

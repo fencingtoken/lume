@@ -24,6 +24,7 @@ import {
   UserRoundPen,
   GitCommitHorizontal,
   History,
+  LocateFixed,
 } from "lucide-react";
 import { runBlameCommand } from "@/features/viewer/code/blame/controller";
 import type { TKey } from "@/i18n";
@@ -37,6 +38,7 @@ import { goBack, goForward } from "@/features/navigation/navigation";
 import type { ThemeId } from "@/types";
 import { ACTION_ICON } from "@/ui/actionIcons";
 import { TerminalGlyph } from "@/features/terminal/TerminalGlyph";
+import { revealActiveInExplorer } from "@/features/explorer/revealInExplorer";
 
 export type CommandGroup = "navigation" | "view" | "workspace" | "appearance" | "help";
 
@@ -135,6 +137,14 @@ export const COMMANDS: CommandDef[] = [
     icon: Files,
     shortcut: "mod+shift+e",
     run: () => store().setSidebarView("files"),
+  },
+  {
+    id: "reveal-in-tree",
+    group: "navigation",
+    titleKey: "cmd.revealInTree",
+    icon: LocateFixed,
+    keywords: "reveal locate active file explorer tree sidebar select 定位 文件树",
+    run: () => void revealActiveInExplorer(),
   },
   {
     id: "show-changes",

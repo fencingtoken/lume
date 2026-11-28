@@ -1,5 +1,5 @@
 import { memo, useRef, type MouseEvent as ReactMouseEvent } from "react";
-import { Search, PanelLeft } from "lucide-react";
+import { ChevronLeft, ChevronRight, Search, PanelLeft, PanelRight } from "lucide-react";
 import { useAppStore } from "@/store/appStore";
 import { useT } from "@/i18n";
 import { IconButton } from "@/ui/IconButton";
@@ -8,26 +8,29 @@ import { ACTION_ICON } from "@/ui/actionIcons";
 import { WorkspaceSwitcher } from "@/features/workspace/WorkspaceSwitcher";
 import { BranchSwitcher } from "@/features/git/BranchSwitcher";
 import { isMac, isTauri } from "@/lib/platform";
-import { resolveTheme, THEME_IDS } from "@/lib/theme";
 import { LineIcon } from "@/ui/icon";
+import { goBack, goForward, useNavAvailability } from "@/features/navigation/navigation";
+
+// Shown in the back / forward tooltips; the keys themselves live in
+// shortcuts.ts (VS Code defaults per platform).
+const BACK_KEYS = isMac ? "⌃-" : "Alt+←";
+const FORWARD_KEYS = isMac ? "⌃⇧-" : "Alt+→";
 
 export const TitleBar = memo(function TitleBar() {
   const t = useT();
   const sidebarOpen = useAppStore((state) => state.sidebarOpen);
   const toggleSidebar = useAppStore((state) => state.toggleSidebar);
   const setQuickOpenOpen = useAppStore((state) => state.setQuickOpenOpen);
-  const setSettingsOpen = useAppStore((state) => state.setSettingsOpen);
   const refreshWorkspace = useAppStore((state) => state.refreshWorkspace);
+  const outlineOpen = useAppStore((state) => state.outlineOpen);
+  const toggleOutline = useAppStore((state) => state.toggleOutline);
+  const activeWorkspaceId = useAppStore((state) => state.activeWorkspaceId);
+  const nav = useNavAvailability(activeWorkspaceId);
   // A multi-root group has no single branch; show branch chips only for a
   // plain folder/file workspace. Root branches stay inside their trees.
   const activeWorkspace = useAppStore(
     (state) => state.workspaces.find((item) => item.id === state.activeWorkspaceId) ?? null,
   );
-  const theme = useAppStore((state) => state.settings.theme);
-  const updateSettings = useAppStore((state) => state.updateSettings);
-  const systemLightTheme = useAppStore((state) => state.settings.systemLightTheme);
-  const systemDarkTheme = useAppStore((state) => state.settings.systemDarkTheme);
-  const themeLabel = resolveTheme(theme, { systemLightTheme, systemDarkTheme });
 
   const dragStartRef = useRef<{ x: number; y: number } | null>(null);
   const dragListenersRef = useRef<(() => void) | null>(null);
@@ -91,10 +94,42 @@ export const TitleBar = memo(function TitleBar() {
       onDoubleClick={handleTitleBarDoubleClick}
     >
       <div className="titlebar__left">
+        {/* Each panel toggle sits on the side of the panel it opens. */}
+        <IconButton
+          icon={PanelLeft}
+          label={t("sidebar.toggle")}
+          active={sidebarOpen}
+          data-panel-toggle="sidebar"
+          onClick={toggleSidebar}
+        />
         <WorkspaceSwitcher />
         {activeWorkspace?.kind === "workspace" ? null : <BranchSwitcher />}
       </div>
       <div className="titlebar__center">
+        {/* aria-disabled, not disabled: an empty history still explains itself
+            in the tooltip, and the button keeps its place in the tab order. */}
+        <div className="titlebar__nav">
+          <IconButton
+            icon={ChevronLeft}
+            label={t("cmd.goBack")}
+            tip={t("cmd.goBack") + " (" + BACK_KEYS + ")"}
+            aria-disabled={!nav.back}
+            data-nav="back"
+            onClick={() => {
+              if (nav.back) goBack();
+            }}
+          />
+          <IconButton
+            icon={ChevronRight}
+            label={t("cmd.goForward")}
+            tip={t("cmd.goForward") + " (" + FORWARD_KEYS + ")"}
+            aria-disabled={!nav.forward}
+            data-nav="forward"
+            onClick={() => {
+              if (nav.forward) goForward();
+            }}
+          />
+        </div>
         <button
           type="button"
           className="titlebar__search"
@@ -108,20 +143,14 @@ export const TitleBar = memo(function TitleBar() {
       </div>
       <div className="titlebar__right">
         <IconButton icon={ACTION_ICON.refresh} label={t("common.refresh")} onClick={() => refreshWorkspace()} />
+        {/* Theme and settings live at the bottom of the activity rail (settings
+            also in the status bar), so the title bar does not repeat them. */}
         <IconButton
-          icon={ACTION_ICON.cycleTheme}
-          label={t("theme.next")}
-          onClick={() => {
-            const current = THEME_IDS.indexOf(themeLabel);
-            updateSettings({ theme: THEME_IDS[(current + 1) % THEME_IDS.length] });
-          }}
-        />
-        <IconButton icon={ACTION_ICON.settings} label={t("common.settings")} onClick={() => setSettingsOpen(true)} />
-        <IconButton
-          icon={PanelLeft}
-          label={t("sidebar.toggle")}
-          active={sidebarOpen}
-          onClick={toggleSidebar}
+          icon={PanelRight}
+          label={t("cmd.toggleOutline")}
+          active={outlineOpen}
+          data-panel-toggle="outline"
+          onClick={toggleOutline}
         />
       </div>
     </header>

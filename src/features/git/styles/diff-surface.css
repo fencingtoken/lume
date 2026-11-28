@@ -82,7 +82,7 @@
 }
 
 /* Three columns when the gap is present; the divider handle stays on the
-   left editor's edge (the gap's left side), clear of the 20px buttons. */
+   left editor's edge (the gap's left side), clear of the 24px buttons. */
 /* The ratio applies to the width left after the gap, so 50/50 stays 50/50. */
 .diff-surface.is-split .cm-mergeViewEditors:has(> .diff-hunk-gap) {
   grid-template-columns: calc((100% - var(--diff-hunk-gap-w)) * var(--diff-split-ratio, 0.5)) var(--diff-hunk-gap-w) minmax(0, 1fr);
@@ -94,6 +94,65 @@
 
 .diff-surface {
   --diff-hunk-gap-w: 32px;
+}
+
+/* Split view: which side is which ("HEAD" | "Working tree", parent | commit).
+   The row takes layout space above the merge view and uses the same columns,
+   so each name sits over its own editor at any divider ratio. */
+.diff-surface.has-sides {
+  display: flex;
+  flex-direction: column;
+}
+
+.diff-surface.has-sides > .diff-surface__host {
+  flex: 1 1 auto;
+  height: auto;
+}
+
+.diff-surface__sides {
+  flex: 0 0 auto;
+  display: grid;
+  grid-template-columns: calc(var(--diff-split-ratio, 0.5) * 100%) minmax(0, 1fr);
+  border-bottom: 1px solid var(--border);
+  background: var(--code-gutter);
+}
+
+.diff-surface.has-sides:has(.diff-hunk-gap) .diff-surface__sides {
+  grid-template-columns: calc((100% - var(--diff-hunk-gap-w)) * var(--diff-split-ratio, 0.5)) var(--diff-hunk-gap-w) minmax(0, 1fr);
+}
+
+.diff-surface__side {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 3px 12px;
+  overflow: hidden;
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+  line-height: calc(2 * var(--fs-11) - 6px);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* Old / new marks in the diff colours, so the names read as a pair. */
+.diff-surface__side::before {
+  content: "";
+  flex: 0 0 auto;
+  width: 3px;
+  height: 10px;
+  border-radius: 1px;
+  background: var(--git-deleted);
+}
+
+.diff-surface__side[data-side="modified"] {
+  grid-column: -2;
+  border-left: 1px solid var(--border);
+}
+
+.diff-surface__side[data-side="modified"]::before {
+  background: var(--git-added);
 }
 
 .diff-hunk-bar.is-compact {
@@ -114,12 +173,15 @@
   gap: 1px;
 }
 
+/* 24px targets (the 12px icon is unchanged). A stack of four (staged and
+   unstaged sides) is 99px, shorter than the 7 lines that separate two hunks
+   (3 context lines each side), so stacks never reach the next hunk's. */
 .diff-hunk-bar.is-compact .diff-hunk-bar__btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 18px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   border: 0;
   border-radius: 4px;

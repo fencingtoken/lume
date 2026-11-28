@@ -31,6 +31,7 @@ import { useExplorerFilter } from "./useExplorerFilter";
 import { RecheckButton, RecheckNote } from "./RecheckControls";
 import { useRecheck } from "./useRecheck";
 import { FolderDropOverlay } from "./useFolderDrop";
+import { useFollowActiveFile } from "./revealInExplorer";
 import "./explorer.css";
 import { LineIcon } from "@/ui/icon";
 import { ACTION_ICON } from "@/ui/actionIcons";
@@ -155,6 +156,8 @@ export function Explorer() {
     Boolean(workspace) && !workspaceUnavailable && !singleFile,
   );
   const recheck = useRecheck(workspace?.id ?? null);
+  // The tree follows the active file (single folder and multi-root alike).
+  useFollowActiveFile();
 
   const addFolder = useCallback(() => {
     void addWorkspaceInteractive();

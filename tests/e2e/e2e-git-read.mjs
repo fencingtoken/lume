@@ -1224,12 +1224,14 @@ await step("next/previous change buttons update the count and scroll the diff", 
   assert(total >= 2, "expected at least two changes, got " + countText);
   const prev = page.locator(".diff-nav button").first();
   const next = page.locator(".diff-nav button").last();
+  // The diff opens on its first change, not on "0/N".
+  assert(countText === "1/" + total, "expected the first change on open, got " + countText);
   assert(await prev.isDisabled(), "prev should start disabled");
 
-  await next.click();
-  await expectNavCount("1/" + total, "count after first next");
-  await next.click();
-  await expectNavCount(total + "/" + total, "count at end");
+  for (let index = 2; index <= total; index += 1) {
+    await next.click();
+    await expectNavCount(index + "/" + total, "count after next to " + index);
+  }
   assert(await next.isDisabled(), "next should be disabled at the last change");
   await until(async () => {
     const scrollTop = await page
@@ -1265,9 +1267,13 @@ await step("unified mode navigation scrolls its own scroller", async () => {
     return value;
   });
   const next = page.locator(".diff-nav button").last();
-  await next.click();
-  await expectNavCount("1/" + total, "unified count after first next");
-  await next.click();
+  // Switching the mode keeps the cursor on its change; it never drops to 0/N.
+  const current = Number((await page.locator(".diff-nav__count").first().innerText()).split("/")[0]);
+  assert(current >= 1, "unified mode lost the change cursor: " + current);
+  for (let index = current + 1; index <= total; index += 1) {
+    await next.click();
+    await expectNavCount(index + "/" + total, "unified count after next to " + index);
+  }
   await until(async () => {
     const scrollTop = await page.locator(".diff-surface .cm-scroller").first().evaluate((el) => el.scrollTop);
     assert(scrollTop > 0, "unified diff did not scroll: " + scrollTop);
@@ -1316,9 +1322,11 @@ await step("paper theme diff navigation works at 980px", async () => {
     assert(value >= 2, "paper diff has too few changes: " + value);
     return value;
   });
-  await next.click();
-  await expectNavCount("1/" + total, "paper count after first next");
-  await next.click();
+  await expectNavCount("1/" + total, "paper diff should open on its first change");
+  for (let index = 2; index <= total; index += 1) {
+    await next.click();
+    await expectNavCount(index + "/" + total, "paper count after next to " + index);
+  }
   await until(async () => {
     const scrollTop = await page
       .locator(".diff-surface .cm-mergeView")

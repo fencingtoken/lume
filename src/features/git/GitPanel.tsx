@@ -1147,7 +1147,27 @@ export function GitPanel() {
     <div className="git-panel">
       <header className="git-head">
         <div className="git-head__text">
-          <h2 className="git-head__title">{tab === "history" ? t("git.historyTitle") : t("git.title")}</h2>
+          {/* The switch is the panel title: a heading above it repeated
+              "Changes" and cost a row of the sidebar. */}
+          <div className="git-tabs">
+            <Segmented
+              size="sm"
+              value={tab}
+              onChange={(value) => setTab(value as PanelTab)}
+              options={[
+                {
+                  value: "changes",
+                  label: (
+                    <span className="git-tab">
+                      {t("git.changes")}
+                      {grouped.total > 0 ? <span className="git-tab__count">{grouped.total}</span> : null}
+                    </span>
+                  ),
+                },
+                { value: "history", label: t("git.history") },
+              ]}
+            />
+          </div>
           <div className="git-head__repo">
             {isMulti ? null : (
               <>
@@ -1188,26 +1208,6 @@ export function GitPanel() {
           />
         ) : null}
       </header>
-
-      <div className="git-tabs">
-        <Segmented
-          size="sm"
-          value={tab}
-          onChange={(value) => setTab(value as PanelTab)}
-          options={[
-            {
-              value: "changes",
-              label: (
-                <span className="git-tab">
-                  {t("git.changes")}
-                  {grouped.total > 0 ? <span className="git-tab__count">{grouped.total}</span> : null}
-                </span>
-              ),
-            },
-            { value: "history", label: t("git.history") },
-          ]}
-        />
-      </div>
 
       {tab === "changes" && isRepo ? (
         <div className="git-actions" role="toolbar" aria-label={t("git.changes")}>

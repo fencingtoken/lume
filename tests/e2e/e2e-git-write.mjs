@@ -191,6 +191,8 @@ await step("file rows use a fixed icon | name | badge | path | actions layout", 
       name: box(".git-row__name"),
       badge: box(".git-status-badge"),
       path: box(".git-row__path"),
+      pathText: element.querySelector(".git-row__path")?.textContent ?? null,
+      stats: box(".git-row__stats"),
       actions: box(".git-row__actions"),
       actionsPosition: actions ? getComputedStyle(actions).position : "missing",
       badgeText: element.querySelector(".git-status-badge")?.textContent ?? "",
@@ -207,6 +209,11 @@ await step("file rows use a fixed icon | name | badge | path | actions layout", 
   assert(metrics.name.right <= metrics.badge.x + 0.5, "name overlaps the status badge");
   assert(metrics.badge.right <= metrics.path.x + 0.5, "badge overlaps the path");
   assert(metrics.path.right <= metrics.actions.x + 0.5, "path overlaps the actions slot");
+  // The tree already shows the folder above the row; only the flat list repeats it.
+  assert(metrics.pathText === "", "tree row repeats its folder: " + metrics.pathText);
+  assert(metrics.stats, "file row has no line counts");
+  assert(metrics.path.right <= metrics.stats.x + 0.5, "path overlaps the line counts");
+  assert(metrics.stats.right <= metrics.actions.x + 0.5, "line counts overlap the actions slot");
   assert(metrics.actions.width < 1, "actions slot should be collapsed at rest: " + metrics.actions.width);
   assert(metrics.actionsPosition === "static", "actions are overlaid: " + metrics.actionsPosition);
   assert(metrics.badge.width <= 16 && metrics.badge.height <= 16, "status badge too large");
@@ -289,6 +296,13 @@ await step("flat list toggle keeps sections, icons, badges and actions", async (
     slot: Boolean(element.querySelector(".git-row__actions")),
   }));
   assert(rowInfo.icon && rowInfo.badge === "M" && rowInfo.path === "src/app" && rowInfo.slot, "flat row incomplete: " + JSON.stringify(rowInfo));
+  // Line counts of the worktree side (mock README fixture: two lines rewritten).
+  const readme = fileRow("changes", "README.md");
+  const counts = [await readme.locator(".git-row__add").textContent(), await readme.locator(".git-row__del").textContent()];
+  assert(counts[0] === "+2" && counts[1] === "−2", "README.md line counts: " + JSON.stringify(counts));
+  assert((await readme.getAttribute("aria-label")).includes("+2 −2"), "row label lacks the line counts");
+  // A binary file gets no numbers.
+  assert((await fileRow("untracked", "assets/lume-cover.png").locator(".git-row__stats").count()) === 0, "binary row shows line counts");
   await shot("e2e-git-write-flat-ink-1440");
 });
 
@@ -702,6 +716,17 @@ await step("hunks stage, unstage and discard one at a time; ignoring whitespace 
   if ((await root.locator(".diff-surface.is-split").count()) > 0) {
     assert((await root.locator(".diff-hunk-gap .diff-hunk-bar__btn").count()) > 0, "split view has no gap buttons");
     assert((await root.locator(".cm-editor .diff-hunk-bar").count()) === 0, "split view still draws bars inside the code");
+    // 24px click targets in the 32px gap.
+    const gapButton = await root
+      .locator(".diff-hunk-gap .diff-hunk-bar__btn")
+      .first()
+      .evaluate((element) => {
+        const box = element.getBoundingClientRect();
+        const gap = element.closest(".diff-hunk-gap").getBoundingClientRect();
+        return { width: box.width, height: box.height, inside: box.left >= gap.left && box.right <= gap.right };
+      });
+    assert(gapButton.width >= 24 && gapButton.height >= 24, "gap button target too small: " + JSON.stringify(gapButton));
+    assert(gapButton.inside, "gap button overflows the gap: " + JSON.stringify(gapButton));
   }
   // The buttons are keyboard reachable: focus one and press Enter.
   await op("stage").first().focus();
@@ -856,6 +881,20 @@ await step("review: the row checkbox marks a file viewed and the bar counts it",
   await until(async () => assert((await barNumber("data-viewed")) === 0, "viewed count did not reset"));
   const row = anyRow("README.md");
   await row.hover();
+  // 24 x 24 hit area around the 16px checkbox (its ::before): clicks 3px
+  // above / below the drawn box still land on the checkbox.
+  const hit = await row.locator('[data-action="toggle-viewed"]').evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    const before = getComputedStyle(element, "::before");
+    const x = box.left + box.width / 2;
+    return {
+      width: box.width - parseFloat(before.left) - parseFloat(before.right),
+      height: box.height - parseFloat(before.top) - parseFloat(before.bottom),
+      above: document.elementFromPoint(x, box.top - 3) === element,
+      below: document.elementFromPoint(x, box.bottom + 3) === element,
+    };
+  });
+  assert(hit.width >= 24 && hit.height >= 24 && hit.above && hit.below, "viewed checkbox hit area: " + JSON.stringify(hit));
   await row.locator('[data-action="toggle-viewed"]').click();
   await until(async () => {
     assert((await row.getAttribute("data-viewed")) === "true", "README.md row is not marked viewed");
@@ -863,6 +902,14 @@ await step("review: the row checkbox marks a file viewed and the bar counts it",
   });
   const text = (await reviewBar().innerText()).replace(/\s+/g, " ");
   assert(/Viewed 1\/\d+/.test(text), "bar text: " + text);
+  // A named "Continue review" action (next unviewed file) and a progress track.
+  const next = reviewBar().locator('[data-action="review-next"]');
+  assert((await next.innerText()).trim() === "Continue review", "continue button text: " + (await next.innerText()));
+  assert((await next.getAttribute("title")).includes("⌥]"), "continue tooltip lacks the shortcut");
+  assert((await next.getAttribute("aria-label")).startsWith("Continue review"), "continue label must start with its text");
+  const meter = reviewBar().locator('[role="progressbar"]');
+  assert((await meter.getAttribute("aria-valuenow")) === "1", "progress value");
+  assert((await meter.getAttribute("aria-valuemax")) === String(await barNumber("data-total")), "progress max");
 });
 
 await step("review: Mark viewed, open next walks to the next unviewed diff", async () => {

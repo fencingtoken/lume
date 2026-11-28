@@ -122,6 +122,22 @@
   cursor: default;
 }
 
+/* Unavailable but still hoverable (its tooltip explains it): same dimmed
+   look as :disabled, no hover fill and no press scale. */
+.lm-icon-btn[aria-disabled="true"] {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.lm-icon-btn[aria-disabled="true"]:hover {
+  color: var(--text-2);
+  background: transparent;
+}
+
+.lm-icon-btn[aria-disabled="true"]:active {
+  transform: none;
+}
+
 .lm-textfield {
   display: flex;
   align-items: center;

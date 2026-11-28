@@ -1,8 +1,13 @@
 use globset::{Glob, GlobSet, GlobSetBuilder};
+use ignore::{DirEntry, WalkState};
 use serde::{Deserialize, Serialize};
+use std::cmp::Ordering as CmpOrdering;
+use std::collections::{BinaryHeap, HashMap};
 use std::fs;
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering as AtomicOrdering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 /// Files larger than this are ignored by content search.
 const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
@@ -34,6 +39,14 @@ pub struct SearchOptions {
     pub ignore: Vec<String>,
     #[serde(default)]
     pub max_results: Option<usize>,
+    /// Cancellation channel of the calling search surface (one per mounted
+    /// panel, see the renderer's searchChannel). A search stops every running
+    /// search on its channel with a smaller search_id. Searches without both
+    /// fields (go-to-definition fallbacks, older callers) are never cancelled.
+    #[serde(default)]
+    pub search_channel: Option<String>,
+    #[serde(default)]
+    pub search_id: Option<u64>,
 }
 
 #[derive(Serialize)]
@@ -54,6 +67,8 @@ pub struct SearchResult {
     pub hits: Vec<SearchHit>,
     pub truncated: bool,
     pub files_scanned: u32,
+    /// A newer search on the same channel stopped this one; hits are empty.
+    pub cancelled: bool,
 }
 
 #[tauri::command]
@@ -61,7 +76,187 @@ pub async fn search_text(opts: SearchOptions) -> Result<SearchResult, String> {
     crate::blocking::run(move || run_search(opts)).await
 }
 
+/// The newest search id of a cancellation channel and how many searches on
+/// it are still running, so an idle channel is forgotten.
+struct Channel {
+    latest: Arc<AtomicU64>,
+    running: usize,
+}
+
+fn channels() -> MutexGuard<'static, HashMap<String, Channel>> {
+    static CHANNELS: OnceLock<Mutex<HashMap<String, Channel>>> = OnceLock::new();
+    CHANNELS
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// One search's view of its channel. The id comparison (instead of "the last
+/// registered search wins") keeps a request that reaches the blocking pool
+/// late from cancelling the newer one that overtook it.
+struct CancelToken {
+    slot: Option<(String, u64, Arc<AtomicU64>)>,
+}
+
+impl CancelToken {
+    fn register(channel: Option<&str>, id: Option<u64>) -> Self {
+        let (Some(channel), Some(id)) = (channel, id) else {
+            return Self { slot: None };
+        };
+        let mut map = channels();
+        let entry = map.entry(channel.to_string()).or_insert_with(|| Channel {
+            latest: Arc::new(AtomicU64::new(0)),
+            running: 0,
+        });
+        entry.running += 1;
+        entry.latest.fetch_max(id, AtomicOrdering::SeqCst);
+        let latest = Arc::clone(&entry.latest);
+        Self {
+            slot: Some((channel.to_string(), id, latest)),
+        }
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.slot
+            .as_ref()
+            .is_some_and(|(_, id, latest)| latest.load(AtomicOrdering::Relaxed) > *id)
+    }
+}
+
+impl Drop for CancelToken {
+    fn drop(&mut self) {
+        let Some((channel, _, _)) = &self.slot else {
+            return;
+        };
+        let mut map = channels();
+        if let Some(entry) = map.get_mut(channel) {
+            entry.running = entry.running.saturating_sub(1);
+            if entry.running == 0 {
+                map.remove(channel);
+            }
+        }
+    }
+}
+
+/// Orders hits the way results are listed: by path, then line and column.
+struct Ranked(SearchHit);
+
+impl Ranked {
+    fn key(&self) -> (&str, u32, u32) {
+        (self.0.rel_path.as_str(), self.0.line, self.0.column)
+    }
+}
+
+impl PartialEq for Ranked {
+    fn eq(&self, other: &Self) -> bool {
+        self.key() == other.key()
+    }
+}
+
+impl Eq for Ranked {}
+
+impl PartialOrd for Ranked {
+    fn partial_cmp(&self, other: &Self) -> Option<CmpOrdering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Ranked {
+    fn cmp(&self, other: &Self) -> CmpOrdering {
+        self.key().cmp(&other.key())
+    }
+}
+
+/// The first max_results hits in listing order, shared by the walker threads.
+/// Threads finish files in no fixed order, so stopping at the first
+/// max_results hits found would return a different set on every run; keeping
+/// the smallest ones instead makes a truncated result the same as a full
+/// scan's first page. Once more hits than fit have been seen, files and
+/// folders sorting after the last kept hit cannot contribute and are skipped.
+struct TopHits {
+    limit: usize,
+    heap: Mutex<BinaryHeap<Ranked>>,
+    overflow: AtomicBool,
+}
+
+impl TopHits {
+    fn new(limit: usize) -> Self {
+        Self {
+            limit,
+            heap: Mutex::new(BinaryHeap::with_capacity(limit + 1)),
+            overflow: AtomicBool::new(false),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, BinaryHeap<Ranked>> {
+        self.heap
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// True when nothing at or below rel can be kept any more: every path
+    /// below a folder starts with the folder's path and so sorts after it.
+    /// Only after an overflow, so that truncated still means "more hits
+    /// exist" exactly as when every file is read.
+    fn beyond(&self, rel: &str) -> bool {
+        if !self.overflow.load(AtomicOrdering::Relaxed) {
+            return false;
+        }
+        let heap = self.lock();
+        heap.len() >= self.limit
+            && heap
+                .peek()
+                .is_some_and(|worst| rel > worst.0.rel_path.as_str())
+    }
+
+    /// Merges one file's hits (in line order). more_in_file: the file had
+    /// matches past the ones collected.
+    fn merge(&self, hits: Vec<SearchHit>, more_in_file: bool) {
+        if hits.is_empty() && !more_in_file {
+            return;
+        }
+        let mut heap = self.lock();
+        let mut overflow = more_in_file;
+        for hit in hits {
+            let hit = Ranked(hit);
+            if heap.len() < self.limit {
+                heap.push(hit);
+                continue;
+            }
+            overflow = true;
+            match heap.peek() {
+                Some(worst) if hit < *worst => {
+                    heap.pop();
+                    heap.push(hit);
+                }
+                // This file's later lines sort after this one too.
+                _ => break,
+            }
+        }
+        if overflow {
+            self.overflow.store(true, AtomicOrdering::Relaxed);
+        }
+    }
+
+    fn into_sorted(self) -> (Vec<SearchHit>, bool) {
+        let truncated = self.overflow.load(AtomicOrdering::Relaxed);
+        let heap = self
+            .heap
+            .into_inner()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let hits = heap
+            .into_sorted_vec()
+            .into_iter()
+            .map(|ranked| ranked.0)
+            .collect();
+        (hits, truncated)
+    }
+}
+
 fn run_search(opts: SearchOptions) -> Result<SearchResult, String> {
+    // Registered before any early return: an empty query still supersedes
+    // the scans of the keystrokes before it.
+    let cancel = CancelToken::register(opts.search_channel.as_deref(), opts.search_id);
     let root = crate::workspace::canonical_dir(&opts.workspace_path)?;
     crate::files::scope::require(&root)?;
     let query = opts.query.as_str();
@@ -70,11 +265,11 @@ fn run_search(opts: SearchOptions) -> Result<SearchResult, String> {
             hits: Vec::new(),
             truncated: false,
             files_scanned: 0,
+            cancelled: false,
         });
     }
 
     let matcher = build_matcher(query, &opts)?;
-    let literal = !opts.regex;
     let ignore_globs = build_ignore_set(&opts.ignore);
     let include_globs = build_include_set(opts.include.as_deref())?;
     let exclude_globs = build_include_set(opts.exclude.as_deref())?;
@@ -84,10 +279,6 @@ fn run_search(opts: SearchOptions) -> Result<SearchResult, String> {
         .max_results
         .unwrap_or(DEFAULT_MAX_RESULTS)
         .clamp(1, HARD_MAX_RESULTS);
-
-    let mut hits: Vec<SearchHit> = Vec::new();
-    let mut files_scanned: u32 = 0;
-    let mut truncated = false;
 
     // Same git rules as the tree (see files::ignore_rules).
     let outer = crate::files::ignore_rules::OuterFilter::new(&root);
@@ -115,77 +306,151 @@ fn run_search(opts: SearchOptions) -> Result<SearchResult, String> {
                 Err(_) => true,
             }
         })
-        .build();
+        .build_parallel();
 
-    'walk: for entry in walker.flatten() {
+    let scan = Scan {
+        root,
+        literal: !opts.regex,
+        matcher,
+        ignore_globs,
+        include_globs,
+        exclude_globs,
+        cancel,
+        cancelled: AtomicBool::new(false),
+        files_scanned: AtomicU32::new(0),
+        hits: TopHits::new(max_results),
+    };
+    // Reading and matching files dominates a search, so the walk runs on
+    // every core; the walker threads end before run returns.
+    walker.run(|| {
+        let scan = &scan;
+        Box::new(move |entry| match entry {
+            Ok(entry) => scan.visit(&entry),
+            Err(_) => WalkState::Continue,
+        })
+    });
+
+    let files_scanned = scan.files_scanned.load(AtomicOrdering::Relaxed);
+    if scan.cancelled.load(AtomicOrdering::Relaxed) {
+        return Ok(SearchResult {
+            hits: Vec::new(),
+            truncated: false,
+            files_scanned,
+            cancelled: true,
+        });
+    }
+    let (hits, truncated) = scan.hits.into_sorted();
+    Ok(SearchResult {
+        hits,
+        truncated,
+        files_scanned,
+        cancelled: false,
+    })
+}
+
+/// The per-search state the walker threads share.
+struct Scan {
+    root: PathBuf,
+    literal: bool,
+    matcher: regex::Regex,
+    ignore_globs: GlobSet,
+    include_globs: Option<GlobSet>,
+    exclude_globs: Option<GlobSet>,
+    cancel: CancelToken,
+    cancelled: AtomicBool,
+    files_scanned: AtomicU32,
+    hits: TopHits,
+}
+
+impl Scan {
+    fn visit(&self, entry: &DirEntry) -> WalkState {
+        // Checked once per entry: a superseded search stops after the file in
+        // hand instead of walking the rest of the workspace.
+        if self.cancel.is_cancelled() {
+            self.cancelled.store(true, AtomicOrdering::Relaxed);
+            return WalkState::Quit;
+        }
+        if entry.depth() == 0 {
+            return WalkState::Continue;
+        }
+        let Some(file_type) = entry.file_type() else {
+            return WalkState::Continue;
+        };
         let path = entry.path();
-        if path == root {
-            continue;
-        }
-        let file_type = match entry.file_type() {
-            Some(kind) => kind,
-            None => continue,
-        };
-        if !file_type.is_file() {
-            continue;
-        }
-        let rel = match path.strip_prefix(&root) {
+        let rel = match path.strip_prefix(&self.root) {
             Ok(relative) => relative.to_string_lossy().replace('\\', "/"),
-            Err(_) => continue,
+            Err(_) => return WalkState::Continue,
         };
+        if file_type.is_dir() {
+            return if self.hits.beyond(&rel) {
+                WalkState::Skip
+            } else {
+                WalkState::Continue
+            };
+        }
+        if !file_type.is_file() {
+            return WalkState::Continue;
+        }
         if rel.is_empty() || rel.split('/').any(|segment| segment == ".git") {
-            continue;
+            return WalkState::Continue;
         }
-        if is_ignored(&ignore_globs, &rel) {
-            continue;
+        if is_ignored(&self.ignore_globs, &rel) {
+            return WalkState::Continue;
         }
-        if let Some(include) = &include_globs {
+        if let Some(include) = &self.include_globs {
             if !include.is_match(&rel) {
-                continue;
+                return WalkState::Continue;
             }
         }
-        if let Some(exclude) = &exclude_globs {
+        if let Some(exclude) = &self.exclude_globs {
             if exclude.is_match(&rel) {
-                continue;
+                return WalkState::Continue;
             }
+        }
+        if self.hits.beyond(&rel) {
+            return WalkState::Continue;
         }
         let metadata = match entry.metadata() {
             Ok(metadata) => metadata,
-            Err(_) => continue,
+            Err(_) => return WalkState::Continue,
         };
         if !metadata.is_file() || metadata.len() > MAX_FILE_BYTES {
-            continue;
+            return WalkState::Continue;
         }
         if metadata.len() == 0 {
-            files_scanned = files_scanned.saturating_add(1);
-            continue;
+            self.files_scanned.fetch_add(1, AtomicOrdering::Relaxed);
+            return WalkState::Continue;
         }
         let bytes = match read_text_file(path) {
             Some(bytes) => bytes,
-            None => continue,
+            None => return WalkState::Continue,
         };
-        files_scanned = files_scanned.saturating_add(1);
+        self.files_scanned.fetch_add(1, AtomicOrdering::Relaxed);
         let text = String::from_utf8_lossy(&bytes);
         // Every per-line match of a literal is also a match in the whole text,
         // so one scan settles the common no-match file without a regex call per
         // line. Regex queries keep strict per-line semantics (anchors, \s).
-        if literal && !matcher.is_match(&text) {
-            continue;
+        if self.literal && !self.matcher.is_match(&text) {
+            return WalkState::Continue;
         }
 
+        let mut file_hits: Vec<SearchHit> = Vec::new();
+        let mut more_in_file = false;
         for (index, raw_line) in text.split('\n').enumerate() {
             let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
-            let found = match matcher.find(line) {
+            let found = match self.matcher.find(line) {
                 Some(found) => found,
                 None => continue,
             };
-            if hits.len() >= max_results {
-                truncated = true;
-                break 'walk;
+            // Lines come in order, so the first limit hits are the only ones
+            // of this file that can be kept.
+            if file_hits.len() >= self.hits.limit {
+                more_in_file = true;
+                break;
             }
             let (preview, match_start, match_end) = build_preview(line, found.start(), found.end());
             let column = line[..found.start().min(line.len())].chars().count() + 1;
-            hits.push(SearchHit {
+            file_hits.push(SearchHit {
                 path: path.to_string_lossy().to_string(),
                 rel_path: rel.clone(),
                 line: (index + 1).min(u32::MAX as usize) as u32,
@@ -195,20 +460,9 @@ fn run_search(opts: SearchOptions) -> Result<SearchResult, String> {
                 match_end,
             });
         }
+        self.hits.merge(file_hits, more_in_file);
+        WalkState::Continue
     }
-
-    hits.sort_by(|a, b| {
-        a.rel_path
-            .cmp(&b.rel_path)
-            .then_with(|| a.line.cmp(&b.line))
-            .then_with(|| a.column.cmp(&b.column))
-    });
-
-    Ok(SearchResult {
-        hits,
-        truncated,
-        files_scanned,
-    })
 }
 
 fn build_matcher(query: &str, opts: &SearchOptions) -> Result<regex::Regex, String> {
@@ -493,6 +747,8 @@ mod tests {
                 exclude: None,
                 ignore: Vec::new(),
                 max_results: None,
+                search_channel: None,
+                search_id: None,
             }
         }
     }
@@ -847,5 +1103,249 @@ mod tests {
         assert_eq!(anchored.hits.len(), 1);
         assert_eq!(anchored.hits[0].rel_path, "anchored.txt");
         assert_eq!(anchored.hits[0].line, 3);
+    }
+
+    /// Reference answer: every line match of every file, read sequentially
+    /// and sorted, with no walker, threads or pruning involved.
+    fn brute_force(root: &Path, pattern: &str) -> Vec<(String, u32)> {
+        let matcher = regex::Regex::new(pattern).expect("pattern");
+        let mut found = Vec::new();
+        let mut stack = vec![root.to_path_buf()];
+        while let Some(dir) = stack.pop() {
+            for entry in fs::read_dir(&dir).expect("read dir").flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    stack.push(path);
+                    continue;
+                }
+                let rel = path
+                    .strip_prefix(root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .to_string();
+                let text = fs::read_to_string(&path).expect("read");
+                for (index, line) in text.split('\n').enumerate() {
+                    if matcher.is_match(line) {
+                        found.push((rel.clone(), index as u32 + 1));
+                    }
+                }
+            }
+        }
+        found.sort();
+        found
+    }
+
+    fn wide_tree() -> TempTree {
+        let tree = TempTree::new();
+        for dir in 0..12 {
+            for file in 0..25 {
+                let mut body = String::new();
+                for line in 0..12 {
+                    if (dir * 7 + file * 3 + line) % 5 == 0 {
+                        body.push_str(&format!("let needle_{dir}_{file} = {line};\n"));
+                    } else {
+                        body.push_str("filler text without the word\n");
+                    }
+                }
+                tree.write(&format!("d{dir:02}/sub{}/f{file:02}.txt", file % 3), &body);
+            }
+        }
+        tree
+    }
+
+    fn hit_lines(result: &SearchResult) -> Vec<(String, u32)> {
+        result
+            .hits
+            .iter()
+            .map(|hit| (hit.rel_path.clone(), hit.line))
+            .collect()
+    }
+
+    #[test]
+    fn parallel_results_match_a_sequential_scan_and_are_stable() {
+        let tree = wide_tree();
+        let expected = brute_force(&tree.root, "(?i)needle");
+        assert!(
+            expected.len() > 400,
+            "fixture too small: {}",
+            expected.len()
+        );
+
+        let mut options = tree.options("needle");
+        options.max_results = Some(HARD_MAX_RESULTS);
+        let full = run_search(options).expect("search");
+        // More hits than the hard cap: the kept page is the sorted prefix.
+        assert!(full.truncated);
+        assert_eq!(hit_lines(&full), expected[..HARD_MAX_RESULTS].to_vec());
+
+        for limit in [1, 7, 60, 200] {
+            let first = {
+                let mut options = tree.options("needle");
+                options.max_results = Some(limit);
+                run_search(options).expect("search")
+            };
+            assert!(first.truncated);
+            assert_eq!(
+                hit_lines(&first),
+                expected[..limit].to_vec(),
+                "limit {limit}"
+            );
+            for _ in 0..4 {
+                let mut options = tree.options("needle");
+                options.max_results = Some(limit);
+                let again = run_search(options).expect("search");
+                assert_eq!(hit_lines(&again), hit_lines(&first), "limit {limit}");
+                assert!(again.truncated);
+            }
+        }
+
+        // A query whose hits all fit reads every file and is not truncated.
+        let mut options = tree.options("needle_3_");
+        options.max_results = Some(HARD_MAX_RESULTS);
+        let narrow = run_search(options).expect("search");
+        assert!(!narrow.truncated);
+        assert_eq!(narrow.files_scanned, 300);
+        assert_eq!(hit_lines(&narrow), brute_force(&tree.root, "(?i)needle_3_"));
+    }
+
+    #[test]
+    fn exactly_max_results_hits_are_not_truncated() {
+        let tree = TempTree::new();
+        tree.write("a.txt", "hit\nhit\n");
+        tree.write("b/c.txt", "hit\n");
+        let mut options = tree.options("hit");
+        options.max_results = Some(3);
+        let result = run_search(options).expect("search");
+        assert_eq!(result.hits.len(), 3);
+        assert!(!result.truncated);
+    }
+
+    fn on_channel(mut options: SearchOptions, channel: &str, id: u64) -> SearchOptions {
+        options.search_channel = Some(channel.to_string());
+        options.search_id = Some(id);
+        options
+    }
+
+    #[test]
+    fn a_newer_search_on_the_channel_cancels_an_older_one() {
+        let tree = wide_tree();
+        let channel = format!("test-cancel-{}", COUNTER.fetch_add(1, Ordering::SeqCst));
+        // A newer search (id 2) is running on the channel.
+        let newer = CancelToken::register(Some(&channel), Some(2));
+
+        let stale = run_search(on_channel(tree.options("needle"), &channel, 1)).expect("search");
+        assert!(stale.cancelled);
+        assert!(stale.hits.is_empty() && !stale.truncated);
+        assert_eq!(stale.files_scanned, 0);
+
+        // The newest id, another channel and channel-less searches run on.
+        let current = run_search(on_channel(tree.options("needle"), &channel, 3)).expect("search");
+        assert!(!current.cancelled && !current.hits.is_empty());
+        let other =
+            run_search(on_channel(tree.options("needle"), "test-other", 1)).expect("search");
+        assert!(!other.cancelled && !other.hits.is_empty());
+        let plain = run_search(tree.options("needle")).expect("search");
+        assert!(!plain.cancelled && !plain.hits.is_empty());
+
+        // id 3 superseded the held token too.
+        assert!(newer.is_cancelled());
+        drop(newer);
+        // An idle channel is forgotten, so a reloaded page starting at id 1
+        // is not cancelled by the ids of the page before it.
+        assert!(!channels().contains_key(&channel));
+        let fresh = run_search(on_channel(tree.options("needle"), &channel, 1)).expect("search");
+        assert!(!fresh.cancelled);
+    }
+
+    /// Manual timing run over a real folder (not part of the suite):
+    /// LUME_SEARCH_BENCH_DIR=<dir> [LUME_SEARCH_BENCH_OUT=<file.json>]
+    /// cargo test --release bench_search_dir -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn bench_search_dir() {
+        let Ok(dir) = std::env::var("LUME_SEARCH_BENCH_DIR") else {
+            return;
+        };
+        crate::files::scope::register(Path::new(&dir));
+        let symbol = r"(?:^\s*(?:pub(?:\([^)]*\))?\s+|export\s+|default\s+|public\s+|private\s+|protected\s+|static\s+|final\s+|abstract\s+|async\s+)*(?:fn|function|func(?:\s*\([^)]*\))?|class|interface|struct|enum|trait|type|record|def|const|let)\s+([\w$]*?run[\w$]*)\b)|(?:^(#{1,6})\s+(.*run.*)$)";
+        let cases: Vec<(&str, &str, bool, Option<usize>)> = vec![
+            ("rare literal", "zq_lume_absent_needle", false, Some(500)),
+            ("common literal", "the", false, Some(500)),
+            ("medium literal", "async", false, Some(500)),
+            ("symbol regex", symbol, true, Some(160)),
+        ];
+        let extra = std::env::var("LUME_SEARCH_BENCH_QUERY").unwrap_or_default();
+        let mut cases = cases;
+        if !extra.is_empty() {
+            cases = vec![("extra literal", extra.as_str(), false, Some(500))];
+        }
+        let mut dump = Vec::new();
+        for (label, query, regex, max) in cases {
+            let make = || SearchOptions {
+                workspace_path: dir.clone(),
+                query: query.to_string(),
+                regex,
+                case_sensitive: false,
+                whole_word: false,
+                include: None,
+                exclude: None,
+                ignore: vec!["node_modules".to_string(), "target".to_string()],
+                max_results: max,
+                search_channel: None,
+                search_id: None,
+            };
+            let _ = run_search(make()).expect("warm-up");
+            let mut times = Vec::new();
+            let mut last = None;
+            for _ in 0..5 {
+                let started = std::time::Instant::now();
+                let result = run_search(make()).expect("search");
+                times.push(started.elapsed().as_secs_f64() * 1000.0);
+                last = Some(result);
+            }
+            times.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            let result = last.unwrap();
+            println!(
+                "{label:>15}: median {:.1} ms (min {:.1}, max {:.1}) hits {} truncated {} files {}",
+                times[2],
+                times[0],
+                times[4],
+                result.hits.len(),
+                result.truncated,
+                result.files_scanned
+            );
+            dump.push(serde_json::json!({ "label": label, "result": result }));
+        }
+        // Cancellation latency: a full scan superseded 30 ms in.
+        let make = |id| SearchOptions {
+            workspace_path: dir.clone(),
+            query: "zq_lume_absent_needle".to_string(),
+            regex: false,
+            case_sensitive: false,
+            whole_word: false,
+            include: None,
+            exclude: None,
+            ignore: vec!["node_modules".to_string(), "target".to_string()],
+            max_results: None,
+            search_channel: Some("bench".to_string()),
+            search_id: Some(id),
+        };
+        let options = make(1);
+        let worker = std::thread::spawn(move || run_search(options).expect("search"));
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        let superseded = std::time::Instant::now();
+        let newer = CancelToken::register(Some("bench"), Some(2));
+        let stale = worker.join().expect("join");
+        println!(
+            "{:>15}: returned {:.1} ms after the newer id, cancelled {} files {}",
+            "cancel",
+            superseded.elapsed().as_secs_f64() * 1000.0,
+            stale.cancelled,
+            stale.files_scanned
+        );
+        drop(newer);
+        if let Ok(out) = std::env::var("LUME_SEARCH_BENCH_OUT") {
+            fs::write(out, serde_json::to_string_pretty(&dump).unwrap()).unwrap();
+        }
     }
 }

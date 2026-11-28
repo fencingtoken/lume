@@ -2,14 +2,15 @@
 
 /* The drawer's layer slides up inside a fixed, clipping frame from behind the
    status bar (src/app/layout/drawerMotion.ts); no height animation. The frame
-   paints over the viewer while it moves, under the resizer and status bar. */
+   paints over the viewer while it moves, under the resizer and status bar.
+   It lives in .app-column, right of the rail, so it needs no rail inset. */
 .app-terminal {
   position: relative;
   z-index: 15;
   flex: 0 0 auto;
   min-height: 0;
   overflow: hidden;
-  padding: 0 var(--shell-gutter) var(--shell-gutter) var(--rail-w);
+  padding: 0 var(--shell-gutter) var(--shell-gutter) 0;
 }
 
 /* The moving part: carries the drawer's surface so the frame stays clear. */
@@ -156,27 +157,51 @@
   color: var(--text);
 }
 
+/* 24px hit target (the compact status bar is 24px tall) with the 18px pill
+   painted by ::before, so clickable items are easy to hit while looking as
+   they did. isolation keeps the pill behind the label. */
 .statusbar__item {
+  position: relative;
+  isolation: isolate;
   display: flex;
   align-items: center;
   gap: 4px;
-  height: 18px;
+  height: 24px;
   padding: 0 6px;
-  border-radius: 4px;
   color: var(--text-2);
   white-space: nowrap;
   min-width: 0;
-  transition: background var(--motion-fast) var(--motion-ease-standard), color var(--motion-fast) var(--motion-ease-standard);
+  transition: color var(--motion-fast) var(--motion-ease-standard);
+}
+
+.statusbar__item::before {
+  content: "";
+  position: absolute;
+  inset: 3px 0;
+  z-index: -1;
+  border-radius: 4px;
+  background: transparent;
+  transition: background var(--motion-fast) var(--motion-ease-standard);
 }
 
 .statusbar__button:hover,
 .statusbar__branch:hover {
-  background: var(--surface-2);
   color: var(--text);
 }
 
-.statusbar__readonly.statusbar__editable {
+.statusbar__button:hover::before,
+.statusbar__branch:hover::before {
+  background: var(--surface-2);
+}
+
+.statusbar__path.is-copied {
   color: var(--text-2);
+}
+
+.statusbar__copied {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 
 .statusbar__unsaved {
@@ -186,6 +211,8 @@
   color: var(--accent);
 }
 
+/* Quiet by default, like the other items; .is-notice (unsaved edits, or a
+   text file that cannot be edited here) brings back the accent pill. */
 .statusbar__readonly {
   display: flex;
   align-items: center;
@@ -194,6 +221,10 @@
   padding: 0 6px;
   margin-right: 3px;
   border-radius: 4px;
+  color: var(--text-3);
+}
+
+.statusbar__readonly.is-notice {
   background: var(--accent-soft);
   color: var(--accent);
   font-weight: 550;

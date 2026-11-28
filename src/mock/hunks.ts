@@ -130,6 +130,23 @@ function indexToWorktree(line: number, unstaged: RawHunk[]): number {
   return Math.max(1, line + shift);
 }
 
+/**
+ * Lines added / removed between two texts (git_status line counts). Null past
+ * the LCS table size the small fixtures never reach.
+ */
+export function mockLineCounts(before: string, after: string): { additions: number; deletions: number } | null {
+  const a = splitLines(before);
+  const b = splitLines(after);
+  if (a.length * b.length > 1_000_000) return null;
+  let additions = 0;
+  let deletions = 0;
+  for (const op of diffLines(a, b)) {
+    if (op.kind === "+") additions += 1;
+    else if (op.kind === "-") deletions += 1;
+  }
+  return { additions, deletions };
+}
+
 export function mockWorktreeHunks(key: string, head: string, worktree: string): GitHunkSet {
   const index = mockIndex.get(key) ?? head;
   const unstagedRaw = hunksOf(index, worktree);

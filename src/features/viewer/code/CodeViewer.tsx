@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { EditorSelection, EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import clsx from "clsx";
@@ -10,7 +10,6 @@ import { useAppStore } from "@/store/appStore";
 import { Menu } from "@/ui/Menu";
 import { useDraftPersistence, useFileSave } from "./useFileSave";
 import { viewerMenuItems } from "./contextMenu";
-import { goBack, goForward } from "@/features/navigation/navigation";
 import { JsonTree } from "./json/JsonTreeView";
 import { DataTableView } from "./table/DataTableView";
 import { parseTabularText, tabularFlavorForPath } from "./table/tableData";
@@ -548,16 +547,8 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
     updateSettings({ wordWrap: !settingsRef.current.wordWrap });
   }, [updateSettings]);
 
-  // Mouse back / forward buttons (3 / 4) inside the viewer, as in VS Code.
-  const handleNavigationButtons = useCallback((event: ReactMouseEvent) => {
-    if (event.button === 3) {
-      event.preventDefault();
-      goBack();
-    } else if (event.button === 4) {
-      event.preventDefault();
-      goForward();
-    }
-  }, []);
+  // Mouse back / forward buttons are handled once for the whole window
+  // (installMouseNavigation in @/features/navigation/navigation).
 
   const copyRelativePath = useCallback(() => {
     if (tab.target.kind === "file" || tab.target.kind === "file-rev") void copyText(tab.target.relPath);
@@ -611,7 +602,6 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
       className="code-root"
       style={fontStyle}
       data-notice={hasNotice ? "true" : "false"}
-      onMouseUp={handleNavigationButtons}
       onPointerMove={toolbarReveal.onPointerMove}
       onPointerLeave={toolbarReveal.onPointerLeave}
     >

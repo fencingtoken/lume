@@ -47,6 +47,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   outlineWidth: 248,
   ignorePatterns: DEFAULT_IGNORE_PATTERNS,
   showIgnored: false,
+  explorerAutoReveal: true,
   reduceMotion: false,
   terminalHeight: 260,
   materialOpacity: 0.82,

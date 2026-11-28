@@ -436,6 +436,15 @@
   padding: 0 10px;
 }
 
+/* Back / forward sit just left of the search field. */
+.titlebar__nav {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  flex: 0 0 auto;
+  margin-right: 6px;
+}
+
 .titlebar__search {
   display: flex;
   align-items: center;

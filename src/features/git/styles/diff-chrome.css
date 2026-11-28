@@ -19,11 +19,18 @@
 }
 
 /* The toolbar sheds text before the file path does: secondary labels go
-   icon-only first, then the review button keeps only its arrow. Names stay
-   in aria-label / title. */
+   icon-only first. Names stay in aria-label / title. */
 @container diff-root (max-width: 1180px) {
   .diff-ws-toggle > span,
   .diff-head__actions .lm-segmented__item > span {
+    display: none;
+  }
+}
+
+/* "Viewed, next" keeps its words: an icon-only accent button reads as a
+   lit toggle. The narrow toolbar wraps to its own row instead. */
+@container diff-root (max-width: 860px) {
+  .diff-file-nav__label {
     display: none;
   }
 }
@@ -44,7 +51,9 @@
   display: flex;
   align-items: center;
   gap: 9px;
-  flex: 1;
+  /* The basis keeps room for the name and the file actions: in a narrow
+     pane the toolbar wraps to its own row instead of squeezing them. */
+  flex: 1 1 240px;
   min-width: 0;
 }
 
@@ -56,6 +65,9 @@
 }
 
 .diff-head__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: var(--fs-13);
   line-height: calc(2 * var(--fs-13) - 8px);
   font-weight: 600;
@@ -162,7 +174,26 @@
   margin-left: auto;
 }
 
-/* Previous/next change control shared by the diff and commit toolbars. */
+/* Stage / unstage / discard act on the file, so they sit with its name;
+   the right side keeps navigation and view switches. */
+.diff-head__file-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+  margin-left: 2px;
+}
+
+.diff-head__sep {
+  flex: 0 0 auto;
+  width: 1px;
+  height: 16px;
+  background: var(--border);
+}
+
+/* Previous/next change control shared by the diff and commit toolbars; the
+   diff tab's previous/next file stepper uses the same pill. */
+.diff-file-nav,
 .diff-nav {
   flex: 0 0 auto;
   display: inline-flex;
@@ -186,6 +217,14 @@
   white-space: nowrap;
 }
 
+.diff-file-nav__label {
+  padding: 0 3px;
+  color: var(--text-3);
+  font-size: var(--fs-11);
+  line-height: calc(2 * var(--fs-11) - 6px);
+  white-space: nowrap;
+}
+
 /* Keep the mode switch on one line even in the narrow commit diff toolbar. */
 .diff-head__actions .lm-segmented,
 .commit-diff__actions .lm-segmented {
@@ -194,7 +233,17 @@
 
 .diff-head__actions .lm-segmented__item,
 .commit-diff__actions .lm-segmented__item {
+  position: relative;
   white-space: nowrap;
+}
+
+/* The small mode items are 20px tall; the pill's 2px padding becomes part
+   of their hit area so every toolbar target is at least 24px high. */
+.diff-head__actions .lm-segmented__item::after,
+.commit-diff__actions .lm-segmented__item::after {
+  content: "";
+  position: absolute;
+  inset: -2px -1px;
 }
 
 .diff-head__actions .is-busy svg,

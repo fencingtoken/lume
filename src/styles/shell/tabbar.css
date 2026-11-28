@@ -261,6 +261,18 @@
   color: var(--text);
 }
 
+/* 24px hit target around the 18px glyph box: the visual size and the tab's
+   layout stay as they were (the tab is 28px tall, so the area fits). */
+.tabbar__close {
+  position: relative;
+}
+
+.tabbar__close::before {
+  content: "";
+  position: absolute;
+  inset: -3px;
+}
+
 .tabbar__placeholder {
   flex: 1;
 }

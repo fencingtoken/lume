@@ -13,6 +13,10 @@ test("default settings sit inside the ranges the store accepts", () => {
   assert.equal(DEFAULT_SETTINGS.ignorePatterns, DEFAULT_IGNORE_PATTERNS);
 });
 
+test("the file tree follows the active file by default (VS Code explorer.autoReveal)", () => {
+  assert.equal(DEFAULT_SETTINGS.explorerAutoReveal, true);
+});
+
 test("the ignore list has no duplicates and the session starts empty", () => {
   assert.equal(new Set(DEFAULT_IGNORE_PATTERNS).size, DEFAULT_IGNORE_PATTERNS.length);
   assert.deepEqual(DEFAULT_SESSION.tabs, []);

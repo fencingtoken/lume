@@ -1,6 +1,8 @@
 // macOS app habits (audit: /tmp/app-habits/audit.md) — browser mock coverage.
 //
 // Covers the tab history (⇧⌘T with cursor and scroll, repeatable), ⌘1…⌘9,
+// ⌘W confirming unsaved edits, Close Tabs to the Right, the tree following the
+// active file and Reveal in File Tree,
 // ⌃Tab most-recently-used order, focus after close, quick-open ":line" and
 // "@symbol" targets, ⇧⌘F seeding the search field from the selection, F4
 // result stepping, the file tree keys (Enter/F2 rename, ⌘↓ open, ⌘⌫ trash,
@@ -248,6 +250,132 @@ await suite("tab-history", async () => {
       const now = await editorOf(page);
       if (!now || now.line !== again.line) throw new Error("second reopen cursor " + JSON.stringify(now));
     });
+  });
+
+  await step("⌘W on a tab with unsaved edits asks first; cancel keeps it", async () => {
+    await reset(page);
+    await openPermanent(page, MAIN);
+    await page.locator(".cm-editor").first().waitFor();
+    await setCursor(page, 1, 1);
+    await page.keyboard.type("// app-habits-dirty ");
+    await until(async () => {
+      const dirty = await appStore(page, "return Boolean(s.tabs.find((t) => t.id === a)?.dirty)", tabId(MAIN));
+      if (!dirty) throw new Error("tab not dirty yet");
+    });
+    let message = null;
+    page.once("dialog", (dialog) => {
+      message = dialog.message();
+      void dialog.dismiss();
+    });
+    // The keyboard path (not the close button): the editor holds focus.
+    await page.keyboard.press("Meta+w");
+    await until(async () => {
+      if (message === null) throw new Error("⌘W closed a dirty tab without asking");
+    });
+    if (!message.includes("main.rs")) throw new Error("confirmation does not name the file: " + message);
+    // The cancel is settled once the page has handled the dismissed dialog.
+    await frames(page);
+    if ((await tab(page, MAIN).count()) !== 1) throw new Error("tab closed despite the cancel");
+    page.once("dialog", (dialog) => void dialog.accept());
+    await page.keyboard.press("Meta+w");
+    await tab(page, MAIN).waitFor({ state: "detached" });
+  });
+
+  await step("Close Tabs to the Right keeps the tab and everything left of it", async () => {
+    await reset(page);
+    await openPermanent(page, MAIN);
+    await openPermanent(page, ARCH);
+    await activate(page, ARCH);
+    await tab(page, MAIN).click({ button: "right" });
+    const item = page.locator(".lm-menu__item", { hasText: "Close tabs to the right" });
+    await item.waitFor();
+    await item.click();
+    await until(async () => {
+      const ids = await appStore(page, "return s.tabs.map((t) => t.id)");
+      if (ids.join() !== [tabId(README), tabId(MAIN)].join()) throw new Error("tabs=" + ids.join());
+    });
+    // The active tab was closed: the tab the menu was opened on takes over.
+    await expectActive(page, MAIN, "after close right");
+    // The last tab has nothing to its right.
+    await tab(page, MAIN).click({ button: "right" });
+    const last = page.locator(".lm-menu__item", { hasText: "Close tabs to the right" });
+    await last.waitFor();
+    if (!(await last.isDisabled())) throw new Error("close right is enabled on the last tab");
+    await page.keyboard.press("Escape");
+  });
+
+  await step("the file tree follows the active file and Reveal in File Tree finds it", async () => {
+    const NESTED = "docs/guide/getting-started.md";
+    await reset(page);
+    await appStore(page, "s.setExpanded(s.activeWorkspaceId, [])");
+    await row(page, "docs/guide").waitFor({ state: "detached" });
+    // Quick open a file inside collapsed folders: its folders open, its row is
+    // selected and on screen, and the editor keeps the focus.
+    await page.keyboard.press("Meta+p");
+    await page.locator(".quickopen-input").fill("getting-started");
+    await page.locator(".quickopen-item", { hasText: "getting-started.md" }).first().click();
+    await expectActive(page, NESTED, "quick open");
+    const selected = page.locator('.explorer-row[data-rel="' + NESTED + '"][aria-selected="true"]');
+    await selected.waitFor();
+    await until(async () => {
+      const inView = await selected.evaluate((el) => {
+        const box = el.getBoundingClientRect();
+        const tree = el.closest(".explorer-tree").getBoundingClientRect();
+        return box.top >= tree.top - 1 && box.bottom <= tree.bottom + 1;
+      });
+      if (!inView) throw new Error("revealed row is off screen");
+    });
+    if ((await page.locator(".explorer-tree.is-keyboard").count()) !== 0) {
+      throw new Error("following the active file painted the keyboard focus ring");
+    }
+    const focusInTree = await page.evaluate(() => Boolean(document.activeElement?.closest(".explorer-tree")));
+    if (focusInTree) throw new Error("following the active file stole the focus");
+
+    // Collapse again: nothing re-expands by itself, the explicit command does.
+    await appStore(page, "s.setExpanded(s.activeWorkspaceId, [])");
+    await row(page, NESTED).waitFor({ state: "detached" });
+    await tab(page, NESTED).click({ button: "right" });
+    await page.locator(".lm-menu__item", { hasText: "Reveal in file tree" }).click();
+    await selected.waitFor();
+    await page.locator(".explorer-row.is-focused[data-rel=\"" + NESTED + "\"]").waitFor();
+    await page.locator(".explorer-tree.is-keyboard").waitFor();
+
+    // Clicking a file opens it, and the follow request for that row (already
+    // listed) is used up at once: toggling a folder next keeps the cursor on
+    // the folder instead of pulling it back to the file (Cmd+V target).
+    await row(page, README).click();
+    await expectActive(page, README, "tree click");
+    await row(page, "docs").click();
+    await until(async () => {
+      const focused = await page.locator(".explorer-row.is-focused").first().getAttribute("data-rel");
+      if (focused !== "docs") throw new Error("tree cursor moved to " + focused + " after a folder toggle");
+    });
+  });
+
+  await step("with Reveal the Active File off, switching files leaves the tree as it was", async () => {
+    const NESTED = "docs/guide/getting-started.md";
+    await reset(page);
+    await appStore(page, "s.updateSettings({ explorerAutoReveal: false })");
+    await appStore(page, "s.setExpanded(s.activeWorkspaceId, [])");
+    await row(page, "docs/guide").waitFor({ state: "detached" });
+    const before = await appStore(page, "return JSON.stringify(s.expanded)");
+    await page.keyboard.press("Meta+p");
+    await page.locator(".quickopen-input").fill("getting-started");
+    await page.locator(".quickopen-item", { hasText: "getting-started.md" }).first().click();
+    await expectActive(page, NESTED, "quick open");
+    // Switch tabs too: neither path may expand anything.
+    await activate(page, README);
+    await activate(page, NESTED);
+    await page.locator(".md-toolbar").first().waitFor();
+    await quiet(page, { idleMs: 150 });
+    const after = await appStore(page, "return JSON.stringify(s.expanded)");
+    if (after !== before) throw new Error("tree expansion changed with the switch off: " + before + " -> " + after);
+    if ((await row(page, NESTED).count()) !== 0) throw new Error("the file row was revealed with the switch off");
+    // The explicit command is not affected by the switch.
+    await tab(page, NESTED).click({ button: "right" });
+    await page.locator(".lm-menu__item", { hasText: "Reveal in file tree" }).click();
+    await page.locator('.explorer-row[data-rel="' + NESTED + '"][aria-selected="true"]').waitFor();
+    await appStore(page, "s.updateSettings({ explorerAutoReveal: true })");
   });
 
   done();
@@ -500,6 +628,103 @@ await suite("session-view", async () => {
       if ((await page.locator(".cm-foldPlaceholder").count()) === 0) throw new Error("folds not restored");
       const now = await editorOf(page);
       if (!now || Math.abs(now.scrollTop - 90) > 2) throw new Error("scroll " + JSON.stringify(now));
+    });
+  });
+
+  done();
+  await browser.close();
+});
+
+// Shell chrome (UX walkthrough): each panel toggle on its own side, back /
+// forward in the title bar, mouse side buttons handled once per press, and a
+// status bar that describes what is on screen.
+await suite("shell-chrome", async () => {
+  const { step, watch, done } = (await import("./harness.mjs")).createRunner();
+  const browser = await getBrowser();
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, permissions: clipboardPermissions });
+  const page = watch(await context.newPage());
+  const navState = () =>
+    page.evaluate(() => [...document.querySelectorAll(".titlebar [data-nav]")].map((b) => b.getAttribute("aria-disabled")));
+  const backStack = () =>
+    page.evaluate(async (atlas) => {
+      const { navigationHistory } = await window.__lumeE2e.module("navigationHistory");
+      const stacks = navigationHistory.getState().stacks[atlas];
+      return stacks ? { back: stacks.back.length, forward: stacks.forward.length } : { back: 0, forward: 0 };
+    }, ATLAS);
+
+  await step("panel toggles sit on their panel's side; theme and settings are not repeated", async () => {
+    await reset(page);
+    const sidebar = await page.locator('.titlebar [data-panel-toggle="sidebar"]').boundingBox();
+    const outline = await page.locator('.titlebar [data-panel-toggle="outline"]').boundingBox();
+    if (!sidebar || sidebar.x > 400) throw new Error("sidebar toggle not at the left: " + JSON.stringify(sidebar));
+    if (!outline || outline.x < 1000) throw new Error("outline toggle not at the right: " + JSON.stringify(outline));
+    const labels = await page.evaluate(() => [...document.querySelectorAll(".titlebar button")].map((b) => b.getAttribute("aria-label")));
+    for (const gone of ["Settings", "Switch theme"]) {
+      if (labels.includes(gone)) throw new Error("title bar still has " + gone + ": " + labels.join(", "));
+    }
+    if ((await page.locator('.activity-rail button[aria-label="Toggle outline"]').count()) !== 0) {
+      throw new Error("outline toggle still in the rail");
+    }
+    // Same shortcuts as before.
+    const before = await appStore(page, "return s.sidebarOpen");
+    await page.locator('.titlebar [data-panel-toggle="sidebar"]').click();
+    await until(async () => {
+      if ((await appStore(page, "return s.sidebarOpen")) === before) throw new Error("sidebar toggle did nothing");
+    });
+  });
+
+  await step("back / forward buttons follow the history; a mouse side button steps once", async () => {
+    await reset(page);
+    // The history is runtime-only and outlives an in-page reset: start empty.
+    await page.evaluate(async () => {
+      const { navigationHistory } = await window.__lumeE2e.module("navigationHistory");
+      navigationHistory.setState({ stacks: {} });
+    });
+    if (JSON.stringify(await navState()) !== '["true","true"]') throw new Error("history buttons enabled with no history: " + (await navState()));
+    await openPermanent(page, MAIN);
+    await page.locator(".cm-editor").first().waitFor();
+    await page.evaluate(async (atlas) => {
+      const { navigationHistory } = await window.__lumeE2e.module("navigationHistory");
+      navigationHistory.getState().record({ workspaceId: atlas, path: atlas + "/README.md" });
+      navigationHistory.getState().record({ workspaceId: atlas, path: atlas + "/docs/architecture.md" });
+    }, ATLAS);
+    await until(async () => {
+      if (JSON.stringify(await navState()) !== '["false","true"]') throw new Error("back not enabled: " + (await navState()));
+    });
+    // Over the code viewer, which used to handle the button itself too.
+    const prevented = await page.evaluate(() => {
+      const target = document.querySelector(".cm-content");
+      const up = new MouseEvent("mouseup", { button: 3, bubbles: true, cancelable: true });
+      target.dispatchEvent(up);
+      const aux = new MouseEvent("auxclick", { button: 3, bubbles: true, cancelable: true });
+      target.dispatchEvent(aux);
+      return up.defaultPrevented && aux.defaultPrevented;
+    });
+    if (!prevented) throw new Error("side button not cancelled");
+    await expectActive(page, ARCH, "mouse back");
+    const stacks = await backStack();
+    if (stacks.back !== 1 || stacks.forward !== 1) throw new Error("one press stepped more than once: " + JSON.stringify(stacks));
+    await page.locator('.titlebar [data-nav="forward"]').click();
+    await expectActive(page, MAIN, "forward button");
+  });
+
+  await step("status bar: no read-only chip on the welcome page; the path copies on click", async () => {
+    await reset(page);
+    await openPermanent(page, README);
+    await page.locator(".statusbar__readonly").waitFor();
+    await page.locator(".statusbar__path").click();
+    await until(async () => {
+      const text = await page.evaluate(() => navigator.clipboard.readText());
+      if (text !== ATLAS + "/" + README) throw new Error("clipboard=" + JSON.stringify(text));
+      if ((await page.locator('.statusbar__path[data-copied="true"]').count()) !== 1) throw new Error("no copy feedback");
+    });
+    const hit = await page.locator(".statusbar__path").boundingBox();
+    if (!hit || hit.height < 24) throw new Error("status bar hit area " + JSON.stringify(hit));
+    await appStore(page, "s.setWelcomeOpen(true)");
+    await page.locator(".welcome-screen").waitFor();
+    await until(async () => {
+      if ((await page.locator(".statusbar__readonly").count()) !== 0) throw new Error("read-only chip on the welcome page");
+      if ((await page.locator(".statusbar__path").count()) !== 0) throw new Error("file path on the welcome page");
     });
   });
 

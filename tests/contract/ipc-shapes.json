@@ -1,0 +1,565 @@
+{
+  "fs_copy": {
+    "fields": {
+      "$": "object",
+      "$.hidden": "boolean",
+      "$.isSymlink": "boolean",
+      "$.kind": "string",
+      "$.name": "string",
+      "$.path": "string",
+      "$.relPath": "string",
+      "$.size": "number"
+    },
+    "optional": [],
+    "maps": []
+  },
+  "fs_create": {
+    "fields": {
+      "$": "object",
+      "$.hidden": "boolean",
+      "$.isSymlink": "boolean",
+      "$.kind": "string",
+      "$.name": "string",
+      "$.path": "string",
+      "$.relPath": "string",
+      "$.size": "number"
+    },
+    "optional": [],
+    "maps": []
+  },
+  "fs_file_index": {
+    "fields": {
+      "$": "array",
+      "$[]": "string"
+    },
+    "optional": [],
+    "maps": []
+  },
+  "fs_list_dir": {
+    "fields": {
+      "$": "array",
+      "$[]": "object",
+      "$[].hidden": "boolean",
+      "$[].isSymlink": "boolean",
+      "$[].kind": "string",
+      "$[].name": "string",
+      "$[].path": "string",
+      "$[].relPath": "string",
+      "$[].size": "number"
+    },
+    "optional": [],
+    "maps": []
+  },
+  "fs_read_file": {
+    "fields": {
+      "$": "object",
+      "$.content": "string",
+      "$.encoding": "string",
+      "$.eol": "string",
+      "$.kind": "string",
+      "$.lines": "number",
+      "$.mtime": "number",
+      "$.name": "string",
+      "$.path": "string",
+      "$.relPath": "string",
+      "$.size": "number",
+      "$.truncated": "boolean"
+    },
+    "optional": [],
+    "maps": []
+  },
+  "fs_rename": {
+    "fields": {
+      "$": "object",
+      "$.hidden": "boolean",
+      "$.isSymlink": "boolean",
+      "$.kind": "string",
+      "$.name": "string",
+      "$.path": "string",
+      "$.relPath": "string",
+      "$.size": "number"
+    },
+    "optional": [],
+    "maps": []
+  },
+  "fs_stat": {
+    "fields": {
+      "$": "array",
+      "$[]": "object",
+      "$[].mtime": "number",
+      "$[].path": "string",
+      "$[].size": "number"
+    },
+    "optional": [],
+    "maps": []
+  },
+  "fs_write": {
+    "fields": {
+      "$": "object",
+      "$.mtime": "number",
+      "$.path": "string",
+      "$.size": "number"
+    },
+    "optional": [],
+    "maps": []
+  },
+  "git_blame": {
+    "fields": {
+      "$": "object",
+      "$.commits": "map",
+      "$.commits{}": "object",
+      "$.commits{}.author": "string",
+      "$.commits{}.authorEmail": "string",
+      "$.commits{}.isBoundary": "boolean",
+      "$.commits{}.message": "string",
+      "$.commits{}.oid": "string",
+      "$.commits{}.parents": "array",
+      "$.commits{}.parents[]": "string",
+      "$.commits{}.shortOid": "string",
+      "$.commits{}.summary": "string",
+      "$.commits{}.time": "number",
+      "$.hunks": "array",
+      "$.hunks[]": "object",
+      "$.hunks[].commit": "string",
+      "$.hunks[].endLine": "number",
+      "$.hunks[].origPath": "string",
+      "$.hunks[].origStartLine": "number",
+      "$.hunks[].startLine": "number",
+      "$.lineCount": "number",
+      "$.partial": "boolean",
+      "$.relPath": "string",
+      "$.rev": "string",
+      "$.state": "string"
+    },
+    "optional": [],
+    "maps": [
+      "$.commits"
+    ]
+  },
+  "git_branches": {
+    "fields": {
+      "$": "object",
+      "$.branches": "array",
+      "$.branches[]": "object",
+      "$.branches[].ahead": "number",
+      "$.branches[].behind": "number",
+      "$.branches[].fullName": "string",
+      "$.branches[].isCurrent": "boolean",
+      "$.branches[].isRemote": "boolean",
+      "$.branches[].lastCommitTime": "number",
+      "$.branches[].name": "string",
+      "$.branches[].upstream": "string",
+      "$.current": "string",
+      "$.remoteCount": "number"
+    },
+    "optional": [],
+    "maps": []
+  },
+  "git_checkout": {
+    "fields": {
+      "$": "object",
+      "$.branch": "string"
+    },
+    "optional": [],
+    "maps": []
+  },
+  "git_commit": {
+    "fields": {
+      "$": "object",
+      "$.id": "string",
+      "$.shortId": "string",
+      "$.summary": "string"
+    },
+    "optional": [],
+    "maps": []
+  },
+  "git_commit_detail": {
+    "fields": {
+      "$": "object",
+      "$.commit": "object",
+      "$.commit.author": "string",
+      "$.commit.body": "string",
+      "$.commit.email": "string",
+      "$.commit.id": "string",
+      "$.commit.localOnly": "boolean",
+      "$.commit.parents": "array",
+      "$.commit.parents[]": "string",
+      "$.commit.refs": "array",
+      "$.commit.refs[]": "object",
+      "$.commit.refs[].isHead": "boolean",
+      "$.commit.refs[].kind": "string",
+      "$.commit.refs[].name": "string",
+      "$.commit.shortId": "string",
+      "$.commit.summary": "string",
+      "$.commit.time": "number",
+      "$.files": "array",
+      "$.files[]": "object",
+      "$.files[].additions": "number",
+      "$.files[].binary": "boolean",
+      "$.files[].deletions": "number",
+      "$.files[].oldPath": "string",
+      "$.files[].path": "string",
+      "$.files[].status": "string"
+    },
+    "optional": [],
+    "maps": []
+  },
+  "git_commit_diff": {
+    "fields": {
+      "$": "object",
+      "$.binary": "boolean",
+      "$.modified": "string",
+      "$.modifiedImage": "string",
+      "$.oldPath": "string",
+      "$.original": "string",
+      "$.originalImage": "string",
+      "$.path": "string",
+      "$.status": "string"
+    },
+    "optional": [
+      "$.originalImage",
+      "$.modifiedImage"
+    ],
+    "maps": []
+  },
+  "git_diff_range": {
+    "fields": {
+      "$": "object",
+      "$.additions": "number",
+      "$.ahead": "number",
+      "$.base": "object",
+      "$.base.id": "string",
+      "$.base.rev": "string",
+      "$.base.shortId": "string",
+      "$.base.summary": "string",
+      "$.base.worktree": "boolean",
+      "$.behind": "number",
+      "$.deletions": "number",
+      "$.files": "array",
+      "$.files[]": "object",
+      "$.files[].additions": "number",
+      "$.files[].binary": "boolean",
+      "$.files[].deletions": "number",
+      "$.files[].oldPath": "string",
+      "$.files[].path": "string",
+      "$.files[].status": "string",
+      "$.head": "object",
+      "$.head.id": "string",
+      "$.head.rev": "string",
+      "$.head.shortId": "string",
+      "$.head.summary": "string",
+      "$.head.worktree": "boolean",
+      "$.mergeBase": "string",
+      "$.mode": "string",
+      "$.totalFiles": "number",
+      "$.truncated": "boolean"
+    },
+    "optional": [],
+    "maps": []
+  },
+  "git_diff_range_file": {
+    "fields": {
+      "$": "object",
+      "$.binary": "boolean",
+      "$.modified": "string",
+      "$.modifiedImage": "string",
+      "$.oldPath": "string",
+      "$.original": "string",
+      "$.originalImage": "string",
+      "$.path": "string",
+      "$.status": "string"
+    },
+    "optional": [
+      "$.originalImage",
+      "$.modifiedImage"
+    ],
+    "maps": []
+  },
+  "git_discard": {
+    "fields": {
+      "$": "number"
+    },
+    "optional": [],
+    "maps": []
+  },
+  "git_file_at": {
+    "fields": {
+      "$": "object",
+      "$.parentId": "string",
+      "$.parentPath": "string",
+      "$.relPath": "string",
+      "$.rev": "string",
+      "$.shortRev": "string",
+      "$.state": "string",
+      "$.text": "string",
+      "$.truncated": "boolean"
+    },
+    "optional": [],
+    "maps": []
+  },
+  "git_file_history": {
+    "fields": {
+      "$": "array",
+      "$[]": "object",
+      "$[].author": "string",
+      "$[].body": "string",
+      "$[].email": "string",
+      "$[].id": "string",
+      "$[].localOnly": "boolean",
+      "$[].parents": "array",
+      "$[].parents[]": "string",
+      "$[].refs": "array",
+      "$[].refs[]": "object",
+      "$[].refs[].isHead": "boolean",
+      "$[].refs[].kind": "string",
+      "$[].refs[].name": "string",
+      "$[].shortId": "string",
+      "$[].summary": "string",
+      "$[].time": "number"
+    },
+    "optional": [],
+    "maps": []
+  },
+  "git_head_text": {
+    "fields": {
+      "$": "object",
+      "$.head": "string",
+      "$.state": "string",
+      "$.text": "string"
+    },
+    "optional": [],
+    "maps": []
+  },
+  "git_info": {
+    "fields": {
+      "$": "object",
+      "$.ahead": "number",
+      "$.behind": "number",
+      "$.branch": "string",
+      "$.dirty": "boolean",
+      "$.head": "string",
+      "$.headShort": "string",
+      "$.remote": "string",
+      "$.root": "string",
+      "$.upstream": "string"
+    },
+    "optional": [],
+    "maps": []
+  },
+  "git_line_before": {
+    "fields": {
+      "$": "object",
+      "$.exact": "boolean",
+      "$.line": "number",
+      "$.parentId": "string",
+      "$.parentShortId": "string",
+      "$.relPath": "string",
+      "$.state": "string"
+    },
+    "optional": [],
+    "maps": []
+  },
+  "git_log": {
+    "fields": {
+      "$": "array",
+      "$[]": "object",
+      "$[].author": "string",
+      "$[].body": "string",
+      "$[].email": "string",
+      "$[].id": "string",
+      "$[].localOnly": "boolean",
+      "$[].parents": "array",
+      "$[].parents[]": "string",
+      "$[].refs": "array",
+      "$[].refs[]": "object",
+      "$[].refs[].isHead": "boolean",
+      "$[].refs[].kind": "string",
+      "$[].refs[].name": "string",
+      "$[].shortId": "string",
+      "$[].summary": "string",
+      "$[].time": "number"
+    },
+    "optional": [],
+    "maps": []
+  },
+  "git_stage": {
+    "fields": {
+      "$": "number"
+    },
+    "optional": [],
+    "maps": []
+  },
+  "git_status": {
+    "fields": {
+      "$": "array",
+      "$[]": "object",
+      "$[].additions": "number",
+      "$[].deletions": "number",
+      "$[].path": "string",
+      "$[].relPath": "string",
+      "$[].staged": "boolean",
+      "$[].status": "string"
+    },
+    "optional": [
+      "$[].additions",
+      "$[].deletions"
+    ],
+    "maps": []
+  },
+  "git_status_and_info": {
+    "fields": {
+      "$": "object",
+      "$.info": "object",
+      "$.info.ahead": "number",
+      "$.info.behind": "number",
+      "$.info.branch": "string",
+      "$.info.dirty": "boolean",
+      "$.info.head": "string",
+      "$.info.headShort": "string",
+      "$.info.remote": "string",
+      "$.info.root": "string",
+      "$.info.upstream": "string",
+      "$.status": "array",
+      "$.status[]": "object",
+      "$.status[].additions": "number",
+      "$.status[].deletions": "number",
+      "$.status[].path": "string",
+      "$.status[].relPath": "string",
+      "$.status[].staged": "boolean",
+      "$.status[].status": "string"
+    },
+    "optional": [
+      "$.status[].additions",
+      "$.status[].deletions"
+    ],
+    "maps": []
+  },
+  "git_unstage": {
+    "fields": {
+      "$": "number"
+    },
+    "optional": [],
+    "maps": []
+  },
+  "git_worktree_diff": {
+    "fields": {
+      "$": "object",
+      "$.binary": "boolean",
+      "$.modified": "string",
+      "$.modifiedImage": "string",
+      "$.oldPath": "string",
+      "$.original": "string",
+      "$.originalImage": "string",
+      "$.path": "string",
+      "$.status": "string"
+    },
+    "optional": [
+      "$.originalImage",
+      "$.modifiedImage"
+    ],
+    "maps": []
+  },
+  "git_worktree_hunks": {
+    "fields": {
+      "$": "object",
+      "$.staged": "array",
+      "$.staged[]": "object",
+      "$.staged[].anchorLine": "number",
+      "$.staged[].body": "string",
+      "$.staged[].header": "string",
+      "$.staged[].id": "string",
+      "$.staged[].newLines": "number",
+      "$.staged[].newStart": "number",
+      "$.staged[].oldLines": "number",
+      "$.staged[].oldStart": "number",
+      "$.staged[].side": "string",
+      "$.unstaged": "array",
+      "$.unstaged[]": "object",
+      "$.unstaged[].anchorLine": "number",
+      "$.unstaged[].body": "string",
+      "$.unstaged[].header": "string",
+      "$.unstaged[].id": "string",
+      "$.unstaged[].newLines": "number",
+      "$.unstaged[].newStart": "number",
+      "$.unstaged[].oldLines": "number",
+      "$.unstaged[].oldStart": "number",
+      "$.unstaged[].side": "string",
+      "$.unsupported": "string"
+    },
+    "optional": [],
+    "maps": []
+  },
+  "md_asset_import": {
+    "fields": {
+      "$": "object",
+      "$.created": "boolean",
+      "$.path": "string",
+      "$.relative": "string"
+    },
+    "optional": [],
+    "maps": []
+  },
+  "md_asset_write": {
+    "fields": {
+      "$": "object",
+      "$.created": "boolean",
+      "$.path": "string",
+      "$.relative": "string"
+    },
+    "optional": [],
+    "maps": []
+  },
+  "search_text": {
+    "fields": {
+      "$": "object",
+      "$.cancelled": "boolean",
+      "$.filesScanned": "number",
+      "$.hits": "array",
+      "$.hits[]": "object",
+      "$.hits[].column": "number",
+      "$.hits[].line": "number",
+      "$.hits[].matchEnd": "number",
+      "$.hits[].matchStart": "number",
+      "$.hits[].path": "string",
+      "$.hits[].preview": "string",
+      "$.hits[].relPath": "string",
+      "$.truncated": "boolean"
+    },
+    "optional": [],
+    "maps": []
+  },
+  "terminal_create": {
+    "fields": {
+      "$": "object",
+      "$.cols": "number",
+      "$.cwd": "string",
+      "$.id": "string",
+      "$.rows": "number",
+      "$.shell": "string"
+    },
+    "optional": [],
+    "maps": []
+  },
+  "terminal_foreground": {
+    "fields": {
+      "$": "object",
+      "$.busy": "boolean",
+      "$.name": "string"
+    },
+    "optional": [],
+    "maps": []
+  },
+  "workspace_open": {
+    "fields": {
+      "$": "object",
+      "$.gitBranch": "string",
+      "$.gitRoot": "string",
+      "$.id": "string",
+      "$.isGit": "boolean",
+      "$.name": "string",
+      "$.path": "string"
+    },
+    "optional": [],
+    "maps": []
+  }
+}

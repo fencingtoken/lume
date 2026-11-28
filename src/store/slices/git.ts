@@ -56,11 +56,10 @@ export const createGitSlice: StateCreator<AppState, [], [], GitSlice> = (set, ge
       roots.map(async (root) => {
         if (!root.isGit) return { root, info: null as GitInfo | null, status: [] as GitStatusEntry[] };
         try {
-          const [info, status] = await Promise.all([
-            api.gitInfo(root.path),
-            api.gitStatus(root.path, ignore),
-          ]);
-          return { root, info, status };
+          // One command: separate git_info / git_status calls walked the
+          // working tree twice per refresh.
+          const snapshot = await api.gitStatusAndInfo(root.path, ignore);
+          return { root, info: snapshot?.info ?? null, status: snapshot?.status ?? [] };
         } catch {
           return { root, info: null as GitInfo | null, status: [] as GitStatusEntry[] };
         }

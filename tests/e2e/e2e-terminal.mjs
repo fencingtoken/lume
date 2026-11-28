@@ -96,8 +96,23 @@ await step("activity rail uses the custom terminal glyph", async () => {
 });
 
 await step("activity rail opens the desktop-only drawer", async () => {
-  await page.locator('.activity-rail button[aria-label="Terminal"]').click();
+  const railButton = page.locator('.activity-rail button[aria-label="Terminal"]');
+  const before = await railButton.boundingBox();
+  await railButton.click();
   await waitForDrawerOpen();
+  // The drawer opens beside the rail: the rail keeps its height and the
+  // button stays under the pointer that clicked it.
+  const geometry = await page.evaluate(() => ({
+    rail: document.querySelector(".activity-rail").getBoundingClientRect().toJSON(),
+    drawer: document.querySelector(".app-terminal").getBoundingClientRect().toJSON(),
+  }));
+  const after = await railButton.boundingBox();
+  if (!before || !after || Math.abs(after.y - before.y) > 0.5) {
+    throw new Error("terminal rail button moved: " + JSON.stringify({ before, after }));
+  }
+  if (geometry.drawer.left < geometry.rail.right - 0.5) {
+    throw new Error("drawer starts under the rail: " + JSON.stringify(geometry));
+  }
   const state = await panelState();
   if (state.mode !== "desktop-only") throw new Error("expected desktop-only mode, got " + state.mode);
   if (state.sectionHidden !== "false") throw new Error("drawer still marked hidden: " + state.sectionHidden);
@@ -297,6 +312,20 @@ function installTauriMock() {
     }
   }
 
+  function gitInfo() {
+    return {
+      root: workspace.path,
+      branch: "main",
+      upstream: null,
+      ahead: 0,
+      behind: 0,
+      dirty: false,
+      head: "0000000000000000000000000000000000000000",
+      headShort: "0000000",
+      remote: null,
+    };
+  }
+
   async function invoke(cmd, args) {
     const a = args || {};
     invokes.push({ cmd: cmd, args: a });
@@ -312,19 +341,11 @@ function installTauriMock() {
       case "set_app_language":
         return undefined;
       case "git_info":
-        return {
-          root: workspace.path,
-          branch: "main",
-          upstream: null,
-          ahead: 0,
-          behind: 0,
-          dirty: false,
-          head: "0000000000000000000000000000000000000000",
-          headShort: "0000000",
-          remote: null,
-        };
+        return gitInfo();
       case "git_status":
         return [];
+      case "git_status_and_info":
+        return { info: gitInfo(), status: [] };
       case "fs_list_dir":
         return [];
       case "fs_file_index":

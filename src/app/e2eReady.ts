@@ -11,6 +11,7 @@ import { persistState } from "@/store/persistence";
  */
 const moduleLoaders = {
   appStore: () => import("@/store/appStore"),
+  navigationHistory: () => import("@/store/navigationHistory"),
   persistence: () => import("@/store/persistence"),
   defaults: () => import("@/lib/defaults"),
   ipc: () => import("@/lib/ipc"),

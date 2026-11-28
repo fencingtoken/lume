@@ -56,6 +56,8 @@ export interface TabsSlice {
   openWorktreeStory: (rootPath: string, workspaceId?: string) => void;
   closeTab: (id: string) => Promise<void>;
   closeOtherTabs: (id: string) => Promise<void>;
+  /** Close every tab right of `id` in its workspace's tab order (VS Code). */
+  closeTabsToRight: (id: string) => Promise<void>;
   closeAllTabs: () => Promise<void>;
   activateTab: (id: string) => void;
   /** Turn a preview (italic) tab into a kept one; kept tabs are unchanged. */
@@ -465,6 +467,37 @@ export const createTabsSlice: StateCreator<AppState, [], [], TabsSlice> = (set, 
         // The previously remembered tab may be among the closed ones.
         activeTabByWorkspace: { ...state.activeTabByWorkspace, [tab.workspaceId]: id },
         drafts: withoutDrafts(state.drafts, removed),
+      };
+    });
+    schedulePersist(DRAFT_FLUSH_DELAY);
+  },
+
+  async closeTabsToRight(id) {
+    const state = get();
+    const target = state.tabs.find((item) => item.id === id);
+    if (!target) return;
+    const workspaceTabs = state.tabs.filter((item) => item.workspaceId === target.workspaceId);
+    const closing = workspaceTabs.slice(workspaceTabs.findIndex((item) => item.id === id) + 1);
+    if (closing.length === 0) return;
+    if (!(await confirmDiscardTabs(closing))) return;
+    const removedIds = new Set(closing.map((item) => item.id));
+    set((previous) => {
+      const closedTabs = previous.tabs.filter((item) => removedIds.has(item.id));
+      // The anchor tab may have closed while the confirmation was open.
+      if (closedTabs.length === 0 || !previous.tabs.some((item) => item.id === id)) return previous;
+      const tabs = previous.tabs.filter((item) => !removedIds.has(item.id));
+      // The tab the menu was opened on stays; it takes focus only when the
+      // active tab was among the closed ones (VS Code keeps a surviving one).
+      const keepActive = previous.activeTabId !== null && !removedIds.has(previous.activeTabId);
+      const activeTabId = keepActive ? previous.activeTabId : id;
+      return {
+        tabs,
+        activeTabId,
+        activeTabByWorkspace: keepActive
+          ? previous.activeTabByWorkspace
+          : { ...previous.activeTabByWorkspace, [target.workspaceId]: id },
+        drafts: withoutDrafts(previous.drafts, Array.from(removedIds)),
+        closedTabs: pushClosed(previous.closedTabs, closedEntries(previous.tabs, closedTabs)),
       };
     });
     schedulePersist(DRAFT_FLUSH_DELAY);

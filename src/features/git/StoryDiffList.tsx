@@ -50,6 +50,69 @@ interface StoryCardProps {
 
 const LARGE_DIFF_LINES = 500;
 
+// A card mounts its diff once it comes within MOUNT_MARGIN of the scroller's
+// viewport and gives the editor back once it is further than RECYCLE_MARGIN,
+// so a long commit keeps a bounded number of CodeMirror views alive instead of
+// one per file scrolled past. The gap between the two avoids thrashing.
+const MOUNT_MARGIN = "700px 0px 700px 0px";
+const RECYCLE_MARGIN = "2000px 0px 2000px 0px";
+
+/** What a recycled card body leaves behind so it can come back unchanged. */
+interface ParkedBody {
+  /** Laid-out height of the body; the placeholder keeps exactly this. */
+  height: number;
+  mode: DiffMode;
+  /** [scrollTop, scrollLeft] of the body and its editor scrollers, in DOM order. */
+  scroll: Array<[number, number]>;
+}
+
+function scrollTargets(body: HTMLElement): HTMLElement[] {
+  return [body, ...body.querySelectorAll<HTMLElement>(".cm-mergeView, .cm-scroller")];
+}
+
+function readScroll(body: HTMLElement): Array<[number, number]> {
+  return scrollTargets(body).map((node) => [node.scrollTop, node.scrollLeft]);
+}
+
+function restoreScroll(body: HTMLElement, saved: Array<[number, number]>): void {
+  const targets = scrollTargets(body);
+  if (targets.length !== saved.length) return;
+  targets.forEach((node, index) => {
+    const [top, left] = saved[index];
+    if (top) node.scrollTop = top;
+    if (left) node.scrollLeft = left;
+  });
+}
+
+/**
+ * State that lives only in the editor DOM and would be lost by unmounting:
+ * focus (including the find field), an open search panel or highlighted
+ * matches, a text selection, or a split drag in progress.
+ */
+function holdsUserState(body: HTMLElement): boolean {
+  const active = document.activeElement;
+  if (active && body.contains(active)) return true;
+  if (body.querySelector(".cm-search, .cm-searchMatch, .cm-selectionBackground, .diff-surface.is-resizing")) {
+    return true;
+  }
+  const selection = window.getSelection();
+  return Boolean(
+    selection && !selection.isCollapsed && selection.rangeCount > 0 && selection.getRangeAt(0).intersectsNode(body),
+  );
+}
+
+/** True once a remounted body has rebuilt its content and reached its real height. */
+function bodySettled(body: HTMLElement): boolean {
+  if (body.querySelector(".diff-state:not(.diff-state--error), .diff-surface__state:not(.diff-surface__state--error)")) {
+    return false;
+  }
+  const surface = body.querySelector(".diff-surface");
+  if (surface && !surface.querySelector(".cm-editor") && !surface.querySelector(".diff-surface__state--error")) {
+    return false;
+  }
+  return [...body.querySelectorAll("img")].every((img) => img.complete);
+}
+
 const StoryCard = memo(function StoryCard({
   item,
   mode,
@@ -63,8 +126,21 @@ const StoryCard = memo(function StoryCard({
 }: StoryCardProps) {
   const t = useT();
   const cardRef = useRef<HTMLElement | null>(null);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
   const [collapsed, setCollapsed] = useState<boolean>(() => Boolean(item.viewed));
-  const [near, setNear] = useState(false);
+  // live: the body renders its diff. It turns false again once the card is
+  // far off screen; the loaded diff text stays, so coming back needs no IPC.
+  const [live, setLive] = useState(false);
+  // Set while recycled (the placeholder's height) and while a remounted body
+  // is rebuilding (held at that height so content above the viewport does not
+  // shift when scrolling back up).
+  const [parked, setParked] = useState<ParkedBody | null>(null);
+  const liveRef = useRef(live);
+  liveRef.current = live;
+  const parkedRef = useRef(parked);
+  parkedRef.current = parked;
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
   const [diff, setDiff] = useState<GitDiff | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -84,23 +160,103 @@ const StoryCard = memo(function StoryCard({
     if (!forceCollapsed) setLargeAutoFolded(false);
   }, [forceCollapsed, forceEpoch]);
 
+  /** Unmounts the body if nothing in it would be lost; false means try again later. */
+  const recycle = useCallback((): boolean => {
+    if (!liveRef.current) return true;
+    const body = bodyRef.current;
+    if (body && holdsUserState(body)) return false;
+    // A body still held from the previous park has not settled: keep that
+    // measurement rather than the hold.
+    if (body && !parkedRef.current) {
+      setParked({ height: body.getBoundingClientRect().height, mode: modeRef.current, scroll: readScroll(body) });
+    }
+    setLive(false);
+    return true;
+  }, []);
+
   useEffect(() => {
     const node = cardRef.current;
     if (!node) return;
-    const observer = new IntersectionObserver(
+    const scrollTarget: HTMLElement | Window = scrollerRoot ?? window;
+    // A far card that still holds focus or a selection is retried on scroll,
+    // so it is let go once the user moves on.
+    let retry: (() => void) | null = null;
+    const stopRetry = () => {
+      if (!retry) return;
+      scrollTarget.removeEventListener("scroll", retry);
+      retry = null;
+    };
+    const mountObserver = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
-          if (entry.isIntersecting) setNear(true);
+          if (!entry.isIntersecting) continue;
+          stopRetry();
+          setLive(true);
         }
       },
-      { root: scrollerRoot, rootMargin: "700px 0px 700px 0px", threshold: 0 },
+      { root: scrollerRoot, rootMargin: MOUNT_MARGIN, threshold: 0 },
     );
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [scrollerRoot]);
+    const recycleObserver = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            stopRetry();
+          } else if (!recycle() && !retry) {
+            const attempt = () => {
+              if (recycle()) stopRetry();
+            };
+            retry = attempt;
+            scrollTarget.addEventListener("scroll", attempt, { passive: true });
+          }
+        }
+      },
+      { root: scrollerRoot, rootMargin: RECYCLE_MARGIN, threshold: 0 },
+    );
+    mountObserver.observe(node);
+    recycleObserver.observe(node);
+    return () => {
+      stopRetry();
+      mountObserver.disconnect();
+      recycleObserver.disconnect();
+    };
+  }, [scrollerRoot, recycle]);
 
+  // A remounted body is held at its parked height until the editor is rebuilt,
+  // then gets its inner scroll back and is released to its natural height.
   useEffect(() => {
-    if (!near || collapsed || diff || loading) return;
+    if (!live || !parked) return;
+    const body = bodyRef.current;
+    if (!body) {
+      setParked(null);
+      return;
+    }
+    const settle = () => {
+      if (!bodySettled(body)) return false;
+      if (parked.mode === modeRef.current) restoreScroll(body, parked.scroll);
+      setParked(null);
+      return true;
+    };
+    if (settle()) return;
+    // The spinner going away is a DOM change; an image finishing is a resize.
+    const mutations = new MutationObserver(() => {
+      if (settle()) disconnect();
+    });
+    const resizes = new ResizeObserver(() => {
+      if (settle()) disconnect();
+    });
+    const disconnect = () => {
+      mutations.disconnect();
+      resizes.disconnect();
+    };
+    mutations.observe(body, { childList: true, subtree: true });
+    if (body.firstElementChild) resizes.observe(body.firstElementChild);
+    return disconnect;
+  }, [live, parked]);
+
+  // `loading` is deliberately not a dependency: setting it would re-run the
+  // effect, and the cleanup would cancel the request that just started.
+  useEffect(() => {
+    if (!live || collapsed || diff) return;
     let cancelled = false;
     setLoading(true);
     setError(null);
@@ -125,7 +281,7 @@ const StoryCard = memo(function StoryCard({
     return () => {
       cancelled = true;
     };
-  }, [near, collapsed, diff, loading, item, loadDiff, forceEpoch]);
+  }, [live, collapsed, diff, item, loadDiff, forceEpoch]);
 
   const stats =
     diff && !diff.binary
@@ -238,9 +394,13 @@ const StoryCard = memo(function StoryCard({
             {t("git.story.expand")}
           </button>
         </div>
+      ) : !live && parked ? (
+        // Recycled: an empty body of the exact height it had, so the scroll
+        // height and everything below stay put.
+        <div ref={bodyRef} className="story-card__body" style={{ height: parked.height }} data-story-parked="" />
       ) : (
-        <div className="story-card__body">
-          {loading || !diff ? (
+        <div ref={bodyRef} className="story-card__body" style={parked ? { minHeight: parked.height } : undefined}>
+          {loading || !diff || !live ? (
             error ? (
               <div className="diff-state diff-state--error" style={{ padding: "18px" }}>
                 <LineIcon icon={CircleAlert} size={16} />

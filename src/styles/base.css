@@ -164,6 +164,12 @@ kbd {
   transition-delay: var(--motion-hover-delay);
 }
 
+/* Warm start (src/ui/tooltipWarmth.ts): a tip just closed, so the next one
+   shows without the intent delay. */
+:root[data-tip-warm] [data-tip]:hover::after {
+  transition-delay: 0s;
+}
+
 [data-tip-pos="top"]::after {
   top: auto;
   bottom: calc(100% + 7px);

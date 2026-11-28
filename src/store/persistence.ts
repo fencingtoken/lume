@@ -73,6 +73,7 @@ export function sanitizeSettings(settings: AppSettings): AppSettings {
     docTableWrap: flag(settings.docTableWrap, DEFAULT_SETTINGS.docTableWrap),
     showOutline: flag(settings.showOutline, DEFAULT_SETTINGS.showOutline),
     showIgnored: flag(settings.showIgnored, DEFAULT_SETTINGS.showIgnored),
+    explorerAutoReveal: flag(settings.explorerAutoReveal, DEFAULT_SETTINGS.explorerAutoReveal),
     reduceMotion: flag(settings.reduceMotion, DEFAULT_SETTINGS.reduceMotion),
     autoRefresh: flag(settings.autoRefresh, DEFAULT_SETTINGS.autoRefresh),
   };

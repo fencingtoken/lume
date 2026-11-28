@@ -18,8 +18,10 @@ import type {
   GitHunkOp,
   GitHunkSet,
   GitFileAt,
+  GitHeadText,
   GitInfo,
   GitLineBefore,
+  GitSnapshot,
   GitStatusEntry,
   GoHover,
   GoImplementation,
@@ -513,6 +515,12 @@ export const api = {
   gitInfo: (workspacePath: string) => invoke<GitInfo | null>("git_info", { workspacePath }),
   gitStatus: (workspacePath: string, ignore: string[]) =>
     invoke<GitStatusEntry[]>("git_status", { workspacePath, ignore }),
+  /** git_info + git_status from one repository open and one status walk; null outside a repository. */
+  gitStatusAndInfo: (workspacePath: string, ignore: string[]) =>
+    invoke<GitSnapshot | null>("git_status_and_info", { workspacePath, ignore }),
+  /** HEAD text of one file and the HEAD id it was read from (live gutter baseline). */
+  gitHeadText: (workspacePath: string, relPath: string) =>
+    invoke<GitHeadText>("git_head_text", { workspacePath, relPath }),
   gitLog: (workspacePath: string, relPath: string | null, limit?: number) =>
     invoke<GitCommit[]>("git_log", { workspacePath, relPath, limit: limit ?? 100 }),
   gitCommitDetail: (workspacePath: string, commitId: string) =>

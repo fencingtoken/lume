@@ -21,23 +21,14 @@
   min-width: 0;
 }
 
-/* Header text sets whole-pixel line boxes (instead of body's 1.45) so the
-   Changes / History switch below starts on a whole pixel at every interface
-   text size. The repo row centers 12px / 10px icons, so its line box and
-   pills are even: 14 / 16 / 18px. */
-.git-head__title {
-  font-size: var(--fs-15);
-  line-height: calc(var(--fs-15) + 7px);
-  font-weight: 600;
-  letter-spacing: 0.01em;
-  color: var(--text);
-}
-
+/* The repo row under the Changes / History switch sets a whole-pixel line box
+   (instead of body's 1.45) and centers 12px / 10px icons, so its line box
+   and pills are even: 14 / 16 / 18px. */
 .git-head__repo {
   display: flex;
   align-items: center;
   gap: 5px;
-  margin-top: 4px;
+  margin-top: 6px;
   min-width: 0;
   color: var(--text-3);
   font-size: var(--fs-11);
@@ -214,8 +205,9 @@
   text-overflow: ellipsis;
 }
 
+/* The switch sits in the header and doubles as the panel title. */
 .git-tabs {
-  padding: 0 12px 9px;
+  min-width: 0;
 }
 
 .git-tabs .lm-segmented {

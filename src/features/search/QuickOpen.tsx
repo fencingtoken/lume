@@ -21,6 +21,7 @@ import { codeCursorOf, recordJumpOrigin } from "@/features/navigation/navigation
 import { scrollToHeading, useOutlineStore } from "@/features/viewer/markdown/outlineStore";
 import { parseQuickQuery, symbolScore } from "./quickOpenQuery";
 import { buildWorkspaceSymbolRegex, parseWorkspaceSymbolHit, type WorkspaceSymbolEntry } from "./workspaceSymbols";
+import { createSearchChannel } from "./searchChannel";
 import { Button } from "@/ui/Button";
 import { EmptyState } from "@/ui/EmptyState";
 import { Kbd } from "@/ui/Kbd";
@@ -404,6 +405,10 @@ export function QuickOpen() {
 
   const [wsSymbols, setWsSymbols] = useState<WorkspaceSymbolEntry[]>([]);
   const [wsSymbolsLoading, setWsSymbolsLoading] = useState(false);
+  // Each #query stops the workspace scans of the previous one in Rust instead
+  // of letting every keystroke's scan run to the end (see searchChannel).
+  const [symbolChannel] = useState(() => createSearchChannel("quick-open-symbols"));
+  const symbolRequestRef = useRef(0);
 
   useEffect(() => {
     if (!open || parsed.kind !== "workspaceSymbol" || !workspace) {
@@ -422,6 +427,8 @@ export function QuickOpen() {
     const timer = window.setTimeout(() => {
       const pattern = buildWorkspaceSymbolRegex(q);
       const group = workspace.kind === "workspace";
+      symbolRequestRef.current += 1;
+      const searchId = symbolRequestRef.current;
       void Promise.all(
         roots.map((root) =>
           api
@@ -433,6 +440,8 @@ export function QuickOpen() {
               wholeWord: false,
               ignore,
               maxResults: 160,
+              searchChannel: symbolChannel,
+              searchId,
             })
             .then(
               (res) => ({ root, hits: res.hits }),

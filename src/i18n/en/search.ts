@@ -35,7 +35,8 @@ export const en = {
   "search.regexInvalid": "Invalid regular expression",
   "search.noQueryHint":
     "Search every text file in this workspace. Turn on options for case, whole words or regular expressions.",
-  "search.suggestions": "Try",
+  "search.recent": "Recent",
+  "search.clearRecent": "Clear recent searches",
   "search.includeHint": "Comma-separated names or globs",
   "search.clearInclude": "Clear include filter",
   "search.clearFilters": "Reset options",

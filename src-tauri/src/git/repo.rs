@@ -419,10 +419,7 @@ pub(super) fn delta_is_binary(repo: &Repository, delta: &git2::DiffDelta<'_>) ->
     false
 }
 
-
-/// Maximum raw image bytes encoded into a GitDiff data URL (16 MiB).
-const MAX_DIFF_IMAGE_BYTES: usize = 16 * 1024 * 1024;
-
+/// Content type of the image types the image diff shows, by extension.
 pub(super) fn image_mime_for_path(path: &str) -> Option<&'static str> {
     let ext = Path::new(path)
         .extension()
@@ -439,16 +436,6 @@ pub(super) fn image_mime_for_path(path: &str) -> Option<&'static str> {
         "svg" => Some("image/svg+xml"),
         _ => None,
     }
-}
-
-pub(super) fn image_data_url(path: &str, bytes: &[u8]) -> Option<String> {
-    if bytes.is_empty() || bytes.len() > MAX_DIFF_IMAGE_BYTES {
-        return None;
-    }
-    let mime = image_mime_for_path(path)?;
-    use base64::Engine;
-    let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
-    Some(format!("data:{mime};base64,{encoded}"))
 }
 
 #[cfg(test)]

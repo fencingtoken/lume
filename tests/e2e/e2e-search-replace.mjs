@@ -398,6 +398,42 @@ await step("replace row fits the narrow linen sidebar", async () => {
 });
 
 /* ------------------------------------------------------------------ */
+/* 9b. Recent searches replace the fixed suggestions                   */
+/* ------------------------------------------------------------------ */
+await step("the empty search offers recent queries, not fixed words, and can clear them", async () => {
+  await open("/?scene=search&theme=ink&lang=en");
+  await setQuery("");
+  await page.locator(".search-intro").waitFor({ timeout: 6000 });
+  // A fresh workspace has no history: no suggestion row at all.
+  assert((await page.locator(".search-intro .search-suggestion").count()) === 0, "suggestions shown without any history");
+  // Typing alone does not record (no prefixes); opening a result does.
+  await setQuery("readin");
+  await setQuery("reading");
+  await page.locator(".search-hit").first().waitFor({ timeout: 9000 });
+  await page.locator(".search-hit").first().click();
+  await until(async () => {
+    const raw = await page.evaluate(() => localStorage.getItem("lume.search.recent.v1"));
+    if (!raw || !raw.includes('"reading"')) throw new Error("recent searches=" + raw);
+  });
+  await setQuery("");
+  const chips = page.locator("[data-search-recent] .search-suggestion");
+  await chips.first().waitFor({ timeout: 6000 });
+  const labels = await chips.allInnerTexts();
+  assert(labels.join("|") === "reading", "recent list=" + labels.join("|"));
+  await chips.first().click();
+  await until(async () => {
+    const value = await page.locator(".search-input input").inputValue();
+    if (value !== "reading") throw new Error("chip did not fill the query: " + value);
+  });
+  await setQuery("");
+  const clear = page.locator("[data-search-recent-clear]");
+  assert((await clear.getAttribute("aria-label")) === "Clear recent searches", "clear button has no label");
+  await clear.click();
+  await page.locator("[data-search-recent]").waitFor({ state: "detached", timeout: 4000 });
+  assert((await page.evaluate(() => localStorage.getItem("lume.search.recent.v1"))) === null, "clear left history behind");
+});
+
+/* ------------------------------------------------------------------ */
 /* 10. Pristine fixture after the suite                                */
 /* ------------------------------------------------------------------ */
 await step("fixtures are untouched when the suite finishes", async () => {

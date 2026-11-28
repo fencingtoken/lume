@@ -10,7 +10,6 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
-import { MOTION, waitForAnimations } from "@/lib/motion";
 import {
   AlertTriangle,
   Check,
@@ -54,12 +53,10 @@ import { renderMarkdown } from "./markdown";
 import { attachMermaid } from "./mermaid";
 import {
   consumePendingAnchor,
-  registerHeadingScroll,
   resetOutline,
   subscribePendingAnchor,
   useOutlineStore,
 } from "./outlineStore";
-import { matchAnchor } from "./slug";
 import { useMarkdownDom } from "./useMarkdownDom";
 import { reloadedMode, rememberMarkdown, takeMarkdownPlan, type MarkdownReloadPlan } from "./reloadMemory";
 import { isOwnWrite } from "@/features/viewer/code/hooks/useChangeHighlight";
@@ -69,7 +66,7 @@ import { LineIcon } from "@/ui/icon";
 import { ACTION_ICON } from "@/ui/actionIcons";
 import { MarkdownEditor } from "./split/MarkdownEditor";
 import { normalizeMode, showsEditor, showsPreview, type MarkdownViewMode } from "./split/modes";
-import { headingAtLine, headingLinesFromDom, lineOfHeading } from "./split/headingLines";
+import { headingAtLine, headingLinesFromDom } from "./split/headingLines";
 import { MarkdownContent } from "./MarkdownContent";
 import { cacheEvictions } from "./renderCacheBudget";
 import {
@@ -87,6 +84,7 @@ import { useEditorFeatures } from "./split/useEditorFeatures";
 import { useDocumentDark } from "./split/useDocumentDark";
 import { MarkdownInsertToolbar } from "./toolbar";
 import { insertImageFromPicker } from "./images";
+import { useActiveHeadingTracker, useHeadingNavigation } from "./useHeadingNavigation";
 
 type Mode = MarkdownViewMode;
 
@@ -101,22 +99,6 @@ type LoadState =
   | { status: "loading" }
   | { status: "error"; message: string }
   | { status: "ready"; file: FileContent };
-
-function cssEscape(value: string): string {
-  if (typeof CSS !== "undefined" && typeof CSS.escape === "function") return CSS.escape(value);
-  return value.replace(/["\\]/g, "\\$&");
-}
-
-/**
- * The element a fragment points at: a heading (tolerating GitHub-style slugs)
- * or, failing that, any element id such as a footnote.
- */
-function findAnchorTarget(container: HTMLElement, anchor: string): HTMLElement | null {
-  const headings = Array.from(container.querySelectorAll<HTMLElement>("[data-heading]"));
-  const id = matchAnchor(anchor, headings.map((heading) => heading.dataset.heading ?? ""));
-  if (id !== null) return headings.find((heading) => heading.dataset.heading === id) ?? null;
-  return container.querySelector<HTMLElement>('[id="' + cssEscape(anchor) + '"]');
-}
 
 /**
  * Recently rendered documents, one entry per file. Reopening a file whose
@@ -217,15 +199,6 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
   const pendingScrollTopRef = useRef<number | null>(null);
   const linkTimer = useRef<number | null>(null);
   const restoredRef = useRef<string | null>(null);
-  // An outline click or in-document heading link makes its heading active; the
-  // scroll tracker would otherwise flash the headings a long jump passes and
-  // leave the outline highlight behind while the document animates. The hold
-  // ends when the tracker reaches the target, on user scroll input, or after a
-  // safety delay.
-  const jumpHeadingRef = useRef<string | null>(null);
-  const jumpTopRef = useRef<number | null>(null);
-  const jumpLandedRef = useRef(false);
-  const jumpHoldTimerRef = useRef<number | null>(null);
   // The editor stores LF internally; remember the file's EOL so saves keep it.
   const eolRef = useRef<"\n" | "\r\n">("\n");
 
@@ -627,79 +600,16 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
     modeRef.current = mode;
   }, [mode]);
 
-  const clearJumpHold = useCallback(() => {
-    jumpHeadingRef.current = null;
-    jumpTopRef.current = null;
-    jumpLandedRef.current = false;
-    if (jumpHoldTimerRef.current !== null) {
-      window.clearTimeout(jumpHoldTimerRef.current);
-      jumpHoldTimerRef.current = null;
-    }
-  }, []);
-
-  useEffect(() => clearJumpHold, [clearJumpHold]);
-
-  const scrollToHeadingLocal = useCallback(
-    (id: string) => {
-      // Edit/Split: jump in the editor (Split's preview follows by sync).
-      const view = sourceViewRef.current;
-      if (showsEditor(modeRef.current) && view) {
-        const line = lineOfHeading(headingLinesRef.current, id);
-        if (line === null) return;
-        syncRef.current.claim("editor");
-        revealEditorLine(view, line);
-        useOutlineStore.getState().setActiveId(id);
-        return;
-      }
-      const container = scrollRef.current;
-      if (!container) return;
-      const target = findAnchorTarget(container, id);
-      if (!target) return;
-      const heading = target.dataset.heading;
-      if (heading) {
-        jumpHeadingRef.current = heading;
-        useOutlineStore.getState().setActiveId(heading);
-        if (jumpHoldTimerRef.current !== null) window.clearTimeout(jumpHoldTimerRef.current);
-        // Safety net for a jump whose landing scroll event never arrives.
-        jumpHoldTimerRef.current = window.setTimeout(clearJumpHold, 3000);
-      }
-      const top =
-        target.getBoundingClientRect().top -
-        container.getBoundingClientRect().top +
-        container.scrollTop -
-        24;
-      const maxTop = Math.max(0, container.scrollHeight - container.clientHeight);
-      const destination = Math.min(Math.max(0, top), maxTop);
-      // A far jump (an outline row, a deep heading link) is thousands of pixels:
-      // animating it reads as a long blank scroll and walks the highlight
-      // through every heading on the way. Jump directly, like a search hit;
-      // short hops keep the smooth motion.
-      const far = Math.abs(destination - container.scrollTop) > container.clientHeight * 1.5;
-      jumpTopRef.current = destination;
-      jumpLandedRef.current = false;
-      container.scrollTo({
-        top: destination,
-        behavior: reduceMotion || far ? "auto" : "smooth",
-      });
-      target.classList.add("is-target");
-      // The flash (--motion-heading-target) owns its length; drop the class
-      // when it ends. Reduced motion: "none"/instant, so it goes at once.
-      void waitForAnimations(target, { timeoutMs: MOTION.fast }).then(() => target.classList.remove("is-target"));
-    },
-    [reduceMotion, clearJumpHold],
-  );
-
-  const scrollToHeadingLocalRef = useRef(scrollToHeadingLocal);
-  useEffect(() => {
-    scrollToHeadingLocalRef.current = scrollToHeadingLocal;
-  }, [scrollToHeadingLocal]);
-
-  // Only the focused viewer answers outline clicks; an unfocused split pane
-  // must not steal the shared scroll bridge.
-  useEffect(() => {
-    if (!active) return;
-    return registerHeadingScroll(scrollToHeadingLocal);
-  }, [active, scrollToHeadingLocal]);
+  const { scrollToHeading: scrollToHeadingLocal, jumpHold } = useHeadingNavigation({
+    active,
+    reduceMotion,
+    scrollRef,
+    sourceViewRef,
+    modeRef,
+    headingLinesRef,
+    // syncRef is created further down (useScrollSync); read when a jump runs.
+    claimEditor: () => syncRef.current.claim("editor"),
+  });
 
   const headingLink = useCallback((slug: string) => relPath + "#" + slug, [relPath]);
 
@@ -923,80 +833,7 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
   }, [contentNode, lineTargetKey, targetLine, load.status, mode, editorView, tab.id]);
 
   // Active heading ---------------------------------------------------------
-  useEffect(() => {
-    if (!active || !rendered || mode !== "rendered") return;
-    const container = scrollRef.current;
-    const contentElement = contentNode;
-    if (!container || !contentElement) return;
-    const headings = Array.from(contentElement.querySelectorAll<HTMLElement>("[data-heading]"));
-    if (headings.length === 0) return;
-
-    let frame = 0;
-    const update = () => {
-      frame = 0;
-      const line =
-        container.getBoundingClientRect().top +
-        Math.min(180, Math.max(76, container.clientHeight * 0.22));
-      const atBottom =
-        container.scrollTop + container.clientHeight >= container.scrollHeight - 4;
-      let current = headings[0];
-      for (const heading of headings) {
-        if (heading.getBoundingClientRect().top <= line) current = heading;
-        else break;
-      }
-      if (atBottom) current = headings[headings.length - 1];
-      const id = current?.dataset.heading ?? null;
-      if (!id) return;
-      // An outline click or heading link owns the highlight until the document
-      // lands on that heading; otherwise a long jump flashes every heading it
-      // passes and leaves the outline highlight behind.
-      const jumpTo = jumpHeadingRef.current;
-      const jumpLanding = jumpTopRef.current;
-      if (jumpTo !== null && jumpLanding !== null) {
-        if (!jumpLandedRef.current && Math.abs(container.scrollTop - jumpLanding) <= 2) {
-          jumpLandedRef.current = true;
-        }
-        if (jumpLandedRef.current && Math.abs(container.scrollTop - jumpLanding) > 2) {
-          // Moved away after landing (a reader scroll or another jump): the
-          // document position owns the highlight again.
-          clearJumpHold();
-        } else if (!jumpLandedRef.current || id !== jumpTo) {
-          // Still travelling, or landed beside the row (rounding): the clicked
-          // row keeps the highlight instead of a heading near the viewport top.
-          return;
-        }
-      }
-      if (useOutlineStore.getState().activeId !== id) {
-        useOutlineStore.getState().setActiveId(id);
-      }
-    };
-    const schedule = () => {
-      if (!frame) frame = requestAnimationFrame(update);
-    };
-    const observer = new IntersectionObserver(schedule, {
-      root: container,
-      rootMargin: "-64px 0px -62% 0px",
-      threshold: [0, 1],
-    });
-    // A reader scrolling inside the document takes the highlight back at once.
-    const releaseJump = () => clearJumpHold();
-    headings.forEach((heading) => observer.observe(heading));
-    container.addEventListener("scroll", schedule, { passive: true });
-    container.addEventListener("wheel", releaseJump, { passive: true });
-    container.addEventListener("touchstart", releaseJump, { passive: true });
-    container.addEventListener("pointerdown", releaseJump);
-    container.addEventListener("keydown", releaseJump);
-    schedule();
-    return () => {
-      observer.disconnect();
-      container.removeEventListener("scroll", schedule);
-      container.removeEventListener("wheel", releaseJump);
-      container.removeEventListener("touchstart", releaseJump);
-      container.removeEventListener("pointerdown", releaseJump);
-      container.removeEventListener("keydown", releaseJump);
-      if (frame) cancelAnimationFrame(frame);
-    };
-  }, [active, rendered, mode, contentNode, clearJumpHold]);
+  useActiveHeadingTracker({ active, rendered, mode, scrollRef, contentNode, jumpHold });
 
   // Mermaid ---------------------------------------------------------------
   useEffect(() => {

@@ -36,12 +36,13 @@ import { Spinner } from "@/ui/Spinner";
 import { TextField } from "@/ui/TextField";
 import { useSearchReplace } from "./useSearchReplace";
 import { takeSearchSeed } from "./searchSeed";
+import { createSearchChannel } from "./searchChannel";
+import { clearRecentSearches, readRecentSearches, rememberSearch } from "./recentSearches";
 import "./search.css";
 import { LineIcon } from "@/ui/icon";
 
 const SEARCH_DEBOUNCE_MS = 220;
 const MAX_RESULTS = 200;
-const SUGGESTIONS = ["TODO", "FIXME", "function"];
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -99,11 +100,16 @@ export function SearchPanel() {
   const [retryToken, setRetryToken] = useState(0);
   const [activeIndex, setActiveIndex] = useState(0);
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
+  // Bumped by "clear"; the list itself lives in localStorage (recentSearches.ts).
+  const [recentVersion, setRecentVersion] = useState(0);
+  const queryRef = useRef(query);
+  queryRef.current = query;
 
   const inputRef = useRef<HTMLInputElement>(null);
   const replaceInputRef = useRef<HTMLInputElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const requestRef = useRef(0);
+  const [searchChannel] = useState(() => createSearchChannel("search-panel"));
 
   const ignoreKey = useMemo(() => {
     const workspaceIgnore = workspace?.ignore ?? [];
@@ -146,17 +152,14 @@ export function SearchPanel() {
     return () => window.clearTimeout(handle);
   }, [searchFocusToken]);
 
-  // Only one Rust scan runs at a time. Requests arriving while a scan is in
-  // flight replace each other and run once when it finishes, instead of
-  // stacking full-workspace scans behind every keystroke.
-  const searchRunningRef = useRef(false);
-  const queuedSearchRef = useRef<(() => void) | null>(null);
-
-  // Debounced content search across the workspace roots.
+  // Debounced content search across the workspace roots. Each request carries
+  // this panel's search channel and its request id, so Rust stops the scans
+  // of every older request at their next file instead of finishing them:
+  // keystrokes never stack full-workspace scans, and the newest query does
+  // not wait behind a stale one.
   useEffect(() => {
     if (!workspace || roots.length === 0) {
       requestRef.current += 1;
-      queuedSearchRef.current = null;
       setResult(null);
       setError(null);
       setPending(false);
@@ -165,7 +168,6 @@ export function SearchPanel() {
     const text = query;
     if (!text.trim()) {
       requestRef.current += 1;
-      queuedSearchRef.current = null;
       setResult(null);
       setError(null);
       setPending(false);
@@ -190,6 +192,8 @@ export function SearchPanel() {
                 exclude: exclude.trim() ? exclude.trim() : null,
                 ignore,
                 maxResults: roots.length > 1 ? perRoot : MAX_RESULTS,
+                searchChannel,
+                searchId: requestId,
               }),
             ),
           );
@@ -218,24 +222,10 @@ export function SearchPanel() {
           setResult(null);
         } finally {
           if (requestRef.current === requestId) setPending(false);
-          searchRunningRef.current = false;
-          const queued = queuedSearchRef.current;
-          queuedSearchRef.current = null;
-          if (queued) {
-            searchRunningRef.current = true;
-            queued();
-          }
         }
       })();
     };
-    const timer = window.setTimeout(() => {
-      if (searchRunningRef.current) {
-        queuedSearchRef.current = execute;
-        return;
-      }
-      searchRunningRef.current = true;
-      execute();
-    }, SEARCH_DEBOUNCE_MS);
+    const timer = window.setTimeout(execute, SEARCH_DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
   }, [query, regex, caseSensitive, wholeWord, include, workspace?.path, rootsKey, ignoreKey, refreshToken, retryToken]);
 
@@ -313,6 +303,10 @@ export function SearchPanel() {
     (hit: SearchHit) => {
       const sequence = openHitSequence.current + 1;
       openHitSequence.current = sequence;
+      // A query is worth offering again once a result was opened from it;
+      // remembering every debounced keystroke would fill the list with prefixes.
+      const workspaceId = useAppStore.getState().activeWorkspaceId;
+      if (workspaceId) rememberSearch(workspaceId, queryRef.current);
       // Keep the current reader visible until the next file's bytes are ready;
       // opening first would expose a blank viewer while the IPC read completes.
       void prefetchFile(hit.path)
@@ -523,6 +517,14 @@ export function SearchPanel() {
     node?.scrollIntoView({ block: "nearest" });
   }, [activeIndex, collapsedKey, flatHits, groupKeyForHit, result]);
 
+  // Read while the intro shows (an empty query), so a history written by
+  // another panel instance or cleared storage is never stale.
+  const recentSearches = useMemo(
+    () => (workspace && !query.trim() ? readRecentSearches(workspace.id) : []),
+    // recentVersion re-reads the list after "clear".
+    [workspace?.id, query, recentVersion],
+  );
+
   const filtersActive = caseSensitive || wholeWord || regex || Boolean(include.trim()) || Boolean(exclude.trim());
   const isRegexError = Boolean(error && error.toLowerCase().startsWith("invalid regular expression"));
   const searching = Boolean(workspace) && Boolean(query.trim()) && !error && (pending || result === null);
@@ -563,22 +565,37 @@ export function SearchPanel() {
         </span>
         <p className="search-intro__title">{t("search.hint")}</p>
         <p className="search-intro__desc">{t("search.noQueryHint")}</p>
-        <div className="search-intro__suggestions">
-          <span className="search-intro__label">{t("search.suggestions")}</span>
-          {SUGGESTIONS.map((suggestion) => (
-            <button
-              key={suggestion}
-              type="button"
-              className="search-suggestion"
+        {recentSearches.length > 0 ? (
+          <div className="search-intro__suggestions" data-search-recent="">
+            <span className="search-intro__label">{t("search.recent")}</span>
+            {recentSearches.map((recent) => (
+              <button
+                key={recent}
+                type="button"
+                className="search-suggestion"
+                title={recent}
+                onClick={() => {
+                  setQuery(recent);
+                  inputRef.current?.focus();
+                }}
+              >
+                {recent}
+              </button>
+            ))}
+            <IconButton
+              icon={X}
+              size="sm"
+              label={t("search.clearRecent")}
+              tip={t("search.clearRecent")}
+              data-search-recent-clear=""
               onClick={() => {
-                setQuery(suggestion);
+                clearRecentSearches(workspace.id);
+                setRecentVersion((version) => version + 1);
                 inputRef.current?.focus();
               }}
-            >
-              {suggestion}
-            </button>
-          ))}
-        </div>
+            />
+          </div>
+        ) : null}
       </div>
     );
   } else if (error) {

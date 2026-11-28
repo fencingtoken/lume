@@ -221,10 +221,52 @@ pub fn handle(request: Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
     response
 }
 
+/// One image blob of an opened workspace's repository, for the image diff
+/// (see `git::blob`). Always whole: images need no ranges.
+fn serve_git_blob(name: &str, query: Option<&str>) -> Response<Cow<'static, [u8]>> {
+    use crate::git::BlobError;
+    let blob = match crate::git::read_image_blob(name, query) {
+        Ok(blob) => blob,
+        Err(BlobError::BadRequest(message)) => {
+            return error_response(StatusCode::BAD_REQUEST, message)
+        }
+        Err(BlobError::Forbidden) => {
+            return error_response(
+                StatusCode::FORBIDDEN,
+                "repository is outside the opened workspaces",
+            )
+        }
+        Err(BlobError::NotFound) => return error_response(StatusCode::NOT_FOUND, "object not found"),
+        Err(BlobError::TooLarge) => {
+            return error_response(StatusCode::PAYLOAD_TOO_LARGE, "image too large")
+        }
+    };
+    let mut builder = Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, blob.mime)
+        .header(header::CONTENT_LENGTH, blob.bytes.len())
+        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+        .header(header::CACHE_CONTROL, "no-cache");
+    if blob.mime == "image/svg+xml" {
+        // Inside <img> an SVG runs no script; opened as a document (a link,
+        // a new window) it must not either, nor load anything.
+        builder = builder.header(
+            "Content-Security-Policy",
+            "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; sandbox",
+        );
+    }
+    builder
+        .body(Cow::Owned(blob.bytes))
+        .unwrap_or_else(|_| error_response(StatusCode::INTERNAL_SERVER_ERROR, "response error"))
+}
+
 fn serve(request: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
     let raw_path = request.uri().path();
     if raw_path.is_empty() || raw_path == "/" {
         return error_response(StatusCode::NOT_FOUND, "not found");
+    }
+    if let Some(name) = raw_path.strip_prefix(crate::git::BLOB_ROUTE) {
+        return serve_git_blob(name, request.uri().query());
     }
     let decoded = match percent_decode_str(raw_path).decode_utf8() {
         Ok(path) => path.to_string(),

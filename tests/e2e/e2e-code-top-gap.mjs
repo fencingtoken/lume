@@ -165,6 +165,40 @@ for (const wrap of [false, true]) {
   });
 }
 
+await step("a resting hint marks the corner; keyboard focus shows the toolbar", async () => {
+  const page = await open({ content: LONG_DOC });
+  await expectHiddenWhileReading(page, "hint");
+  const hint = () =>
+    page.locator(".code-toolbar-hint").evaluate((el) => ({ opacity: Number(getComputedStyle(el).opacity), events: getComputedStyle(el).pointerEvents }));
+  await until(async () => {
+    const value = await hint();
+    if (!(value.opacity > 0.3) || value.events !== "none") throw new Error("hint at rest " + JSON.stringify(value));
+  });
+  // Covers at most one button's width of the corner, nothing like the toolbar.
+  const widths = await page.evaluate(() => ({
+    hint: document.querySelector(".code-toolbar-hint").getBoundingClientRect().width,
+    toolbar: document.querySelector(".code-toolbar").getBoundingClientRect().width,
+  }));
+  if (widths.hint > 28 || widths.hint * 4 > widths.toolbar) throw new Error("hint too wide " + JSON.stringify(widths));
+  await revealCodeToolbar(page);
+  await until(async () => {
+    if ((await hint()).opacity !== 0) throw new Error("hint stays under the revealed toolbar");
+  });
+  await page.mouse.move(240, 420);
+  // Tab reaches the real buttons (they are tab stops); focus alone reveals them.
+  // Save is disabled on a clean file, so take the first enabled button.
+  const button = page.locator(".code-toolbar button:not([disabled])").first();
+  const tabbable = await button.evaluate((el) => el.tabIndex >= 0);
+  if (!tabbable) throw new Error("toolbar buttons are not tab stops");
+  await button.focus();
+  await until(async () => {
+    const style = await toolbarStyle(page);
+    if (style.opacity !== "1") throw new Error("focused toolbar stays hidden " + JSON.stringify(style));
+    if ((await hint()).opacity !== 0) throw new Error("hint shown over the focused toolbar");
+  });
+  await page.context().close();
+});
+
 await step("long line 2 under a short line 1: no strip either", async () => {
   const page = await open({ content: LONG_SECOND_DOC });
   await expectPad(page, "6px", "long line 2");

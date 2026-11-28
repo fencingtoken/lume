@@ -1,4 +1,4 @@
-import { useState, type CSSProperties } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { useAppStore } from "@/store/appStore";
 import { useThemeSync } from "@/app/useTheme";
 import { useGlobalShortcuts } from "@/app/shortcuts";
@@ -37,6 +37,8 @@ import { ShortcutsModal } from "@/features/settings/ShortcutsModal";
 import { isMarkdownPath, viewerKindForPath } from "@/lib/language";
 import { isCodeSymbolPath } from "@/features/codeintel/symbols";
 import { useReducedMotion } from "@/hooks/useMotion";
+import { installMouseNavigation } from "@/features/navigation/navigation";
+import { installCssTipWarmth } from "@/ui/tooltipWarmth";
 
 export default function App() {
   const hydrated = useAppStore((state) => state.hydrated);
@@ -82,6 +84,10 @@ export default function App() {
   useThemeSync();
   useUiZoomSync(hydrated);
   useGlobalShortcuts();
+  // Mouse back / forward buttons, window-wide (one handler, one step per press).
+  useEffect(() => installMouseNavigation(), []);
+  // CSS [data-tip] tooltips share the warm start with IconButton's tips.
+  useEffect(() => installCssTipWarmth(), []);
 
   // Effects below keep the registration order they had when this file held
   // them inline; each hook owns one contiguous run of them.
@@ -183,71 +189,80 @@ export default function App() {
       data-resizing-split={split.draggingSplit ? "true" : "false"}
     >
       <TitleBar />
-      <div className="app-body">
+      {/* The rail spans the full height between title bar and status bar; the
+          terminal drawer opens in the column beside it, so opening it never
+          moves the rail buttons out from under the pointer. */}
+      <div className="app-frame">
         <ActivityRail />
-        <aside
-          className="app-sidebar"
-          ref={sidebarRef}
-          style={{
-            width: sidebarOpen ? sidebarWidth : 0,
-            display: sidebarHidden ? "none" : undefined,
-            "--sidebar-width": sidebarWidth + "px",
-          } as CSSProperties}
-          data-closed={sidebarOpen ? "false" : "true"}
-          aria-hidden={!sidebarOpen}
-        >
-          {workspace?.kind === "file" && workspace.entryFile && sidebarView !== "files" ? (
-            <FileWorkspacePane view={sidebarView} />
-          ) : (
-            <Sidebar />
-          )}
-        </aside>
-        {sidebarOpen ? (
-          <div
-            className="app-resizer"
-            role="separator"
-            aria-orientation="vertical"
-            onPointerDown={(event) => {
-              event.preventDefault();
-              setResizing(true);
-            }}
-          />
-        ) : null}
-        <main className="app-main">
-          <TabBar />
-          <ViewerStage
-            workspace={workspace}
-            activeTab={activeTab}
-            secondaryTab={secondaryTab}
-            welcomeOpen={welcomeOpen}
-            splitOpen={splitOpen}
-            focusedPane={focusedPane}
-            splitRatio={splitRatio}
-            setFocusedPane={setFocusedPane}
-            setSplitRatio={setSplitRatio}
-            swapPanes={swapPanes}
-            closeSplit={closeSplit}
-            split={split}
-            viewerCache={viewerCache}
-            primaryBody={primaryBody}
-            setPrimaryBody={setPrimaryBody}
-            secondaryBody={secondaryBody}
-            setSecondaryBody={setSecondaryBody}
-            viewerPool={viewerPool}
-            setViewerPool={setViewerPool}
-          />
-        </main>
-        <OutlineDrawer open={showOutline} hasWorkspace={workspace !== null} width={outlineWidth} />
+        <div className="app-column">
+          <div className="app-body">
+            <aside
+              className="app-sidebar"
+              ref={sidebarRef}
+              style={{
+                width: sidebarOpen ? sidebarWidth : 0,
+                display: sidebarHidden ? "none" : undefined,
+                "--sidebar-width": sidebarWidth + "px",
+              } as CSSProperties}
+              data-closed={sidebarOpen ? "false" : "true"}
+              aria-hidden={!sidebarOpen}
+            >
+              {workspace?.kind === "file" && workspace.entryFile && sidebarView !== "files" ? (
+                <FileWorkspacePane view={sidebarView} />
+              ) : (
+                <Sidebar />
+              )}
+            </aside>
+            {sidebarOpen ? (
+              <div
+                className="app-resizer"
+                role="separator"
+                aria-orientation="vertical"
+                onPointerDown={(event) => {
+                  event.preventDefault();
+                  setResizing(true);
+                }}
+              />
+            ) : null}
+            <main className="app-main">
+              <TabBar />
+              <ViewerStage
+                workspace={workspace}
+                activeTab={activeTab}
+                secondaryTab={secondaryTab}
+                welcomeOpen={welcomeOpen}
+                splitOpen={splitOpen}
+                focusedPane={focusedPane}
+                splitRatio={splitRatio}
+                setFocusedPane={setFocusedPane}
+                setSplitRatio={setSplitRatio}
+                swapPanes={swapPanes}
+                closeSplit={closeSplit}
+                split={split}
+                viewerCache={viewerCache}
+                primaryBody={primaryBody}
+                setPrimaryBody={setPrimaryBody}
+                secondaryBody={secondaryBody}
+                setSecondaryBody={setSecondaryBody}
+                viewerPool={viewerPool}
+                setViewerPool={setViewerPool}
+              />
+            </main>
+            <OutlineDrawer open={showOutline} hasWorkspace={workspace !== null} width={outlineWidth} />
+          </div>
+          {terminalEverOpened ? (
+            <TerminalDrawer
+              terminalOpen={terminalOpen}
+              terminalHeight={terminalHeight}
+              terminalRef={terminalRef}
+              setResizingTerminal={setResizingTerminal}
+            />
+          ) : null}
+        </div>
       </div>
-      {terminalEverOpened ? (
-        <TerminalDrawer
-          terminalOpen={terminalOpen}
-          terminalHeight={terminalHeight}
-          terminalRef={terminalRef}
-          setResizingTerminal={setResizingTerminal}
-        />
-      ) : null}
-      <StatusBar workspace={workspace} activeTab={activeTab} />
+      {/* The welcome page covers the open tab: the status bar describes what is
+          on screen, so it shows no file (no read-only chip, no path) there. */}
+      <StatusBar workspace={workspace} activeTab={welcomeOpen || !workspace ? null : activeTab} />
       <CommandPalette />
       <QuickOpen />
       <SettingsModal />

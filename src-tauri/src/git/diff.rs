@@ -6,8 +6,9 @@ use std::fs;
 use std::io::Read;
 use std::path::Path;
 
+use super::blob::{blob_image_url, worktree_image_url};
 use super::repo::{
-    abs_path, canonical_workdir, clean_relative_path, delta_paths, delta_status, image_data_url, is_binary_bytes,
+    abs_path, canonical_workdir, clean_relative_path, delta_paths, delta_status, is_binary_bytes,
     lossy, open_repo, path_string, read_commit_blob, repo_path, resolve_commit, text_side,
     workspace_prefix, MAX_DIFF_BYTES,
 };
@@ -37,7 +38,8 @@ pub(crate) fn git_worktree_diff_sync(
     }
     let absolute = abs_path(&workspace, &rel_path);
 
-    let old_bytes = head_blob_bytes(&repo, &repo_relative);
+    let head_oid = head_blob_oid(&repo, &repo_relative);
+    let old_bytes = head_oid.and_then(|oid| read_commit_blob(&repo, oid));
     let new_bytes = if parent_is_inside(&workspace, &absolute) {
         read_worktree(&absolute)
     } else {
@@ -55,6 +57,7 @@ pub(crate) fn git_worktree_diff_sync(
                 None,
                 None,
                 "modified",
+                (None, None),
             ));
         }
         return Err("This file does not exist in the working tree or in HEAD".into());
@@ -67,7 +70,15 @@ pub(crate) fn git_worktree_diff_sync(
         new_bytes.is_some(),
     );
     let path = path_string(&absolute);
-    Ok(build_diff(path, None, old_bytes, new_bytes, &status))
+    let images = (
+        blob_image_url(&repo, &workspace, head_oid, &path),
+        // Only a file read from inside the workspace above; the file route
+        // checks the scope again when the image loads.
+        new_bytes
+            .as_ref()
+            .and_then(|_| worktree_image_url(&absolute, &path)),
+    );
+    Ok(build_diff(path, None, old_bytes, new_bytes, &status, images))
 }
 
 fn head_entry_is_gitlink(repo: &Repository, repo_relative: &str) -> bool {
@@ -79,11 +90,11 @@ fn head_entry_is_gitlink(repo: &Repository, repo_relative: &str) -> bool {
         .unwrap_or(false)
 }
 
-fn head_blob_bytes(repo: &Repository, repo_relative: &str) -> Option<Vec<u8>> {
+fn head_blob_oid(repo: &Repository, repo_relative: &str) -> Option<Oid> {
     let head = repo.head().ok()?;
     let tree = head.peel_to_tree().ok()?;
     let entry = tree.get_path(Path::new(repo_relative)).ok()?;
-    read_commit_blob(repo, entry.id())
+    Some(entry.id())
 }
 
 fn parent_is_inside(workspace: &Path, absolute: &Path) -> bool {
@@ -149,18 +160,19 @@ fn worktree_status_for(
     "modified".into()
 }
 
+/// `images` are the original and modified image URLs (see `git::blob`):
+/// the image bytes never travel inside the diff reply.
 fn build_diff(
     path: String,
     old_path: Option<String>,
     old_bytes: Option<Vec<u8>>,
     new_bytes: Option<Vec<u8>>,
     status: &str,
+    images: (Option<String>, Option<String>),
 ) -> GitDiff {
     let old = old_bytes.unwrap_or_default();
     let new = new_bytes.unwrap_or_default();
-    let old_img_path = old_path.as_deref().unwrap_or(&path);
-    let original_image = image_data_url(old_img_path, &old);
-    let modified_image = image_data_url(&path, &new);
+    let (original_image, modified_image) = images;
     let binary = is_binary_bytes(&old) || is_binary_bytes(&new);
     if binary {
         GitDiff {
@@ -219,7 +231,7 @@ pub(crate) fn git_commit_diff_sync(
     }
     for repo_relative in &candidates {
         if let Some(diff) =
-            commit_path_diff(&repo, old_tree.as_ref(), &new_tree, &workdir, repo_relative)?
+            commit_path_diff(&repo, &workspace, old_tree.as_ref(), &new_tree, &workdir, repo_relative)?
         {
             return Ok(diff);
         }
@@ -300,6 +312,7 @@ fn tree_change(
 
 fn commit_path_diff(
     repo: &Repository,
+    workspace: &Path,
     old_tree: Option<&Tree<'_>>,
     new_tree: &Tree<'_>,
     workdir: &Path,
@@ -312,12 +325,18 @@ fn commit_path_diff(
     if let Some(change) = find_commit_change(repo, old_tree, new_tree, repo_relative)? {
         let original = read_commit_blob(repo, change.old_oid);
         let modified = read_commit_blob(repo, change.new_oid);
+        let old_type_path = change.old_path.as_deref().unwrap_or(&path);
+        let images = (
+            blob_image_url(repo, workspace, Some(change.old_oid), old_type_path),
+            blob_image_url(repo, workspace, Some(change.new_oid), &path),
+        );
         return Ok(Some(build_diff(
             path,
             change.old_path,
             original,
             modified,
             &change.status,
+            images,
         )));
     }
 
@@ -328,9 +347,15 @@ fn commit_path_diff(
     if old_tree_entry.is_none() && new_tree_entry.is_none() {
         return Ok(None);
     }
-    let original = old_tree_entry.and_then(|entry| read_commit_blob(repo, entry.id()));
-    let modified = new_tree_entry.and_then(|entry| read_commit_blob(repo, entry.id()));
-    Ok(Some(build_diff(path, None, original, modified, "modified")))
+    let old_oid = old_tree_entry.map(|entry| entry.id());
+    let new_oid = new_tree_entry.map(|entry| entry.id());
+    let original = old_oid.and_then(|oid| read_commit_blob(repo, oid));
+    let modified = new_oid.and_then(|oid| read_commit_blob(repo, oid));
+    let images = (
+        blob_image_url(repo, workspace, old_oid, &path),
+        blob_image_url(repo, workspace, new_oid, &path),
+    );
+    Ok(Some(build_diff(path, None, original, modified, "modified", images)))
 }
 
 // ---------------------------------------------------------------------------
@@ -791,9 +816,15 @@ mod tests {
         assert!(binary.binary);
         assert_eq!(binary.original, "");
         assert_eq!(binary.modified, "");
-        assert!(binary.original_image.as_deref().unwrap_or("").starts_with("data:image/png;base64,"));
-        assert!(binary.modified_image.as_deref().unwrap_or("").starts_with("data:image/png;base64,"));
-        assert_ne!(binary.original_image, binary.modified_image);
+        // HEAD side by blob id, working-tree side as the file itself; the
+        // bytes never ride in the reply.
+        let original = binary.original_image.as_deref().unwrap_or("");
+        let modified = binary.modified_image.as_deref().unwrap_or("");
+        assert!(original.starts_with("lume://localhost/__git-blob/"), "{original}");
+        assert!(original.contains(".png?ws="), "{original}");
+        assert!(modified.starts_with("lume://localhost/"), "{modified}");
+        assert!(modified.contains("/assets/logo.png?v=6-"), "{modified}");
+        assert!(!modified.contains("__git-blob"));
 
         assert!(git_worktree_diff_sync(temp.display(), "src/missing.ts".into()).is_err());
     }

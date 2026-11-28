@@ -179,7 +179,13 @@
   text-transform: uppercase;
 }
 
+/* Recent queries can be long: one line each, cut with an ellipsis (the full
+   text is the title). */
 .search-suggestion {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   height: 22px;
   padding: 0 8px;
   border: 1px solid var(--border);

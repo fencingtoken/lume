@@ -1,5 +1,6 @@
-import { memo, useMemo } from "react";
-import { GitBranch, Lock, Pencil, Languages, ArrowUp, ArrowDown } from "lucide-react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
+import clsx from "clsx";
+import { Check, GitBranch, Lock, Pencil, Languages, ArrowUp, ArrowDown } from "lucide-react";
 import { ACTION_ICON } from "@/ui/actionIcons";
 import type { Tab, Workspace } from "@/types";
 import { rootsOf, useAppStore } from "@/store/appStore";
@@ -7,7 +8,11 @@ import { useT } from "@/i18n";
 import { languageLabelForPath, viewerKindForPath } from "@/lib/language";
 import { compactHomePath } from "@/lib/path";
 import { APP_VERSION } from "@/lib/defaults";
+import { copyText } from "@/lib/ipc";
 import { LineIcon } from "@/ui/icon";
+
+/** How long the path item shows its copy result before the path returns. */
+const COPY_FEEDBACK_MS = 1400;
 
 export const StatusBar = memo(function StatusBar({
   workspace,
@@ -43,18 +48,48 @@ export const StatusBar = memo(function StatusBar({
       editableText &&
       (textKind === "code" || textKind === "markdown"),
   );
+  // The usual states (an editable text file, a read-only image or diff) stay
+  // quiet; the chip only stands out when something differs from the default:
+  // unsaved edits, or a text file that cannot be edited here (dependency
+  // source, or "editable text" turned off).
+  const lockedText =
+    !editableTab && activeTab?.target.kind === "file" && (textKind === "code" || textKind === "markdown");
+  const notice = Boolean(activeTab?.dirty) || lockedText;
+
+  const [copied, setCopied] = useState<boolean | null>(null);
+  const copyTimer = useRef<number | null>(null);
+  useEffect(() => {
+    setCopied(null);
+  }, [filePath]);
+  useEffect(
+    () => () => {
+      if (copyTimer.current !== null) window.clearTimeout(copyTimer.current);
+    },
+    [],
+  );
+  const copyPath = async () => {
+    if (!filePath) return;
+    const ok = await copyText(filePath);
+    if (copyTimer.current !== null) window.clearTimeout(copyTimer.current);
+    setCopied(ok);
+    copyTimer.current = window.setTimeout(() => {
+      copyTimer.current = null;
+      setCopied(null);
+    }, COPY_FEEDBACK_MS);
+  };
 
   return (
     <footer className="statusbar">
       <div className="statusbar__left">
-        {editableTab ? (
-          <span className="statusbar__readonly statusbar__editable">
+        {/* No tab on screen (welcome page): nothing to be read-only about. */}
+        {!activeTab ? null : editableTab ? (
+          <span className={clsx("statusbar__readonly statusbar__editable", notice && "is-notice")}>
             <LineIcon icon={Pencil} size={12} />
             {t("status.editable")}
-            {activeTab?.dirty ? <span className="statusbar__unsaved">{t("status.unsaved")}</span> : null}
+            {activeTab.dirty ? <span className="statusbar__unsaved">{t("status.unsaved")}</span> : null}
           </span>
         ) : (
-          <span className="statusbar__readonly">
+          <span className={clsx("statusbar__readonly", notice && "is-notice")}>
             <LineIcon icon={Lock} size={12} />
             {t("status.readOnly")}
           </span>
@@ -89,9 +124,23 @@ export const StatusBar = memo(function StatusBar({
           </span>
         ) : null}
         {filePath ? (
-          <span className="statusbar__item statusbar__path" title={filePath}>
-            {compactHomePath(filePath)}
-          </span>
+          <button
+            type="button"
+            className={clsx("statusbar__item statusbar__button statusbar__path", copied !== null && "is-copied")}
+            title={filePath}
+            aria-label={t("code.copyPath")}
+            data-copied={copied === null ? undefined : copied ? "true" : "false"}
+            onClick={() => void copyPath()}
+          >
+            {copied === null ? (
+              compactHomePath(filePath)
+            ) : (
+              <span className="statusbar__copied" role="status">
+                {copied ? <LineIcon icon={Check} size={12} /> : null}
+                {t(copied ? "common.copied" : "common.copyFailed")}
+              </span>
+            )}
+          </button>
         ) : null}
       </div>
       <div className="statusbar__right">

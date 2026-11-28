@@ -1,5 +1,21 @@
 /* ---------- body layout ---------- */
 
+/* Rail | (body over terminal drawer). The rail's height is the whole frame,
+   so the drawer opening beside it never moves the rail's bottom group. */
+.app-frame {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.app-column {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
 .app-body {
   display: flex;
   flex: 1 1 auto;
@@ -15,7 +31,9 @@
   gap: 6px;
   width: var(--rail-w);
   flex: 0 0 auto;
-  padding: 6px 0 4px;
+  /* The rail sits outside .app-body, so it adds the body's bottom gutter
+     itself and its bottom group keeps the same place as the cards' edge. */
+  padding: 6px 0 calc(4px + var(--shell-gutter));
   background: transparent;
   backdrop-filter: var(--material-blur);
   -webkit-backdrop-filter: var(--material-blur);

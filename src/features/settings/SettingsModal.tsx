@@ -779,6 +779,26 @@ export const SettingsModal = memo(function SettingsModal() {
           ),
         },
         {
+          key: "explorer-auto-reveal",
+          label: t("settings.explorerAutoReveal"),
+          hint: t("settings.explorerAutoReveal.desc"),
+          keywords: ["reveal", "follow", "active file", "explorer", "tree", "autoReveal", "定位", "跟随", "文件树", "当前文件"],
+          content: (
+            <Row
+              label={t("settings.explorerAutoReveal")}
+              hint={t("settings.explorerAutoReveal.desc")}
+              hintKey="explorer-auto-reveal"
+            >
+              <Switch
+                checked={settings.explorerAutoReveal}
+                onChange={(explorerAutoReveal) => updateSettings({ explorerAutoReveal })}
+                label={t("settings.explorerAutoReveal")}
+                aria-describedby={hintId("explorer-auto-reveal")}
+              />
+            </Row>
+          ),
+        },
+        {
           key: "ignored",
           label: t("settings.ignored"),
           hint: t("settings.ignored.desc"),

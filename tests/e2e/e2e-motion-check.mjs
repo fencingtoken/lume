@@ -648,7 +648,7 @@ const browser = await getBrowser();
 
   // 2i. Outline panel - fixed-width frame, the layer slides in from the window
   // edge (transform only); unmounted after the exit.
-  const outlineButton = page.locator(".activity-rail__group--bottom .lm-icon-btn").nth(1);
+  const outlineButton = page.locator('.titlebar [data-panel-toggle="outline"]');
   const outlineProbe = (target) =>
     target.evaluate(() => {
       const outline = document.querySelector(".app-outline");
@@ -690,7 +690,7 @@ const browser = await getBrowser();
     }).observe(root, { attributes: true, attributeFilter: ["class", "data-theme"] });
     return root.dataset.theme;
   });
-  await page.locator(".activity-rail__group--bottom .lm-icon-btn").nth(2).click();
+  await page.locator('.activity-rail [data-action="cycle-theme"]').click();
   await page.waitForFunction(() => window.__crossfade.removed !== null, null, { timeout: 3000 }).catch(() => {});
   const log = await page.evaluate(() => ({ ...window.__crossfade, themeNow: document.documentElement.dataset.theme }));
   const crossfadeActive = { theme: log.themeNow, crossfade: log.added !== null, rowTransition: log.rowTransition, addedMs: log.added, removedMs: log.removed };

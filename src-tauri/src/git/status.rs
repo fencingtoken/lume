@@ -1,16 +1,29 @@
-//! Repository info and working-tree status.
+//! Repository info, working-tree status and the HEAD text of one file.
 
-use git2::{BranchType, Oid};
+use git2::{BranchType, DiffOptions, ObjectType, Oid, Patch, Repository, Statuses};
+use serde::Serialize;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 use super::repo::{
-    abs_path, build_globs, canonical_workdir, has_changes, index_status, is_ignored, open_repo,
-    path_string, short_oid, status_entry_path, status_options, workspace_prefix, workspace_rel,
-    worktree_status,
+    abs_path, build_globs, canonical_workdir, clean_relative_path, has_changes, index_status,
+    is_binary_bytes, is_ignored, open_repo, path_string, read_commit_blob, repo_path, short_oid,
+    status_entry_path, status_options, text_side, workspace_prefix, workspace_rel, worktree_status,
 };
 use super::{GitInfo, GitStatusEntry};
 
 /// Upper bound for the number of status entries returned in one call.
 const MAX_STATUS_ENTRIES: usize = 4096;
+
+/// Line counts read both sides of every changed row, and a refresh follows
+/// every filesystem batch. Measured (release build): 300 changed files in a
+/// 9k-file repository add ~26 ms to a ~70 ms status walk, 100 rows of this
+/// repository (larger rewrites) ~12 ms to a ~10 ms walk; `git diff --numstat` over 3000 changed files
+/// takes ~0.45 s. Longer lists, files over the per-file cap and whatever
+/// is left once the byte budget of one refresh is spent go without counts.
+const LINE_STATS_MAX_ENTRIES: usize = 300;
+const LINE_STATS_MAX_FILE_BYTES: u64 = 256 * 1024;
+const LINE_STATS_MAX_TOTAL_BYTES: u64 = 8 * 1024 * 1024;
 
 #[tauri::command]
 pub async fn git_info(workspace_path: String) -> Result<Option<GitInfo>, String> {
@@ -22,7 +35,16 @@ pub(crate) fn git_info_sync(workspace_path: String) -> Result<Option<GitInfo>, S
         Ok(value) => value,
         Err(_) => return Ok(None),
     };
-    let workdir = canonical_workdir(&repo)?;
+    // git_status runs the full listing beside this call; the cheaper check
+    // keeps a refresh from scanning every untracked file twice.
+    let dirty = has_changes(&repo).unwrap_or(false);
+    read_info(&repo, dirty).map(Some)
+}
+
+/// Branch, upstream and remote of an open repository. `dirty` comes from the
+/// caller, which knows whether a status walk already answered it.
+fn read_info(repo: &Repository, dirty: bool) -> Result<GitInfo, String> {
+    let workdir = canonical_workdir(repo)?;
 
     let head_reference = repo.head().ok();
     let mut branch = String::new();
@@ -104,13 +126,9 @@ pub(crate) fn git_info_sync(workspace_path: String) -> Result<Option<GitInfo>, S
         }
     }
 
-    // git_status runs the full listing beside this call; the cheaper check
-    // keeps a refresh from scanning every untracked file twice.
-    let dirty = has_changes(&repo).unwrap_or(false);
-
     let root = path_string(&workdir);
 
-    Ok(Some(GitInfo {
+    Ok(GitInfo {
         root,
         branch,
         upstream,
@@ -120,7 +138,7 @@ pub(crate) fn git_info_sync(workspace_path: String) -> Result<Option<GitInfo>, S
         head,
         head_short,
         remote,
-    }))
+    })
 }
 
 #[tauri::command]
@@ -136,15 +154,30 @@ pub(crate) fn git_status_sync(
     ignore: Vec<String>,
 ) -> Result<Vec<GitStatusEntry>, String> {
     let (repo, workspace) = open_repo(&workspace_path)?;
-    let workdir = canonical_workdir(&repo)?;
-    let prefix = workspace_prefix(&workspace, &workdir);
-    let globs = build_globs(&ignore);
+    let statuses = full_statuses(&repo)?;
+    status_entries(&repo, &workspace, &ignore, &statuses)
+}
 
-    let statuses = repo
-        .statuses(Some(&mut status_options()))
-        .map_err(|e| format!("Cannot read the git status ({e})"))?;
+fn full_statuses(repo: &Repository) -> Result<Statuses<'_>, String> {
+    repo.statuses(Some(&mut status_options()))
+        .map_err(|e| format!("Cannot read the git status ({e})"))
+}
+
+/// The Changes rows of one status walk: scoped to the workspace folder,
+/// filtered by the ignore patterns, capped and sorted.
+fn status_entries(
+    repo: &Repository,
+    workspace: &Path,
+    ignore: &[String],
+    statuses: &Statuses<'_>,
+) -> Result<Vec<GitStatusEntry>, String> {
+    let workdir = canonical_workdir(repo)?;
+    let prefix = workspace_prefix(workspace, &workdir);
+    let globs = build_globs(ignore);
 
     let mut entries: Vec<GitStatusEntry> = Vec::new();
+    // One per row of `entries`, in the same order (None: no counts).
+    let mut sources: Vec<Option<LineSource>> = Vec::new();
     for entry in statuses.iter() {
         if entries.len() >= MAX_STATUS_ENTRIES {
             break;
@@ -164,7 +197,7 @@ pub(crate) fn git_status_sync(
         if is_ignored(&globs, &rel_path) {
             continue;
         }
-        let path = path_string(&abs_path(&workspace, &rel_path));
+        let path = path_string(&abs_path(workspace, &rel_path));
         let status = entry.status();
 
         if status.is_conflicted() {
@@ -173,7 +206,10 @@ pub(crate) fn git_status_sync(
                 rel_path,
                 status: "conflicted".into(),
                 staged: false,
+                additions: None,
+                deletions: None,
             });
+            sources.push(None);
             continue;
         }
 
@@ -183,7 +219,14 @@ pub(crate) fn git_status_sync(
                 rel_path: rel_path.clone(),
                 status: kind.into(),
                 staged: true,
+                additions: None,
+                deletions: None,
             });
+            sources.push(
+                entry
+                    .head_to_index()
+                    .map(|delta| LineSource::Blobs(delta.old_file().id(), delta.new_file().id())),
+            );
         }
         if let Some(kind) = worktree_status(status) {
             entries.push(GitStatusEntry {
@@ -191,7 +234,26 @@ pub(crate) fn git_status_sync(
                 rel_path,
                 status: kind.into(),
                 staged: false,
+                additions: None,
+                deletions: None,
             });
+            sources.push(entry.index_to_workdir().map(|delta| {
+                LineSource::Worktree(delta.old_file().id(), workdir.join(&repo_relative))
+            }));
+        }
+    }
+
+    if entries.len() <= LINE_STATS_MAX_ENTRIES {
+        // Counts are a nicety: a side that cannot be read leaves them out.
+        let mut budget = LINE_STATS_MAX_TOTAL_BYTES;
+        for (entry, source) in entries.iter_mut().zip(&sources) {
+            let counts = source
+                .as_ref()
+                .and_then(|source| line_counts(repo, source, &mut budget));
+            if let Some((added, removed)) = counts {
+                entry.additions = Some(added);
+                entry.deletions = Some(removed);
+            }
         }
     }
 
@@ -204,6 +266,186 @@ pub(crate) fn git_status_sync(
         )
     });
     Ok(entries)
+}
+
+/// Where the two sides of one row come from, for its line counts.
+enum LineSource {
+    /// HEAD..index: both blobs are in the object database (zero id: absent).
+    Blobs(Oid, Oid),
+    /// index..worktree: the index blob (zero id for untracked) and the file.
+    Worktree(Oid, PathBuf),
+}
+
+/// Lines added / removed between the two sides, or None for binary, large,
+/// symlinked or unreadable content.
+///
+/// Built from the blob ids the status walk already resolved, so only changed
+/// files are read; a second tree-to-index / index-to-worktree diff walked
+/// the whole index again and tripled the cost of a refresh (100 rows on this
+/// repository: +35 ms over an 11 ms walk, release build).
+fn line_counts(repo: &Repository, source: &LineSource, budget: &mut u64) -> Option<(u32, u32)> {
+    let (old, new) = match source {
+        LineSource::Blobs(old, new) => (
+            text_blob(repo, *old, budget)?,
+            text_blob(repo, *new, budget)?,
+        ),
+        LineSource::Worktree(old, path) => {
+            let old = text_blob(repo, *old, budget)?;
+            let new = match fs::symlink_metadata(path) {
+                Ok(meta) if meta.is_file() => {
+                    take_budget(meta.len(), budget)?;
+                    fs::read(path).ok()?
+                }
+                Ok(_) => return None,
+                // A deleted file: every line of the index side is removed.
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+                Err(_) => return None,
+            };
+            if is_binary_bytes(&new) {
+                return None;
+            }
+            (old, new)
+        }
+    };
+    let mut options = DiffOptions::new();
+    // Counts do not depend on context lines; skipping them is cheaper.
+    options.context_lines(0);
+    let patch = Patch::from_buffers(&old, None, &new, None, Some(&mut options)).ok()?;
+    if patch.delta().flags().is_binary() {
+        return None;
+    }
+    let (_, added, removed) = patch.line_stats().ok()?;
+    Some((added as u32, removed as u32))
+}
+
+/// Content of a text blob (empty for the zero id of an absent side), or None
+/// for binary, large or missing blobs.
+fn text_blob(repo: &Repository, id: Oid, budget: &mut u64) -> Option<Vec<u8>> {
+    if id.is_zero() {
+        return Some(Vec::new());
+    }
+    let blob = repo.find_blob(id).ok()?;
+    take_budget(blob.size() as u64, budget)?;
+    (!blob.is_binary()).then(|| blob.content().to_vec())
+}
+
+/// Charges one file against the per-file cap and the refresh's byte budget.
+fn take_budget(size: u64, budget: &mut u64) -> Option<()> {
+    if size > LINE_STATS_MAX_FILE_BYTES || size > *budget {
+        return None;
+    }
+    *budget -= size;
+    Some(())
+}
+
+/// `git_info` and `git_status` of one root in a single answer.
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct GitSnapshot {
+    pub info: GitInfo,
+    pub status: Vec<GitStatusEntry>,
+}
+
+/// What a Git refresh needs, from one repository open and one status walk.
+///
+/// Opening the repository is cheap (well under a millisecond: libgit2 reads
+/// packfile indexes lazily); the status walk dominates, since it stats every
+/// tracked file and lists untracked folders. Calling git_info and git_status
+/// separately walked the tree twice (has_changes plus the full listing). Here
+/// the full listing also answers `dirty`. None when the folder is not in a
+/// repository, like git_info.
+#[tauri::command]
+pub async fn git_status_and_info(
+    workspace_path: String,
+    ignore: Vec<String>,
+) -> Result<Option<GitSnapshot>, String> {
+    crate::blocking::run(move || git_status_and_info_sync(workspace_path, ignore)).await
+}
+
+pub(crate) fn git_status_and_info_sync(
+    workspace_path: String,
+    ignore: Vec<String>,
+) -> Result<Option<GitSnapshot>, String> {
+    let (repo, workspace) = match open_repo(&workspace_path) {
+        Ok(value) => value,
+        Err(_) => return Ok(None),
+    };
+    let statuses = full_statuses(&repo)?;
+    // Repository-wide, like has_changes: the raw walk is not scoped to the
+    // workspace folder nor filtered by the ignore patterns, and differs from
+    // has_changes only in expanding untracked folders and pairing renames,
+    // neither of which changes whether it is empty.
+    let dirty = !statuses.is_empty();
+    let info = read_info(&repo, dirty)?;
+    let status = status_entries(&repo, &workspace, &ignore, &statuses)?;
+    Ok(Some(GitSnapshot { info, status }))
+}
+
+/// HEAD version of one file, the baseline of the editor's live Git gutter.
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct GitHeadText {
+    /// Full id of the HEAD commit the text was read from; empty for an unborn
+    /// HEAD. A commit's tree never changes, so the renderer may cache the text
+    /// under this id.
+    pub head: String,
+    /// "text", "absent" (not in HEAD: a new or untracked file), "binary"
+    /// (also blobs above git's big-file threshold) or "submodule".
+    pub state: String,
+    /// The HEAD text for "text", capped like a diff side; empty otherwise.
+    pub text: String,
+}
+
+/// The HEAD side of git_worktree_diff without the worktree side: the gutter
+/// diffs against the live editor document, so reading and shipping the file
+/// from disk again was wasted.
+#[tauri::command]
+pub async fn git_head_text(
+    workspace_path: String,
+    rel_path: String,
+) -> Result<GitHeadText, String> {
+    crate::blocking::run(move || git_head_text_sync(workspace_path, rel_path)).await
+}
+
+pub(crate) fn git_head_text_sync(
+    workspace_path: String,
+    rel_path: String,
+) -> Result<GitHeadText, String> {
+    let (repo, workspace) = open_repo(&workspace_path)?;
+    let workdir = canonical_workdir(&repo)?;
+    let prefix = workspace_prefix(&workspace, &workdir);
+    let rel_path = clean_relative_path(&rel_path)?;
+    let repo_relative = repo_path(&prefix, &rel_path);
+    if repo_relative.is_empty() {
+        return Err("No file path was given".into());
+    }
+    let answer = |head: String, state: &str, text: String| GitHeadText {
+        head,
+        state: state.into(),
+        text,
+    };
+    let Some(commit) = repo.head().ok().and_then(|head| head.peel_to_commit().ok()) else {
+        return Ok(answer(String::new(), "absent", String::new()));
+    };
+    let head = commit.id().to_string();
+    let tree = commit
+        .tree()
+        .map_err(|_| "Cannot read the HEAD tree".to_string())?;
+    let Ok(entry) = tree.get_path(Path::new(&repo_relative)) else {
+        return Ok(answer(head, "absent", String::new()));
+    };
+    match entry.kind() {
+        Some(ObjectType::Blob) => {}
+        Some(ObjectType::Commit) => return Ok(answer(head, "submodule", String::new())),
+        // A folder in HEAD where the worktree now has a file.
+        _ => return Ok(answer(head, "absent", String::new())),
+    }
+    let bytes = read_commit_blob(&repo, entry.id())
+        .ok_or_else(|| "Cannot read the file in HEAD".to_string())?;
+    if is_binary_bytes(&bytes) {
+        return Ok(answer(head, "binary", String::new()));
+    }
+    Ok(answer(head, "text", text_side(&bytes)))
 }
 
 #[cfg(test)]
@@ -387,6 +629,77 @@ mod tests {
     }
 
     #[test]
+    fn status_rows_carry_text_line_counts_of_their_side() {
+        let temp = TempDir::new();
+        let repo = init_repo(&temp);
+        let workdir = repo.workdir().expect("workdir").to_path_buf();
+        write_file(&repo, "nested/edit.txt", "one\ntwo\nthree\n");
+        write_file(&repo, "nested/gone.txt", "a\nb\n");
+        write_file(
+            &repo,
+            "nested/old.txt",
+            "keep 1\nkeep 2\nkeep 3\nkeep 4\nkeep 5\n",
+        );
+        write_file(&repo, "outside.txt", "x\n");
+        commit_all(&repo, "initial");
+
+        // Staged: one line changed; then one more line added in the worktree.
+        write_file(&repo, "nested/edit.txt", "one\nTWO\nthree\n");
+        stage(&repo, "nested/edit.txt");
+        write_file(&repo, "nested/edit.txt", "one\nTWO\nthree\nfour\n");
+        fs::remove_file(workdir.join("nested/gone.txt")).unwrap();
+        write_file(&repo, "nested/fresh.txt", "f1\nf2\n");
+        fs::write(workdir.join("nested/blob.bin"), [0u8, 159, 146, 150, 0, 1]).unwrap();
+        // Staged rename with one edited line counts the edit, not the file.
+        fs::rename(
+            workdir.join("nested/old.txt"),
+            workdir.join("nested/new.txt"),
+        )
+        .unwrap();
+        write_file(
+            &repo,
+            "nested/new.txt",
+            "keep 1\nkeep 2\nkeep 3\nkeep 4\nkeep 5!\n",
+        );
+        let mut index = repo.index().unwrap();
+        index.remove_path(Path::new("nested/old.txt")).unwrap();
+        index.add_path(Path::new("nested/new.txt")).unwrap();
+        index.write().unwrap();
+        write_file(&repo, "outside.txt", "y\n");
+
+        let nested = temp.path().join("nested");
+        let entries =
+            git_status_sync(nested.to_string_lossy().to_string(), Vec::new()).expect("status");
+        let counts = |rel: &str, staged: bool| {
+            let entry = entries
+                .iter()
+                .find(|entry| entry.rel_path == rel && entry.staged == staged)
+                .unwrap_or_else(|| panic!("missing {rel} staged={staged}"));
+            entry.additions.zip(entry.deletions)
+        };
+        assert_eq!(counts("edit.txt", true), Some((1, 1)));
+        assert_eq!(counts("edit.txt", false), Some((1, 0)));
+        assert_eq!(counts("gone.txt", false), Some((0, 2)));
+        assert_eq!(counts("fresh.txt", false), Some((2, 0)));
+        assert_eq!(counts("new.txt", true), Some((1, 1)));
+        assert_eq!(counts("blob.bin", false), None);
+    }
+
+    #[test]
+    fn long_status_lists_skip_line_counts() {
+        let temp = TempDir::new();
+        let repo = init_repo(&temp);
+        for index in 0..=LINE_STATS_MAX_ENTRIES {
+            write_file(&repo, &format!("f{index}.txt"), "line\n");
+        }
+        let entries = git_status_sync(temp.display(), Vec::new()).expect("status");
+        assert_eq!(entries.len(), LINE_STATS_MAX_ENTRIES + 1);
+        assert!(entries
+            .iter()
+            .all(|entry| entry.additions.is_none() && entry.deletions.is_none()));
+    }
+
+    #[test]
     fn ignore_patterns_only_match_inside_the_workspace() {
         let temp = TempDir::new();
         // The workspace itself lives under a folder named like a pattern.
@@ -429,6 +742,120 @@ mod tests {
         write_file(&repo, "new/deep/file.txt", "untracked\n");
         let info = git_info_sync(temp.display()).expect("info").expect("repo");
         assert!(info.dirty, "an untracked folder makes the tree dirty");
+    }
+
+    fn json(value: &impl Serialize) -> serde_json::Value {
+        serde_json::to_value(value).expect("serialise")
+    }
+
+    /// The combined answer must be exactly what the two commands report.
+    fn assert_snapshot_matches(workspace: &str, ignore: &[&str]) -> GitSnapshot {
+        let ignore: Vec<String> = ignore.iter().map(|item| item.to_string()).collect();
+        let snapshot = git_status_and_info_sync(workspace.to_string(), ignore.clone())
+            .expect("snapshot")
+            .expect("repository snapshot");
+        let info = git_info_sync(workspace.to_string())
+            .expect("info")
+            .expect("repo");
+        let status = git_status_sync(workspace.to_string(), ignore).expect("status");
+        assert_eq!(json(&snapshot.info), json(&info));
+        assert_eq!(json(&snapshot.status), json(&status));
+        snapshot
+    }
+
+    #[test]
+    fn snapshot_matches_info_and_status_through_a_change_cycle() {
+        let temp = TempDir::new();
+        let repo = init_repo(&temp);
+        let root = temp.display();
+        // Unborn HEAD with nothing in it.
+        assert!(!assert_snapshot_matches(&root, &[]).info.dirty);
+
+        write_file(&repo, ".gitignore", "target/\n");
+        write_file(&repo, "a.txt", "one\n");
+        write_file(&repo, "nested/b.txt", "two\n");
+        commit_all(&repo, "initial");
+        write_file(&repo, "target/out.bin", "ignored by git\n");
+        let clean = assert_snapshot_matches(&root, &[]);
+        assert!(!clean.info.dirty, "git-ignored output keeps the tree clean");
+        assert!(clean.status.is_empty());
+
+        write_file(&repo, "a.txt", "one changed\n");
+        write_file(&repo, "new/deep/file.txt", "untracked folder\n");
+        write_file(&repo, "staged.txt", "staged\n");
+        stage(&repo, "staged.txt");
+        let dirty = assert_snapshot_matches(&root, &[]);
+        assert!(dirty.info.dirty);
+        assert_eq!(dirty.status.len(), 3);
+
+        // Rows hidden by the workspace ignore patterns still make the
+        // repository dirty, as in git_info.
+        let hidden = assert_snapshot_matches(&root, &["*.txt"]);
+        assert!(hidden.info.dirty);
+        assert!(hidden.status.is_empty());
+
+        // A nested workspace lists only its rows but reports the repository.
+        write_file(&repo, "nested/b.txt", "two changed\n");
+        let nested = temp.path().join("nested").to_string_lossy().to_string();
+        let scoped = assert_snapshot_matches(&nested, &[]);
+        let rels: Vec<&str> = scoped
+            .status
+            .iter()
+            .map(|entry| entry.rel_path.as_str())
+            .collect();
+        assert_eq!(rels, vec!["b.txt"]);
+    }
+
+    #[test]
+    fn snapshot_is_none_outside_a_repository() {
+        let temp = TempDir::new();
+        assert!(git_status_and_info_sync(temp.display(), Vec::new())
+            .expect("no error")
+            .is_none());
+    }
+
+    #[test]
+    fn head_text_follows_head_and_reports_each_state() {
+        let temp = TempDir::new();
+        let repo = init_repo(&temp);
+        let root = temp.display();
+        write_file(&repo, "a.txt", "draft\n");
+        let unborn = git_head_text_sync(root.clone(), "a.txt".into()).expect("unborn");
+        assert_eq!(
+            (unborn.head.as_str(), unborn.state.as_str()),
+            ("", "absent")
+        );
+
+        write_file(&repo, "logo.bin", "PNG\0\0data");
+        write_file(&repo, "nested/c.txt", "nested head\n");
+        let first = commit_all(&repo, "initial");
+        write_file(&repo, "a.txt", "worktree edit\n");
+        write_file(&repo, "fresh.txt", "untracked\n");
+
+        let text = git_head_text_sync(root.clone(), "a.txt".into()).expect("text");
+        assert_eq!(text.head, first.to_string());
+        assert_eq!(text.state, "text");
+        // The HEAD side only: the worktree edit is not part of the answer.
+        assert_eq!(text.text, "draft\n");
+        let fresh = git_head_text_sync(root.clone(), "fresh.txt".into()).expect("absent");
+        assert_eq!((fresh.state.as_str(), fresh.text.as_str()), ("absent", ""));
+        let binary = git_head_text_sync(root.clone(), "logo.bin".into()).expect("binary");
+        assert_eq!(
+            (binary.state.as_str(), binary.text.as_str()),
+            ("binary", "")
+        );
+        let nested = temp.path().join("nested").to_string_lossy().to_string();
+        let scoped = git_head_text_sync(nested, "c.txt".into()).expect("nested");
+        assert_eq!(scoped.text, "nested head\n");
+        assert!(git_head_text_sync(root.clone(), "../outside.txt".into()).is_err());
+
+        // A commit moves HEAD, and with it the id the renderer caches under.
+        stage(&repo, "a.txt");
+        let second = stage_commit(&repo, "second");
+        let moved = git_head_text_sync(root, "a.txt".into()).expect("moved");
+        assert_eq!(moved.head, second.to_string());
+        assert_ne!(moved.head, text.head);
+        assert_eq!(moved.text, "worktree edit\n");
     }
 
     #[test]

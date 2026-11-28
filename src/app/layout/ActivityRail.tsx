@@ -1,5 +1,5 @@
 import { memo, useRef } from "react";
-import { Files, GitBranch, Search, PanelRight } from "lucide-react";
+import { Files, GitBranch, Search } from "lucide-react";
 import { rootsOf, useAppStore } from "@/store/appStore";
 import { useT } from "@/i18n";
 import { IconButton } from "@/ui/IconButton";
@@ -26,8 +26,6 @@ export const ActivityRail = memo(function ActivityRail() {
     const workspace = state.workspaces.find((item) => item.id === state.activeWorkspaceId);
     return workspace ? !rootsOf(workspace).some((root) => root.isGit) : false;
   });
-  const outlineOpen = useAppStore((state) => state.outlineOpen);
-  const toggleOutline = useAppStore((state) => state.toggleOutline);
   const terminalOpen = useAppStore((state) => state.terminalOpen);
   const toggleTerminal = useAppStore((state) => state.toggleTerminal);
   const setSettingsOpen = useAppStore((state) => state.setSettingsOpen);
@@ -94,6 +92,8 @@ export const ActivityRail = memo(function ActivityRail() {
           />
         </div>
       </div>
+      {/* The outline toggle moved to the title bar's right end, beside the
+          outline it opens; the sidebar toggle is at the title bar's left. */}
       <div className="activity-rail__group activity-rail__group--bottom">
         <div className="activity-rail__item">
           <IconButton
@@ -108,19 +108,10 @@ export const ActivityRail = memo(function ActivityRail() {
         <div className="activity-rail__item">
           <IconButton
             iconSize={ICON.lg}
-            icon={PanelRight}
-            label={t("cmd.toggleOutline")}
-            tipPos="right"
-            active={outlineOpen}
-            onClick={toggleOutline}
-          />
-        </div>
-        <div className="activity-rail__item">
-          <IconButton
-            iconSize={ICON.lg}
             icon={ACTION_ICON.cycleTheme}
             label={t("theme.next")}
             tipPos="right"
+            data-action="cycle-theme"
             onClick={() => {
               const index = THEME_IDS.indexOf(themeId);
               updateSettings({ theme: THEME_IDS[(index + 1) % THEME_IDS.length] });

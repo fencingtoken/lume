@@ -26,6 +26,13 @@ pub struct GitStatusEntry {
     pub rel_path: String,
     pub status: String,
     pub staged: bool,
+    /// Lines added / removed on this row's side (HEAD..index when staged,
+    /// index..worktree otherwise). Left out for binary or large files,
+    /// conflicts, and lists too long to diff on every refresh (status.rs).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub additions: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deletions: Option<u32>,
 }
 
 /// One branch row in the title-bar switcher.

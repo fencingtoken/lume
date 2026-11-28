@@ -145,7 +145,11 @@ export function Welcome() {
               {visible.map((workspace) => {
                 const unavailable = workspace.available === false;
                 return (
-                  <div key={workspace.id} className="welcome-recent-row" data-workspace-id={workspace.id}>
+                  <div
+                    key={workspace.id}
+                    className={clsx("welcome-recent-row", workspace.id === activeWorkspaceId && "is-current")}
+                    data-workspace-id={workspace.id}
+                  >
                   <button
                     type="button"
                     className={clsx(
@@ -227,6 +231,7 @@ export function Welcome() {
           )}
         </section>
 
+        {/* What Lume reads, as plain notes: these are not commands. */}
         <div className="welcome-pills">
           <span className="welcome-pill">
             <LineIcon icon={BookOpen} size={14} />

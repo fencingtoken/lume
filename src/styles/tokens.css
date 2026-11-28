@@ -80,6 +80,9 @@
 
   /* Intent delay before a hover tooltip appears (a wait, not a duration). */
   --motion-hover-delay: 360ms;
+  /* Warm start: within this window after a tooltip hides (or while one is
+     shown) the next tooltip skips the intent delay (src/ui/tooltipWarmth.ts). */
+  --motion-hover-warm: 300ms;
   /* Reduced motion: near-zero duration that still fires animationend. */
   --motion-instant: 0.01ms;
   /* Loops run only while something loads or plays, and pause while hidden

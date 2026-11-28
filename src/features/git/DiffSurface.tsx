@@ -14,7 +14,7 @@ import type { GitHunk, GitHunkOp } from "@/types";
 import { useAppStore } from "@/store/appStore";
 import { useT } from "@/i18n";
 import { Spinner } from "@/ui/Spinner";
-import { CircleAlert, Pilcrow } from "lucide-react";
+import { CircleAlert, Space } from "lucide-react";
 import { clampCodeSize, whitespaceInsensitiveDiff, type DiffMode } from "./diffModel";
 import { buildHunkBars, hunkBarsKey, mountHunkGap } from "./hunkBars";
 import { openFind as openEditorFind, searchHabits } from "@/features/viewer/code/editorKeys";
@@ -32,7 +32,10 @@ const MIN_SPLIT = 0.25;
 const MAX_SPLIT = 0.75;
 
 export interface DiffNavState {
-  /** Index of the change the user navigated to, or -1 before any navigation. */
+  /**
+   * Index of the current change, or -1 before any (0/N). With
+   * autoFocusFirstChunk the surface opens on the first change instead.
+   */
   index: number;
   count: number;
 }
@@ -68,6 +71,26 @@ interface DiffSurfaceProps {
   onHunkAction?: (hunk: GitHunk, op: GitHunkOp) => void;
   /** Id of the hunk whose action is running; its buttons are disabled. */
   hunkBusyId?: string | null;
+  /** Wrap long lines; defaults to the wordWrap setting. */
+  wrap?: boolean;
+  /**
+   * Names of the two compared sides (e.g. "HEAD" and "Working tree"), shown
+   * above the columns in split mode. Unified mode has no columns to label.
+   */
+  sideLabels?: DiffSideLabels;
+  /**
+   * Open on the first change (1/N, scrolled to it) instead of 0/N. The
+   * working-tree diff and the commit detail pass it; comparisons keep 0/N.
+   */
+  autoFocusFirstChunk?: boolean;
+}
+
+export interface DiffSideLabels {
+  original: string;
+  modified: string;
+  /** Longer descriptions for the tooltip. */
+  originalTitle?: string;
+  modifiedTitle?: string;
 }
 
 type Disposable = { destroy: () => void };
@@ -124,6 +147,9 @@ export const DiffSurface = forwardRef<DiffSurfaceHandle, DiffSurfaceProps>(funct
     hunks,
     onHunkAction,
     hunkBusyId,
+    wrap,
+    sideLabels,
+    autoFocusFirstChunk = false,
   },
   ref,
 ) {
@@ -153,7 +179,8 @@ export const DiffSurface = forwardRef<DiffSurfaceHandle, DiffSurfaceProps>(funct
   const ratioRef = useRef(0.5);
 
   const showLineNumbers = useAppStore((state) => state.settings.lineNumbers);
-  const wordWrap = useAppStore((state) => state.settings.wordWrap);
+  const wordWrapSetting = useAppStore((state) => state.settings.wordWrap);
+  const wordWrap = wrap ?? Boolean(wordWrapSetting);
   const codeFontSize = useAppStore((state) => state.settings.codeFontSize);
   const codeFontFamily = useAppStore((state) => state.settings.codeFontFamily);
   const themeMode = useAppStore((state) => state.settings.theme);
@@ -174,10 +201,17 @@ export const DiffSurface = forwardRef<DiffSurfaceHandle, DiffSurfaceProps>(funct
     onNavChangeRef.current?.({ index: navIndexRef.current, count: chunksRef.current.length });
   }, []);
 
+  // The change the cursor is on, per file. A rebuild of the same file
+  // (content refresh, mode or wrap switch) keeps it; a new file starts on its
+  // first change with autoFocusFirstChunk, else before any (0/N).
+  const cursorRef = useRef<{ path: string; index: number } | null>(null);
+  const autoFocusRef = useRef(autoFocusFirstChunk);
+  autoFocusRef.current = autoFocusFirstChunk;
+
   const syncChunks = useCallback(
-    (chunks: readonly Chunk[]) => {
+    (chunks: readonly Chunk[], index = -1) => {
       chunksRef.current = chunks;
-      navIndexRef.current = -1;
+      navIndexRef.current = index;
       emitNav();
     },
     [emitNav],
@@ -193,14 +227,16 @@ export const DiffSurface = forwardRef<DiffSurfaceHandle, DiffSurfaceProps>(funct
     writeSplitRatio(0.5);
   }, [applyRatio]);
 
-  const scrollToChunk = useCallback((index: number) => {
+  // select: false (opening on a change) only scrolls, so the cursor, and
+  // with it the Cmd+F seed word, stays where it was.
+  const scrollToChunk = useCallback((index: number, select = true) => {
     const chunk = chunksRef.current[index];
     const instance = instanceRef.current;
     const viewModule = viewModuleRef.current;
     if (!chunk || !instance || !viewModule) return;
     const view = instance.mode === "split" ? instance.view.b : instance.view;
     const pos = Math.min(Math.max(chunk.fromB, 0), view.state.doc.length);
-    view.dispatch({ selection: { anchor: pos } });
+    if (select) view.dispatch({ selection: { anchor: pos } });
     view.dispatch({
       effects: viewModule.EditorView.scrollIntoView(pos, { y: "center", yMargin: 72 }),
     });
@@ -227,10 +263,34 @@ export const DiffSurface = forwardRef<DiffSurfaceHandle, DiffSurfaceProps>(funct
       const next = Math.min(count - 1, Math.max(0, navIndexRef.current + delta));
       if (next === navIndexRef.current) return;
       navIndexRef.current = next;
+      cursorRef.current = { path, index: next };
       scrollToChunk(next);
       emitNav();
     },
-    [emitNav, scrollToChunk],
+    [emitNav, scrollToChunk, path],
+  );
+
+  /**
+   * Put the change cursor back after a build: the kept change after a
+   * rebuild of the same file, the first change of a new file with
+   * autoFocusFirstChunk, otherwise none (0/N). The counter and the scroll
+   * position always agree. Surfaces without a counter (story cards) never
+   * scroll themselves: that would move the list.
+   */
+  const locate = useCallback(
+    (chunks: readonly Chunk[]) => {
+      const kept =
+        cursorRef.current?.path === path ? cursorRef.current.index : autoFocusRef.current ? 0 : -1;
+      if (!onNavChangeRef.current || chunks.length === 0 || kept < 0) {
+        syncChunks(chunks);
+        return;
+      }
+      const index = Math.min(kept, chunks.length - 1);
+      cursorRef.current = { path, index };
+      syncChunks(chunks, index);
+      scrollToChunk(index, false);
+    },
+    [path, scrollToChunk, syncChunks],
   );
 
   const triggerFind = useCallback(() => {
@@ -549,7 +609,7 @@ export const DiffSurface = forwardRef<DiffSurfaceHandle, DiffSurfaceProps>(funct
           },
         };
         instanceRef.current = { mode: "split", view };
-        syncChunks(view.chunks);
+        locate(view.chunks);
       } else {
         const state = EditorState.create({
           doc: modifiedText,
@@ -570,7 +630,7 @@ export const DiffSurface = forwardRef<DiffSurfaceHandle, DiffSurfaceProps>(funct
         const view = new EditorView({ state, parent: host });
         disposable = { destroy: () => view.destroy() };
         instanceRef.current = { mode: "unified", view };
-        syncChunks(getChunks(view.state)?.chunks ?? []);
+        locate(getChunks(view.state)?.chunks ?? []);
       }
       if (!cancelled) setStatus("ready");
     };
@@ -589,7 +649,7 @@ export const DiffSurface = forwardRef<DiffSurfaceHandle, DiffSurfaceProps>(funct
       instanceRef.current = null;
     };
     // hunksKey stands in for the hunk list (same ids, same bars); t re-labels them.
-  }, [original, modified, path, mode, showLineNumbers, wordWrap, dark, syncChunks, ignoreWhitespace, hunksKey, t]);
+  }, [original, modified, path, mode, showLineNumbers, wordWrap, dark, syncChunks, locate, ignoreWhitespace, hunksKey, t]);
 
   // Busy state toggles the bar buttons in place, without rebuilding the editor.
   useEffect(() => {
@@ -608,6 +668,7 @@ export const DiffSurface = forwardRef<DiffSurfaceHandle, DiffSurfaceProps>(funct
   // The code viewer uses the setting as is; the diff matches it exactly.
   const size = clampCodeSize(codeFontSize);
   const family = CODE_FONT_STACKS[codeFontFamily] ?? CODE_FONT_STACKS.jetbrains;
+  const showSides = mode === "split" && Boolean(sideLabels);
 
   return (
     <div
@@ -616,6 +677,7 @@ export const DiffSurface = forwardRef<DiffSurfaceHandle, DiffSurfaceProps>(funct
         "diff-surface" +
         (mode === "unified" ? " is-unified" : " is-split") +
         (dragging ? " is-resizing" : "") +
+        (showSides ? " has-sides" : "") +
         (className ? " " + className : "")
       }
       style={SURFACE_STYLE(size, family)}
@@ -623,8 +685,18 @@ export const DiffSurface = forwardRef<DiffSurfaceHandle, DiffSurfaceProps>(funct
     >
       {hunksBlocked ? (
         <div className="diff-surface__notice" role="note" data-hunk-notice="whitespace">
-          <LineIcon icon={Pilcrow} size={12} />
+          <LineIcon icon={Space} size={12} />
           <span>{t("git.hunk.offWhitespace")}</span>
+        </div>
+      ) : null}
+      {showSides && sideLabels ? (
+        <div className="diff-surface__sides" data-diff-sides>
+          <span className="diff-surface__side" data-side="original" title={sideLabels.originalTitle ?? sideLabels.original}>
+            {sideLabels.original}
+          </span>
+          <span className="diff-surface__side" data-side="modified" title={sideLabels.modifiedTitle ?? sideLabels.modified}>
+            {sideLabels.modified}
+          </span>
         </div>
       ) : null}
       <div ref={hostRef} className="diff-surface__host" aria-label={t("git.tabTitle")} />
@@ -678,7 +750,7 @@ export function DiffWhitespaceToggle({ className }: { className?: string }) {
       title={t("git.diff.ignoreWhitespaceHint")}
       onClick={() => updateSettings({ diffIgnoreWhitespace: !on })}
     >
-      <LineIcon icon={Pilcrow} size={12} />
+      <LineIcon icon={Space} size={12} />
       <span>{t("git.diff.ignoreWhitespace")}</span>
     </button>
   );

@@ -79,6 +79,9 @@ const ReviewContext = createContext<{ viewed?: Record<string, unknown>; stale?: 
   enabled: false,
 });
 
+/** Layout of the section: tree rows leave the folder out (their parents show it). */
+const ModeContext = createContext<GitChangesMode>("tree");
+
 /**
  * The write-busy flag of the section. Row buttons own no disabled prop: the
  * section writes `disabled` on its buttons when busy flips and a new button
@@ -159,6 +162,7 @@ const FileRow = memo(function FileRow({
 }) {
   const t = useT();
   const review = useContext(ReviewContext);
+  const mode = useContext(ModeContext);
   const viewed = Boolean(review.viewed?.[entry.relPath]);
   const stale = !viewed && Boolean(review.stale?.[entry.relPath]);
   const name = entry.relPath.slice(entry.relPath.lastIndexOf("/") + 1);
@@ -166,6 +170,10 @@ const FileRow = memo(function FileRow({
   const statusLabel = t(STATUS_LABEL_KEY[entry.status]);
   const reviewLabel = viewed ? t("git.review.unmarkViewed") : t("git.review.markViewed");
   const stateLabel = viewed ? " — " + t("git.review.viewed") : stale ? " — " + t("git.review.changedSince") : "";
+  // Absent for binary / large files and long lists (git/status.rs); zeros stay hidden.
+  const additions = entry.additions ? t("git.additions", { n: entry.additions }) : "";
+  const deletions = entry.deletions ? t("git.deletions", { n: entry.deletions }) : "";
+  const countsLabel = additions || deletions ? " " + [additions, deletions].filter(Boolean).join(" ") : "";
   return (
     <div
       className={clsx("git-row git-tree__file", viewed && "is-viewed", stale && "is-stale")}
@@ -177,8 +185,8 @@ const FileRow = memo(function FileRow({
       data-review-stale={stale ? "true" : undefined}
       role="button"
       tabIndex={0}
-      aria-label={entry.relPath + " — " + statusLabel + stateLabel}
-      title={entry.relPath + " — " + statusLabel + stateLabel}
+      aria-label={entry.relPath + " — " + statusLabel + countsLabel + stateLabel}
+      title={entry.relPath + " — " + statusLabel + countsLabel + stateLabel}
       style={{ paddingLeft: 20 + depth * 14 } as CSSProperties}
       onClick={() => api.open(entry)}
       onKeyDown={(event) => {
@@ -230,9 +238,16 @@ const FileRow = memo(function FileRow({
       >
         {STATUS_LETTER[entry.status]}
       </span>
-      <span className="git-row__path" title={dir || undefined} aria-hidden="true">
-        {dir}
+      {/* Kept empty in the tree as the spacer that right-aligns the counts and actions. */}
+      <span className="git-row__path" title={mode === "flat" ? dir || undefined : undefined} aria-hidden="true">
+        {mode === "flat" ? dir : null}
       </span>
+      {countsLabel ? (
+        <span className="git-row__stats" aria-hidden="true">
+          {additions ? <span className="git-row__add">{additions}</span> : null}
+          {deletions ? <span className="git-row__del">{deletions}</span> : null}
+        </span>
+      ) : null}
       <RowActions
         node={{ kind: "file", name, relPath: entry.relPath, entry, oldPath: entry.oldPath ?? null }}
         folder={false}
@@ -513,6 +528,7 @@ export const ChangesSection = memo(function ChangesSection({
         onKeyDown={onTreeKeyDown}
         onDragStart={(event) => event.preventDefault()}
       >
+        <ModeContext.Provider value={mode}>
         <ReviewContext.Provider value={reviewValue}>
         <BusyContext.Provider value={busyRef}>
           {mode === "flat"
@@ -536,6 +552,7 @@ export const ChangesSection = memo(function ChangesSection({
               )}
         </BusyContext.Provider>
         </ReviewContext.Provider>
+        </ModeContext.Provider>
       </div>
     </section>
   );

@@ -1,4 +1,6 @@
 .code-table-view {
+  /* Row pitch; DataTableView windows rows on it (and measures a real row). */
+  --code-table-row-h: 28px;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -72,6 +74,9 @@
   border-collapse: separate;
   border-spacing: 0;
   min-width: 100%;
+  /* Only a window of rows is mounted: column widths must come from the
+     colgroup, not from whichever rows happen to be rendered. */
+  table-layout: fixed;
   font-family: var(--font-ui);
   font-size: var(--fs-12);
   font-variant-numeric: tabular-nums;
@@ -80,7 +85,7 @@
 .code-table-grid th,
 .code-table-grid td {
   box-sizing: border-box;
-  height: 28px;
+  height: var(--code-table-row-h);
   padding: 0 10px;
   max-width: 420px;
   overflow: hidden;
@@ -94,7 +99,7 @@
   position: sticky;
   top: 0;
   z-index: 2;
-  height: 28px;
+  height: var(--code-table-row-h);
   background: var(--surface-2);
   color: var(--text-2);
   font-size: var(--fs-11);
@@ -157,7 +162,15 @@
   font-family: var(--font-mono);
 }
 
-.code-table-grid tbody tr:nth-child(even) .code-table-cell {
+/* Spacer rows stand in for the unmounted rows above and below the window. */
+.code-table-grid .code-table-spacer td {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+/* Zebra by data index: nth-child would flip with the spacer row. */
+.code-table-grid tbody tr.is-alt .code-table-cell {
   background: color-mix(in srgb, var(--surface) 45%, var(--bg));
 }
 

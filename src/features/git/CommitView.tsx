@@ -465,6 +465,15 @@ export function CommitView({ tab, workspace }: ViewerProps) {
                     modified={diff.modified}
                     path={selectedFile.path}
                     mode={mode}
+                    sideLabels={{
+                      original: commit.parents[0]?.slice(0, 7) ?? t("git.diff.sideNoParent"),
+                      modified: commit.shortId,
+                      originalTitle: commit.parents[0]
+                        ? t("git.diff.sideParentTitle", { id: commit.parents[0].slice(0, 7) })
+                        : t("git.diff.sideNoParent"),
+                      modifiedTitle: t("git.diff.sideCommitTitle", { id: commit.shortId }),
+                    }}
+                    autoFocusFirstChunk
                     onNavChange={setNav}
                   />
                 )}

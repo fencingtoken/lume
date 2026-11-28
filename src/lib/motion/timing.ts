@@ -46,6 +46,10 @@ export const MOTION = {
   changeWash: 2400,
   /** code viewer: same-file smooth jump scroll, --motion-jump-scroll (motion-code) */
   jumpScroll: 180,
+  /** tooltip intent delay before a cold hover shows its tip, --motion-hover-delay */
+  hoverDelay: 360,
+  /** tooltip warm start: a tip hidden this recently lets the next one show at once, --motion-hover-warm */
+  hoverWarm: 300,
   /** stagger step and count cap; total stays <= ~96ms */
   staggerStep: 12,
   staggerCap: 8,

@@ -32,7 +32,7 @@ import {
   type MockFile,
 } from "./fixtures";
 import { bigTreeFiles } from "./bigtree";
-import { mockApplyHunk, mockWorktreeHunks } from "./hunks";
+import { mockApplyHunk, mockLineCounts, mockWorktreeHunks } from "./hunks";
 import { mockGitRange, mockGitRangeFile } from "./gitRange";
 import { rangeTabId } from "@/lib/gitRange";
 import { benchListDir, benchTreeFiles } from "./bench";
@@ -1396,6 +1396,10 @@ const DEFAULT_COMMIT_FILES: GitCommitFile[] = [
 /** `?benchcommit=N` swaps in an N-file commit for tree screenshots/benchmarks. */
 const COMMIT_FILES: GitCommitFile[] = benchCommitFiles(params.get("benchcommit")) ?? DEFAULT_COMMIT_FILES;
 
+function mockHeadCommit(root: string): GitCommit {
+  return mockCommits.find((commit) => commit.id === mockHeads[root]) ?? mockCommits[0];
+}
+
 function worktreeDiff(relPath: string): GitDiff {
   const base = relPath.slice(relPath.lastIndexOf("/") + 1);
   const workspace = MOCK_WORKSPACES[0];
@@ -1446,6 +1450,16 @@ function worktreeDiff(relPath: string): GitDiff {
   };
 }
 
+function mockStatusLineCounts(entry: MockGitEntry): { additions?: number; deletions?: number } {
+  if (entry.status === "conflicted") return {};
+  const diff = worktreeDiff(entry.rel);
+  if (diff.binary) return {};
+  const lines = (text: string) => (text ? text.replace(/\n$/, "").split("\n").length : 0);
+  if (entry.status === "untracked" || entry.status === "added") return { additions: lines(diff.modified), deletions: 0 };
+  if (entry.status === "deleted") return { additions: 0, deletions: lines(diff.original) };
+  return mockLineCounts(diff.original, diff.modified) ?? {};
+}
+
 function mockSearch(options: SearchOptions): SearchResult {
   // Search is per root: the renderer fans out for multi-root groups, so the
   // mock must index exactly the requested path (not the fallback atlas root).
@@ -1461,9 +1475,9 @@ function mockSearch(options: SearchOptions): SearchResult {
       : options.query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     expression = new RegExp(options.wholeWord ? "\\b(?:" + body + ")\\b" : body, flags);
   } catch {
-    return { hits: [], truncated: false, filesScanned: files.length };
+    return { hits: [], truncated: false, filesScanned: files.length, cancelled: false };
   }
-  if (!options.query.trim()) return { hits: [], truncated: false, filesScanned: 0 };
+  if (!options.query.trim()) return { hits: [], truncated: false, filesScanned: 0, cancelled: false };
   const globs = (value?: string | null) => {
     if (!value) return [];
     return value
@@ -1508,7 +1522,9 @@ function mockSearch(options: SearchOptions): SearchResult {
       if (hits.length >= max) break;
     }
   }
-  return { hits, truncated: hits.length >= max, filesScanned: searchFiles.length };
+  // searchChannel/searchId are accepted and ignored: mock searches answer
+  // synchronously, so there is no running scan to cancel.
+  return { hits, truncated: hits.length >= max, filesScanned: searchFiles.length, cancelled: false };
 }
 
 /** Native Go xref commands with their empty answers (see goXrefMock). */
@@ -1740,8 +1756,19 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
     }
     case "workspace_open": {
       const path = String(a.path ?? ATLAS).replace(/\/+$/, "");
+      // Answer only the native WorkspaceInfo fields: the store spreads this
+      // over its stored entry, so extra fields (ignore, addedAt) would
+      // overwrite what the desktop app keeps.
+      const info = ({ id, name, path, isGit, gitBranch, gitRoot }: Workspace) => ({
+        id,
+        name,
+        path,
+        isGit,
+        gitBranch: gitBranch ?? null,
+        gitRoot: gitRoot ?? null,
+      });
       const existing = mockKnownWorkspaces().find((workspace) => workspace.path === path);
-      if (existing) return delay(existing as unknown as T);
+      if (existing) return delay(info(existing) as unknown as T);
       const name = path.split("/").filter(Boolean).pop() ?? "workspace";
       // A folder outside the seeded fixtures behaves like a plain, non-git
       // folder: the tree shows the generic mock inventory and Git reports
@@ -1758,7 +1785,7 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
         ignore: [],
       };
       mockSessionWorkspaces.set(path, workspace);
-      return delay(workspace as unknown as T);
+      return delay(info(workspace) as unknown as T);
     }
     case "fs_list_dir": {
       const workspacePath = String(a.workspacePath ?? ATLAS);
@@ -1947,8 +1974,7 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
       const statuses = mockStatusList(root);
       const branch = mockCurrentBranch(root);
       const current = mockSortedBranches(root).find((entry) => entry.isCurrent);
-      const headCommit =
-        mockCommits.find((commit) => commit.id === mockHeads[root]) ?? mockCommits[0];
+      const headCommit = mockHeadCommit(root);
       const info: GitInfo = {
         root: workspace.gitRoot ?? workspace.path,
         branch,
@@ -1970,14 +1996,40 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
       const workspace = workspaceForPath(workspacePath);
       if (!workspace?.isGit) return delay([] as unknown as T);
       const root = gitRootKey(workspacePath);
+      const list = mockStatusList(root);
+      // Line counts like Rust: text files only, short lists only. Both sides
+      // count HEAD..worktree (the mock index lives in hunks.ts), and only the
+      // first root has diff fixtures.
+      const counted = list.length <= 300 && root === gitRootKey(MOCK_WORKSPACES[0].path);
       return delay(
-        mockStatusList(root).map((entry) => ({
+        list.map((entry) => ({
           path: root + "/" + entry.rel,
           relPath: entry.rel,
           status: entry.status,
           staged: entry.staged,
+          ...(counted ? mockStatusLineCounts(entry) : {}),
         })) as unknown as T,
       );
+    }
+    case "git_status_and_info": {
+      // The native command answers both from one status walk; the mock just
+      // joins the two answers above.
+      const [info, status] = await Promise.all([
+        mockInvoke<GitInfo | null>("git_info", a),
+        mockInvoke<GitStatusEntry[]>("git_status", a),
+      ]);
+      return (info ? { info, status } : null) as unknown as T;
+    }
+    case "git_head_text": {
+      // The HEAD side of the mock worktree diff, under the mock HEAD id.
+      const diff = worktreeDiff(String(a.relPath ?? "README.md"));
+      const head = mockHeadCommit(gitRootKey(String(a.workspacePath ?? ATLAS))).id;
+      const state = diff.binary
+        ? "binary"
+        : diff.status === "added" || diff.status === "untracked"
+          ? "absent"
+          : "text";
+      return delay({ head, state, text: state === "text" ? diff.original : "" } as unknown as T);
     }
     case "git_stage":
       return delay(mockStagePaths(String(a.workspacePath ?? ATLAS), a.paths) as unknown as T);

@@ -16,8 +16,9 @@ use std::fs;
 use std::io::Read;
 use std::path::Path;
 
+use super::blob::{blob_image_url, worktree_image_url};
 use super::repo::{
-    abs_path, canonical_workdir, clean_relative_path, delta_is_binary, delta_paths, delta_status, image_data_url,
+    abs_path, canonical_workdir, clean_relative_path, delta_is_binary, delta_paths, delta_status,
     is_binary_bytes, open_repo, path_string, read_commit_blob, short_oid, text_side, MAX_DIFF_BYTES,
 };
 use super::{GitCommitFile, GitDiff};
@@ -395,10 +396,23 @@ pub(crate) fn git_diff_range_file_sync(
     };
 
     let old_rel = old_path.as_deref().unwrap_or(&repo_relative);
-    let old_bytes = tree_bytes(&repo, &sides.old_tree, old_rel);
-    let new_bytes = match &sides.new_tree {
-        Some(tree) => tree_bytes(&repo, tree, &repo_relative),
-        None => worktree_bytes(&workspace, &workdir, &repo_relative)?,
+    let old_oid = tree_blob_oid(&sides.old_tree, old_rel);
+    let old_bytes = old_oid.and_then(|oid| read_commit_blob(&repo, oid));
+    let full_path = path_string(&abs_path(&workdir, &repo_relative));
+    let (new_bytes, modified_image) = match &sides.new_tree {
+        Some(tree) => {
+            let new_oid = tree_blob_oid(tree, &repo_relative);
+            let bytes = new_oid.and_then(|oid| read_commit_blob(&repo, oid));
+            (bytes, blob_image_url(&repo, &workspace, new_oid, &full_path))
+        }
+        None => {
+            // worktree_bytes only answers for a file inside the workspace.
+            let bytes = worktree_bytes(&workspace, &workdir, &repo_relative)?;
+            let image = bytes
+                .as_ref()
+                .and_then(|_| worktree_image_url(&abs_path(&workdir, &repo_relative), &full_path));
+            (bytes, image)
+        }
     };
     if old_bytes.is_none() && new_bytes.is_none() && status == "modified" {
         return Err(coded(E_PATH, format!("{repo_relative} is not part of this comparison")));
@@ -406,10 +420,8 @@ pub(crate) fn git_diff_range_file_sync(
 
     let old = old_bytes.unwrap_or_default();
     let new = new_bytes.unwrap_or_default();
-    let full_path = path_string(&abs_path(&workdir, &repo_relative));
     let old_img_path = old_path.as_deref().unwrap_or(&full_path);
-    let original_image = image_data_url(old_img_path, &old);
-    let modified_image = image_data_url(&full_path, &new);
+    let original_image = blob_image_url(&repo, &workspace, old_oid, old_img_path);
     let binary = is_binary_bytes(&old) || is_binary_bytes(&new);
     Ok(GitDiff {
         path: full_path,
@@ -455,12 +467,12 @@ fn path_change(
     Ok(None)
 }
 
-fn tree_bytes(repo: &Repository, tree: &Tree<'_>, repo_relative: &str) -> Option<Vec<u8>> {
+fn tree_blob_oid(tree: &Tree<'_>, repo_relative: &str) -> Option<Oid> {
     let entry = tree.get_path(Path::new(repo_relative)).ok()?;
     if entry.kind() != Some(git2::ObjectType::Blob) {
         return None;
     }
-    read_commit_blob(repo, entry.id())
+    Some(entry.id())
 }
 
 /// The working-tree side. Only files inside the opened workspace folder are

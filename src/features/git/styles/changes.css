@@ -246,6 +246,25 @@
   text-align: right;
 }
 
+/* Line counts of the row's side, as in the commit file list. */
+.git-row__stats {
+  display: inline-flex;
+  flex: 0 0 auto;
+  gap: 4px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.git-row__add {
+  color: var(--git-added);
+}
+
+.git-row__del {
+  color: var(--git-deleted);
+}
+
 /* Compact status badge after the filename: the file type leads the row.
    Fill and letter use the status mark tokens, as in the file tree. */
 .git-status-badge {
@@ -514,11 +533,20 @@
   margin-left: -19px;
   margin-right: -3px;
   padding: 0;
+  position: relative;
   border-radius: 50%;
   color: var(--text-3);
   opacity: 0;
   cursor: pointer;
   transition: opacity var(--motion-fast) var(--ease), color var(--motion-fast) var(--ease);
+}
+
+/* 24 x 24 hit area around the 16px box: the indent layout stays as is. */
+.git-row__viewed::before {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
 }
 
 .git-row:hover > .git-row__viewed,
@@ -544,7 +572,8 @@
 .git-row.is-viewed > .git-row__icon,
 .git-row.is-viewed > .git-row__name,
 .git-row.is-viewed > .git-status-badge,
-.git-row.is-viewed > .git-row__path {
+.git-row.is-viewed > .git-row__path,
+.git-row.is-viewed > .git-row__stats {
   opacity: 0.5;
 }
 
@@ -608,7 +637,7 @@
   align-items: center;
   gap: 4px;
   flex: 0 0 auto;
-  height: 22px;
+  height: 24px;
   padding: 0 7px;
   border-radius: var(--radius-sm);
   color: var(--text-2);
@@ -626,6 +655,46 @@
   color: var(--accent);
 }
 
+/* The primary action of an unfinished review: accent text, no fill, so it
+   does not compete with the commit button below. */
+.git-review-bar__continue {
+  color: var(--accent);
+  font-weight: 550;
+}
+
+.git-review-bar__continue:hover {
+  background: rgb(var(--accent-rgb) / 0.12);
+  color: var(--accent);
+}
+
+.git-review-bar__action:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -1px;
+}
+
+.git-review-bar__track {
+  position: relative;
+  height: 3px;
+  margin: 3px 0 2px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--surface-3);
+}
+
+/* scaleX instead of width: the fill animates on the compositor. */
+.git-review-bar__fill {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--accent);
+  transform-origin: left center;
+  transition: transform var(--motion-base) var(--motion-ease-standard);
+}
+
+.git-review-bar[data-done="true"] .git-review-bar__fill {
+  background: var(--git-added);
+}
+
 
 /* Diff tab: previous / next changed file and the viewed controls. */
 .diff-review {
@@ -634,15 +703,14 @@
   gap: 2px;
 }
 
-/* Icon-only (names live in the tooltip): the primary "mark viewed, open
-   next" keeps a soft accent fill so it still reads as the main action. */
+/* "Viewed, next" is a primary text button (lm-btn--primary), sized to the
+   24px toolbar row; the shortcut lives in its tooltip. */
 .diff-review .diff-review__next {
-  background: rgb(var(--accent-rgb) / 0.14);
-  color: var(--accent);
-}
-
-.diff-review .diff-review__next:hover:not(:disabled) {
-  background: rgb(var(--accent-rgb) / 0.22);
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  font-size: var(--fs-12);
+  line-height: calc(2 * var(--fs-12) - 8px);
 }
 
 .diff-review .diff-review__toggle.is-viewed {

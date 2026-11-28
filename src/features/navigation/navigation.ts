@@ -1,3 +1,4 @@
+import { useStore } from "zustand";
 import { api } from "@/lib/ipc";
 import { prefetchFile } from "@/lib/filePrefetch";
 import { isTauri } from "@/lib/platform";
@@ -119,4 +120,48 @@ export function goBack(): void {
 
 export function goForward(): void {
   void navigate("forward");
+}
+
+/**
+ * Whether Go Back / Go Forward have somewhere to go in this workspace, for the
+ * title bar buttons. Counts recorded places only; a step that lands on the
+ * current line is skipped at run time (stepNavigation), so this can say "yes"
+ * once more than the step finds, never "no" when a place exists.
+ */
+export function useNavAvailability(workspaceId: string | null): { back: boolean; forward: boolean } {
+  const back = useStore(navigationHistory, (state) =>
+    workspaceId ? (state.stacks[workspaceId]?.back.length ?? 0) > 0 : false,
+  );
+  const forward = useStore(navigationHistory, (state) =>
+    workspaceId ? (state.stacks[workspaceId]?.forward.length ?? 0) > 0 : false,
+  );
+  return { back, forward };
+}
+
+/**
+ * Mouse back / forward buttons (3 / 4) anywhere in the window, as in VS Code
+ * and browsers. One window-level listener replaces per-viewer handlers, so a
+ * press is handled once whatever surface is under the pointer. mouseup runs
+ * the step; auxclick (fired right after for the same press) and mousedown are
+ * only cancelled so the WebView's own history navigation never runs.
+ */
+export function installMouseNavigation(target: Window = window): () => void {
+  const isNavButton = (event: MouseEvent) => event.button === 3 || event.button === 4;
+  const swallow = (event: MouseEvent) => {
+    if (isNavButton(event)) event.preventDefault();
+  };
+  const onMouseUp = (event: MouseEvent) => {
+    if (!isNavButton(event)) return;
+    event.preventDefault();
+    if (event.button === 3) goBack();
+    else goForward();
+  };
+  target.addEventListener("mousedown", swallow, true);
+  target.addEventListener("mouseup", onMouseUp, true);
+  target.addEventListener("auxclick", swallow, true);
+  return () => {
+    target.removeEventListener("mousedown", swallow, true);
+    target.removeEventListener("mouseup", onMouseUp, true);
+    target.removeEventListener("auxclick", swallow, true);
+  };
 }

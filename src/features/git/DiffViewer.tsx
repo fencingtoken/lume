@@ -22,6 +22,7 @@ import {
   History,
   RefreshCw,
   Rows2,
+  WrapText,
 } from "lucide-react";
 import type { GitCommit, GitDiff, GitStatusEntry, ViewerProps } from "@/types";
 import { useT } from "@/i18n";
@@ -33,7 +34,14 @@ import { IconButton } from "@/ui/IconButton";
 import { Menu, type MenuEntry } from "@/ui/Menu";
 import { Segmented } from "@/ui/Segmented";
 import { Spinner } from "@/ui/Spinner";
-import { DiffSurface, DiffWhitespaceToggle, type DiffNavState, type DiffSurfaceHandle } from "./DiffSurface";
+import {
+  DiffSurface,
+  DiffWhitespaceToggle,
+  type DiffNavState,
+  type DiffSideLabels,
+  type DiffSurfaceHandle,
+} from "./DiffSurface";
+import { setDiffWrap, useDiffWrap } from "./diffWrap";
 import { ImageDiffSurface, isImageDiffPath } from "./ImageDiffSurface";
 import { useWorktreeHunks } from "./hunkActions";
 import {
@@ -67,6 +75,7 @@ export function DiffViewer({ tab, workspace }: ViewerProps) {
   const openFile = useAppStore((state) => state.openFile);
   const refreshToken = useAppStore((state) => state.refreshToken);
   const autoRefresh = useAppStore((state) => state.settings.autoRefresh !== false);
+  const wordWrapSetting = useAppStore((state) => Boolean(state.settings.wordWrap));
   const gitMetadataVersion = useAppStore((state) => state.gitMetadataVersion);
   const workspaceFsRevision = useAppStore(
     (state) => state.fsRevision[workspace.id] ?? 0,
@@ -81,6 +90,8 @@ export function DiffViewer({ tab, workspace }: ViewerProps) {
   const tabStatus = diffTarget?.status ?? "modified";
   // A diff tab in a multi-root group belongs to the root that owns its path.
   const rootPath = rootPathForFile(workspace, absolutePath);
+  // Diff-local wrapping (diffWrap.ts): on for prose by default, never written to settings.
+  const diffWrap = useDiffWrap(relPath || absolutePath, wordWrapSetting);
 
   // The loaded diff remembers which file it belongs to. A refresh of the same
   // file keeps it on screen (no spinner flash, no CodeMirror rebuild, scroll
@@ -210,6 +221,24 @@ export function DiffViewer({ tab, workspace }: ViewerProps) {
   const unchanged =
     Boolean(diff) && !isBinary && diff!.original === diff!.modified && status !== "deleted";
 
+  // git_worktree_diff always compares HEAD with the file on disk, staged or
+  // not; git_commit_diff compares a commit with its first parent. Only the
+  // commit id reaches this tab, so the parent is written as <id>^.
+  const shortCommit = commitId ? commitId.slice(0, 7) : "";
+  const sideLabels: DiffSideLabels = commitId
+    ? {
+        original: shortCommit + "^",
+        modified: shortCommit,
+        originalTitle: t("git.diff.sideParentTitle", { id: shortCommit + "^" }),
+        modifiedTitle: t("git.diff.sideCommitTitle", { id: shortCommit }),
+      }
+    : {
+        original: t("git.diff.sideHead"),
+        modified: t("git.diff.sideWorktree"),
+        originalTitle: t("git.diff.sideHeadTitle"),
+        modifiedTitle: t("git.diff.sideWorktreeTitle"),
+      };
+
   // Working-tree diffs offer the same stage / unstage / discard as the Changes
   // pane, read from the live status of this file (commit diffs offer none).
   const fileEntries = useMemo(() => {
@@ -324,49 +353,55 @@ export function DiffViewer({ tab, workspace }: ViewerProps) {
               <span className="diff-stats__del">{t("git.deletions", { n: stats.deletions })}</span>
             </span>
           ) : null}
+          {conflictedEntry || unstagedEntry || stagedEntry ? (
+            <div className="diff-head__file-actions" role="group" aria-label={t("git.diff.fileActions")}>
+              {conflictedEntry ? (
+                <IconButton
+                  icon={Check}
+                  size="sm"
+                  label={t("git.markResolved")}
+                  data-action="diff-resolve"
+                  disabled={writeBusy}
+                  onClick={() => stageEntry(conflictedEntry, true)}
+                />
+              ) : unstagedEntry ? (
+                <>
+                  <IconButton
+                    icon={Plus}
+                    size="sm"
+                    label={t("git.stage")}
+                    data-action="diff-stage"
+                    disabled={writeBusy}
+                    onClick={() => stageEntry(unstagedEntry, false)}
+                  />
+                  <IconButton
+                    icon={unstagedEntry.status === "untracked" ? Trash2 : Undo2}
+                    size="sm"
+                    variant="danger"
+                    label={unstagedEntry.status === "untracked" ? t("git.deleteUntracked") : t("git.discard")}
+                    data-action="diff-discard"
+                    disabled={writeBusy}
+                    onClick={() => requestDiscard(unstagedEntry)}
+                  />
+                </>
+              ) : stagedEntry ? (
+                <IconButton
+                  icon={Minus}
+                  size="sm"
+                  label={t("git.unstage")}
+                  data-action="diff-unstage"
+                  disabled={writeBusy}
+                  onClick={() => unstageEntry(stagedEntry)}
+                />
+              ) : null}
+            </div>
+          ) : null}
         </div>
         <div className="diff-head__actions">
-          {conflictedEntry ? (
-            <IconButton
-              icon={Check}
-              size="sm"
-              label={t("git.markResolved")}
-              data-action="diff-resolve"
-              disabled={writeBusy}
-              onClick={() => stageEntry(conflictedEntry, true)}
-            />
-          ) : unstagedEntry ? (
-            <>
-              <IconButton
-                icon={Plus}
-                size="sm"
-                label={t("git.stage")}
-                data-action="diff-stage"
-                disabled={writeBusy}
-                onClick={() => stageEntry(unstagedEntry, false)}
-              />
-              <IconButton
-                icon={unstagedEntry.status === "untracked" ? Trash2 : Undo2}
-                size="sm"
-                variant="danger"
-                label={unstagedEntry.status === "untracked" ? t("git.deleteUntracked") : t("git.discard")}
-                data-action="diff-discard"
-                disabled={writeBusy}
-                onClick={() => requestDiscard(unstagedEntry)}
-              />
-            </>
-          ) : stagedEntry ? (
-            <IconButton
-              icon={Minus}
-              size="sm"
-              label={t("git.unstage")}
-              data-action="diff-unstage"
-              disabled={writeBusy}
-              onClick={() => unstageEntry(stagedEntry)}
-            />
-          ) : null}
+          {/* Two steppers that must not read alike: files move sideways
+              (‹ File ›), changes move up and down inside the file (⌃ 1/N ⌄). */}
           {reviewable ? (
-            <div className="diff-review" role="group" aria-label={t("shortcut.review")}>
+            <div className="diff-file-nav" role="group" aria-label={t("git.diff.fileNav")}>
               <IconButton
                 icon={ChevronLeft}
                 size="sm"
@@ -374,6 +409,9 @@ export function DiffViewer({ tab, workspace }: ViewerProps) {
                 data-action="review-prev-file"
                 onClick={() => void reviewStep(-1)}
               />
+              <span className="diff-file-nav__label" aria-hidden="true">
+                {t("git.diff.fileNavShort")}
+              </span>
               <IconButton
                 icon={ChevronRight}
                 size="sm"
@@ -381,36 +419,6 @@ export function DiffViewer({ tab, workspace }: ViewerProps) {
                 data-action="review-next-file"
                 onClick={() => void reviewStep(1)}
               />
-              {viewed ? (
-                <IconButton
-                  icon={CircleCheck}
-                  size="sm"
-                  className="diff-review__toggle is-viewed"
-                  label={t("git.review.viewed") + " · " + t("git.review.unmarkViewed") + " · ⌥V"}
-                  data-action="review-unmark"
-                  aria-pressed="true"
-                  onClick={toggleViewed}
-                />
-              ) : (
-                <>
-                  <IconButton
-                    icon={Circle}
-                    size="sm"
-                    label={t("git.review.markViewed") + " · ⌥V"}
-                    data-action="review-mark"
-                    onClick={toggleViewed}
-                  />
-                  <IconButton
-                    icon={ChevronsRight}
-                    size="sm"
-                    className="diff-review__next"
-                    label={t("git.review.markAndNext") + " · ⌥⇧]"}
-                    data-action="review-mark-next"
-                    disabled={reviewBusy}
-                    onClick={() => void markAndNext()}
-                  />
-                </>
-              )}
             </div>
           ) : null}
           {commitId ? (
@@ -444,6 +452,7 @@ export function DiffViewer({ tab, workspace }: ViewerProps) {
               disabled={!hasChanges || nav.index >= nav.count - 1}
             />
           </div>
+          <span className="diff-head__sep" aria-hidden="true" />
           <IconButton
             icon={FileText}
             size="sm"
@@ -466,7 +475,17 @@ export function DiffViewer({ tab, workspace }: ViewerProps) {
             disabled={historyLoading || !relPath}
             className={historyLoading ? "is-busy" : undefined}
           />
+          <span className="diff-head__sep" aria-hidden="true" />
           <DiffWhitespaceToggle />
+          <IconButton
+            icon={WrapText}
+            size="sm"
+            label={t("git.diff.wrapHint")}
+            data-action="diff-wrap"
+            aria-pressed={diffWrap.wrap}
+            active={diffWrap.wrap}
+            onClick={() => setDiffWrap(diffWrap.kind, !diffWrap.wrap)}
+          />
           <Segmented
             size="sm"
             value={mode}
@@ -488,6 +507,49 @@ export function DiffViewer({ tab, workspace }: ViewerProps) {
               className={loading ? "is-busy" : undefined}
             />
           )}
+          {reviewable ? (
+            <>
+              <span className="diff-head__sep" aria-hidden="true" />
+              <div className="diff-review" role="group" aria-label={t("shortcut.review")}>
+                {viewed ? (
+                  <IconButton
+                    icon={CircleCheck}
+                    size="sm"
+                    className="diff-review__toggle is-viewed"
+                    label={t("git.review.viewed") + " · " + t("git.review.unmarkViewed") + " · ⌥V"}
+                    data-action="review-unmark"
+                    aria-pressed="true"
+                    onClick={toggleViewed}
+                  />
+                ) : (
+                  <>
+                    <IconButton
+                      icon={Circle}
+                      size="sm"
+                      label={t("git.review.markViewed") + " · ⌥V"}
+                      data-action="review-mark"
+                      onClick={toggleViewed}
+                    />
+                    {/* The main review action reads as a button with words,
+                        not an always-lit icon toggle. */}
+                    <button
+                      type="button"
+                      className="lm-btn lm-btn--primary lm-btn--sm diff-review__next"
+                      aria-label={t("git.review.markAndNext")}
+                      aria-keyshortcuts="Alt+Shift+BracketRight"
+                      title={t("git.review.markAndNext") + " · ⌥⇧]"}
+                      data-action="review-mark-next"
+                      disabled={reviewBusy}
+                      onClick={() => void markAndNext()}
+                    >
+                      <span className="diff-review__next-text">{t("git.review.markAndNextShort")}</span>
+                      <LineIcon icon={ChevronsRight} size={12} aria-hidden="true" />
+                    </button>
+                  </>
+                )}
+              </div>
+            </>
+          ) : null}
         </div>
       </header>
 
@@ -535,6 +597,9 @@ export function DiffViewer({ tab, workspace }: ViewerProps) {
             modified={diff.modified}
             path={absolutePath || relPath}
             mode={mode}
+            wrap={diffWrap.wrap}
+            sideLabels={sideLabels}
+            autoFocusFirstChunk
             onNavChange={setNav}
             hunks={hunkState.hunks}
             hunkBusyId={hunkState.busyId}

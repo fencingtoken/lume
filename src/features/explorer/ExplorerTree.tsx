@@ -6,6 +6,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type CSSProperties,
   type KeyboardEvent,
   type MouseEvent as ReactMouseEvent,
@@ -62,7 +63,7 @@ import {
   GIT_STATUS_KEY,
   sortFileNodes,
 } from "./gitStatus";
-import { takeExplorerFocus } from "@/lib/explorerFocus";
+import { explorerFocusVersion, subscribeExplorerFocus, takeExplorerFocusRequest } from "@/lib/explorerFocus";
 import {
   createListingOrder,
   createPendingRefresh,
@@ -815,16 +816,20 @@ export function ExplorerTree({
 
   // A file operation asks for its new row to be focused once this tree has it.
   // The request expires so a keyboard user is never yanked to a stale row.
+  // Checked on every new request too, so one for a row already listed is
+  // consumed now rather than at the next unrelated change of the rows.
+  const focusRequestVersion = useSyncExternalStore(subscribeExplorerFocus, explorerFocusVersion);
   useEffect(() => {
-    const target = takeExplorerFocus((path) =>
+    const request = takeExplorerFocusRequest((path) =>
       rows.some((row) => row.type === "node" && row.node.path === path),
     );
-    if (!target) return;
-    const row = rows.find((item) => item.type === "node" && item.node.path === target);
+    if (!request) return;
+    const row = rows.find((item) => item.type === "node" && item.node.path === request.path);
     if (!row) return;
     setFocusedKey(row.key);
-    setKeyboardFocus(true);
-  }, [rows]);
+    // Following the active file moves the cursor without a keyboard ring.
+    if (request.keyboard) setKeyboardFocus(true);
+  }, [rows, focusRequestVersion]);
 
   // ---- Virtual window ---------------------------------------------------
   // Rows are uniform; --tree-row-h is read on mount and on resize (an

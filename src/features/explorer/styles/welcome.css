@@ -89,10 +89,6 @@
   animation-delay: calc(8 * var(--motion-stagger-step));
 }
 
-.welcome-pill:active {
-  transform: scale(0.97);
-}
-
 .welcome-top {
   display: flex;
   align-items: center;
@@ -332,10 +328,12 @@
   font-size: var(--fs-12);
 }
 
+/* Feature notes, not buttons: no border or fill, so they do not invite a
+   click (the actions above are the clickable entries). */
 .welcome-pills {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px 20px;
   margin-top: 30px;
 }
 
@@ -343,12 +341,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 26px;
-  padding: 0 11px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--surface);
-  color: var(--text-2);
+  color: var(--text-3);
   font-size: var(--fs-12);
 }
 
@@ -442,6 +435,17 @@
 }
 
 .welcome-recent-row .welcome-recent-item:hover:not(.is-current) {
+  background: transparent;
+}
+
+/* The current workspace tints the whole row, remove button included; tinting
+   only the open button left the button's column in the list's surface. */
+.welcome-recent-row.is-current,
+.welcome-recent-row.is-current:hover {
+  background: var(--accent-soft);
+}
+
+.welcome-recent-row .welcome-recent-item.is-current {
   background: transparent;
 }
 

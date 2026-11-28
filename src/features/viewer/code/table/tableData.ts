@@ -28,70 +28,115 @@ export interface TabularModel {
   capped: boolean;
 }
 
-export const TABULAR_ROW_CAP = 1000;
+/**
+ * Rows kept for the table view. The view is virtualized, so the cap bounds
+ * the synchronous parse and the model's memory, not the DOM. 20k rows keep a
+ * 2 MB file (the full-read limit) parsing in about two frames even when its
+ * rows are tiny, and a 2 MB file with rows over ~105 bytes loads whole.
+ */
+export const TABULAR_ROW_CAP = 20_000;
 const TABULAR_COL_CAP = 64;
 
 function isNumericText(value: string): boolean {
+  // Most text cells fail on their first character; skip the trim and regexp.
+  let first = 0;
+  while (first < value.length && value.charCodeAt(first) <= 32) first += 1;
+  const code = value.charCodeAt(first);
+  if (!((code >= 48 && code <= 57) || code === 43 || code === 45 || code === 46)) return false;
   const trimmed = value.trim();
   if (!trimmed) return false;
   return /^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?%?$/.test(trimmed);
 }
 
-/** RFC 4180 streaming parser tracking 1-based starting line of every record. */
+const QUOTE = 34;
+const LF = 10;
+const CR = 13;
+
+/**
+ * RFC 4180 streaming parser tracking 1-based starting line of every record.
+ * Fields are copied out of `text` in runs (one slice per run of plain
+ * characters) instead of one string append per character. Records past the
+ * row cap are only counted, so their fields are never copied: the parser
+ * then only needs to know whether a field is empty. The accepted syntax is
+ * unchanged.
+ */
 function parseDelimited(text: string, delimiter: string): { records: { line: number; values: string[] }[]; total: number } {
   const records: { line: number; values: string[] }[] = [];
+  const delim = delimiter.charCodeAt(0);
   let row: string[] = [];
   let field = "";
+  // Start of the run of field characters not yet copied into `field`, or -1.
+  let run = -1;
   let inQuotes = false;
   let line = 1;
   let rowStartLine = 1;
   let total = 0;
+
+  // False once the cap is reached: fields become "" or a placeholder.
+  let keep = true;
+  const flush = (end: number) => {
+    if (run >= 0) {
+      field = keep ? field + text.slice(run, end) : "-";
+      run = -1;
+    }
+  };
 
   const pushRecord = () => {
     if (row.length === 1 && row[0] === "" && field === "") return;
     row.push(field);
     field = "";
     total += 1;
-    if (records.length < TABULAR_ROW_CAP + 1) {
+    if (keep) {
+      // A copy, not `row` itself: a grown array keeps spare capacity, which
+      // costs memory (and GC time) per record.
       records.push({ line: rowStartLine, values: row.slice(0, TABULAR_COL_CAP) });
+      keep = records.length < TABULAR_ROW_CAP + 1;
     }
     row = [];
   };
 
   for (let i = 0; i < text.length; i += 1) {
-    const ch = text[i]!;
+    const ch = text.charCodeAt(i);
     if (inQuotes) {
-      if (ch === '"') {
-        if (text[i + 1] === '"') {
-          field += '"';
+      if (ch === QUOTE) {
+        flush(i);
+        if (text.charCodeAt(i + 1) === QUOTE) {
+          // Escaped quote: the second one starts the next run.
+          run = i + 1;
           i += 1;
         } else {
           inQuotes = false;
         }
       } else {
-        if (ch === "\n") line += 1;
-        field += ch;
+        if (ch === LF) line += 1;
+        if (run < 0) run = i;
       }
       continue;
     }
-    if (ch === '"' && field.length === 0) {
+    if (ch === QUOTE && run < 0 && field.length === 0) {
       inQuotes = true;
       continue;
     }
-    if (ch === delimiter) {
+    if (ch === delim) {
+      flush(i);
       row.push(field);
       field = "";
       continue;
     }
-    if (ch === "\r") continue;
-    if (ch === "\n") {
+    if (ch === CR) {
+      flush(i);
+      continue;
+    }
+    if (ch === LF) {
+      flush(i);
       pushRecord();
       line += 1;
       rowStartLine = line;
       continue;
     }
-    field += ch;
+    if (run < 0) run = i;
   }
+  flush(text.length);
   if (field.length > 0 || row.length > 0) {
     pushRecord();
   }

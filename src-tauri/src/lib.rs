@@ -2,6 +2,8 @@ mod app;
 mod blocking;
 mod files;
 mod git;
+#[cfg(test)]
+mod ipc_contract;
 mod lang;
 mod terminal;
 mod workspace;
@@ -240,6 +242,8 @@ pub fn run() {
             files::search::search_text,
             git::git_info,
             git::git_status,
+            git::git_status_and_info,
+            git::git_head_text,
             git::git_log,
             git::git_commit_detail,
             git::git_worktree_diff,

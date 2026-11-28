@@ -362,6 +362,34 @@ button.code-hover__footer:hover {
   pointer-events: auto;
 }
 
+/* Resting hint: one dim glyph exactly where the toolbar's last button sits, so
+   the toolbar can be found. It covers one button's width of the corner (the
+   end of a long line 1), never the strip the full toolbar would, and lets
+   pointer events through to the text. */
+.code-toolbar-hint {
+  position: absolute;
+  top: 14px;
+  right: 18px;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-sm);
+  background: var(--code-toolbar-bg);
+  color: var(--text-3);
+  opacity: 0.6;
+  pointer-events: none;
+  transition: opacity var(--motion-fast) var(--ease);
+}
+
+.code-root[data-toolbar-near="true"] .code-toolbar-hint,
+.code-toolbar:focus-within + .code-toolbar-hint,
+.code-toolbar.is-visible + .code-toolbar-hint {
+  opacity: 0;
+}
+
 .code-toolbar__separator {
   width: 1px;
   height: 15px;
@@ -593,7 +621,8 @@ button.code-hover__footer:hover {
 }
 
 /* A banner occupies the top strip; the floating toolbar must not cover it. */
-.code-root[data-notice="true"] .code-toolbar {
+.code-root[data-notice="true"] .code-toolbar,
+.code-root[data-notice="true"] .code-toolbar-hint {
   display: none;
 }
 
