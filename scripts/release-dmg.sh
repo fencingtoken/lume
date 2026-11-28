@@ -102,7 +102,8 @@ fi
 
 echo "==> verify"
 hdiutil verify "$DMG" >/dev/null
-shasum -a 256 "$DMG" | tee "$DMG.sha256"
+# Relative name, so `shasum -a 256 -c` works in the folder the user downloads to.
+(cd "$OUT" && shasum -a 256 "$(basename "$DMG")") | tee "$DMG.sha256"
 echo
 echo "DMG: $DMG"
 echo "Install test: open the DMG, drag Lume to Applications, then launch from Finder."
