@@ -5,6 +5,7 @@ import { useT } from "@/i18n";
 import { useAppStore } from "@/store/appStore";
 import { reviewFiles, reviewProgress } from "@/store/slices/review";
 import { LineIcon } from "@/ui/icon";
+import { shortcut } from "@/lib/platform";
 
 /**
  * Review progress of one root above its Changes sections: "Viewed 12/40" with
@@ -74,7 +75,7 @@ export const ReviewBar = memo(function ReviewBar({
             data-action="review-next"
             aria-label={continueLabel}
             aria-keyshortcuts="Alt+BracketRight"
-            title={continueLabel + " · ⌥]"}
+            title={continueLabel + " · " + shortcut("alt+]")}
             onClick={() => void reviewStep(1, { onlyUnviewed: true })}
           >
             {t("git.review.continue")}

@@ -85,6 +85,7 @@ import { useDocumentDark } from "./split/useDocumentDark";
 import { MarkdownInsertToolbar } from "./toolbar";
 import { insertImageFromPicker } from "./images";
 import { useActiveHeadingTracker, useHeadingNavigation } from "./useHeadingNavigation";
+import { shortcut } from "@/lib/platform";
 
 type Mode = MarkdownViewMode;
 
@@ -1038,7 +1039,7 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
           className="md-toolbar__find"
           icon={Search}
           label={t("code.find")}
-          tip={t("code.find") + " · ⌘F"}
+          tip={t("code.find") + " · " + shortcut("mod+f")}
           portalTip
           size="sm"
           active={mode === "rendered" && previewFind.open}

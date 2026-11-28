@@ -17,6 +17,7 @@ import { useWorkbook } from "./useWorkbook";
 import "../shared/office.css";
 import "./xlsx.css";
 import { LineIcon } from "@/ui/icon";
+import { shortcut } from "@/lib/platform";
 
 /** Above this size the workbook warning is worth the extra chrome. */
 const LARGE_FILE_BYTES = 6 * 1024 * 1024;
@@ -136,7 +137,7 @@ export function XlsxViewer({ tab }: ViewerProps) {
             icon={Search}
             size="sm"
             label={t("code.find")}
-            tip={t("code.find") + " · ⌘F"}
+            tip={t("code.find") + " · " + shortcut("mod+f")}
             active={domFind.open}
             onClick={domFind.openFind}
           />

@@ -41,6 +41,29 @@ export function shortcut(spec: string): string {
   return out;
 }
 
+/**
+ * Rewrites macOS shortcut glyphs in prose ("save with ⌘S", "⌘↵", "⌘= / ⌘-")
+ * as PC key names ("Ctrl+S", "Ctrl+Enter", "Ctrl+= / Ctrl+-"), modifiers in
+ * the Ctrl, Alt, Shift order. ⌘ and ⌃ both become Ctrl: Lume's "mod" is Ctrl
+ * off macOS.
+ */
+export function pcShortcutText(text: string): string {
+  return text.replace(/([⌘⌃⌥⇧]+)(↵?)|↵/g, (match: string, mods: string | undefined, enter: string | undefined) => {
+    const held = new Set(mods ?? "");
+    let out = "";
+    if (held.has("⌘") || held.has("⌃")) out += "Ctrl+";
+    if (held.has("⌥")) out += "Alt+";
+    if (held.has("⇧")) out += "Shift+";
+    if (enter || match === "↵") out += "Enter";
+    return out;
+  });
+}
+
+/** Shortcut glyphs in UI text as this platform writes them. */
+export function platformShortcutText(text: string): string {
+  return isMac ? text : pcShortcutText(text);
+}
+
 /** Native AppKit panels follow the macOS locale, not Lume's language setting. */
 export function nativeDialogTitle(zh: string, en: string): string {
   try {

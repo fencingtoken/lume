@@ -51,6 +51,7 @@ import "@/features/viewer/markdown/markdown.css";
 import "./notebook.css";
 import { LineIcon } from "@/ui/icon";
 import { ACTION_ICON } from "@/ui/actionIcons";
+import { shortcut } from "@/lib/platform";
 
 /**
  * Read-only .ipynb viewer: markdown cells reuse the document renderer, code
@@ -645,7 +646,7 @@ export function NotebookViewer({ tab, workspace, active = true }: ViewerProps) {
             icon={Search}
             size="sm"
             label={t("code.find")}
-            tip={t("code.find") + " · ⌘F"}
+            tip={t("code.find") + " · " + shortcut("mod+f")}
             active={domFind.open}
             onClick={domFind.openFind}
           />
