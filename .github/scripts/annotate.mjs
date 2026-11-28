@@ -27,7 +27,11 @@ const root = rootIndex >= 0 ? options[rootIndex + 1] : ".";
 const [command, ...args] = argv.slice(sep + 1);
 
 const TAIL_LINES = 80;
-const TARGETED_LIMIT = 8;
+// Per step: 5 located errors + 3 panic digests + failed tests + tail = 10,
+// GitHub's limit of error annotations per step.
+const TARGETED_LIMIT = 5;
+const DIGESTS = 3;
+const DIGEST_LINES = 60;
 const lines = [];
 let pending = { stdout: "", stderr: "" };
 
@@ -102,8 +106,15 @@ function report(code) {
     if (match) failedTests.push(match[1]);
   }
   for (const item of targeted.slice(0, TARGETED_LIMIT)) annotate(item);
-  if (targeted.length > TARGETED_LIMIT) {
-    process.stdout.write(`(${targeted.length - TARGETED_LIMIT} more targeted errors not annotated)\n`);
+  // The rest, one line each, packed into a few digest annotations.
+  const rest = targeted.slice(TARGETED_LIMIT).map((item) => {
+    const where = item.file ? `${repoPath(item.file)}:${item.line}` : "";
+    const first = item.message.split("\n").slice(0, 3).join(" | ").slice(0, 400);
+    return `${item.title} @ ${where}: ${first}`;
+  });
+  for (let chunk = 0; chunk < DIGESTS && chunk * DIGEST_LINES < rest.length; chunk += 1) {
+    const part = rest.slice(chunk * DIGEST_LINES, (chunk + 1) * DIGEST_LINES);
+    annotate({ title: `more errors (${chunk * DIGEST_LINES + 1}-${chunk * DIGEST_LINES + part.length} of ${rest.length})`, message: part.join("\n") });
   }
   if (failedTests.length) {
     annotate({ title: `${failedTests.length} failed tests`, message: failedTests.join("\n") });
