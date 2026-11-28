@@ -22,6 +22,9 @@ fn outside_dir(name: &str) -> PathBuf {
     fs::canonicalize(dir).unwrap()
 }
 
+// Unix only: creating a symlink on Windows needs Developer Mode or admin
+// rights, which CI runners and most users do not have.
+#[cfg(unix)]
 #[test]
 fn resolve_source_keeps_the_final_symlink_and_rejects_relative_paths() {
     let outside = outside_dir("resolve");
@@ -59,6 +62,8 @@ fn imports_only_granted_sources_and_never_overwrites() {
     assert!(!workspace.join("secret.txt").exists());
 }
 
+// Unix only: the fixture creates symlinks (see above).
+#[cfg(unix)]
 #[test]
 fn imports_folders_recursively_and_copies_links_as_links() {
     let workspace = temp_dir("clip-folder");

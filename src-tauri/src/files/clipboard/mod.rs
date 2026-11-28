@@ -379,6 +379,7 @@ fn peek_sync(_app: &tauri::AppHandle) -> Result<OsClipboardPeek, String> {
 }
 
 fn allowed_sources(app: &tauri::AppHandle) -> Vec<PathBuf> {
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut allowed = dropped();
     #[cfg(target_os = "macos")]
     if let Ok(paths) = with_pasteboard(app, |board| board.file_paths()) {
