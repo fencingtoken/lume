@@ -30,18 +30,21 @@ const BASE = fs.readFileSync("src/styles/base.css", "utf8");
 
 const THEMES = ["paper", "linen", "ink", "slate"] as const;
 const LIGHT = new Set(["paper", "linen"]);
-// Three-layer targets (OKLCH L): adjacent layers 2.2-3.2 points; all three
-// 5-6.2 points. Below ~2 points per step the shell, sidebar and editor read as
-// one surface, especially near black.
-const PAIR = { light: [0.022, 0.032], dark: [0.022, 0.032] } as const;
-const TOTAL = [0.05, 0.062] as const;
+// Three-layer targets (OKLCH L): light themes step 2.2-5 points per layer,
+// 5-9.5 in total (Linen's white canvas sits furthest above its chrome). Near
+// black the eye needs more: dark themes drop the shell further (shell -> panel
+// 2.8-5 points, 7-8.5 in total) so the chrome, the sidebar card and the editor
+// card stay apart.
+const PAIR = { light: [0.022, 0.05], dark: [0.028, 0.05] } as const;
+const TOTAL = { light: [0.05, 0.095], dark: [0.07, 0.085] } as const;
 // The panel is translucent over the shell (the material-opacity setting), so
 // the rendered middle layer is the token composited at the default alpha.
 const MATERIAL_ALPHA = 0.82;
 const MIN_STATE_DELTA = 2;
 const MIN_FLOAT_LIFT = 0.015;
-// A content viewer may have an inner paper step (--code-bg above --bg).
-const MAX_BELOW_CODE = 0.085;
+// A content viewer may have an inner paper step (--code-bg above --bg); the
+// deeper dark shells put the code canvas up to ~10 points above the chrome.
+const MAX_BELOW_CODE = 0.1;
 
 type Rgb = [number, number, number];
 const channels = (value: string): Rgb =>
@@ -134,7 +137,24 @@ for (const theme of THEMES) {
   const float = triple(tokens, "float-rgb");
   const [minPair, maxPair] = light ? PAIR.light : PAIR.dark;
 
-  test(theme + ": three layers are ordered shell < panel < content", () => {
+  // Dark themes: elevated = lighter, so the sidebar / outline cards sit above
+  // the editor (shell < content < panel), like JetBrains / VS Code dark UIs.
+  // Near black a "middle" panel between shell and editor was invisible.
+  if (!light) {
+    test(theme + ": dark layers are ordered shell < content < panel", () => {
+      const shellL = lightness(shell);
+      const panelL = lightness(panel);
+      const contentL = lightness(bg);
+      assert.ok(lightness(panelToken) > contentL, theme + ": panel token is not above the content canvas");
+      const toContent = contentL - shellL;
+      const toPanel = panelL - contentL;
+      assert.ok(toContent >= 0.06 && toContent <= 0.09, theme + ": shell -> content is " + toContent.toFixed(3));
+      assert.ok(toPanel >= 0.012 && toPanel <= 0.024, theme + ": content -> panel is " + toPanel.toFixed(3));
+      assert.ok(lightness(codeBg) - shellL <= MAX_BELOW_CODE);
+    });
+  }
+
+  test(theme + ": three layers are ordered shell < panel < content", { skip: !light }, () => {
     const shellL = lightness(shell);
     const panelL = lightness(panel);
     const panelTokenL = lightness(panelToken);
@@ -148,7 +168,8 @@ for (const theme of THEMES) {
     assert.ok(pair1 >= minPair && pair1 <= maxPair, theme + ": shell -> panel is " + pair1.toFixed(3));
     assert.ok(pair2 >= minPair && pair2 <= maxPair, theme + ": panel -> content is " + pair2.toFixed(3));
     const total = contentL - shellL;
-    assert.ok(total >= TOTAL[0] && total <= TOTAL[1], theme + ": three-layer total is " + total.toFixed(3));
+    const [minTotal, maxTotal] = light ? TOTAL.light : TOTAL.dark;
+    assert.ok(total >= minTotal && total <= maxTotal, theme + ": three-layer total is " + total.toFixed(3));
     // The code viewer keeps its inner paper step; the shell stays below it.
     assert.ok(lightness(codeBg) - shellL >= minPair);
     assert.ok(lightness(codeBg) - shellL <= MAX_BELOW_CODE);
@@ -166,18 +187,19 @@ for (const theme of THEMES) {
     for (const alpha of [0.45, 1]) {
       const rendered = alphaOver(panelToken, alpha, shell);
       assert.ok(lightness(shell) < lightness(rendered), theme + ": panel disappears into shell at alpha " + alpha);
-      assert.ok(lightness(rendered) < lightness(bg), theme + ": panel reaches content at alpha " + alpha);
+      if (light) assert.ok(lightness(rendered) < lightness(bg), theme + ": panel reaches content at alpha " + alpha);
     }
   });
 
   test(theme + ": tab bar stays between panel and content", () => {
-    const match = SHELL.tabbar.match(/background:\s*rgb\(var\(--panel-rgb\)\s*\/\s*([0-9.]+)\)/);
-    assert.ok(match, "tabbar.css should paint rgb(var(--panel-rgb) / alpha)");
-    const rendered = alphaOver(panelToken, Number((match as RegExpMatchArray)[1]), bg);
-    assert.ok(lightness(rendered) > lightness(panel), theme + ": tab bar should sit above the panel");
-    assert.ok(lightness(rendered) < lightness(bg), theme + ": tab bar should stay below content");
-    assert.ok(lightness(rendered) - lightness(panel) >= 0.003, theme + ": tab bar and panel are indistinguishable");
-    assert.ok(lightness(bg) - lightness(rendered) >= 0.003, theme + ": tab bar and content are indistinguishable");
+    assert.match(SHELL.tabbar, /background:\s*rgb\(var\(--panel-rgb\) \/ var\(--tabbar-alpha, 0\.5\)\)/);
+    const alpha = Number(tokens.get("tabbar-alpha") ?? 0.5);
+    assert.ok(Number.isFinite(alpha) && alpha > 0 && alpha <= 1, theme + ": bad --tabbar-alpha");
+    const rendered = alphaOver(panelToken, alpha, bg);
+    const [low, high] = [lightness(panel), lightness(bg)].sort((a, b) => a - b);
+    assert.ok(lightness(rendered) > low && lightness(rendered) < high, theme + ": tab bar should sit between panel and content");
+    assert.ok(Math.abs(lightness(rendered) - lightness(panel)) >= 0.003, theme + ": tab bar and panel are indistinguishable");
+    assert.ok(Math.abs(lightness(bg) - lightness(rendered)) >= 0.003, theme + ": tab bar and content are indistinguishable");
   });
 
   test(theme + ": shell and panel row states stay visible on their own surface", () => {
@@ -255,7 +277,9 @@ for (const theme of THEMES) {
         ["git-untracked", "git-untracked"],
         ["git-conflicted", "git-conflicted"],
       ] as const) {
-        const before = contrast(colour(tokens, contentPrefix + contentSuffix), bg);
+        // Capped at 7:1 (AAA): on a white canvas body text reaches ~15:1, which
+        // no tinted chrome can match; past 7:1 the chrome is legible enough.
+        const before = Math.min(7, contrast(colour(tokens, contentPrefix + contentSuffix), bg));
         const after = contrast(colour(tokens, prefix + "-" + suffix), surface);
         assert.ok(after >= before - 0.01, theme + ": " + surfaceName + " --" + prefix + "-" + suffix + " drops from " + before.toFixed(2) + " to " + after.toFixed(2));
       }
@@ -269,8 +293,15 @@ for (const theme of THEMES) {
     );
     const rendered = alphaOver(float, Math.min(1, MATERIAL_ALPHA + 0.08), bg);
     const lift = lightness(rendered) - lightness(bg);
-    assert.ok(lift >= MIN_FLOAT_LIFT, theme + ": floating surface is only " + lift.toFixed(3) + " above content");
-    assert.ok(lightness(float) > lightness(codeBg), theme + ": float base should be above --code-bg");
+    if (lightness(bg) >= 0.995) {
+      // A white canvas cannot be out-lit: floats there are white too and rely
+      // on their border + shadow (asserted on the rules below).
+      assert.ok(lightness(float) >= lightness(bg) - 0.001, theme + ": float should stay white on a white canvas");
+      assert.match(UI, /\.lm-modal\s*\{[^}]*box-shadow/, "modal needs a shadow on a white canvas");
+    } else {
+      assert.ok(lift >= MIN_FLOAT_LIFT, theme + ": floating surface is only " + lift.toFixed(3) + " above content");
+      assert.ok(lightness(float) > lightness(codeBg), theme + ": float base should be above --code-bg");
+    }
     for (const [file, source, pattern] of [
       ["ui.css", UI, /\.lm-modal[\s\S]*?background:\s*var\(--material-elevated\)/],
       ["ui.css", UI, /\.lm-menu[\s\S]*?background:\s*var\(--material-elevated\)/],
@@ -292,13 +323,31 @@ for (const theme of THEMES) {
     }
   });
 
-  test(theme + ": shell / panel boundaries use 1px dividers and the right surfaces", () => {
-    assert.match(SHELL.titlebar, /border-bottom:\s*1px solid var\(--shell-divider\)/);
+  test(theme + ": sidebar, main, outline and terminal are cards separated by shell gutters", () => {
+    // The chrome is the shell itself: no seams on the title bar, rail or status bar.
+    for (const [name, source, selector] of [
+      ["titlebar", SHELL.titlebar, /\.titlebar\s*\{([^}]*)\}/],
+      ["statusbar", SHELL.statusbar, /\.statusbar\s*\{([^}]*)\}/],
+      ["activity rail", SHELL.layout, /\.activity-rail\s*\{([^}]*)\}/],
+    ] as const) {
+      const body = source.match(selector)?.[1] ?? "";
+      assert.ok(body, name + " rule not found");
+      assert.doesNotMatch(body, /border-(top|bottom|right):/, name + " should not draw a seam");
+      assert.match(body, /background:\s*transparent/, name + " should sit on the shell");
+    }
+    assert.match(SHELL.layout, /\.app-body\s*\{[^}]*padding:\s*0 var\(--shell-gutter\) var\(--shell-gutter\) 0/);
+    for (const [name, pattern] of [
+      ["sidebar", /\.app-sidebar\s*\{[^}]*border:\s*1px solid var\(--shell-divider\)[^}]*border-radius:\s*var\(--card-radius\)/],
+      ["main", /\.app-main\s*\{[^}]*border:\s*1px solid var\(--shell-divider\)[^}]*border-radius:\s*var\(--card-radius\)/],
+      ["outline", /\.app-outline__layer\s*\{[^}]*border:\s*1px solid var\(--shell-divider\)[^}]*border-radius:\s*var\(--card-radius\)/],
+    ] as const) {
+      assert.match(SHELL.layout, pattern, name + " should be a bordered, rounded card");
+    }
+    assert.match(SHELL.statusbar, /\.app-terminal__layer\s*\{[^}]*border-radius:\s*var\(--card-radius\)/);
+    assert.match(SHELL.layout, /\.app-sidebar\s*\{[^}]*background:\s*var\(--panel-bg\)/);
+    assert.match(SHELL.layout, /\.app-outline__layer\s*\{[^}]*background:\s*var\(--panel-bg\)/);
+    assert.match(SHELL.layout, /\.app-resizer\s*\{[^}]*width:\s*var\(--shell-gutter\)/);
     assert.match(SHELL.tabbar, /border-bottom:\s*1px solid var\(--shell-divider\)/);
-    assert.match(SHELL.statusbar, /border-top:\s*1px solid var\(--shell-divider\)/);
-    assert.match(SHELL.layout, /\.app-sidebar[\s\S]*?border-right:\s*1px solid var\(--shell-divider\)/);
-    assert.match(SHELL.layout, /\.activity-rail[\s\S]*?border-right:\s*1px solid var\(--shell-divider\)/);
-    assert.match(SHELL.layout, /\.app-outline__layer[\s\S]*?border-left:\s*1px solid var\(--shell-divider\)/);
     // Layer 2 containers: panel paint + a divider to the shell header above.
     assert.match(EXPLORER, /\.explorer-body\s*\{[\s\S]*?background:\s*var\(--panel-bg\)/);
     assert.match(EXPLORER, /\.explorer-head\s*\{[\s\S]*?border-bottom:\s*1px solid var\(--shell-divider\)/);
@@ -314,8 +363,6 @@ for (const theme of THEMES) {
     assert.match(SEARCH, /\.search-head\s*\{[\s\S]*?border-bottom:\s*1px solid var\(--shell-divider\)/);
     assert.match(OUTLINE, /\.outline__nav\s*\{[\s\S]*?background:\s*var\(--panel-bg\)/);
     assert.match(OUTLINE, /\.outline\s*\{[^}]*background:\s*transparent/);
-    // Headers / composers stay on the shell; the sidebar itself is the shell.
-    assert.match(SHELL.layout, /\.app-sidebar\s*\{[\s\S]*?background:\s*var\(--material-bg\)/);
     for (const [name, source] of [["titlebar", SHELL.titlebar], ["layout", SHELL.layout]] as const) {
       assert.doesNotMatch(source, /background:\s*var\(--code-bg\)/, name + " should not paint a content surface");
     }
@@ -348,7 +395,12 @@ for (const theme of THEMES) {
         assert.ok(ratio >= 3, theme + ": outline icon " + icon + " is " + ratio.toFixed(2) + ":1 on the panel");
         const old = baseline[icon.toLowerCase()];
         assert.ok(old, "missing content baseline for " + icon);
-        assert.ok(ratio >= contrast(old, bg) - 0.02, theme + ": outline icon " + icon + " lost contrast on the panel");
+        // Icons keep what they had on the content canvas. A white canvas is the
+        // one surface no tinted panel can match, so there they may sit within
+        // 6% of it (every Linen icon still beats its old 4-6 off-white ratio).
+        const onCanvas = contrast(old, bg);
+        const required = lightness(bg) >= 0.995 ? onCanvas * 0.94 : onCanvas - 0.02;
+        assert.ok(ratio >= required, theme + ": outline icon " + icon + " lost contrast on the panel");
       }
     } else {
       const list = icons(darkBlock);

@@ -25,4 +25,6 @@ export const en = {
   "terminal.empty": "No terminal sessions",
   "terminal.emptyHint": "Create a terminal to start a shell in this workspace.",
   "terminal.closeHint": "Closing a session ends its shell; hiding the panel keeps them running.",
+  "terminal.closeBusy": "“{name}” is still running. Closing the session will stop it. Close anyway?",
+  "terminal.closeBusyUnnamed": "A program is still running in this terminal. Closing the session will stop it. Close anyway?",
 } as const;

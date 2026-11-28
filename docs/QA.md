@@ -110,11 +110,15 @@ Launch `src-tauri/target/release/bundle/macos/Lume.app` (or the debug bundle).
    that stage, discard and commit did what the UI shows. No push/branch operations.
 7. **Search** — ⌘⇧F content search returns grouped hits and jumps to the line; ⌘P quick
    open fuzzy-matches files.
-8. **Search & replace** — type a query: the Replace field and Replace / Replace All
-   buttons appear under the option toolbar with a "Matches / Files" count. Actions
+8. **Search & replace** — the Replace row is folded by default. The Replace toggle
+   in the option toolbar (or ⌘⌥F anywhere in the panel) unfolds it and focuses
+   the field; Esc on an empty Replace field folds it back. The match count shows
+   once, in the results summary; the Replace row only says "Replacing…" while a
+   batch runs. While folded, ⌘↵ in the search field does nothing. Actions
    stay disabled while searching, on a regex error, and when there are no results.
    "Replace" (or Enter in the Replace field) rewrites only the active hit — no
-   other match on the same line; "Replace All" (or ⌘↵ in either field) rewrites
+   other match on the same line; "Replace All" (or ⌘↵ in either field while the
+   row is open) rewrites
    every occurrence on the matched lines and must not replace its own output
    again. Regex mode expands `$1`/`$2` capture groups; literal mode keeps `$1`
    literal. Case-sensitive and whole-word follow the same search options, and

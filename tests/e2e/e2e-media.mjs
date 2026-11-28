@@ -402,7 +402,7 @@ await step("audio scene: vinyl stage, one owner per fact, hidden audio, real mp3
 
   // The record stays the hero, and record + panel are one unit centred in the pane.
   const stageW = info.stage.clientW;
-  assert(info.art.w >= Math.max(280, stageW * 0.45) && info.art.w <= 482, "record width=" + info.art.w + " stage=" + stageW);
+  assert(info.art.w >= Math.max(280, stageW * 0.45) && info.art.w <= 522, "record width=" + info.art.w + " stage=" + stageW);
   assert(Math.abs(info.art.w - info.art.h) < 1, "record is not circular");
   assert(info.panel.w >= 320, "panel too narrow: " + JSON.stringify(info.panel));
   const cx = info.inner.x + info.inner.w / 2;
@@ -410,7 +410,7 @@ await step("audio scene: vinyl stage, one owner per fact, hidden audio, real mp3
   assert(Math.abs(cx - (info.stageBox.x + info.stageBox.w / 2)) < 2, "unit off-centre horizontally: " + JSON.stringify(info));
   assert(Math.abs(cy - (info.stageBox.y + info.stageBox.h / 2)) < 2, "unit off-centre vertically: " + JSON.stringify(info));
   const gapTop = info.inner.y - info.stageBox.y;
-  assert(gapTop < 120, "empty band above the unit: " + gapTop);
+  assert(gapTop < 130, "empty band above the unit: " + gapTop);
 
   assert(info.playWidth >= 48 && info.playLabel === "播放", "play=" + info.playWidth + " " + info.playLabel);
   assert(info.discAria.includes("黑胶"), "disc aria-label=" + info.discAria);
@@ -732,7 +732,7 @@ await step("audio stays usable at 980x620 without overflow, transport in view", 
     // reports ready; wait until the compact flag matches the measured width.
     await smallPage.waitForFunction(() => {
       const root = document.querySelector(".media-audio");
-      return Boolean(root) && (root.getAttribute("data-compact") === "true") === (root.clientWidth < 560);
+      return Boolean(root) && (root.getAttribute("data-compact") === "true") === (root.clientWidth < 620);
     }, null, { timeout: 3000 });
     const layout = await smallPage.evaluate(() => {
       const rect = (selector) => document.querySelector(selector)?.getBoundingClientRect();

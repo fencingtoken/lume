@@ -231,6 +231,46 @@ pub(super) fn has_changes(repo: &Repository) -> Result<bool, git2::Error> {
         .map(|statuses| !statuses.is_empty())
 }
 
+/// True when a branch switch could lose work: a staged or unstaged change to a
+/// tracked file, or a conflict. Untracked files are left to the safe checkout,
+/// which refuses only the ones the target branch would overwrite. A submodule
+/// counts only when its recorded commit is staged; new commits or edits inside
+/// it live in the submodule's own repository, which checkout does not touch.
+pub(super) fn has_tracked_changes(repo: &Repository) -> Result<bool, git2::Error> {
+    let mut options = StatusOptions::new();
+    options
+        .include_untracked(false)
+        .include_ignored(false)
+        .exclude_submodules(false)
+        .update_index(false);
+    let statuses = repo.statuses(Some(&mut options))?;
+    if statuses.is_empty() {
+        return Ok(false);
+    }
+    let submodules: Vec<PathBuf> = repo
+        .submodules()
+        .map(|list| list.iter().map(|module| module.path().to_path_buf()).collect())
+        .unwrap_or_default();
+    let staged = Status::INDEX_NEW
+        | Status::INDEX_MODIFIED
+        | Status::INDEX_DELETED
+        | Status::INDEX_RENAMED
+        | Status::INDEX_TYPECHANGE
+        | Status::CONFLICTED;
+    Ok(statuses.iter().any(|entry| {
+        let status = entry.status();
+        let is_submodule = entry
+            .path()
+            .map(|path| submodules.iter().any(|module| module == Path::new(path)))
+            .unwrap_or(false);
+        if is_submodule {
+            status.intersects(staged)
+        } else {
+            !status.is_empty() && status != Status::WT_NEW && status != Status::IGNORED
+        }
+    }))
+}
+
 /// Workdir-relative path of a status entry as it exists now.
 ///
 /// `StatusEntry::path_bytes` reports the old side of a rename, which listed a
@@ -377,6 +417,38 @@ pub(super) fn delta_is_binary(repo: &Repository, delta: &git2::DiffDelta<'_>) ->
         }
     }
     false
+}
+
+
+/// Maximum raw image bytes encoded into a GitDiff data URL (16 MiB).
+const MAX_DIFF_IMAGE_BYTES: usize = 16 * 1024 * 1024;
+
+pub(super) fn image_mime_for_path(path: &str) -> Option<&'static str> {
+    let ext = Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())?
+        .to_ascii_lowercase();
+    match ext.as_str() {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "gif" => Some("image/gif"),
+        "webp" => Some("image/webp"),
+        "avif" => Some("image/avif"),
+        "bmp" => Some("image/bmp"),
+        "ico" => Some("image/x-icon"),
+        "svg" => Some("image/svg+xml"),
+        _ => None,
+    }
+}
+
+pub(super) fn image_data_url(path: &str, bytes: &[u8]) -> Option<String> {
+    if bytes.is_empty() || bytes.len() > MAX_DIFF_IMAGE_BYTES {
+        return None;
+    }
+    let mime = image_mime_for_path(path)?;
+    use base64::Engine;
+    let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+    Some(format!("data:{mime};base64,{encoded}"))
 }
 
 #[cfg(test)]

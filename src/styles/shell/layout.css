@@ -5,6 +5,7 @@
   flex: 1 1 auto;
   min-height: 0;
   position: relative;
+  padding: 0 var(--shell-gutter) var(--shell-gutter) 0;
 }
 
 .activity-rail {
@@ -14,9 +15,8 @@
   gap: 6px;
   width: var(--rail-w);
   flex: 0 0 auto;
-  padding: 12px 0 10px;
-  background: var(--material-bg);
-  border-right: 1px solid var(--shell-divider);
+  padding: 6px 0 4px;
+  background: transparent;
   backdrop-filter: var(--material-blur);
   -webkit-backdrop-filter: var(--material-blur);
   z-index: 12;
@@ -61,6 +61,10 @@
     0 1px 2px rgb(0 0 0 / 0.06);
 }
 
+.activity-rail__item.is-muted:not(.is-active) .lm-icon-btn:not(:hover):not(:focus-visible) {
+  opacity: 0.4;
+}
+
 .activity-rail__dot {
   position: absolute;
   top: 7px;
@@ -78,8 +82,9 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  background: var(--material-bg);
-  border-right: 1px solid var(--shell-divider);
+  background: var(--panel-bg);
+  border: 1px solid var(--shell-divider);
+  border-radius: var(--card-radius);
   overflow: hidden;
   z-index: 10;
   transition: width var(--motion-base) var(--motion-ease-standard);
@@ -102,7 +107,7 @@
 }
 
 .app-sidebar[data-closed="true"] {
-  border-right-color: transparent;
+  border-width: 0;
   pointer-events: none;
 }
 
@@ -175,19 +180,34 @@
   }
 }
 
+/* Lives in the gutter between the sidebar card and the main card; a short
+   pill appears on hover instead of tinting the whole seam. */
 .app-resizer {
+  position: relative;
   flex: 0 0 auto;
-  width: 6px;
-  margin-left: -3px;
+  width: var(--shell-gutter);
   z-index: 14;
   cursor: col-resize;
   background: transparent;
-  transition: background var(--motion-base) var(--ease);
 }
 
-.app-resizer:hover,
-.app[data-resizing="true"] .app-resizer {
-  background: rgb(var(--accent-rgb) / 0.22);
+.app-resizer::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 2px;
+  height: 36px;
+  border-radius: 1px;
+  background: rgb(var(--accent-rgb) / 0.6);
+  opacity: 0;
+  transform: translate(-50%, -50%);
+  transition: opacity var(--motion-fast) var(--ease);
+}
+
+.app-resizer:hover::after,
+.app[data-resizing="true"] .app-resizer::after {
+  opacity: 1;
 }
 
 .app[data-resizing="true"] {
@@ -203,6 +223,10 @@
   min-width: 0;
   min-height: 0;
   background: var(--bg);
+  border: 1px solid var(--shell-divider);
+  border-radius: var(--card-radius);
+  overflow: hidden;
+  overflow: clip;
 }
 
 .app-viewer {
@@ -306,12 +330,16 @@
   overflow: hidden;
 }
 
+.app-outline {
+  padding-left: var(--shell-gutter);
+}
+
 .app-outline__layer {
   height: 100%;
-  background: var(--material-bg);
-  border-left: 1px solid var(--shell-divider);
-  backdrop-filter: var(--material-blur);
-  -webkit-backdrop-filter: var(--material-blur);
+  overflow: hidden;
+  background: var(--panel-bg);
+  border: 1px solid var(--shell-divider);
+  border-radius: var(--card-radius);
 }
 
 .app-outline.is-closing {

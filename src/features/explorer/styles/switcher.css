@@ -141,7 +141,7 @@
 .ws-switcher-pop {
   position: fixed;
   z-index: 150;
-  width: 306px;
+  width: 380px;
   max-width: calc(100vw - 20px);
   padding: 6px;
   border: 1px solid var(--border);
@@ -235,7 +235,7 @@
   flex-direction: column;
   gap: 1px;
   min-width: 0;
-  flex: 1;
+  flex: 1 1 auto;
   text-align: left;
 }
 
@@ -243,12 +243,17 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  overflow: hidden;
+  min-width: 0;
   color: var(--text);
   font-size: var(--fs-13);
   font-weight: 550;
-  text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.ws-switcher-item__name-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .ws-switcher-item__dirty {
@@ -259,19 +264,37 @@
   background: var(--git-modified-mark);
 }
 
+/* Middle ellipsis: the head gives way first, the last segment stays readable. */
 .ws-switcher-item__path {
-  overflow: hidden;
+  display: flex;
+  min-width: 0;
   color: var(--text-3);
   font-size: var(--fs-12);
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.ws-switcher-item__path-head,
+.ws-switcher-item__path-tail {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ws-switcher-item__path-head {
+  flex: 0 1000 auto;
+}
+
+.ws-switcher-item__path-tail {
+  flex: 0 1 auto;
+}
+
+/* The name column outranks the meta chip: the branch shrinks before the name. */
 .ws-switcher-item__meta {
   display: flex;
   align-items: center;
   gap: 6px;
-  flex: 0 0 auto;
+  flex: 0 4 auto;
+  min-width: 48px;
   margin-left: auto;
 }
 
@@ -279,7 +302,8 @@
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  max-width: 112px;
+  min-width: 0;
+  max-width: 120px;
   color: var(--text-2);
   font-size: var(--fs-12);
 }
@@ -288,19 +312,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.ws-switcher-item__nogit {
-  max-width: 112px;
-  overflow: hidden;
-  color: var(--text-3);
-  font-size: var(--fs-12);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.ws-switcher-item__check {
-  color: var(--accent);
 }
 
 .ws-switcher-item__remove {

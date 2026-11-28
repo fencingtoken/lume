@@ -1,0 +1,91 @@
+/* Range comparison tab (CompareView.tsx). Layout reuses the commit view
+   (.commit-root / .commit-body / .commit-side / .commit-diff); only the header
+   and the empty / error states are specific. */
+
+.range-head__title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.range-head__title > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.range-head__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin-top: 8px;
+}
+
+.range-head__hint,
+.range-head__counts {
+  color: var(--text-3);
+  font-size: var(--fs-12);
+}
+
+.range-head__counts {
+  font-variant-numeric: tabular-nums;
+}
+
+.range-head__notice {
+  margin: 8px 0 0;
+  color: var(--text-2);
+  font-size: var(--fs-12);
+}
+
+.range-empty {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+}
+
+.range-state__actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+/* Branch switcher: a compare button beside each row (BranchSwitcher.tsx). The
+   row itself stays one button; the compare button is its sibling. */
+.branch-row-wrap {
+  position: relative;
+}
+
+.branch-row-wrap .branch-row {
+  padding-right: 64px;
+}
+
+.branch-row__compare {
+  position: absolute;
+  top: 50%;
+  right: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-sm);
+  color: var(--text-3);
+  opacity: 0;
+  transform: translateY(-50%);
+  transition: opacity var(--motion-fast) var(--ease), background var(--motion-fast) var(--ease);
+}
+
+.branch-row-wrap:hover .branch-row__compare,
+.branch-row-wrap.is-active .branch-row__compare,
+.branch-row__compare:focus-visible {
+  opacity: 1;
+}
+
+.branch-row__compare:hover {
+  background: var(--float-active);
+  color: var(--text);
+}

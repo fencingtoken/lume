@@ -8,6 +8,7 @@ mod blame;
 mod branch;
 mod diff;
 mod history;
+mod range;
 mod repo;
 mod status;
 mod types;
@@ -32,12 +33,18 @@ pub use diff::{
     __tauri_command_name_git_worktree_diff,
 };
 pub use diff::{git_commit_diff, git_worktree_diff};
+pub use diff::{__cmd__git_worktree_hunks, __tauri_command_name_git_worktree_hunks, git_worktree_hunks};
 pub use history::{
     __cmd__git_commit_detail, __cmd__git_file_history, __cmd__git_log,
     __tauri_command_name_git_commit_detail, __tauri_command_name_git_file_history,
     __tauri_command_name_git_log,
 };
 pub use history::{git_commit_detail, git_file_history, git_log};
+pub use range::{
+    __cmd__git_diff_range, __cmd__git_diff_range_file, __tauri_command_name_git_diff_range,
+    __tauri_command_name_git_diff_range_file,
+};
+pub use range::{git_diff_range, git_diff_range_file};
 pub use status::{
     __cmd__git_info, __cmd__git_status, __tauri_command_name_git_info,
     __tauri_command_name_git_status,
@@ -53,6 +60,7 @@ pub use write::{
     __tauri_command_name_git_stage, __tauri_command_name_git_unstage,
 };
 pub use write::{git_commit, git_discard, git_stage, git_unstage};
+pub use write::{__cmd__git_apply_hunk, __tauri_command_name_git_apply_hunk, git_apply_hunk};
 
 // Synchronous command bodies. The unit tests in sibling modules exercise them
 // directly; the `#[tauri::command]` wrappers above pass them to the blocking

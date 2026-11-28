@@ -12,6 +12,7 @@ import { useNativeMenu } from "@/app/hooks/useNativeMenu";
 import { useOpenRequests } from "@/app/hooks/useOpenRequests";
 import { useUiZoomSync } from "@/app/hooks/useUiZoom";
 import { ZoomIndicator } from "@/app/layout/ZoomIndicator";
+import { MediaLightboxHost } from "@/features/viewer/markdown/MediaLightbox";
 import { useWindowCloseGuard } from "@/app/hooks/useWindowCloseGuard";
 import { useSplitResize } from "@/app/hooks/useSplitResize";
 import { useThemeCrossfade } from "@/app/hooks/useThemeCrossfade";
@@ -33,7 +34,7 @@ import { CommandPalette } from "@/features/command/CommandPalette";
 import { QuickOpen } from "@/features/search/QuickOpen";
 import { SettingsModal } from "@/features/settings/SettingsModal";
 import { ShortcutsModal } from "@/features/settings/ShortcutsModal";
-import { isMarkdownPath } from "@/lib/language";
+import { isMarkdownPath, viewerKindForPath } from "@/lib/language";
 import { isCodeSymbolPath } from "@/features/codeintel/symbols";
 import { useReducedMotion } from "@/hooks/useMotion";
 
@@ -147,7 +148,7 @@ export default function App() {
     // Narrow windows give the two viewers the outline's space instead.
     !(splitOpen && narrowViewport) &&
     activeFilePath !== null &&
-    (isMarkdownPath(activeFilePath) || isCodeSymbolPath(activeFilePath));
+    (isMarkdownPath(activeFilePath) || isCodeSymbolPath(activeFilePath) || viewerKindForPath(activeFilePath) === "notebook" || viewerKindForPath(activeFilePath) === "pdf");
 
   // Recently used code/Markdown viewers stay mounted (visible or hidden) so a
   // tab switch never re-reads a file or rebuilds the CodeMirror/Markdown DOM.
@@ -262,6 +263,7 @@ export default function App() {
         draftNotice={draftNotice}
         dismissDraftNotice={dismissDraftNotice}
       />
+      <MediaLightboxHost />
       <ZoomIndicator />
     </div>
   );

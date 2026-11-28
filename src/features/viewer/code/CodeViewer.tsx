@@ -12,6 +12,8 @@ import { useDraftPersistence, useFileSave } from "./useFileSave";
 import { viewerMenuItems } from "./contextMenu";
 import { goBack, goForward } from "@/features/navigation/navigation";
 import { JsonTree } from "./json/JsonTreeView";
+import { DataTableView } from "./table/DataTableView";
+import { parseTabularText, tabularFlavorForPath } from "./table/tableData";
 import { JsonErrorChip } from "./json/JsonErrorChip";
 import { clearLineAnchor, codeFontStack, lineFromHash, loadLanguageForPath } from "./editor";
 import { fileEol, serializeEol } from "./editorHabits";
@@ -45,6 +47,7 @@ import {
 } from "./hooks/useCodeNavigation";
 import { useCodeContextMenu } from "./hooks/useCodeContextMenu";
 import { useToolbarReveal } from "./hooks/useToolbarReveal";
+import { useViewerFindTrigger } from "@/features/viewer/shared/useViewerFindTrigger";
 import { useReferences } from "./hooks/useReferences";
 import { ReferencesPanel } from "./ReferencesPanel";
 import { restoreReading, useReadingPersistence } from "./hooks/useReadingPosition";
@@ -58,6 +61,9 @@ import { recordEditorConfig, useEditorCompartmentSync } from "./hooks/useEditorC
 import { isOwnWrite, takeReloadPlan, useReloadBase } from "./hooks/useChangeHighlight";
 import { setChangeMarks } from "./changeMarks";
 import { useCodeBlame } from "./blame/useCodeBlame";
+import { gitGutterExtension } from "./gitGutter";
+import { useGitGutter } from "./hooks/useGitGutter";
+import { GitGutterPopover } from "./GitGutterPopover";
 import { blameMenuActions } from "./blame/menu";
 import { blameReasonKey } from "./blame/host";
 import type { CodeRevision } from "./hooks/useCodeFileLoad";
@@ -116,6 +122,7 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
   const [anchor, setAnchor] = useState<{ line: number; nonce: number } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
   const compartmentsRef = useRef<EditorCompartments | null>(null);
@@ -147,8 +154,7 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
     content?.kind === "text" &&
     !content.truncated &&
     content.encoding === "UTF-8" &&
-    typeof content.content === "string" &&
-    content.content.length > 0;
+    typeof content.content === "string";
   const editableRef = useRef(editable);
   editableRef.current = editable;
 
@@ -188,6 +194,14 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
   });
   const { jsonFlavor, jsonMode, setJsonMode, jsonState, resetJson, scheduleJsonValidation, jumpToJsonError } =
     json;
+  const tabularFlavor = tabularFlavorForPath(path);
+  const [tableMode, setTableMode] = useState(false);
+  const [liveTabularText, setLiveTabularText] = useState<string | null>(null);
+  const tabularModel = useMemo(() => {
+    if (!tabularFlavor || !tableMode) return null;
+    const raw = liveTabularText ?? viewRef.current?.state.doc.toString() ?? content?.content ?? "";
+    return parseTabularText(raw, tabularFlavor);
+  }, [tabularFlavor, tableMode, liveTabularText, content?.content, docVersion]);
 
   useCodeFileLoad({
     path,
@@ -204,6 +218,8 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
       setGoLineOpen(false);
       setAnchor(null);
       setToast(null);
+      setTableMode(false);
+      setLiveTabularText(null);
       resetJson();
     },
   });
@@ -222,6 +238,9 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
 
   const blame = useCodeBlame(tab, workspace, setToast);
   const createBlameExtension = blame.createExtension;
+  const gitGutter = useGitGutter(tab, workspace, status, docVersion, viewRef);
+  const onClickGitHunkRef = useRef(gitGutter.onClickHunk);
+  onClickGitHunkRef.current = gitGutter.onClickHunk;
 
   const scheduleSymbols = useCodeSymbols({ path, tabId: tab.id, status, content, docVersion, viewRef });
 
@@ -231,10 +250,12 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
       if (suppressDirtyRef.current) return;
       useAppStore.getState().setTabDirty(tab.id, true);
       draft.schedule(text);
+      if (tabularFlavor) setLiveTabularText(text);
       scheduleJsonValidation(text);
       scheduleSymbols(text);
+      gitGutter.scheduleUpdate();
     },
-    [tab.id, draft, scheduleJsonValidation, scheduleSymbols],
+    [tab.id, draft, scheduleJsonValidation, scheduleSymbols, tabularFlavor, gitGutter],
   );
   const onDocChangedRef = useRef(onDocChanged);
   onDocChangedRef.current = onDocChanged;
@@ -254,6 +275,7 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
   });
 
   const openFind = useCallback(() => {
+    if (tableMode) return;
     setJsonMode("editor");
     setGoLineOpen(false);
     const view = viewRef.current;
@@ -262,14 +284,18 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
   }, [setJsonMode]);
 
   const openGoToLine = useCallback(() => {
+    setTableMode(false);
     setJsonMode("editor");
     setGoLineOpen(true);
     setFindOpen(false);
   }, []);
 
+  useViewerFindTrigger(rootRef, openFind, status === "ready" && !tableMode);
+
   const closePanels = useCallback(() => {
     setFindOpen(false);
     setGoLineOpen(false);
+    gitGutter.closePopover();
     viewRef.current?.focus();
   }, []);
 
@@ -312,7 +338,9 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
   // Create the read-only editor once the file content is available.
   useEffect(() => {
     if (status !== "ready" || !content || content.kind !== "text") return;
-    if (typeof content.content !== "string" || content.content.length === 0) return;
+    if (typeof content.content !== "string") return;
+    // Empty files mount only when editable (see showEditor below).
+    if (content.content.length === 0 && !editableRef.current) return;
     const host = hostRef.current;
     if (!host) return;
 
@@ -355,6 +383,7 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
           onFindPanelChange: setFindOpen,
           symbolCard,
           blame: createBlameExtension(),
+          gitGutter: gitGutterExtension((hunk, rect) => onClickGitHunkRef.current(hunk, rect)),
           onDefinitionClick: (event, view) => definitionClickRef.current(event, view),
           onDocChanged: (text) => onDocChangedRef.current(text),
           onSave: () => void saveRef.current(),
@@ -497,8 +526,8 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
   const copyLinkForLine = useCallback(
     async (line: number) => {
       if (!path) return;
-      await copyText(path + "#L" + line);
-      setToast(tRef.current("code.lineLinkCopied"));
+      const ok = await copyText(path + "#L" + line);
+      setToast(tRef.current(ok ? "code.lineLinkCopied" : "common.copyFailed"));
     },
     [path],
   );
@@ -511,8 +540,8 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
 
   const copyPath = useCallback(async () => {
     if (!path) return;
-    await copyText(path);
-    setToast(tRef.current("code.copied"));
+    const ok = await copyText(path);
+    setToast(tRef.current(ok ? "code.copied" : "common.copyFailed"));
   }, [path]);
 
   const toggleWrap = useCallback(() => {
@@ -553,11 +582,14 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
     viewRef.current?.focus();
   }, []);
 
+  // An empty file still gets the editor when it can be edited (a file just
+  // created from the tree must be fillable); read-only empty files keep the
+  // "empty file" state.
   const showEditor =
     status === "ready" &&
     content?.kind === "text" &&
     typeof content.content === "string" &&
-    content.content.length > 0;
+    (content.content.length > 0 || editable);
   // The floating toolbar sits at the top-right of the pane; a banner lives in
   // the same strip. Hide the toolbar while a banner is up so its actions are
   // always clickable (and the banner is not covered).
@@ -575,6 +607,7 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
 
   return (
     <div
+      ref={rootRef}
       className="code-root"
       style={fontStyle}
       data-notice={hasNotice ? "true" : "false"}
@@ -607,15 +640,27 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
           showEditor ? (
             <>
               <div
-                className={clsx("code-editor", jsonMode === "tree" && "is-json-hidden")}
+                className={clsx("code-editor", (jsonMode === "tree" || tableMode) && "is-json-hidden")}
                 ref={hostRef}
-                inert={jsonMode === "tree"}
-                aria-hidden={jsonMode === "tree" ? true : undefined}
+                inert={jsonMode === "tree" || tableMode}
+                aria-hidden={jsonMode === "tree" || tableMode ? true : undefined}
                 onContextMenu={handleContextMenu}
                 onKeyDown={handleMenuKey}
               />
               {jsonMode === "tree" && jsonTree && jsonFlavor ? (
                 <JsonTree model={jsonTree} flavor={jsonFlavor} onNotify={setToast} />
+              ) : null}
+              {tableMode && tabularModel ? (
+                <DataTableView
+                  model={tabularModel}
+                  onJumpToLine={(line) => {
+                    setTableMode(false);
+                    window.requestAnimationFrame(() => {
+                      jumpToLine(line);
+                      viewRef.current?.focus();
+                    });
+                  }}
+                />
               ) : null}
             </>
           ) : (
@@ -646,6 +691,18 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
               disabledReason: blame.reason ? t(blameReasonKey(blame.reason)) : null,
               onToggle: blame.toggle,
             }}
+            tabular={
+              tabularFlavor
+                ? {
+                    active: tableMode,
+                    onToggle: () => {
+                      setFindOpen(false);
+                      setGoLineOpen(false);
+                      setTableMode((v) => !v);
+                    },
+                  }
+                : undefined
+            }
           />
 
           {jsonFlavor && jsonState.status === "invalid" && !findOpen && !goLineOpen ? (
@@ -708,6 +765,13 @@ export function CodeViewer({ tab, workspace }: ViewerProps) {
                     : undefined,
                 blame: blameMenuActions(viewRef.current, menu.pos ?? null, blame.open, blame.reason === null, blame.toggle),
               })}
+            />
+          ) : null}
+          {gitGutter.popover ? (
+            <GitGutterPopover
+              state={gitGutter.popover}
+              workspaceId={workspace.id}
+              onClose={gitGutter.closePopover}
             />
           ) : null}
           {references ? (

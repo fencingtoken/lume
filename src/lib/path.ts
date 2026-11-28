@@ -47,6 +47,24 @@ export function compactHomePath(path: string): string {
   return normalized;
 }
 
+/**
+ * Location line for a list row whose title is already the folder name: the
+ * home-compacted parent directory when the last segment repeats the title,
+ * otherwise the whole path. Split into a shrinkable head and the last segment
+ * so CSS can ellipsize the middle ("~/Project/ac…/widgets") instead of the end.
+ */
+export function locationParts(path: string, title: string): { head: string; tail: string } {
+  let display = compactHomePath(path).replace(/\/+$/, "");
+  if (baseName(display) === title) {
+    const parent = dirName(display);
+    // A lone "~" or "/" says nothing; keep "~/atlas" whole instead.
+    if (parent !== display && parent !== "~" && /[\/][^\/]+$/.test(parent)) display = parent;
+  }
+  const index = display.lastIndexOf("/");
+  if (index < 0) return { head: "", tail: display };
+  return { head: display.slice(0, index + 1), tail: display.slice(index + 1) };
+}
+
 export function isWithin(root: string, path: string): boolean {
   const a = normalizeSlashes(root).replace(/\/+$/, "").toLowerCase();
   const b = normalizeSlashes(path).toLowerCase();

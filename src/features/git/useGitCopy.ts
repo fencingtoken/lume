@@ -45,14 +45,10 @@ export function useGitCopy() {
   /** Copy text and confirm with a toast; resolves false when the copy failed. */
   const copy = useCallback(
     async (text: string, success: string, failure: string): Promise<boolean> => {
-      try {
-        await copyText(text);
-        show(success, "ok");
-        return true;
-      } catch {
-        show(failure, "error");
-        return false;
-      }
+      // copyText never rejects; it resolves false when nothing reached the clipboard.
+      const copied = await copyText(text);
+      show(copied ? success : failure, copied ? "ok" : "error");
+      return copied;
     },
     [show],
   );

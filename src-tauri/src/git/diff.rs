@@ -1,13 +1,14 @@
 //! Diffs for the working tree and for individual commits.
 
-use git2::{DiffFindOptions, DiffOptions, Oid, Repository, Status, Tree};
+use git2::{Diff, DiffFindOptions, DiffOptions, Oid, Patch, Repository, Status, Tree};
+use serde::Serialize;
 use std::fs;
 use std::io::Read;
 use std::path::Path;
 
 use super::repo::{
-    abs_path, canonical_workdir, clean_relative_path, delta_paths, delta_status, is_binary_bytes,
-    open_repo, path_string, read_commit_blob, repo_path, resolve_commit, text_side,
+    abs_path, canonical_workdir, clean_relative_path, delta_paths, delta_status, image_data_url, is_binary_bytes,
+    lossy, open_repo, path_string, read_commit_blob, repo_path, resolve_commit, text_side,
     workspace_prefix, MAX_DIFF_BYTES,
 };
 use super::GitDiff;
@@ -157,6 +158,9 @@ fn build_diff(
 ) -> GitDiff {
     let old = old_bytes.unwrap_or_default();
     let new = new_bytes.unwrap_or_default();
+    let old_img_path = old_path.as_deref().unwrap_or(&path);
+    let original_image = image_data_url(old_img_path, &old);
+    let modified_image = image_data_url(&path, &new);
     let binary = is_binary_bytes(&old) || is_binary_bytes(&new);
     if binary {
         GitDiff {
@@ -166,6 +170,8 @@ fn build_diff(
             modified: String::new(),
             binary: true,
             status: status.to_string(),
+            original_image,
+            modified_image,
         }
     } else {
         GitDiff {
@@ -175,6 +181,8 @@ fn build_diff(
             modified: text_side(&new),
             binary: false,
             status: status.to_string(),
+            original_image,
+            modified_image,
         }
     }
 }
@@ -325,6 +333,320 @@ fn commit_path_diff(
     Ok(Some(build_diff(path, None, original, modified, "modified")))
 }
 
+// ---------------------------------------------------------------------------
+// Hunks of the working tree, split by where they live: "unstaged" hunks are
+// index -> worktree, "staged" hunks are HEAD -> index. The renderer shows them
+// over the HEAD -> worktree diff, so every hunk also carries the worktree line
+// it belongs next to (anchor_line).
+// ---------------------------------------------------------------------------
+
+/// Hunk count cap for one file; a generated file with thousands of hunks is
+/// still listed, only without per-hunk actions past this point.
+const MAX_HUNKS: usize = 2000;
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct GitHunk {
+    /// Stable within one listing: side, ranges and a body fingerprint.
+    pub id: String,
+    /// "unstaged" or "staged".
+    pub side: String,
+    /// The "@@ -a,b +c,d @@ ..." line, without the trailing newline.
+    pub header: String,
+    pub old_start: u32,
+    pub old_lines: u32,
+    pub new_start: u32,
+    pub new_lines: u32,
+    /// 1-based line of the worktree file the hunk sits above.
+    pub anchor_line: u32,
+    /// Hunk lines with their " ", "+", "-" prefixes (lossy UTF-8). Sent back
+    /// as-is to prove the hunk is still current.
+    pub body: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitHunkSet {
+    pub unstaged: Vec<GitHunk>,
+    pub staged: Vec<GitHunk>,
+    /// Why per-hunk actions are unavailable for this file ("untracked", "new",
+    /// "deleted", "renamed", "typechange", "conflicted", "binary"), or none.
+    pub unsupported: Option<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum HunkSide {
+    Unstaged,
+    Staged,
+}
+
+impl HunkSide {
+    pub(super) fn parse(value: &str) -> Option<HunkSide> {
+        match value {
+            "unstaged" => Some(HunkSide::Unstaged),
+            "staged" => Some(HunkSide::Staged),
+            _ => None,
+        }
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            HunkSide::Unstaged => "unstaged",
+            HunkSide::Staged => "staged",
+        }
+    }
+}
+
+/// One hunk as git computed it, with the exact patch bytes.
+pub(super) struct RawHunk {
+    pub(super) header: String,
+    pub(super) old_start: u32,
+    pub(super) old_lines: u32,
+    pub(super) new_start: u32,
+    pub(super) new_lines: u32,
+    /// Body as text (fingerprint / display).
+    pub(super) body: String,
+    /// Header + body bytes exactly as they go into a patch.
+    pub(super) patch: Vec<u8>,
+}
+
+/// Per-hunk actions only make sense for a plain modification on both sides.
+pub(super) fn hunk_support(repo: &Repository, repo_rel: &str) -> Option<&'static str> {
+    let status = repo
+        .status_file(Path::new(repo_rel))
+        .unwrap_or_else(|_| Status::empty());
+    if status.is_conflicted() {
+        return Some("conflicted");
+    }
+    let indexed = status.intersects(
+        Status::INDEX_NEW
+            | Status::INDEX_MODIFIED
+            | Status::INDEX_DELETED
+            | Status::INDEX_RENAMED
+            | Status::INDEX_TYPECHANGE,
+    );
+    if status.is_wt_new() && !indexed {
+        return Some("untracked");
+    }
+    if status.is_index_new() {
+        return Some("new");
+    }
+    if status.is_index_deleted() || status.is_wt_deleted() {
+        return Some("deleted");
+    }
+    if status.is_index_renamed() || status.is_wt_renamed() {
+        return Some("renamed");
+    }
+    if status.is_index_typechange() || status.is_wt_typechange() {
+        return Some("typechange");
+    }
+    None
+}
+
+/// The one-file diff of a side (index -> worktree, or HEAD -> index).
+pub(super) fn side_diff<'r>(
+    repo: &'r Repository,
+    repo_rel: &str,
+    side: HunkSide,
+) -> Result<Diff<'r>, git2::Error> {
+    let mut options = DiffOptions::new();
+    options
+        .pathspec(repo_rel)
+        .disable_pathspec_match(true)
+        .context_lines(3)
+        .include_untracked(false)
+        .ignore_submodules(true);
+    match side {
+        HunkSide::Unstaged => repo.diff_index_to_workdir(None, Some(&mut options)),
+        HunkSide::Staged => {
+            let head = repo.head().ok().and_then(|head| head.peel_to_tree().ok());
+            repo.diff_tree_to_index(head.as_ref(), None, Some(&mut options))
+        }
+    }
+}
+
+/// Every hunk of a diff, and whether any delta in it is binary.
+pub(super) fn collect_hunks(diff: &Diff<'_>) -> Result<(Vec<RawHunk>, bool), git2::Error> {
+    let mut hunks = Vec::new();
+    let mut binary = false;
+    for delta_index in 0..diff.deltas().len() {
+        let Some(patch) = Patch::from_diff(diff, delta_index)? else {
+            binary = true;
+            continue;
+        };
+        if patch.delta().flags().is_binary() {
+            binary = true;
+            continue;
+        }
+        for hunk_index in 0..patch.num_hunks() {
+            let (hunk, line_count) = patch.hunk(hunk_index)?;
+            let header_bytes = hunk.header();
+            let header = lossy(header_bytes).trim_end().to_string();
+            let mut bytes = Vec::new();
+            for line_index in 0..line_count {
+                let line = patch.line_in_hunk(hunk_index, line_index)?;
+                // End-of-file markers carry their own "\n\\ No newline" text.
+                if let prefix @ (' ' | '+' | '-') = line.origin() {
+                    bytes.push(prefix as u8);
+                }
+                bytes.extend_from_slice(line.content());
+            }
+            let mut patch_bytes = header_bytes.to_vec();
+            if !patch_bytes.ends_with(b"\n") {
+                patch_bytes.push(b'\n');
+            }
+            patch_bytes.extend_from_slice(&bytes);
+            hunks.push(RawHunk {
+                header,
+                old_start: hunk.old_start(),
+                old_lines: hunk.old_lines(),
+                new_start: hunk.new_start(),
+                new_lines: hunk.new_lines(),
+                body: lossy(&bytes),
+                patch: patch_bytes,
+            });
+            if hunks.len() >= MAX_HUNKS {
+                return Ok((hunks, binary));
+            }
+        }
+    }
+    Ok((hunks, binary))
+}
+
+/// FNV-1a, enough to tell hunk bodies apart inside one listing.
+fn fingerprint(text: &str) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in text.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("{hash:016x}")
+}
+
+/// First line a hunk touches on its new side (a pure deletion sits above the
+/// line after new_start).
+fn first_new_line(start: u32, lines: u32) -> u32 {
+    if lines == 0 {
+        start + 1
+    } else {
+        start.max(1)
+    }
+}
+
+/// Map an index line to the worktree line it ended up on, through the
+/// unstaged (index -> worktree) hunks. A line inside an unstaged hunk maps to
+/// that hunk's first worktree line.
+fn index_to_worktree_line(line: u32, unstaged: &[RawHunk]) -> u32 {
+    let mut shift: i64 = 0;
+    for hunk in unstaged {
+        let start = if hunk.old_lines == 0 {
+            hunk.old_start + 1
+        } else {
+            hunk.old_start
+        };
+        let end = start + hunk.old_lines;
+        if line < start {
+            break;
+        }
+        if line < end {
+            return first_new_line(hunk.new_start, hunk.new_lines);
+        }
+        shift += i64::from(hunk.new_lines) - i64::from(hunk.old_lines);
+    }
+    (i64::from(line) + shift).max(1) as u32
+}
+
+fn to_git_hunk(raw: &RawHunk, side: HunkSide, anchor_line: u32) -> GitHunk {
+    GitHunk {
+        id: format!(
+            "{}:{},{}:{},{}:{}",
+            side.as_str(),
+            raw.old_start,
+            raw.old_lines,
+            raw.new_start,
+            raw.new_lines,
+            fingerprint(&raw.body)
+        ),
+        side: side.as_str().to_string(),
+        header: raw.header.clone(),
+        old_start: raw.old_start,
+        old_lines: raw.old_lines,
+        new_start: raw.new_start,
+        new_lines: raw.new_lines,
+        anchor_line,
+        body: raw.body.clone(),
+    }
+}
+
+#[tauri::command]
+pub async fn git_worktree_hunks(
+    workspace_path: String,
+    rel_path: String,
+) -> Result<GitHunkSet, String> {
+    crate::blocking::run(move || git_worktree_hunks_sync(workspace_path, rel_path)).await
+}
+
+pub(crate) fn git_worktree_hunks_sync(
+    workspace_path: String,
+    rel_path: String,
+) -> Result<GitHunkSet, String> {
+    let (repo, workspace) = open_repo(&workspace_path)?;
+    let workdir = canonical_workdir(&repo)?;
+    let prefix = workspace_prefix(&workspace, &workdir);
+    let rel_path = clean_relative_path(&rel_path)?;
+    let repo_relative = repo_path(&prefix, &rel_path);
+    if repo_relative.is_empty() {
+        return Err("No file path was given".into());
+    }
+    if let Some(reason) = hunk_support(&repo, &repo_relative) {
+        return Ok(GitHunkSet {
+            unstaged: Vec::new(),
+            staged: Vec::new(),
+            unsupported: Some(reason.to_string()),
+        });
+    }
+    let read = |side| -> Result<(Vec<RawHunk>, bool), String> {
+        let diff = side_diff(&repo, &repo_relative, side)
+            .map_err(|e| format!("Cannot compute the diff ({e})"))?;
+        collect_hunks(&diff).map_err(|e| format!("Cannot read the diff ({e})"))
+    };
+    let (unstaged_raw, unstaged_binary) = read(HunkSide::Unstaged)?;
+    let (staged_raw, staged_binary) = read(HunkSide::Staged)?;
+    if unstaged_binary || staged_binary {
+        return Ok(GitHunkSet {
+            unstaged: Vec::new(),
+            staged: Vec::new(),
+            unsupported: Some("binary".into()),
+        });
+    }
+    let unstaged = unstaged_raw
+        .iter()
+        .map(|raw| {
+            to_git_hunk(
+                raw,
+                HunkSide::Unstaged,
+                first_new_line(raw.new_start, raw.new_lines),
+            )
+        })
+        .collect();
+    let staged = staged_raw
+        .iter()
+        .map(|raw| {
+            let index_line = first_new_line(raw.new_start, raw.new_lines);
+            to_git_hunk(
+                raw,
+                HunkSide::Staged,
+                index_to_worktree_line(index_line, &unstaged_raw),
+            )
+        })
+        .collect();
+    Ok(GitHunkSet {
+        unstaged,
+        staged,
+        unsupported: None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::test_support::*;
@@ -469,6 +791,9 @@ mod tests {
         assert!(binary.binary);
         assert_eq!(binary.original, "");
         assert_eq!(binary.modified, "");
+        assert!(binary.original_image.as_deref().unwrap_or("").starts_with("data:image/png;base64,"));
+        assert!(binary.modified_image.as_deref().unwrap_or("").starts_with("data:image/png;base64,"));
+        assert_ne!(binary.original_image, binary.modified_image);
 
         assert!(git_worktree_diff_sync(temp.display(), "src/missing.ts".into()).is_err());
     }

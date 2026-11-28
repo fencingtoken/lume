@@ -24,6 +24,7 @@ import {
   MoveHorizontal,
   RefreshCw,
   Save,
+  Search,
   WrapText,
   X,
 } from "lucide-react";
@@ -32,7 +33,10 @@ import { api, copyText, openPath, revealPath } from "@/lib/ipc";
 import { takePrefetchedFile } from "@/lib/filePrefetch";
 import type { StateEffect } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { openSearchPanel } from "@codemirror/search";
+import { openFind as openEditorFind } from "@/features/viewer/code/editorKeys";
+import { FloatingFindCard } from "@/ui/FloatingFindCard";
+import { useDomFind } from "@/features/viewer/shared/useDomFind";
+import { useViewerFindTrigger } from "@/features/viewer/shared/useViewerFindTrigger";
 import { codeFontStack } from "@/features/viewer/code/editor";
 import { useDraftPersistence, useFileSave } from "@/features/viewer/code/useFileSave";
 import { fileEol, serializeEol } from "@/features/viewer/code/editorHabits";
@@ -91,7 +95,7 @@ const PREVIEW_COMMIT_SPLIT = 160;
 const PREVIEW_COMMIT_EDIT = 600;
 
 /** Interactive preview elements keep their own click behaviour in Split. */
-const LOCATE_SKIP = "a, button, input, select, textarea, summary, label, img, video, audio, [role='button'], [data-copy-code]";
+const LOCATE_SKIP = "a, button, input, select, textarea, summary, label, img, video, audio, [role='button'], [data-copy-code], .md-mermaid__tools";
 
 type LoadState =
   | { status: "loading" }
@@ -198,11 +202,14 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
     };
   }, [menuToast]);
 
+  const viewerRef = useRef<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const contentDomRef = useRef<HTMLDivElement | null>(null);
   // Split's preview scroller (Preview mode uses scrollRef).
   const [splitScroll, setSplitScroll] = useState<HTMLDivElement | null>(null);
   const [contentNode, setContentNode] = useState<HTMLDivElement | null>(null);
   const setContentNodeRef = useCallback((node: HTMLDivElement | null) => {
+    contentDomRef.current = node;
     setContentNode(node);
   }, []);
   const progressRef = useRef<HTMLSpanElement | null>(null);
@@ -406,7 +413,7 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
   const copySelection = useCallback(() => {
     const text = currentSelection();
     if (!text) return;
-    void copyText(text).then(() => setMenuToast(t("common.copied")));
+    void copyText(text).then((ok) => setMenuToast(t(ok ? "common.copied" : "common.copyFailed")));
   }, [currentSelection, t]);
 
   const cutSelection = useCallback(() => {
@@ -415,11 +422,16 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
     const { from, to } = view.state.selection.main;
     if (from === to) return;
     const text = view.state.sliceDoc(from, to);
-    void copyText(text).then(() => {
+    // Cut only removes the text once it is safely on the clipboard.
+    void copyText(text).then((ok) => {
+      if (!ok) {
+        setMenuToast(t("common.copyFailed"));
+        return;
+      }
       view.dispatch({ changes: { from, to, insert: "" } });
       view.focus();
     });
-  }, []);
+  }, [t]);
 
   const pasteClipboard = useCallback(async () => {
     const view = sourceViewRef.current;
@@ -449,10 +461,25 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
     selection?.addRange(range);
   }, [mode, contentNode]);
 
-  const menuFind = useCallback(() => {
-    const view = sourceViewRef.current;
-    if (view) openSearchPanel(view);
-  }, []);
+  const previewFind = useDomFind({
+    contentRef: contentDomRef,
+    scrollerRef: scrollRef,
+    revision: rendered,
+    enabled: mode === "rendered" && load.status === "ready" && !isEmpty,
+  });
+
+  const triggerFind = useCallback(() => {
+    if (showsEditor(modeRef.current)) {
+      const view = sourceViewRef.current;
+      if (view) openEditorFind(view, false);
+      return;
+    }
+    previewFind.openFind();
+  }, [previewFind]);
+
+  useViewerFindTrigger(viewerRef, triggerFind, load.status === "ready");
+
+  const menuFind = triggerFind;
 
   const contextMenu = menu ? (
     <Menu
@@ -478,7 +505,7 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
         openExternal: () => {
           if (filePath) void openPath(filePath).catch(() => undefined);
         },
-        find: showsEditor(mode) ? menuFind : undefined,
+        find: menuFind,
       })}
     />
   ) : null;
@@ -1026,7 +1053,7 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
   const handleCopyLink = useCallback(async () => {
     const activeId = useOutlineStore.getState().activeId;
     const url = activeId ? headingLink(activeId) : relPath;
-    await copyText(url);
+    if (!(await copyText(url))) return;
     setLinkCopied(true);
     if (linkTimer.current !== null) window.clearTimeout(linkTimer.current);
     linkTimer.current = window.setTimeout(() => setLinkCopied(false), 1500);
@@ -1171,6 +1198,16 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
           </>
         ) : null}
         <IconButton
+          className="md-toolbar__find"
+          icon={Search}
+          label={t("code.find")}
+          tip={t("code.find") + " · ⌘F"}
+          portalTip
+          size="sm"
+          active={mode === "rendered" && previewFind.open}
+          onClick={triggerFind}
+        />
+        <IconButton
           icon={WrapText}
           label={t("markdown.tableWrap")}
           tip={t("markdown.tableWrap")}
@@ -1210,6 +1247,7 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
 
   const shell = (body: ReactNode) => (
     <div
+      ref={viewerRef}
       className="md-viewer"
       data-code-font={settings.codeFontFamily}
       data-mode={mode}
@@ -1217,10 +1255,26 @@ export function MarkdownViewer({ tab, workspace, active = true }: ViewerProps) {
       data-table-wrap={settings.docTableWrap ? "true" : "false"}
       data-code-lines={settings.lineNumbers ? "true" : "false"}
     >
+      {toolbar}
       <div className="md-progress" aria-hidden="true">
         {progressBar}
       </div>
-      {toolbar}
+      {mode === "rendered" && previewFind.open ? (
+        <FloatingFindCard
+          query={previewFind.query}
+          options={previewFind.options}
+          current={previewFind.current}
+          total={previewFind.total}
+          capped={previewFind.capped}
+          invalid={previewFind.invalid}
+          focusToken={previewFind.focusToken}
+          onQueryChange={previewFind.setQuery}
+          onOptionsChange={previewFind.setOptions}
+          onNext={previewFind.nextMatch}
+          onPrev={previewFind.prevMatch}
+          onClose={previewFind.closeFind}
+        />
+      ) : null}
       {body}
     </div>
   );

@@ -1,0 +1,255 @@
+/* ==========================================================================
+   Find / replace card (src/features/viewer/code/findPanel.ts)
+   One floating card in the editor's top-right corner for the code viewer and
+   the Markdown editors. CodeMirror still owns the panel container; it is lifted
+   out of the flow so opening find never pushes the code down.
+   ========================================================================== */
+
+.cm-editor .cm-panels.cm-panels-top {
+  position: absolute;
+  top: 10px;
+  right: 16px;
+  left: auto;
+  z-index: 8;
+  max-width: calc(100% - 32px);
+  border: 0;
+  background: transparent;
+  color: var(--text);
+}
+
+/* Code viewer: below its floating toolbar, which stays visible while find is open. */
+.code-root .cm-editor .cm-panels.cm-panels-top {
+  top: 48px;
+}
+
+/* Matches follow the theme accent instead of CodeMirror's yellow / cyan /
+   magenta defaults; the current match is the stronger fill. */
+.cm-editor .cm-content .cm-searchMatch {
+  border-radius: 2px;
+  background: rgb(var(--accent-rgb) / 0.2);
+  box-shadow: inset 0 0 0 1px rgb(var(--accent-rgb) / 0.32);
+}
+
+.cm-editor .cm-content .cm-searchMatch.cm-searchMatch-selected {
+  background: rgb(var(--accent-rgb) / 0.42);
+  box-shadow: inset 0 0 0 1px rgb(var(--accent-rgb) / 0.7);
+}
+
+/* Undo CodeMirror's base panel rules (.cm-panel.cm-search padding, margins
+   on every input / button, an absolutely placed close button). */
+.cm-editor .cm-panels .lm-find.cm-search {
+  padding: 5px;
+}
+
+.cm-editor .cm-panels .lm-find.cm-search input,
+.cm-editor .cm-panels .lm-find.cm-search button {
+  margin: 0;
+}
+
+.cm-editor .cm-panels .lm-find.cm-search button[name="close"] {
+  position: static;
+  top: auto;
+  right: auto;
+  padding: 0;
+  font-size: inherit;
+}
+
+.lm-find {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 380px;
+  max-width: 100%;
+  padding: 5px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-3);
+  font-family: var(--font-ui);
+  font-size: var(--fs-12);
+  animation: lm-fade-in var(--motion-fast) var(--ease-out);
+}
+
+.lm-find__row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.lm-find__row[hidden] {
+  display: none;
+}
+
+/* The replace row lines up under the search box (past the 22px toggle). */
+.lm-find__row--replace {
+  gap: 4px;
+  padding-left: 24px;
+}
+
+.lm-find.is-readonly .lm-find__row:first-child {
+  padding-left: 2px;
+}
+
+.lm-find__box {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 26px;
+  padding: 0 2px 0 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  transition: border-color var(--motion-fast) var(--ease), box-shadow var(--motion-fast) var(--ease);
+}
+
+.lm-find__box:focus-within {
+  border-color: rgb(var(--accent-rgb) / 0.6);
+  box-shadow: 0 0 0 2px var(--focus-ring);
+}
+
+.lm-find[data-invalid] .lm-find__row:first-child .lm-find__box {
+  border-color: var(--git-deleted);
+}
+
+.lm-find__input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  padding: 0 8px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+}
+
+.lm-find__input::placeholder {
+  color: var(--text-3);
+}
+
+.lm-find .cm-search-count {
+  flex: 0 0 auto;
+  padding: 0 6px 0 2px;
+  color: var(--text-3);
+  font-size: var(--fs-11);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.lm-find__btn,
+.lm-find__toggle,
+.lm-find__opt {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-2);
+  cursor: default;
+  transition: background var(--motion-fast) var(--ease), color var(--motion-fast) var(--ease);
+}
+
+.lm-find__btn:hover,
+.lm-find__toggle:hover,
+.lm-find__opt:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.lm-find__btn:focus-visible,
+.lm-find__toggle:focus-visible,
+.lm-find__opt:focus-visible,
+.lm-find__text:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 0;
+}
+
+.lm-find__toggle svg {
+  transition: transform var(--motion-fast) var(--ease);
+}
+
+.lm-find__toggle[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+
+.lm-find__toggle[hidden] {
+  display: none;
+}
+
+/* Option toggles: Aa / ab / .* inside the field, filled when on. */
+.lm-find__opt {
+  height: 20px;
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+  font-weight: 600;
+}
+
+.lm-find__opt[name="word"] span {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.lm-find__opt[aria-pressed="true"] {
+  background: rgb(var(--accent-rgb) / 0.16);
+  color: var(--accent);
+}
+
+.lm-find__text {
+  flex: 0 0 auto;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text-2);
+  font: inherit;
+  white-space: nowrap;
+  cursor: default;
+  transition: background var(--motion-fast) var(--ease), color var(--motion-fast) var(--ease);
+}
+
+.lm-find__text:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+/* Non-CodeMirror surfaces (Markdown preview, PDF, DOCX, XLSX, Notebook, Terminal) */
+.lm-find--floating {
+  position: absolute;
+  top: 50px;
+  right: 16px;
+  z-index: 12;
+  max-width: calc(100% - 32px);
+}
+
+.terminal-root .lm-find--floating {
+  top: 44px;
+}
+
+/* Split diff: MergeView's outer scroller scrolls vertically, so keep the top
+   panel sticky inside the active side instead of scrolling off screen. */
+.diff-surface.is-split .cm-editor .cm-panels.cm-panels-top {
+  position: sticky;
+  top: 10px;
+  margin-left: auto;
+  margin-right: 14px;
+  width: fit-content;
+}
+
+::highlight(lume-find-match) {
+  background-color: rgb(var(--accent-rgb) / 0.22);
+  color: inherit;
+}
+
+::highlight(lume-find-current) {
+  background-color: rgb(var(--accent-rgb) / 0.48);
+  color: inherit;
+}

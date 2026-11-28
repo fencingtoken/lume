@@ -54,6 +54,7 @@ function tabLivesUnderRoot(tab: Tab, rootPath: string): boolean {
   // A commit tab without a remembered root cannot be attributed: keep it.
   if (tab.target.kind === "commit") return under(tab.target.rootPath);
   if (tab.target.kind === "file-rev") return under(tab.target.rootPath);
+  if (tab.target.kind === "git-range") return under(tab.target.rootPath);
   return false;
 }
 

@@ -22,6 +22,7 @@ import {
   ListCollapse,
   ListTree,
   MoreHorizontal,
+  Search,
   Trash2,
   X,
 } from "lucide-react";
@@ -40,6 +41,9 @@ import { ExplorerTree } from "./ExplorerTree";
 import { FileOpToast } from "../file-ops/FileOpToast";
 import { FolderDropOverlay } from "./useFolderDrop";
 import { useFileOps } from "../file-ops/useFileOps";
+import { RecheckButton, RecheckNote } from "./RecheckControls";
+import { useExplorerFilter } from "./useExplorerFilter";
+import { useRecheck } from "./useRecheck";
 import "./explorer.css";
 import { LineIcon } from "@/ui/icon";
 import { ACTION_ICON } from "@/ui/actionIcons";
@@ -102,7 +106,6 @@ export function MultiRootExplorer({ workspace }: MultiRootExplorerProps) {
   const t = useT();
   const confirm = useConfirm();
   const roots = rootsOf(workspace);
-  const refreshToken = useAppStore((state) => state.refreshToken);
   const showIgnored = useAppStore((state) => state.settings.showIgnored);
   const updateSettings = useAppStore((state) => state.updateSettings);
   const setExpanded = useAppStore((state) => state.setExpanded);
@@ -134,6 +137,8 @@ export function MultiRootExplorer({ workspace }: MultiRootExplorerProps) {
     [openFile, workspace.id],
   );
   const fileOps = useFileOps({ workspace, openCreatedFile });
+  const filter = useExplorerFilter(workspace, roots.some((root) => root.available !== false));
+  const recheck = useRecheck(workspace.id);
   const openNewMenu = useCallback(() => {
     const rect = newButtonRef.current?.getBoundingClientRect();
     if (!rect) return;
@@ -220,12 +225,6 @@ export function MultiRootExplorer({ workspace }: MultiRootExplorerProps) {
       onSelect: addRoot,
     },
     {
-      id: "fold-roots",
-      label: allRootsCollapsed ? t("workspace.expandRoots") : t("workspace.collapseRoots"),
-      icon: allRootsCollapsed ? ListTree : ListCollapse,
-      onSelect: toggleAllRoots,
-    },
-    {
       id: "reload-spec",
       label: t("workspace.reloadSpec"),
       icon: ACTION_ICON.refresh,
@@ -244,31 +243,17 @@ export function MultiRootExplorer({ workspace }: MultiRootExplorerProps) {
     },
     { id: "group-sep-2", separator: true },
     {
-      id: "close-workspace",
-      label: t("workspace.close"),
-      icon: X,
+      id: "remove-workspace",
+      label: t("workspace.remove"),
+      icon: Trash2,
       danger: true,
-      onSelect: () => removeWorkspace(workspace.id),
+      onSelect: remove,
     },
   ];
 
   const rootMenuRoot = rootMenu ? roots.find((root) => root.id === rootMenu.rootId) ?? null : null;
   const rootMenuItems: MenuEntry[] = rootMenuRoot
     ? [
-        {
-          id: "add-folder",
-          label: t("workspace.addRoot"),
-          icon: ACTION_ICON.chooseFolder,
-          onSelect: addRoot,
-        },
-        {
-          id: "reload-spec",
-          label: t("workspace.reloadSpec"),
-          icon: ACTION_ICON.refresh,
-          disabled: !workspace.specPath,
-          onSelect: reloadSpec,
-        },
-        { id: "root-sep-1", separator: true },
         {
           id: "reveal-root",
           label: t("workspace.reveal"),
@@ -306,6 +291,15 @@ export function MultiRootExplorer({ workspace }: MultiRootExplorerProps) {
             <IconButton
               size="sm"
               tipPos="right"
+              icon={Search}
+              label={t("explorer.filter")}
+              active={filter.open}
+              disabled={availableRoots.length === 0}
+              onClick={filter.toggle}
+            />
+            <IconButton
+              size="sm"
+              tipPos="right"
               icon={ListTree}
               label={t("explorer.expandAll")}
               onClick={() => requestExpandAll()}
@@ -333,13 +327,6 @@ export function MultiRootExplorer({ workspace }: MultiRootExplorerProps) {
               label={t("file.new")}
               disabled={availableRoots.length === 0}
               onClick={openNewMenu}
-            />
-            <IconButton
-              size="sm"
-              tipPos="right"
-              icon={ACTION_ICON.chooseFolder}
-              label={t("workspace.addRoot")}
-              onClick={addRoot}
             />
             <IconButton
               size="sm"
@@ -378,6 +365,7 @@ export function MultiRootExplorer({ workspace }: MultiRootExplorerProps) {
             <span>{allRootsCollapsed ? t("workspace.expandRoots") : t("workspace.collapseRoots")}</span>
           </button>
         </div>
+        {filter.bar}
       </header>
 
       {manageError ? (
@@ -406,10 +394,7 @@ export function MultiRootExplorer({ workspace }: MultiRootExplorerProps) {
               <div className="explorer-state__path">{workspace.specPath ?? workspace.path}</div>
               <div className="explorer-state__detail">{t("explorer.unavailableDetail")}</div>
               <div className="explorer-state__actions">
-                <Button variant="soft" size="sm" onClick={addRoot}>
-                  <LineIcon icon={ACTION_ICON.chooseFolder} size={14} />
-                  {t("workspace.addRoot")}
-                </Button>
+                <RecheckButton status={recheck.status} onClick={recheck.run} />
                 {workspace.specPath ? (
                   <Button variant="ghost" size="sm" onClick={reloadSpec}>
                     <LineIcon icon={ACTION_ICON.refresh} size={14} />
@@ -421,8 +406,11 @@ export function MultiRootExplorer({ workspace }: MultiRootExplorerProps) {
                   {t("workspace.remove")}
                 </Button>
               </div>
+              <RecheckNote status={recheck.status} />
             </div>
           </div>
+        ) : filter.body ? (
+          filter.body
         ) : (
           <div className="explorer-multiroot" data-tree-scroller="true">
             {unavailableCount > 0 ? (
@@ -504,15 +492,7 @@ export function MultiRootExplorer({ workspace }: MultiRootExplorerProps) {
                   </div>
                   {collapsed ? null : available ? (
                     <ExplorerTree
-                      key={
-                        workspace.id +
-                        ":" +
-                        root.id +
-                        ":" +
-                        refreshToken +
-                        ":" +
-                        (showIgnored ? "ignored" : "visible")
-                      }
+                      key={workspace.id + ":" + root.id + ":" + (showIgnored ? "ignored" : "visible")}
                       workspace={workspace}
                       onAddFolder={addRoot}
                       openInWorkspaceId={workspace.id}
@@ -527,7 +507,19 @@ export function MultiRootExplorer({ workspace }: MultiRootExplorerProps) {
                       sharedScroller
                     />
                   ) : (
-                    <div className="explorer-root__missing">{t("explorer.unavailableDetail")}</div>
+                    <div className="explorer-root__missing" data-root-missing={root.id}>
+                      <div>{t("explorer.rootUnavailableDetail")}</div>
+                      <div className="explorer-state__actions">
+                        <RecheckButton status={recheck.status} onClick={recheck.run} />
+                        {roots.length > 1 ? (
+                          <Button variant="ghost" size="sm" onClick={() => setPendingRemove(root)}>
+                            <LineIcon icon={Trash2} size={14} />
+                            {t("workspace.removeRoot")}
+                          </Button>
+                        ) : null}
+                      </div>
+                      <RecheckNote status={recheck.status} />
+                    </div>
                   )}
                 </section>
               );

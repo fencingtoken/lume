@@ -1,0 +1,105 @@
+.md-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  display: flex;
+  flex-direction: column;
+  background: rgb(10 11 14 / 0.82);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  animation: lm-fade-in var(--motion-fast) var(--ease-out);
+}
+
+.md-lightbox__bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 46px;
+  padding: 0 14px;
+  border-bottom: 1px solid rgb(255 255 255 / 0.1);
+  background: rgb(16 18 23 / 0.72);
+  color: #f3f1ec;
+  user-select: none;
+}
+
+.md-lightbox__title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-13);
+  font-weight: 550;
+}
+
+.md-lightbox__pct {
+  min-width: 44px;
+  text-align: center;
+  font-size: var(--fs-12);
+  font-variant-numeric: tabular-nums;
+  color: rgb(243 241 236 / 0.78);
+}
+
+.md-lightbox__bar .lm-icon-btn {
+  color: rgb(243 241 236 / 0.86);
+}
+
+.md-lightbox__bar .lm-icon-btn:hover:not(:disabled) {
+  background: rgb(255 255 255 / 0.12);
+  color: #ffffff;
+}
+
+.md-lightbox__stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+}
+
+.md-lightbox__stage.is-grabbing {
+  cursor: grabbing;
+}
+
+.md-lightbox__canvas {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transform-origin: center center;
+  will-change: transform;
+}
+
+.md-lightbox__img {
+  display: block;
+  max-width: 88vw;
+  max-height: calc(88vh - 46px);
+  border-radius: var(--radius-md);
+  box-shadow: 0 24px 64px rgb(0 0 0 / 0.55);
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+.md-lightbox__svg {
+  padding: 28px 34px;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: 0 24px 64px rgb(0 0 0 / 0.55);
+  max-width: 90vw;
+  max-height: calc(88vh - 46px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.md-lightbox__svg svg {
+  display: block;
+  max-width: 84vw;
+  max-height: calc(80vh - 46px);
+  width: auto;
+  height: auto;
+}

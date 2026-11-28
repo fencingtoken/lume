@@ -14,7 +14,21 @@
   height: 100%;
   min-height: 0;
   background: var(--bg);
+  container-type: inline-size;
+  container-name: diff-root;
 }
+
+/* The toolbar sheds text before the file path does: secondary labels go
+   icon-only first, then the review button keeps only its arrow. Names stay
+   in aria-label / title. */
+@container diff-root (max-width: 1180px) {
+  .diff-ws-toggle > span,
+  .diff-head__actions .lm-segmented__item > span {
+    display: none;
+  }
+}
+
+
 
 .diff-head {
   display: flex;

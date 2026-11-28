@@ -11,6 +11,7 @@ import { createLayoutSlice } from "@/store/slices/layout";
 import { createPanelsSlice } from "@/store/slices/panels";
 import { createSettingsSlice } from "@/store/slices/settings";
 import { createGitSlice } from "@/store/slices/git";
+import { createReviewSlice, installReviewWatch } from "@/store/slices/review";
 import { createExplorerSlice } from "@/store/slices/explorer";
 import { createFsEventsSlice } from "@/store/slices/fsEvents";
 
@@ -38,11 +39,13 @@ export const useAppStore = create<AppState>()((...a) => ({
   ...createPanelsSlice(...a),
   ...createSettingsSlice(...a),
   ...createGitSlice(...a),
+  ...createReviewSlice(...a),
   ...createExplorerSlice(...a),
   ...createFsEventsSlice(...a),
 }));
 
 bindAppStore(useAppStore);
+installReviewWatch(useAppStore);
 
 /**
  * Keep the split invariant after *every* mutation instead of re-deriving it in

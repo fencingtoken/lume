@@ -248,7 +248,7 @@ async function renderContainer(container: HTMLElement): Promise<void> {
       const svg = sanitizeSvg(result.svg);
       if (!INTERACTIVE_LINE.test(source)) svgCache.set(cacheKey, id, svg);
       const wrapper = showSvg(body, svg);
-      result.bindFunctions?.(wrapper);
+      if (INTERACTIVE_LINE.test(source)) result.bindFunctions?.(wrapper);
       node.dataset.state = "done";
       node.dataset.renderedSource = source;
       node.dataset.renderedFont = String(fontPx);

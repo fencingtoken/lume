@@ -23,7 +23,7 @@ import type { SearchHit, SearchResult } from "@/types";
 import { api } from "@/lib/ipc";
 import { prefetchFile } from "@/lib/filePrefetch";
 import { baseName, dirName } from "@/lib/path";
-import { isModPressed } from "@/lib/platform";
+import { isModPressed, shortcut } from "@/lib/platform";
 import { FileTypeIcon } from "@/ui/FileTypeIcon";
 import { useT } from "@/i18n";
 import { rootsOf, useAppStore } from "@/store/appStore";
@@ -89,6 +89,10 @@ export function SearchPanel() {
   const [include, setInclude] = useState("");
   const [exclude, setExclude] = useState("");
   const [includeOpen, setIncludeOpen] = useState(false);
+  // The replace row stays folded until asked for (toggle or ⌘⌥F): most
+  // searches are for reading, and a Replace field should not sit in the way.
+  const [replaceOpen, setReplaceOpen] = useState(false);
+  const [replaceFocusToken, setReplaceFocusToken] = useState(0);
   const [result, setResult] = useState<SearchResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -410,7 +414,7 @@ export function SearchPanel() {
       if (event.key === "Enter" && isModPressed(event)) {
         // ⌘↵ from the search field replaces all visible matches; plain ↵ still
         // opens the active hit (search navigation is unchanged).
-        if (hasResult) {
+        if (hasResult && replaceOpen) {
           event.preventDefault();
           replaceAll(replaceText);
         }
@@ -434,7 +438,7 @@ export function SearchPanel() {
         moveActive(-1);
       }
     },
-    [activeIndex, flatHits, handleEscape, hasResult, moveActive, openHit, replaceAll, replaceText],
+    [activeIndex, flatHits, handleEscape, hasResult, moveActive, openHit, replaceAll, replaceOpen, replaceText],
   );
 
   const handleReplaceKeyDown = useCallback(
@@ -445,6 +449,8 @@ export function SearchPanel() {
           setReplaceText("");
           return;
         }
+        // Esc on an empty Replace field folds the row back.
+        setReplaceOpen(false);
         inputRef.current?.focus();
         return;
       }
@@ -454,6 +460,36 @@ export function SearchPanel() {
       else replaceCurrent(flatHits[activeIndex] ?? flatHits[0], replaceText);
     },
     [activeIndex, flatHits, replaceAll, replaceCurrent, replaceText],
+  );
+
+  const openReplace = useCallback(() => {
+    setReplaceOpen(true);
+    setReplaceFocusToken((token) => token + 1);
+  }, []);
+
+  const toggleReplace = useCallback(() => {
+    if (replaceOpen) {
+      setReplaceOpen(false);
+      inputRef.current?.focus();
+    } else {
+      openReplace();
+    }
+  }, [openReplace, replaceOpen]);
+
+  useEffect(() => {
+    if (replaceFocusToken) replaceInputRef.current?.focus();
+  }, [replaceFocusToken]);
+
+  /** ⌘⌥F anywhere in the panel opens the Replace row and focuses it. */
+  const handlePanelKeyDown = useCallback(
+    (event: ReactKeyboardEvent<HTMLElement>) => {
+      if (event.code === "KeyF" && event.altKey && !event.shiftKey && isModPressed(event)) {
+        event.preventDefault();
+        event.stopPropagation();
+        openReplace();
+      }
+    },
+    [openReplace],
   );
 
   const allGroupsCollapsed = groups.length > 0 && groups.every((group) => collapsed.has(group.key));
@@ -552,9 +588,16 @@ export function SearchPanel() {
         title={isRegexError ? t("search.regexInvalid") : t("search.error")}
         description={<span className="search-error-detail">{error}</span>}
         action={
-          <Button size="sm" variant="soft" onClick={() => setRetryToken((token) => token + 1)}>
-            {t("common.retry")}
-          </Button>
+          isRegexError ? (
+            // Retrying the same pattern fails the same way; offer the way out.
+            <Button size="sm" variant="soft" onClick={() => setRegex(false)}>
+              {t("search.disableRegex")}
+            </Button>
+          ) : (
+            <Button size="sm" variant="soft" onClick={() => setRetryToken((token) => token + 1)}>
+              {t("common.retry")}
+            </Button>
+          )
         }
       />
     );
@@ -566,7 +609,20 @@ export function SearchPanel() {
       </div>
     );
   } else if (result && result.hits.length === 0) {
-    body = <EmptyState icon={SearchX} title={t("search.noResults")} description={t("search.noResultsHint")} />;
+    body = (
+      <EmptyState
+        icon={SearchX}
+        title={t("search.noResults")}
+        description={filtersActive ? t("search.noResultsFiltered") : t("search.noResultsHint")}
+        action={
+          filtersActive ? (
+            <Button size="sm" variant="soft" onClick={resetOptions}>
+              {t("search.clearFilters")}
+            </Button>
+          ) : undefined
+        }
+      />
+    );
   } else if (result) {
     body = (
       <div className="search-results" aria-busy={pending}>
@@ -655,7 +711,7 @@ export function SearchPanel() {
   }
 
   return (
-    <aside className="search-panel" aria-label={t("search.title")}>
+    <aside className="search-panel" aria-label={t("search.title")} onKeyDown={handlePanelKeyDown}>
       <div className="search-head">
         <TextField
           ref={inputRef}
@@ -718,13 +774,24 @@ export function SearchPanel() {
             active={includeOpen || Boolean(include.trim())}
             onClick={() => setIncludeOpen((value) => !value)}
           />
+          <IconButton
+            size="sm"
+            className="search-replace-toggle"
+            icon={Replace}
+            label={replaceOpen ? t("search.hideReplace") : t("search.showReplace")}
+            tip={(replaceOpen ? t("search.hideReplace") : t("search.showReplace")) + " · " + shortcut("mod+alt+f")}
+            portalTip
+            active={replaceOpen}
+            aria-expanded={replaceOpen}
+            onClick={toggleReplace}
+          />
           {filtersActive ? (
             <button type="button" className="search-reset" onClick={resetOptions}>
               {t("search.clearFilters")}
             </button>
           ) : null}
         </div>
-        {query.trim() ? (
+        {replaceOpen ? (
           <div className="search-replace" data-testid="search-replace">
             <TextField
               ref={replaceInputRef}
@@ -746,17 +813,13 @@ export function SearchPanel() {
                 aria-live="polite"
                 data-testid="search-replace-count"
               >
+                {/* Match counts live in the summary row below; this slot only
+                    reports a running replace. */}
                 {replacing ? (
                   <>
                     <Spinner size={11} />
                     <span>{t("search.replacing")}</span>
                   </>
-                ) : hasResult ? (
-                  t("search.replaceMatches", { n: result?.hits.length ?? 0, m: groups.length })
-                ) : result ? (
-                  t("search.noResults")
-                ) : pending ? (
-                  t("search.searching")
                 ) : null}
               </span>
               <Button
@@ -842,9 +905,7 @@ export function SearchPanel() {
           <div className="search-scope" title={roots.map((root) => root.path).join(" | ") || workspace.path}>
             <LineIcon icon={FolderSearch} size={12} />
             <span className="search-scope-name">
-              {isGroup
-                ? t("search.scopeAllRoots", { count: roots.length })
-                : t("search.scope", { name: workspace.name })}
+              {isGroup ? t("search.scopeAllRoots") : t("search.scope", { name: workspace.name })}
             </span>
             {isGroup ? (
               <span className="search-scope-count">

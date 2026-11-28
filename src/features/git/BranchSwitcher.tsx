@@ -16,6 +16,7 @@ import {
   Cloud,
   FolderGit2,
   GitBranch,
+  GitPullRequestArrow,
   LoaderCircle,
   Search,
   TriangleAlert,
@@ -26,6 +27,7 @@ import { useLanguage, useT } from "@/i18n";
 import type { GitBranch as GitBranchInfo, GitBranches } from "@/types";
 import { rootsOf, useAppStore } from "@/store/appStore";
 import { Kbd } from "@/ui/Kbd";
+import "./styles/compare.css";
 import { LineIcon } from "@/ui/icon";
 
 /**
@@ -37,8 +39,13 @@ import { LineIcon } from "@/ui/icon";
  * say so in the popover — Lume does not merge branches across repositories.
  */
 
-const RECENT_KEY = "lume.git.recentBranches.v1";
+// Per repository: { [repoPath]: branch names, most recent first }. v1 was one
+// list shared by every repository and is ignored.
+const RECENT_KEY = "lume.git.recentBranches.v2";
 const RECENT_LIMIT = 5;
+const RECENT_REPOS_LIMIT = 50;
+// Paths listed inline when a checkout would overwrite untracked files.
+const OVERWRITE_LIST_LIMIT = 4;
 const POPOVER_GAP = 6;
 const VIEWPORT_MARGIN = 10;
 
@@ -58,24 +65,71 @@ interface Row {
 
 const INITIAL_PLACEMENT: Placement = { left: 0, top: 0, ready: false };
 
-function readRecentBranches(): string[] {
+type RecentStore = Record<string, string[]>;
+
+function readRecentStore(): RecentStore {
   try {
     const raw = typeof localStorage !== "undefined" ? localStorage.getItem(RECENT_KEY) : null;
-    if (!raw) return [];
+    if (!raw) return {};
     const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter((item): item is string => typeof item === "string").slice(0, 20);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const store: RecentStore = {};
+    for (const [repo, names] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!Array.isArray(names)) continue;
+      store[repo] = names
+        .filter((item): item is string => typeof item === "string")
+        .slice(0, RECENT_LIMIT + 1);
+    }
+    return store;
   } catch {
-    return [];
+    return {};
   }
 }
 
-function writeRecentBranches(names: string[]): void {
+function readRecentBranches(repo: string | null): string[] {
+  return repo ? readRecentStore()[repo] ?? [] : [];
+}
+
+/**
+ * Remember a switch from `previous` to `next` in this repository. Both are
+ * kept so the branch the user just left is one click away (like `git switch -`);
+ * the popover hides whichever one is current.
+ */
+function rememberSwitch(repo: string, previous: string | null, next: string): string[] {
+  const head = previous && previous !== next ? [next, previous] : [next];
+  const names = [
+    ...head,
+    ...readRecentBranches(repo).filter((name) => !head.includes(name)),
+  ].slice(0, RECENT_LIMIT + 1);
   try {
-    localStorage.setItem(RECENT_KEY, JSON.stringify(names));
+    const store = readRecentStore();
+    delete store[repo];
+    // Most recently used repository last; drop the oldest beyond the cap.
+    const entries = [...Object.entries(store), [repo, names] as const].slice(-RECENT_REPOS_LIMIT);
+    localStorage.setItem(RECENT_KEY, JSON.stringify(Object.fromEntries(entries)));
   } catch {
     // A broken storage must never break branch switching.
   }
+  return names;
+}
+
+type CheckoutProblem =
+  | { kind: "dirty" }
+  | { kind: "overwrite"; paths: string[] }
+  | { kind: "other"; message: string };
+
+/** Map the Rust error tags (DIRTY: / OVERWRITE:) to something the popover can explain. */
+function checkoutProblem(message: string): CheckoutProblem {
+  if (message.startsWith("DIRTY")) return { kind: "dirty" };
+  if (message.startsWith("OVERWRITE:")) {
+    const paths = message
+      .slice("OVERWRITE:".length)
+      .split("\n")
+      .map((path) => path.trim())
+      .filter(Boolean);
+    return { kind: "overwrite", paths };
+  }
+  return { kind: "other", message };
 }
 
 function errorText(error: unknown): string {
@@ -97,6 +151,8 @@ export function BranchSwitcher() {
   const rootGitInfo = useAppStore((state) => state.rootGitInfo);
   const refreshGit = useAppStore((state) => state.refreshGit);
   const refreshWorkspace = useAppStore((state) => state.refreshWorkspace);
+  const setSidebarView = useAppStore((state) => state.setSidebarView);
+  const openRangeCompare = useAppStore((state) => state.openRangeCompare);
 
   const roots = useMemo(() => (workspace ? rootsOf(workspace) : []), [workspace]);
   const primaryRoot = useMemo(
@@ -122,11 +178,11 @@ export function BranchSwitcher() {
   const [remoteLoaded, setRemoteLoaded] = useState(false);
   const [remoteLoading, setRemoteLoading] = useState(false);
   const [remoteError, setRemoteError] = useState<string | null>(null);
-  const [checkoutError, setCheckoutError] = useState<string | null>(null);
+  const [checkoutError, setCheckoutError] = useState<CheckoutProblem | null>(null);
   const [busyBranch, setBusyBranch] = useState<string | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
   const [placement, setPlacement] = useState<Placement>(INITIAL_PLACEMENT);
-  const [recentNames, setRecentNames] = useState<string[]>(() => readRecentBranches());
+  const [recentNames, setRecentNames] = useState<string[]>(() => readRecentBranches(rootPath));
   const [toast, setToast] = useState<string | null>(null);
 
   const chipRef = useRef<HTMLButtonElement>(null);
@@ -194,44 +250,61 @@ export function BranchSwitcher() {
       setBusyBranch(branch.name);
       setCheckoutError(null);
       try {
+        const previous = data?.current ?? displayBranch;
         const result = await api.gitCheckout(rootPath, branch.name);
         await refreshGit(workspace.id);
         refreshWorkspace();
-        const nextRecent = [
-          result.branch,
-          ...readRecentBranches().filter((name) => name !== result.branch),
-        ].slice(0, RECENT_LIMIT);
-        writeRecentBranches(nextRecent);
-        setRecentNames(nextRecent);
+        setRecentNames(rememberSwitch(rootPath, previous, result.branch));
         setToast(t("branch.switched", { branch: result.branch }));
         close();
       } catch (error) {
-        const message = errorText(error);
-        setCheckoutError(
-          message.startsWith("DIRTY")
-            ? t("branch.dirty")
-            : t("branch.checkoutFailed") + " — " + message,
-        );
+        setCheckoutError(checkoutProblem(errorText(error)));
       } finally {
         setBusyBranch(null);
       }
     },
-    [workspace, rootPath, busyBranch, refreshGit, refreshWorkspace, t, close],
+    [workspace, rootPath, busyBranch, data, displayBranch, refreshGit, refreshWorkspace, t, close],
   );
+
+  /**
+   * "What does my branch change relative to that one": base = the chosen
+   * branch, head = the current branch, merge-base mode (git diff base...HEAD).
+   */
+  const compareWith = useCallback(
+    (branch: GitBranchInfo) => {
+      if (!workspace || !rootPath || branch.isCurrent) return;
+      const current = data?.current ?? displayBranch;
+      close();
+      openRangeCompare({
+        workspaceId: workspace.id,
+        rootPath,
+        base: branch.name,
+        head: current ?? "HEAD",
+        mode: "mergeBase",
+      });
+    },
+    [workspace, rootPath, data, displayBranch, close, openRangeCompare],
+  );
+
+  /** The way out of a refused checkout: show the changes in the Git panel. */
+  const reviewChanges = useCallback(() => {
+    close();
+    setSidebarView("git");
+  }, [close, setSidebarView]);
 
   const openPopover = useCallback(() => {
     setQuery("");
     setCheckoutError(null);
     setActiveIndex(0);
     setPlacement(INITIAL_PLACEMENT);
-    setRecentNames(readRecentBranches());
+    setRecentNames(readRecentBranches(rootPath));
     setRemoteLoaded(false);
     setRemoteLoading(false);
     setRemoteError(null);
     setOpen(true);
     // Local branches only; remote refs load on demand from the popover footer.
     void load(false);
-  }, [load]);
+  }, [load, rootPath]);
 
   const toggle = useCallback(() => {
     if (open) close();
@@ -258,18 +331,20 @@ export function BranchSwitcher() {
       ? branches.filter((branch) => branch.isRemote && matches(branch)).sort(byRecency)
       : [];
 
-    // Recently checked-out branches first; fall back to the latest local tips
-    // so the section is useful on a first run.
+    // Only branches this repository was really switched to or from, minus the
+    // current one. No made-up fallback: on a first run the section is absent
+    // instead of repeating the top of Local. While searching, Local already
+    // holds every match, so Recent would only list them twice.
     const recent: GitBranchInfo[] = [];
-    for (const name of recentNames) {
-      const found = local.find((branch) => branch.name === name);
-      if (found && !recent.some((branch) => branch.name === found.name)) recent.push(found);
-      if (recent.length >= RECENT_LIMIT) break;
-    }
-    for (const branch of local) {
-      if (recent.length >= RECENT_LIMIT) break;
-      if (branch.isCurrent) continue;
-      if (!recent.some((entry) => entry.name === branch.name)) recent.push(branch);
+    if (!needle) {
+      for (const name of recentNames) {
+        // displayBranch tracks HEAD right after a switch, while the reopened
+        // popover may still render the previous payload for a moment.
+        if (name === displayBranch) continue;
+        const found = local.find((branch) => branch.name === name && !branch.isCurrent);
+        if (found && !recent.some((branch) => branch.name === found.name)) recent.push(found);
+        if (recent.length >= RECENT_LIMIT) break;
+      }
     }
 
     return [
@@ -277,7 +352,19 @@ export function BranchSwitcher() {
       { key: "local" as const, label: t("branch.local"), branches: local },
       { key: "remote" as const, label: t("branch.remote"), branches: remote },
     ].filter((section) => section.branches.length > 0);
-  }, [data, query, recentNames, remoteLoaded, t]);
+  }, [data, query, recentNames, remoteLoaded, displayBranch, t]);
+
+  const localMatchCount = sections.find((section) => section.key === "local")?.branches.length ?? 0;
+
+  useEffect(() => {
+    // A search that matches no local branch looks in the remote refs once, so
+    // a remote-only name is found without hunting for the footer button. A
+    // failed load is not retried here; the footer keeps its retry.
+    if (!open || !query.trim() || !data || loading) return;
+    if (remoteLoaded || remoteLoading || remoteError) return;
+    if (data.remoteCount === 0 || localMatchCount > 0) return;
+    void load(true);
+  }, [open, query, data, loading, remoteLoaded, remoteLoading, remoteError, localMatchCount, load]);
 
   const rows = useMemo<Row[]>(
     () =>
@@ -397,8 +484,15 @@ export function BranchSwitcher() {
         close();
         return;
       }
-      // Let the lazy-remote footer button handle its own Enter/Space.
-      if ((event.target as HTMLElement | null)?.closest("[data-branch-remote-toggle]")) return;
+      // Let the lazy-remote footer button and the "review changes" action
+      // handle their own Enter/Space.
+      if (
+        (event.target as HTMLElement | null)?.closest(
+          "[data-branch-remote-toggle], [data-branch-review-changes], [data-branch-compare]",
+        )
+      ) {
+        return;
+      }
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         if (rows.length === 0) return;
         event.preventDefault();
@@ -413,12 +507,14 @@ export function BranchSwitcher() {
         if (!row) return;
         event.preventDefault();
         event.stopPropagation();
-        void choose(row.branch);
+        // ⌥↵ compares instead of switching.
+        if (event.altKey) compareWith(row.branch);
+        else void choose(row.branch);
       }
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [open, rows, activeIndex, choose, close]);
+  }, [open, rows, activeIndex, choose, compareWith, close]);
 
   useEffect(() => {
     if (!toast) return;
@@ -527,8 +623,12 @@ export function BranchSwitcher() {
                 ) : loading && !data ? (
                   <div className="branch-pop__state">{t("common.loading")}</div>
                 ) : rows.length === 0 ? (
-                  <div className="branch-pop__state">
-                    {query.trim() ? t("branch.noMatches") : t("branch.none")}
+                  <div className="branch-pop__state" data-branch-empty>
+                    {!query.trim()
+                      ? t("branch.none")
+                      : remoteLoading
+                        ? t("branch.searchingRemote")
+                        : t("branch.noMatches")}
                   </div>
                 ) : (
                   sections.map((section, sectionIndex) => {
@@ -556,8 +656,11 @@ export function BranchSwitcher() {
                           const index = offset + rowIndex;
                           const branch = row.branch;
                           return (
-                            <button
+                            <div
                               key={row.key}
+                              className={clsx("branch-row-wrap", index === activeIndex && "is-active")}
+                            >
+                            <button
                               id={"branch-row-" + index}
                               type="button"
                               role="option"
@@ -625,6 +728,24 @@ export function BranchSwitcher() {
                                 ) : null}
                               </span>
                             </button>
+                            {branch.isCurrent ? null : (
+                              <button
+                                type="button"
+                                className="branch-row__compare"
+                                data-branch-compare={branch.name}
+                                aria-label={t("git.range.compareWithCurrent") + " · " + branch.name}
+                                title={t("git.range.compareWithCurrentHint", {
+                                  current: data?.current ?? displayBranch ?? "HEAD",
+                                  branch: branch.name,
+                                })}
+                                disabled={Boolean(busyBranch)}
+                                onMouseEnter={() => setActiveIndex(index)}
+                                onClick={() => compareWith(branch)}
+                              >
+                                <LineIcon icon={GitPullRequestArrow} size={12} />
+                              </button>
+                            )}
+                            </div>
                           );
                         })}
                       </div>
@@ -664,9 +785,43 @@ export function BranchSwitcher() {
               ) : null}
 
               {checkoutError ? (
-                <div className="branch-pop__error" role="alert" data-branch-error>
+                <div
+                  className="branch-pop__error"
+                  role="alert"
+                  data-branch-error={checkoutError.kind}
+                >
                   <LineIcon icon={TriangleAlert} size={12} />
-                  <span>{checkoutError}</span>
+                  <span className="branch-pop__error-text">
+                    {checkoutError.kind === "dirty" ? (
+                      t("branch.dirty")
+                    ) : checkoutError.kind === "overwrite" ? (
+                      <>
+                        {t("branch.overwrite", { n: checkoutError.paths.length })}
+                        <span className="branch-pop__error-paths" data-branch-error-paths>
+                          {checkoutError.paths
+                            .slice(0, OVERWRITE_LIST_LIMIT)
+                            .join(language === "zh" ? "、" : ", ")}
+                          {checkoutError.paths.length > OVERWRITE_LIST_LIMIT
+                            ? " " + t("branch.overwriteMore", {
+                                n: checkoutError.paths.length - OVERWRITE_LIST_LIMIT,
+                              })
+                            : null}
+                        </span>
+                      </>
+                    ) : (
+                      t("branch.checkoutFailed") + " — " + checkoutError.message
+                    )}
+                    {checkoutError.kind !== "other" ? (
+                      <button
+                        type="button"
+                        className="branch-pop__error-action"
+                        data-branch-review-changes
+                        onClick={reviewChanges}
+                      >
+                        {t("branch.reviewChanges")}
+                      </button>
+                    ) : null}
+                  </span>
                 </div>
               ) : null}
 
@@ -679,6 +834,10 @@ export function BranchSwitcher() {
                 <span className="branch-pop__hint-item">
                   <Kbd keys="enter" />
                   {t("branch.openHint")}
+                </span>
+                <span className="branch-pop__hint-item">
+                  <Kbd keys="alt+enter" />
+                  {t("branch.compareHint")}
                 </span>
                 <span className="branch-pop__hint-item">
                   <Kbd keys="escape" />

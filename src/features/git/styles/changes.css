@@ -500,3 +500,163 @@
   gap: 5px;
 }
 
+/* ---------- review progress (store/slices/review.ts) ----------
+   Viewed rows fade; the checkbox sits in the row's indent so the icon | name |
+   badge | path layout does not move. Hidden until hover / focus, always
+   shown once checked. */
+.git-row__viewed {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  margin-left: -19px;
+  margin-right: -3px;
+  padding: 0;
+  border-radius: 50%;
+  color: var(--text-3);
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity var(--motion-fast) var(--ease), color var(--motion-fast) var(--ease);
+}
+
+.git-row:hover > .git-row__viewed,
+.git-row:focus-within > .git-row__viewed,
+.git-row__viewed:focus-visible,
+.git-row__viewed.is-checked {
+  opacity: 1;
+}
+
+.git-row__viewed:hover {
+  color: var(--text);
+}
+
+.git-row__viewed.is-checked {
+  color: var(--accent);
+}
+
+.git-row__viewed:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 0;
+}
+
+.git-row.is-viewed > .git-row__icon,
+.git-row.is-viewed > .git-row__name,
+.git-row.is-viewed > .git-status-badge,
+.git-row.is-viewed > .git-row__path {
+  opacity: 0.5;
+}
+
+.git-row__stale {
+  flex: 0 0 auto;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgb(var(--accent-rgb) / 0.14);
+  color: var(--accent);
+  font-size: var(--fs-10);
+  font-weight: 600;
+  line-height: 15px;
+  white-space: nowrap;
+}
+
+.git-review-bar {
+  display: flex;
+  flex-direction: column;
+  margin: 2px 2px 6px;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--panel-elev);
+  font-size: var(--fs-12);
+}
+
+.git-review-bar__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.git-review-bar__progress {
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.git-review-bar__done {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  color: var(--git-added);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.git-review-bar__stale {
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.git-review-bar__spacer {
+  flex: 1 1 auto;
+}
+
+.git-review-bar__action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: var(--radius-sm);
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  white-space: nowrap;
+  transition: background var(--motion-fast) var(--ease), color var(--motion-fast) var(--ease);
+}
+
+.git-review-bar__action:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.git-review-bar[data-done="true"] .git-review-bar__action[data-action="review-commit"] {
+  color: var(--accent);
+}
+
+
+/* Diff tab: previous / next changed file and the viewed controls. */
+.diff-review {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+/* Icon-only (names live in the tooltip): the primary "mark viewed, open
+   next" keeps a soft accent fill so it still reads as the main action. */
+.diff-review .diff-review__next {
+  background: rgb(var(--accent-rgb) / 0.14);
+  color: var(--accent);
+}
+
+.diff-review .diff-review__next:hover:not(:disabled) {
+  background: rgb(var(--accent-rgb) / 0.22);
+}
+
+.diff-review .diff-review__toggle.is-viewed {
+  color: var(--git-added);
+}
+
+.diff-review-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 14px;
+  border-bottom: 1px solid var(--border);
+  background: rgb(var(--accent-rgb) / 0.08);
+  color: var(--accent);
+  font-size: var(--fs-12);
+}
+

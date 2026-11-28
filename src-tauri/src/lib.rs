@@ -117,6 +117,7 @@ pub fn run() {
                     | "shortcuts"
                     | "undo"
                     | "redo"
+                    | "find"
                     | "zoom-in"
                     | "zoom-out"
                     | "zoom-reset"
@@ -190,6 +191,7 @@ pub fn run() {
             terminal::terminal_write,
             terminal::terminal_resize,
             terminal::terminal_close,
+            terminal::terminal_foreground,
             files::fs_list_dir,
             fs_grant_read,
             files::fs_read_file,
@@ -241,7 +243,11 @@ pub fn run() {
             git::git_log,
             git::git_commit_detail,
             git::git_worktree_diff,
+            git::git_worktree_hunks,
+            git::git_apply_hunk,
             git::git_commit_diff,
+            git::git_diff_range,
+            git::git_diff_range_file,
             git::git_file_history,
             git::git_stage,
             git::git_unstage,

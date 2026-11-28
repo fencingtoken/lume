@@ -329,6 +329,35 @@
   margin-top: 1px;
 }
 
+.branch-pop__error-text {
+  min-width: 0;
+}
+
+/* Paths a checkout refused to overwrite: one wrapping line, code font. */
+.branch-pop__error-paths {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+  overflow-wrap: anywhere;
+}
+
+/* The way out of a refused switch: open the Git panel. */
+.branch-pop__error-action {
+  display: block;
+  margin-top: 4px;
+  padding: 0;
+  color: var(--accent);
+  font-size: var(--fs-12);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.branch-pop__error-action:hover {
+  color: var(--text);
+}
+
 .branch-pop__hint {
   display: flex;
   align-items: center;

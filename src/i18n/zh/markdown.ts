@@ -46,4 +46,13 @@ export const zh: Record<keyof typeof en, string> = {
   "markdown.mode.split": "分栏",
   "markdown.splitDivider": "调整编辑与预览宽度",
   "markdown.readOnly": "只读",
+  "markdown.lightbox.openTab": "在新标签页打开",
+  "markdown.lightbox.reset": "重置视图",
+  "markdown.mermaid.expand": "放大查看图表",
+  "markdown.mermaid.copySvg": "复制 SVG",
+  "markdown.mermaid.source": "查看源码",
+  "markdown.outlineFilter": "筛选大纲…",
+  "markdown.outlineCollapseAll": "折叠子级",
+  "markdown.outlineExpandAll": "展开全部",
+  "markdown.outlineNoMatch": "没有匹配的大纲项",
 };

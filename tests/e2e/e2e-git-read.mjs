@@ -310,12 +310,12 @@ await step("paper/zh history localizes refs and the local-only hint", async () =
   const local = firstRow().locator("[data-ref-local]");
   assert((await local.innerText()).trim() === "本地", "zh Local badge: " + (await local.innerText()));
   assert(
-    (await local.getAttribute("data-tip")) === "尚未推送到远端",
+    (await local.getAttribute("data-tip")) === "尚未推送到远程",
     "zh Local tooltip: " + (await local.getAttribute("data-tip")),
   );
   const remote = page.locator('.git-commits [data-ref-kind="remote"]').first();
   assert(
-    (await remote.getAttribute("title")) === "远端分支 · origin/feat/lume-v1",
+    (await remote.getAttribute("title")) === "远程分支 · origin/feat/lume-v1",
     "zh remote tooltip: " + (await remote.getAttribute("title")),
   );
   const tag = page.locator('.git-commits [data-ref-kind="tag"]').first();
@@ -1012,7 +1012,10 @@ await step("copies the commit message", async () => {
   const summary = (await row.locator(".git-commit__summary").innerText()).trim();
   await openCommitMenu(row);
   await clickMenu("Copy commit message");
-  assert((await lastClipboard()) === summary, "clipboard message mismatch: " + (await lastClipboard()));
+  // The whole message: the subject line first, then a blank line and the body.
+  const copied = await lastClipboard();
+  assert(copied.split("\n")[0] === summary, "clipboard message mismatch: " + copied);
+  assert(copied === summary || copied.startsWith(summary + "\n\n"), "body is not separated by a blank line: " + JSON.stringify(copied));
 });
 
 await step("copies author and date", async () => {
@@ -1343,13 +1346,17 @@ const { baseUrl: base, getBrowser, shot: takeShot, until, gotoApp } = harness;
  *
  * Covers:
  *  - the existing branch chip opens the switcher popover (not the Git panel)
- *  - the popover opens with Recent / Local only: no remote rows in the default
- *    payload, but a "Remote branches (N)" toggle backed by remoteCount
+ *  - the popover opens with Local only on a first run (no made-up Recent), no
+ *    remote rows in the default payload, but a "Remote branches (N)" toggle
  *  - clicking the toggle shows a spinner and lazily reveals the Remote section
- *  - search filters the already-loaded set and never auto-fetches remote refs
- *  - dirty worktree rejection with an inline error, popover stays open
+ *  - search filters the loaded set; a search with no local match loads the
+ *    remote refs once and finds remote-only names
+ *  - tracked changes refuse the switch with an inline error and a "Review
+ *    changes" way out; untracked files only block when the target branch has
+ *    a file at the same path (OVERWRITE:, paths listed)
  *  - successful local checkout, remote checkout through a created local
- *    tracking branch, chip updates and the localized toast
+ *    tracking branch, chip updates and the localized toast; Recent then lists
+ *    the branch that was left, per repository
  *  - keyboard ArrowUp/Down/Enter/Escape and click-outside closing
  *  - multi-root group note (first git root)
  *  - ink + paper, 1440 + 980, no horizontal overflow, zero console errors
@@ -1518,11 +1525,13 @@ await step("branch chip opens the branch switcher popover instead of the Git pan
   assert((await chip().getAttribute("aria-expanded")) === "true", "chip is not marked expanded");
 });
 
-await step("popover opens with Recent / Local only and a lazy Remote branches toggle", async () => {
+await step("popover opens with Local only and a lazy Remote branches toggle", async () => {
   const sections = await page
     .locator(".branch-pop__section-title span:first-child")
     .evaluateAll((nodes) => nodes.map((node) => (node.textContent ?? "").trim()));
-  assert(sections.includes("Recent"), "Recent section missing: " + JSON.stringify(sections));
+  // Nothing was switched in this repository yet: no Recent section that would
+  // only repeat the top of Local.
+  assert(!sections.includes("Recent"), "Recent shown without any switch: " + JSON.stringify(sections));
   assert(sections.includes("Local"), "Local section missing: " + JSON.stringify(sections));
   assert(!sections.includes("Remote"), "Remote section rendered before it was requested: " + JSON.stringify(sections));
   assert((await remoteRows().count()) === 0, "default payload rendered remote branch rows");
@@ -1610,19 +1619,23 @@ await step("search filters the loaded local and remote branches", async () => {
   await search.fill("");
 });
 
-await step("searching a remote-only name does not auto-load remote branches", async () => {
+await step("a search with no local match loads and searches the remote branches", async () => {
   await closePopover();
   await openPopover();
   assert((await remoteRows().count()) === 0, "reopened popover rendered remote rows before loading");
-  await page.locator(".branch-pop__input").fill("release");
-  // Absence check: give a wrongly triggered remote fetch time to land.
-  await page.waitForTimeout(400);
-  assert((await remoteRows().count()) === 0, "search auto-loaded the remote branch rows");
-  assert(
-    (await page.locator(".branch-pop__state").innerText()).trim().length > 0,
-    "remote-only search should show the empty state",
+  // "main" matches a local branch: no remote load.
+  await page.locator(".branch-pop__input").fill("main");
+  await until(async () =>
+    assert((await page.locator('.branch-row[data-branch-name="main"]').count()) === 1, "local main missing"),
   );
-  assert((await remoteToggle().count()) === 1, "lazy Remote toggle disappeared during search");
+  assert((await remoteRows().count()) === 0, "a local match loaded the remote rows");
+  assert((await remoteToggle().count()) === 1, "lazy Remote toggle disappeared during a local search");
+  // "release" only exists on the remote: it is found without the footer button.
+  await page.locator(".branch-pop__input").fill("release");
+  await page
+    .locator('.branch-row[data-branch-section="remote"][data-branch-name="origin/release/1.2"]')
+    .waitFor({ state: "visible", timeout: 6000 });
+  assert((await remoteToggle().count()) === 0, "remote toggle still offered after the search loaded them");
   await page.locator(".branch-pop__input").fill("");
 });
 
@@ -1633,7 +1646,10 @@ await step("dirty worktree keeps the popover open with a friendly inline error",
   const error = page.locator("[data-branch-error]");
   await error.waitFor({ state: "visible", timeout: 6000 });
   const text = (await error.innerText()).trim();
+  assert((await error.getAttribute("data-branch-error")) === "dirty", "dirty error kind: " + text);
   assert(text.includes("uncommitted changes"), "dirty error text: " + text);
+  assert(text.includes("git stash"), "dirty error should name stash, not staging: " + text);
+  assert((await error.locator("[data-branch-review-changes]").count()) === 1, "dirty error has no way out");
   assert((await pop().count()) === 1, "popover closed after the dirty rejection");
   assert(
     (await chipName()).includes("feat/lume-v1"),
@@ -1656,6 +1672,35 @@ await step("keyboard ArrowDown / ArrowUp moves the active row", async () => {
     const afterUp = await page.locator(".branch-row.is-active").getAttribute("data-branch-name");
     assert(afterUp === before, "ArrowUp did not return to the previous row");
   });
+});
+
+await step("untracked files block only a branch that tracks the same paths", async () => {
+  // Only untracked files remain: they no longer count as a dirty worktree.
+  await page.evaluate(() => window.__lumeMockCleanWorktree?.(undefined, { keepUntracked: true }));
+  await page.locator(".branch-pop__input").fill("experiment");
+  await page
+    .locator('.branch-row[data-branch-section="local"][data-branch-name="experiment/reading"]')
+    .click();
+  const error = page.locator('[data-branch-error="overwrite"]');
+  await error.waitFor({ state: "visible", timeout: 6000 });
+  const paths = (await error.locator("[data-branch-error-paths]").innerText()).trim();
+  assert(
+    paths.includes("docs/guide/keyboard.md") && paths.includes("docs/product-notes.md"),
+    "overwrite error does not name the files: " + paths,
+  );
+  assert((await chipName()).includes("feat/lume-v1"), "chip changed despite the refusal");
+  await shot("e2e-branch-overwrite-ink");
+  // The way out opens the Git panel on the changes.
+  await error.locator("[data-branch-review-changes]").click();
+  await pop().waitFor({ state: "detached", timeout: 4000 });
+  await until(async () => {
+    const gitPaneShown = await page.evaluate(() => {
+      const panes = document.querySelectorAll(".sidebar-stack > div");
+      return panes[1] ? !panes[1].hasAttribute("hidden") : false;
+    });
+    assert(gitPaneShown, "Review changes did not open the Git panel");
+  });
+  await openPopover();
 });
 
 // ---------------------------------------------------------------------------
@@ -1686,6 +1731,15 @@ await step("local checkout updates the chip and shows the switched toast", async
 
 await step("remote branch checkout creates a local tracking branch", async () => {
   await openPopover();
+  // After feat/lume-v1 -> main, Recent offers the branch that was left and
+  // hides the current one.
+  await until(async () => {
+    const recent = await page
+      .locator('.branch-row[data-branch-section="recent"]')
+      .evaluateAll((rows) => rows.map((row) => row.getAttribute("data-branch-name")));
+    assert(recent[0] === "feat/lume-v1", "Recent should start with the branch just left: " + JSON.stringify(recent));
+    assert(!recent.includes("main"), "Recent lists the current branch: " + JSON.stringify(recent));
+  });
   await loadRemoteBranches();
   await page.locator(".branch-pop__input").fill("release");
   await page
@@ -1791,9 +1845,8 @@ await step("paper/zh popover localizes the lazy remote toggle and stays inside 9
   const labels = await page
     .locator(".branch-pop__section-title span:first-child")
     .evaluateAll((nodes) => nodes.map((node) => (node.textContent ?? "").trim()));
-  assert(labels.includes("最近"), "zh Recent section missing: " + JSON.stringify(labels));
   assert(labels.includes("本地"), "zh Local section missing: " + JSON.stringify(labels));
-  assert(!labels.includes("远端"), "zh Remote section rendered before it was requested: " + JSON.stringify(labels));
+  assert(!labels.includes("远程"), "zh Remote section rendered before it was requested: " + JSON.stringify(labels));
   const toggleLabel = (await remoteToggle().innerText()).trim();
   assert(
     toggleLabel === "远程分支（5）",
@@ -1805,13 +1858,167 @@ await step("paper/zh popover localizes the lazy remote toggle and stays inside 9
   const loadedLabels = await page
     .locator(".branch-pop__section-title span:first-child")
     .evaluateAll((nodes) => nodes.map((node) => (node.textContent ?? "").trim()));
-  assert(loadedLabels.includes("远端"), "zh Remote section missing after loading: " + JSON.stringify(loadedLabels));
+  assert(loadedLabels.includes("远程"), "zh Remote section missing after loading: " + JSON.stringify(loadedLabels));
   await noOverflow("paper popover with remote rows at 1440px");
   await shot("e2e-branch-remote-paper-1440");
   await page.setViewportSize({ width: 980, height: 620 });
   await until(() => noOverflow("paper popover with remote rows at 980px"));
   await shot("e2e-branch-remote-paper-980");
   await page.setViewportSize({ width: 1440, height: 900 });
+});
+
+await step("zero console errors", async () => {
+  assert(errors.length === 0, "console errors: " + JSON.stringify(errors.slice(0, 8)));
+});
+
+console.log("\nSUMMARY " + JSON.stringify({ results, errors: errors.slice(0, 12) }, null, 2));
+const failed = results.filter((result) => !result.ok);
+await browser.close();
+if (failed.length > 0 || errors.length > 0) harness.markFailed();
+});
+
+await harness.suite("compare", async () => {
+const { baseUrl: base, getBrowser, gotoApp, persisted, reloadApp, shot: takeShot, until, appStore } = harness;
+/**
+ * Branch / commit range comparison (git_diff_range, CompareView).
+ *
+ * Covers:
+ *  - the branch switcher's compare button opens "current ↔ chosen" in
+ *    merge-base mode: title, header, file count, a file's diff
+ *  - switching to direct mode shows the base branch's own later change
+ *  - swap opens the other direction; ⌥↵ in the switcher compares the row
+ *  - history: a commit's "compare with working tree" includes untracked files
+ *  - the tab survives a reload
+ *  - a missing branch shows a readable error with a close button; unrelated
+ *    histories offer "compare directly"
+ *  - zero console errors
+ */
+const results = [];
+const errors = [];
+const browser = await getBrowser();
+const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+page.on("pageerror", (error) => errors.push("pageerror: " + error));
+page.on("console", (message) => {
+  if (message.type() === "error") errors.push("console: " + message.text());
+});
+
+async function step(name, fn) {
+  try {
+    await fn();
+    results.push({ name, ok: true });
+    console.log("PASS " + name);
+  } catch (error) {
+    results.push({ name, ok: false, error: String(error).split("\n")[0] });
+    console.log("FAIL " + name + " :: " + String(error).split("\n")[0]);
+  }
+}
+
+function assert(condition, message) {
+  if (!condition) throw new Error(message);
+}
+
+const chip = () => page.locator(".ws-branch-chip");
+const activeTabLabel = () => page.locator(".tabbar__tab.is-active .tabbar__label").innerText();
+const rangeFile = (path) =>
+  page.locator('.range-root .commit-files__list:not([hidden]) [data-commit-file][data-file-path="' + path + '"]');
+const rangeCount = async () => Number(await page.locator(".range-root [data-range-count]").getAttribute("data-range-count"));
+
+async function openSwitcher() {
+  await chip().click();
+  await page.locator(".branch-row").first().waitFor({ state: "visible", timeout: 6000 });
+}
+
+async function waitRange(label) {
+  await until(async () => {
+    const text = (await activeTabLabel()).trim();
+    assert(text === label, "active tab is " + JSON.stringify(text) + ", want " + JSON.stringify(label));
+  }, { timeout: 6000 });
+  await page.locator(".range-root [data-range-count], .range-root [data-range-problem]").first().waitFor({ timeout: 6000 });
+}
+
+await gotoApp(page, base + "/?theme=ink&lang=zh");
+await chip().waitFor({ state: "visible", timeout: 8000 });
+
+await step("switcher compare button opens current ↔ chosen since the fork", async () => {
+  await openSwitcher();
+  const row = page.locator('.branch-row[data-branch-name="main"]');
+  await row.hover();
+  await page.locator('[data-branch-compare="main"]').click();
+  await waitRange("feat/lume-v1 ↔ main");
+  assert((await page.locator(".branch-pop").count()) === 0, "switcher stayed open");
+  const head = await page.locator(".range-head").innerText();
+  assert(head.includes("feat/lume-v1 相对 main 的改动"), "header: " + head);
+  assert(head.includes("自分叉以来"), "mode control missing: " + head);
+  assert((await page.locator(".range-root").getAttribute("data-range-mode")) === "mergeBase", "not merge-base mode");
+  assert((await rangeCount()) === 4, "since-fork count " + (await rangeCount()));
+  await page.locator(".range-root .diff-surface .cm-editor").first().waitFor({ timeout: 8000 });
+  await rangeFile("docs/compare-notes.md").click();
+  await until(async () => {
+    const shown = await page.locator(".range-root [data-range-diff]").getAttribute("data-range-diff");
+    assert(shown === "docs/compare-notes.md", "diff shows " + shown);
+  });
+  await takeShot(page, { path: ".screenshots/e2e-compare-ink.png" });
+});
+
+await step("direct mode adds the base branch's later change", async () => {
+  await page.locator(".range-head .lm-segmented__item", { hasText: "直接对比" }).click();
+  await until(async () => assert((await rangeCount()) === 5, "direct count " + (await rangeCount())));
+  assert((await rangeFile("CHANGELOG.md").count()) === 1, "CHANGELOG.md missing in direct mode");
+  await page.locator(".range-head .lm-segmented__item", { hasText: "自分叉以来" }).click();
+  await until(async () => assert((await rangeCount()) === 4, "back to merge-base"));
+});
+
+await step("swap opens the other direction", async () => {
+  await page.locator("[data-range-swap]").click();
+  await waitRange("main ↔ feat/lume-v1");
+});
+
+await step("⌥↵ in the switcher compares the highlighted branch", async () => {
+  await openSwitcher();
+  await page.locator(".branch-pop__input").fill("hotfix");
+  await page.locator('.branch-row[data-branch-name="hotfix/titlebar"]').waitFor({ timeout: 4000 });
+  await page.keyboard.press("Alt+Enter");
+  await waitRange("feat/lume-v1 ↔ hotfix/titlebar");
+});
+
+await step("the comparison tab survives a reload", async () => {
+  await persisted(page);
+  await reloadApp(page);
+  await waitRange("feat/lume-v1 ↔ hotfix/titlebar");
+  assert((await rangeCount()) === 4, "restored count " + (await rangeCount()));
+});
+
+await step("history: compare a commit with the working tree, untracked included", async () => {
+  await page.locator('.activity-rail button[aria-label="变更"]').click();
+  await page.locator(".git-tabs .lm-segmented__item", { hasText: "历史" }).first().click();
+  const row = page.locator(".git-commit").first();
+  await row.waitFor({ timeout: 6000 });
+  const id = await row.getAttribute("data-commit-id");
+  await row.click({ button: "right" });
+  await page.locator(".lm-menu__item", { hasText: "与工作区对比" }).first().click();
+  await waitRange("工作区 ↔ " + String(id).slice(0, 7));
+  assert((await rangeFile("scratch/notes.txt").count()) === 1, "untracked file missing");
+  const head = await page.locator(".range-head").innerText();
+  assert(head.includes("未跟踪"), "untracked note missing: " + head);
+  assert((await page.locator("[data-range-swap]").isDisabled()), "swap should be disabled for the working tree");
+});
+
+await step("a missing branch says so and can be closed", async () => {
+  await appStore(page, "s.openRangeCompare({ rootPath: a, base: 'feature/gone', head: 'feat/lume-v1' })", "/Users/demo/atlas");
+  await waitRange("feat/lume-v1 ↔ feature/gone");
+  const problem = page.locator('[data-range-problem="rev"]');
+  await problem.waitFor({ timeout: 4000 });
+  assert((await problem.innerText()).includes("找不到 feature/gone"), "error text: " + (await problem.innerText()));
+  const before = await page.locator(".tabbar__tab").count();
+  await page.locator("[data-range-close]").click();
+  await until(async () => assert((await page.locator(".tabbar__tab").count()) === before - 1, "tab did not close"));
+});
+
+await step("unrelated histories offer a direct comparison", async () => {
+  await appStore(page, "s.openRangeCompare({ rootPath: a, base: 'orphan/history', head: 'feat/lume-v1' })", "/Users/demo/atlas");
+  await page.locator('[data-range-problem="noBase"]').waitFor({ timeout: 6000 });
+  await page.locator("[data-range-direct]").click();
+  await until(async () => assert((await rangeCount()) === 5, "direct after no-base"));
 });
 
 await step("zero console errors", async () => {

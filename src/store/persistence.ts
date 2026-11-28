@@ -69,6 +69,7 @@ export function sanitizeSettings(settings: AppSettings): AppSettings {
     terminalHeight: clamp(settings.terminalHeight, 140, 620, DEFAULT_SETTINGS.terminalHeight),
     wordWrap: flag(settings.wordWrap, DEFAULT_SETTINGS.wordWrap),
     lineNumbers: flag(settings.lineNumbers, DEFAULT_SETTINGS.lineNumbers),
+    diffIgnoreWhitespace: flag(settings.diffIgnoreWhitespace, DEFAULT_SETTINGS.diffIgnoreWhitespace),
     docTableWrap: flag(settings.docTableWrap, DEFAULT_SETTINGS.docTableWrap),
     showOutline: flag(settings.showOutline, DEFAULT_SETTINGS.showOutline),
     showIgnored: flag(settings.showIgnored, DEFAULT_SETTINGS.showIgnored),

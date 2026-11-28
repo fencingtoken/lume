@@ -30,7 +30,8 @@ export function CodeNotices({ tab, status, content, editable, save, onOpenExtern
             <span className="code-notice__desc">
               {t("code.largeFileDesc", {
                 size: formatBytes(content.size),
-                shown: formatBytes(content.content?.length ?? 0),
+                // UTF-8 bytes, not characters: CJK text is 3 bytes a character.
+                shown: formatBytes(new TextEncoder().encode(content.content ?? "").length),
               })}
             </span>
           </div>

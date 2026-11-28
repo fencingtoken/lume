@@ -9,8 +9,26 @@ import {
   isAbsoluteLike,
   isWithin,
   joinPath,
+  locationParts,
   relativePath,
 } from "./path";
+
+test("locationParts drops a last segment that repeats the title and splits off the tail", () => {
+  assert.deepEqual(locationParts("/Users/me/Project/acme/widgets/widgets-gateway", "widgets-gateway"), {
+    head: "~/Project/acme/",
+    tail: "widgets",
+  });
+  // A different title (spec file, renamed workspace) keeps the full path.
+  assert.deepEqual(locationParts("/Users/me/Project/Widgets.code-workspace", "Widgets"), {
+    head: "~/Project/",
+    tail: "Widgets.code-workspace",
+  });
+  // A parent that is only home or the filesystem root keeps the full path.
+  assert.deepEqual(locationParts("/Users/me/notes/", "notes"), { head: "~/", tail: "notes" });
+  assert.deepEqual(locationParts("/opt/data", "data"), { head: "/", tail: "opt" });
+  assert.deepEqual(locationParts("/data", "data"), { head: "/", tail: "data" });
+  assert.deepEqual(locationParts("C:\\work\\lume", "lume"), { head: "C:/", tail: "work" });
+});
 
 test("baseName, dirName and extName handle both separators and trailing slashes", () => {
   assert.equal(baseName("/Users/me/project/src/main.rs"), "main.rs");

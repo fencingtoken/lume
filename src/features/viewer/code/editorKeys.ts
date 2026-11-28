@@ -21,6 +21,7 @@ import {
 } from "@codemirror/search";
 import type { TFn } from "@/i18n";
 import { SEARCH_MATCH_CAP } from "./editor";
+import { FIND_EXPAND_EVENT, createFindPanel } from "./findPanel";
 import {
   autoCloseBrackets,
   commentFallback,
@@ -105,6 +106,8 @@ export function openFind(view: EditorView, replace = false): boolean {
     view.dispatch(setQueryKeepingSelection(before));
   }
   if (seed !== null) view.dispatch({ effects: setSearchQuery.of(queryWithSearch(view.state, seed)) });
+  // Cmd+Alt+F: reveal the folded replace row before focusing its field.
+  if (replace) view.dom.querySelector(".cm-search")?.dispatchEvent(new CustomEvent(FIND_EXPAND_EVENT));
   const field = panelField(view, replace);
   if (field) {
     field.focus();
@@ -238,6 +241,9 @@ export function panelMatchCount(labels: FindCountLabels): Extension {
         }
         const field = view.dom.querySelector(".cm-search input[main-field]");
         if (!field) return;
+        // Lume's panel (findPanel.ts) ships its own slot inside the field box.
+        const slot = view.dom.querySelector<HTMLElement>(".cm-search .cm-search-count");
+        if (slot) this.node = slot;
         if (!this.node || !this.node.isConnected) {
           this.node = document.createElement("span");
           this.node.className = "cm-search-count";
@@ -294,7 +300,7 @@ export interface SearchHabitsOptions {
 export function searchHabits(options: SearchHabitsOptions): Extension {
   const keys: KeyBinding[] = findKeys(options.useSelectionFind ?? false);
   return [
-    search({ top: true }),
+    search({ top: true, createPanel: createFindPanel }),
     EditorState.phrases.of(searchPhrases(options.t)),
     Prec.high(keymap.of(keys)),
     selectionFollowsQuery,

@@ -46,6 +46,9 @@ export function useNativeMenu(): void {
           }
           break;
         }
+        case "find":
+          window.dispatchEvent(new CustomEvent("lume:find"));
+          break;
         case "reopen-closed-tab":
           void state.reopenClosedTab();
           break;

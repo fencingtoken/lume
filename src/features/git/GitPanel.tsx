@@ -9,24 +9,32 @@ import {
   CircleAlert,
   ChevronsDown,
   ChevronsUp,
+  Circle,
   CircleCheck,
   FileDiff,
   FileDigit,
   GitBranch,
   GitCommitHorizontal,
+  GitPullRequestArrow,
   Hash,
   List,
   ListTree,
   MessageSquare,
+  Minus,
   MoreHorizontal,
+  Plus,
   RefreshCw,
+  ScrollText,
   Search,
+  Trash2,
+  Undo2,
   UserRound,
 } from "lucide-react";
 import type { GitCommit, GitStatusEntry } from "@/types";
+import { GIT_WORKTREE_REV } from "@/types";
 import { useLanguage, useT, type TKey } from "@/i18n";
 import { rootsOf, useAppStore } from "@/store/appStore";
-import { api, copyText, revealPath } from "@/lib/ipc";
+import { api, revealPath } from "@/lib/ipc";
 import { formatTime } from "@/lib/format";
 import { compactHomePath } from "@/lib/path";
 import { EmptyState } from "@/ui/EmptyState";
@@ -35,13 +43,15 @@ import { Segmented } from "@/ui/Segmented";
 import { Spinner } from "@/ui/Spinner";
 import { TextField } from "@/ui/TextField";
 import { Menu, type MenuEntry } from "@/ui/Menu";
-import { buildCommitPatch, commitAuthorTime, shortCommitHash } from "./commitActions";
+import { buildCommitPatch, commitAuthorTime, commitMessageText, shortCommitHash } from "./commitActions";
+import { gitErrorText } from "./gitErrors";
 import { useGitCopy } from "./useGitCopy";
 import { ChangesSection, type GitRowAction, type GitSectionId } from "./ChangesTree";
 import { useChangesView } from "./changesView";
 import { cachedGitTree } from "./gitTreeReuse";
 import { CommitRefs } from "./CommitRefs";
 import { CommitComposer, type CommitRootOption } from "./CommitComposer";
+import { ReviewBar } from "./reviewBar";
 import { DiscardDialog, type DiscardRequest } from "./DiscardDialog";
 import type { GitTreeFile } from "./gitTree";
 import "./git.css";
@@ -54,6 +64,25 @@ interface ContextState {
   x: number;
   y: number;
   entry: GitStatusEntry;
+  /** Repository root the row belongs to (the path its relPath is relative to). */
+  rootPath: string;
+}
+
+/**
+ * Most rows the History pane asks for. Matches MAX_LIMIT in
+ * src-tauri/src/git/history.rs; the pane grows its request in steps up to it.
+ */
+const HISTORY_MAX = 2000;
+
+function nextHistoryLimit(current: number): number {
+  return Math.min(HISTORY_MAX, current < 500 ? current + 100 : current + 500);
+}
+
+/** The root a status row lives in: its absolute path minus the relative part. */
+function entryRootPath(entry: GitStatusEntry, fallback: string): string {
+  const path = entry.path.replace(/\\/g, "/");
+  const rel = entry.relPath.replace(/\\/g, "/");
+  return path.endsWith("/" + rel) ? path.slice(0, path.length - rel.length - 1) : fallback;
 }
 
 interface CommitContextState {
@@ -140,6 +169,8 @@ export function GitPanel() {
   const openDiff = useAppStore((state) => state.openDiff);
   const openFile = useAppStore((state) => state.openFile);
   const openCommit = useAppStore((state) => state.openCommit);
+  const openRangeCompare = useAppStore((state) => state.openRangeCompare);
+  const addWorkspaceInteractive = useAppStore((state) => state.addWorkspaceInteractive);
 
   const [tab, setTab] = useState<PanelTab>("changes");
   const [refreshing, setRefreshing] = useState(false);
@@ -162,6 +193,10 @@ export function GitPanel() {
   const unstageGit = useAppStore((state) => state.unstageGit);
   const discardGit = useAppStore((state) => state.discardGit);
   const commitGit = useAppStore((state) => state.commitGit);
+  const reviewMarks = useAppStore((state) => state.reviewMarks);
+  const reviewStale = useAppStore((state) => state.reviewStale);
+  const toggleReviewed = useAppStore((state) => state.toggleReviewed);
+  const reviewDoneToken = useAppStore((state) => state.reviewDoneToken);
   // Directory expansion survives status refreshes; the key is section + path so
   // the same folder can be open in Staged and closed in Untracked.
   const [expandedDirs, setExpandedDirs] = useState<Record<string, boolean>>({});
@@ -173,6 +208,7 @@ export function GitPanel() {
   const [commitMessage, setCommitMessage] = useState("");
   const [commitRootPath, setCommitRootPath] = useState<string | null>(null);
   const [discardRequest, setDiscardRequest] = useState<DiscardRequest | null>(null);
+  const [discardError, setDiscardError] = useState<string | null>(null);
 
   const gitRoots = useMemo(() => roots.filter((root) => root.isGit), [roots]);
   const primaryGitRoot = gitRoots[0] ?? null;
@@ -353,6 +389,10 @@ export function GitPanel() {
   const countMessage = (single: TKey, many: TKey, count: number) =>
     count === 1 ? t(single) : t(many, { n: count });
 
+  /**
+   * One git write at a time. Failures show once: in the commit box for a
+   * commit (inlineError), as a toast for everything else.
+   */
   const runWrite = async (
     task: () => Promise<unknown>,
     success?: string,
@@ -360,14 +400,14 @@ export function GitPanel() {
   ) => {
     if (writeBusy) return;
     setWriteBusy(true);
-    setWriteError(null);
+    if (inlineError) setWriteError(null);
     try {
       await task();
       if (success) show(success, "ok");
     } catch (error: unknown) {
-      const message = errorMessage(error);
-      setWriteError(message);
-      if (!inlineError) show(t("git.writeError") + " · " + message, "error");
+      const message = gitErrorText(error, t);
+      if (inlineError) setWriteError(message);
+      else show(message, "error");
     } finally {
       setWriteBusy(false);
     }
@@ -380,6 +420,7 @@ export function GitPanel() {
       const untrackedCount = files.filter((file) => file.entry.status === "untracked").length;
       const trackedCount = files.length - untrackedCount;
       if (trackedCount === 0 && untrackedCount === 0) return;
+      setDiscardError(null);
       setDiscardRequest({
         workspaceId: workspace?.id ?? "",
         rootPath,
@@ -389,8 +430,10 @@ export function GitPanel() {
       });
       return;
     }
-    const success =
-      action === "stage"
+    const resolving = action === "stage" && files.every((file) => file.entry.status === "conflicted");
+    const success = resolving
+      ? countMessage("git.resolvedSuccessOne", "git.resolvedSuccess", paths.length)
+      : action === "stage"
         ? countMessage("git.stageSuccessOne", "git.stageSuccess", paths.length)
         : countMessage("git.unstageSuccessOne", "git.unstageSuccess", paths.length);
     void runWrite(async () => {
@@ -425,23 +468,34 @@ export function GitPanel() {
     );
   });
 
-  const confirmDiscard = () => {
+  /** The dialog stays open until the discard succeeds; a failure shows inside it. */
+  const confirmDiscard = async () => {
     const request = discardRequest;
-    if (!request) return;
-    setDiscardRequest(null);
+    if (!request || writeBusy) return;
     const includeUntracked = request.untrackedCount > 0;
     const success =
       includeUntracked && request.trackedCount === 0
         ? countMessage("git.deleteSuccessOne", "git.deleteSuccess", request.untrackedCount)
         : countMessage("git.discardSuccessOne", "git.discardSuccess", request.paths.length);
-    void runWrite(
-      () =>
-        discardGit(request.paths, includeUntracked, {
-          workspaceId: request.workspaceId || undefined,
-          rootPath: request.rootPath,
-        }),
-      success,
-    );
+    setWriteBusy(true);
+    setDiscardError(null);
+    try {
+      await discardGit(request.paths, includeUntracked, {
+        workspaceId: request.workspaceId || undefined,
+        rootPath: request.rootPath,
+      });
+      setDiscardRequest(null);
+      show(success, "ok");
+    } catch (error: unknown) {
+      setDiscardError(gitErrorText(error, t));
+    } finally {
+      setWriteBusy(false);
+    }
+  };
+
+  const cancelDiscard = () => {
+    setDiscardRequest(null);
+    setDiscardError(null);
   };
 
   const commit = useStableHandler(() => {
@@ -480,7 +534,8 @@ export function GitPanel() {
     );
   }, [history, filter]);
 
-  const hasMore = history.length >= historyLimit && historyLimit < 500;
+  const hasMore = history.length >= historyLimit && historyLimit < HISTORY_MAX;
+  const historyAtCap = history.length >= HISTORY_MAX;
 
   const refresh = () => {
     if (!workspaceId) return;
@@ -496,10 +551,74 @@ export function GitPanel() {
     openDiff(entry.path, entry.status, undefined, workspace?.id);
   });
 
-  const handleContext = useCallback((event: React.MouseEvent, entry: GitStatusEntry) => {
-    event.preventDefault();
-    setMenu({ x: event.clientX, y: event.clientY, entry });
-  }, []);
+  // Viewed marks (store/slices/review.ts): row checkbox, context menu, ⌥V.
+  const toggleViewedRow = useStableHandler((entry: GitStatusEntry, rootPath: string) => {
+    void toggleReviewed(rootPath, entry.relPath).then((ok) => {
+      if (!ok) show(t("git.review.markFailed"), "error");
+    });
+  });
+
+  // "Write commit message" from the finished review bar (and ⌥] past the
+  // last file): open the commit box and put the caret in it.
+  const focusCommitBox = useStableHandler(() => {
+    const box = document.querySelector<HTMLElement>(".git-panel [data-commit-box]");
+    if (!box) return;
+    if (box.getAttribute("data-commit-collapsed") === "true") {
+      box.querySelector<HTMLElement>(".git-commit-box__collapse")?.click();
+    }
+    requestAnimationFrame(() => box.querySelector<HTMLTextAreaElement>(".git-commit-box__input")?.focus());
+  });
+  const seenDoneToken = useRef(reviewDoneToken);
+  useEffect(() => {
+    if (reviewDoneToken === seenDoneToken.current) return;
+    seenDoneToken.current = reviewDoneToken;
+    setTab("changes");
+    focusCommitBox();
+  }, [reviewDoneToken, focusCommitBox]);
+
+  const handleContext = useCallback(
+    (event: React.MouseEvent, entry: GitStatusEntry) => {
+      event.preventDefault();
+      setMenu({
+        x: event.clientX,
+        y: event.clientY,
+        entry,
+        rootPath: entryRootPath(entry, workspacePath ?? ""),
+      });
+    },
+    [workspacePath],
+  );
+
+  /** The same write actions as the row buttons, for the row's context menu. */
+  const rowMenuActions = (target: ContextState): MenuEntry[] => {
+    const { entry } = target;
+    const file: GitTreeFile = {
+      kind: "file",
+      name: entry.relPath.slice(entry.relPath.lastIndexOf("/") + 1),
+      relPath: entry.relPath,
+      entry,
+      oldPath: entry.oldPath ?? null,
+    };
+    const run = (action: GitRowAction) => () => handleAction(action, [file], target.rootPath);
+    if (entry.status === "conflicted") {
+      return [{ id: "resolve", label: t("git.markResolved"), icon: Check, disabled: writeBusy, onSelect: run("stage") }];
+    }
+    if (entry.staged) {
+      return [{ id: "unstage", label: t("git.unstage"), icon: Minus, disabled: writeBusy, onSelect: run("unstage") }];
+    }
+    const untracked = entry.status === "untracked";
+    return [
+      { id: "stage", label: t("git.stage"), icon: Plus, disabled: writeBusy, onSelect: run("stage") },
+      {
+        id: "discard",
+        label: untracked ? t("git.deleteUntracked") : t("git.discard"),
+        icon: untracked ? Trash2 : Undo2,
+        danger: true,
+        disabled: writeBusy,
+        onSelect: run("discard"),
+      },
+    ];
+  };
 
   const changeCommitMessage = useStableHandler((value: string) => {
     setCommitMessage(value);
@@ -526,26 +645,29 @@ export function GitPanel() {
           icon: ACTION_ICON.reveal,
           onSelect: () => void revealPath(menu.entry.path),
         },
+        {
+          id: "viewed",
+          label: reviewMarks[menu.rootPath]?.[menu.entry.relPath]
+            ? t("git.review.unmarkViewed")
+            : t("git.review.markViewed"),
+          icon: reviewMarks[menu.rootPath]?.[menu.entry.relPath] ? Circle : CircleCheck,
+          shortcut: "⌥V",
+          onSelect: () => toggleViewedRow(menu.entry, menu.rootPath),
+        },
+        { id: "sep-write", separator: true },
+        ...rowMenuActions(menu),
         { id: "sep", separator: true },
         {
           id: "copy",
           label: t("git.copyRelativePath"),
           icon: ACTION_ICON.copyRelativePath,
-          onSelect: () => void copyText(menu.entry.relPath),
+          onSelect: () => void copy(menu.entry.relPath, t("git.copied"), t("git.copyFailed")),
         },
         {
           id: "copy-absolute",
           label: t("git.copyAbsolutePath"),
           icon: ACTION_ICON.copyPath,
-          onSelect: () => void copyText(menu.entry.path),
-        },
-        { id: "sep-open", separator: true },
-        {
-          id: "open-original",
-          label: t("git.openOriginalFile"),
-          icon: ACTION_ICON.openFile,
-          // View the working-tree file inside Lume; the row click opens the diff.
-          onSelect: () => openFile(menu.entry.path, { workspaceId: workspace?.id }),
+          onSelect: () => void copy(menu.entry.path, t("git.copied"), t("git.copyFailed")),
         },
       ]
     : [];
@@ -605,6 +727,32 @@ export function GitPanel() {
               rootPath: commitMenu.rootPath || undefined,
             }),
         },
+        {
+          id: "compare-worktree",
+          label: t("git.range.compareWorktree"),
+          icon: GitPullRequestArrow,
+          onSelect: () =>
+            openRangeCompare({
+              workspaceId: workspace?.id,
+              rootPath: commitMenu.rootPath || workspace?.path || "",
+              base: commitMenu.commit.id,
+              head: GIT_WORKTREE_REV,
+              mode: "direct",
+            }),
+        },
+        {
+          id: "compare-head",
+          label: t("git.range.compareHead"),
+          icon: GitPullRequestArrow,
+          onSelect: () =>
+            openRangeCompare({
+              workspaceId: workspace?.id,
+              rootPath: commitMenu.rootPath || workspace?.path || "",
+              base: commitMenu.commit.id,
+              head: "HEAD",
+              mode: "direct",
+            }),
+        },
         { id: "sep-hash", separator: true },
         {
           id: "copy-hash",
@@ -630,7 +778,7 @@ export function GitPanel() {
           icon: MessageSquare,
           disabled: !commitMenu.commit.summary.trim(),
           onSelect: () =>
-            void copy(commitMenu.commit.summary, t("git.copied"), t("git.copyFailed")),
+            void copy(commitMessageText(commitMenu.commit), t("git.copied"), t("git.copyFailed")),
         },
         {
           id: "copy-author",
@@ -699,6 +847,9 @@ export function GitPanel() {
         onAction={handleAction}
         onSectionStage={stageSection}
         onSectionUnstage={unstageSection}
+        viewed={reviewMarks[rootPath]}
+        stale={reviewStale[rootPath]}
+        onToggleViewed={toggleViewedRow}
       />
     );
   };
@@ -707,6 +858,7 @@ export function GitPanel() {
     const groups = groupStatuses(statuses);
     return (
       <>
+        <ReviewBar rootPath={rootPath} statuses={statuses} onWriteCommit={focusCommitBox} />
         {renderSection("staged", groups.staged, rootPath)}
         {renderSection("changes", groups.changed, rootPath)}
         {renderSection("untracked", groups.untracked, rootPath)}
@@ -783,11 +935,27 @@ export function GitPanel() {
     );
   };
 
+  const renderNoFolder = () => (
+    <EmptyState
+      icon={GitBranch}
+      title={t("explorer.noWorkspace")}
+      compact
+      action={
+        <button
+          type="button"
+          className="lm-btn lm-btn--soft lm-btn--sm"
+          data-action="open-folder"
+          onClick={() => void addWorkspaceInteractive()}
+        >
+          {t("workspace.addFolder")}
+        </button>
+      }
+    />
+  );
+
   const renderChanges = () => {
     if (isMulti) return renderMultiChanges();
-    if (!workspace) {
-      return <EmptyState icon={GitBranch} title={t("git.noRepo")} description={t("git.cleanHint")} compact />;
-    }
+    if (!workspace) return renderNoFolder();
     if (!workspace.isGit) {
       return (
         <EmptyState
@@ -835,9 +1003,7 @@ export function GitPanel() {
   };
 
   const renderHistory = () => {
-    if (!hasWorkspace) {
-      return <EmptyState icon={GitBranch} title={t("git.noRepo")} compact />;
-    }
+    if (!hasWorkspace) return renderNoFolder();
     if (isMulti) {
       if (!activeHistoryRoot || !activeHistoryRoot.isGit) {
         return <EmptyState icon={GitBranch} title={t("git.noRepo")} compact />;
@@ -953,15 +1119,25 @@ export function GitPanel() {
             <Spinner size={13} />
           </div>
         ) : null}
+        {hasMore && filter.trim() ? (
+          <div className="git-root-empty" data-history-note="partial">
+            {t("git.historyFilterPartial", { n: history.length })}
+          </div>
+        ) : null}
         {hasMore ? (
           <button
             type="button"
             className="git-history__load"
-            onClick={() => setHistoryLimit((value) => Math.min(500, value + 100))}
+            onClick={() => setHistoryLimit(nextHistoryLimit)}
             disabled={historyLoading}
           >
             {t("git.loadMore")}
           </button>
+        ) : null}
+        {historyAtCap ? (
+          <div className="git-root-empty" data-history-note="cap">
+            {t("git.historyCap", { n: HISTORY_MAX })}
+          </div>
         ) : null}
       </div>
     );
@@ -971,7 +1147,7 @@ export function GitPanel() {
     <div className="git-panel">
       <header className="git-head">
         <div className="git-head__text">
-          <h2 className="git-head__title">{t("git.title")}</h2>
+          <h2 className="git-head__title">{tab === "history" ? t("git.historyTitle") : t("git.title")}</h2>
           <div className="git-head__repo">
             {isMulti ? null : (
               <>
@@ -1076,6 +1252,21 @@ export function GitPanel() {
               )}
             </button>
           ) : null}
+          {grouped.total > 0 ? (
+            <button
+              type="button"
+              className="git-action git-action--icon"
+              data-action="open-story-diff"
+              aria-label={t("git.story.open")}
+              title={t("git.story.open")}
+              onClick={() => {
+                const targetRoot = (isMulti ? gitRoots[0]?.path : workspace?.path) ?? "";
+                if (targetRoot) useAppStore.getState().openWorktreeStory(targetRoot, workspace?.id);
+              }}
+            >
+              <LineIcon icon={ScrollText} size={14} aria-hidden="true" />
+            </button>
+          ) : null}
         </div>
       ) : null}
 
@@ -1119,8 +1310,9 @@ export function GitPanel() {
       <DiscardDialog
         request={discardRequest}
         busy={writeBusy}
-        onCancel={() => setDiscardRequest(null)}
-        onConfirm={confirmDiscard}
+        error={discardError}
+        onCancel={cancelDiscard}
+        onConfirm={() => void confirmDiscard()}
       />
       {toast ? (
         <div

@@ -1,6 +1,7 @@
 // Pure helpers of appStore.ts. They stay free of React and IPC imports so the
 // node --test unit suite can load them directly.
 import type { GitInfo, GitStatusEntry, TabTarget } from "@/types";
+import { isRangeTarget } from "@/lib/gitRange";
 
 /**
  * Whether a persist request leaves the already scheduled write alone. Requests
@@ -50,9 +51,14 @@ export function isRestorableTarget(target: TabTarget): boolean {
     case "file-diff":
       // A compare tab without both sides or an owner cannot be rebuilt.
       return Boolean(target.left?.path && target.right?.path && target.workspaceId);
+    case "git-story":
+      return typeof target.rootPath === "string" && target.rootPath.length > 0;
     case "file-rev":
       // Revision tabs are transient history views, not part of the session.
       return false;
+    case "git-range":
+      // Restored even if a side is gone since: the view then says so.
+      return isRangeTarget(target);
     default:
       return false;
   }

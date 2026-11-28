@@ -29,6 +29,191 @@
   color: var(--git-deleted);
 }
 
+/* Floating note (e.g. hunk actions off while whitespace is ignored); it does
+   not take layout space from the editors. */
+.diff-surface__notice {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  z-index: 7;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: min(560px, calc(100% - 32px));
+  padding: 5px 11px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: rgb(var(--float-rgb));
+  box-shadow: var(--shadow-2);
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  line-height: calc(var(--fs-12) + 5px);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+/* Per-hunk bar above each working-tree hunk (hunkBars.ts). */
+.diff-hunk-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  padding: 3px 14px 3px 6px;
+  border-top: 1px solid var(--border);
+  background: var(--code-gutter);
+  font-family: var(--font-ui);
+  font-size: var(--fs-11);
+  line-height: 18px;
+  user-select: none;
+}
+
+.diff-hunk-bar[data-busy] {
+  opacity: 0.6;
+}
+
+/* Split view: a narrow column between the two editors (mountHunkGap), one
+   icon stack per hunk, top-aligned with the hunk's first changed line. It
+   scrolls with the merge view because it lives inside .cm-mergeViewEditors. */
+.diff-hunk-gap {
+  position: relative;
+  min-width: 0;
+  border-right: 1px solid var(--border);
+  background: var(--code-gutter);
+}
+
+/* Three columns when the gap is present; the divider handle stays on the
+   left editor's edge (the gap's left side), clear of the 20px buttons. */
+/* The ratio applies to the width left after the gap, so 50/50 stays 50/50. */
+.diff-surface.is-split .cm-mergeViewEditors:has(> .diff-hunk-gap) {
+  grid-template-columns: calc((100% - var(--diff-hunk-gap-w)) * var(--diff-split-ratio, 0.5)) var(--diff-hunk-gap-w) minmax(0, 1fr);
+}
+
+.diff-surface.is-split:has(.diff-hunk-gap) .diff-split-handle {
+  left: calc((100% - var(--diff-hunk-gap-w)) * var(--diff-split-ratio, 0.5));
+}
+
+.diff-surface {
+  --diff-hunk-gap-w: 32px;
+}
+
+.diff-hunk-bar.is-compact {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 1px 0 0;
+  border: 0;
+  background: none;
+}
+
+.diff-hunk-bar.is-compact .diff-hunk-bar__item {
+  flex-direction: column;
+  gap: 1px;
+}
+
+.diff-hunk-bar.is-compact .diff-hunk-bar__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-3);
+}
+
+.diff-hunk-bar.is-compact .diff-hunk-bar__btn:hover:not(:disabled) {
+  background: var(--surface-2);
+  color: var(--git-added);
+}
+
+.diff-hunk-bar.is-compact .diff-hunk-bar__btn.is-danger:hover:not(:disabled) {
+  background: var(--diff-del-bg);
+  color: var(--git-deleted);
+}
+
+.diff-hunk-bar.is-compact .diff-hunk-bar__item[data-side="staged"] .diff-hunk-bar__btn {
+  color: var(--git-added);
+}
+
+.diff-hunk-bar__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.diff-hunk-bar__label {
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.diff-hunk-bar__item[data-side="staged"] .diff-hunk-bar__label {
+  color: var(--git-added);
+}
+
+.diff-hunk-bar__btn {
+  height: 20px;
+  padding: 0 7px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text-2);
+  font: inherit;
+  cursor: pointer;
+  transition: background var(--motion-fast) var(--ease), color var(--motion-fast) var(--ease);
+}
+
+.diff-hunk-bar__btn:hover:not(:disabled) {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.diff-hunk-bar__btn.is-danger:hover:not(:disabled) {
+  background: var(--diff-del-bg);
+  color: var(--git-deleted);
+}
+
+.diff-hunk-bar__btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.diff-hunk-bar__btn:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+/* Toolbar toggle (DiffWhitespaceToggle). */
+.diff-ws-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  color: var(--text-3);
+  font-size: var(--fs-12);
+  white-space: nowrap;
+  transition: background var(--motion-fast) var(--ease), color var(--motion-fast) var(--ease);
+}
+
+.diff-ws-toggle:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.diff-ws-toggle.is-on {
+  border-color: rgb(var(--accent-rgb) / 0.3);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
 .diff-surface .cm-mergeView {
   height: 100%;
   overflow: auto;

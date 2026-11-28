@@ -5,7 +5,9 @@ import type { UnlistenFn } from "@tauri-apps/api/event";
 import { RotateCw, TriangleAlert } from "lucide-react";
 import type { TerminalInfo } from "@/types";
 import { useT } from "@/i18n";
-import { useAppStore } from "@/store/appStore";
+import { rootsOf, useAppStore } from "@/store/appStore";
+import { extractTerminalFileLinks, isPathInsideRoots, resolveTerminalPath, stringIndexToCellColumn } from "./terminalLinks";
+import { revealTerminalMatch, searchTerminalBuffer } from "./terminalSearch";
 import { api, openExternal } from "@/lib/ipc";
 import { isTauri, platform } from "@/lib/platform";
 import { Button } from "@/ui/Button";
@@ -59,6 +61,7 @@ export function TerminalSessionView({
   const earlyExitsRef = useRef(new Map<string, number | null>());
   const lastSizeRef = useRef({ cols: 0, rows: 0 });
   const cwdRef = useRef<string | null>(cwd);
+  const infoRef = useRef<TerminalInfo | null>(null);
   const activeRef = useRef(active);
   const visibleRef = useRef(visible);
   const mountedRef = useRef(true);
@@ -138,6 +141,7 @@ export function TerminalSessionView({
         if (bytes) term.write(bytes);
       }
 
+      infoRef.current = created;
       setInfo(created);
       // A shell that dies at once can report its exit before terminal_create
       // resolves; without this the tab would claim a running shell forever.
@@ -264,6 +268,65 @@ export function TerminalSessionView({
             void openExternal(uri);
           }),
         );
+        disposables.push(
+          terminal.registerLinkProvider({
+            provideLinks(bufferLineNumber, callback) {
+              const line = terminal.buffer.active.getLine(bufferLineNumber - 1);
+              if (!line) {
+                callback(undefined);
+                return;
+              }
+              const text = line.translateToString(true);
+              const parsed = extractTerminalFileLinks(text);
+              if (parsed.length === 0) {
+                callback(undefined);
+                return;
+              }
+              const state = useAppStore.getState();
+              const ws = state.workspaces.find((w) => w.id === state.activeWorkspaceId) ?? null;
+              const roots = ws
+                ? ws.kind === "file"
+                  ? [ws.path]
+                  : rootsOf(ws).map((r) => r.path)
+                : [];
+              const liveCwd = infoRef.current?.cwd || cwdRef.current || ws?.path || "";
+              const links = parsed
+                .map((item) => {
+                  const targetPath = resolveTerminalPath(item.rawPath, liveCwd);
+                  if (!targetPath || (roots.length > 0 && !isPathInsideRoots(targetPath, roots))) {
+                    return null;
+                  }
+                  const startX = stringIndexToCellColumn(line, item.start);
+                  const endX = Math.max(startX, stringIndexToCellColumn(line, item.end) - 1);
+                  return {
+                    range: {
+                      start: { x: startX, y: bufferLineNumber },
+                      end: { x: endX, y: bufferLineNumber },
+                    },
+                    text: item.text,
+                    activate(event: MouseEvent) {
+                      event.preventDefault();
+                      void api
+                        .statPaths([targetPath])
+                        .then((stats) => {
+                          const stat = stats[0];
+                          if (stat) {
+                            useAppStore.getState().openFile(targetPath, {
+                              workspaceId: ws?.id,
+                              line: item.line,
+                              column: item.column,
+                            });
+                          }
+                        })
+                        .catch(() => undefined);
+                    },
+                  };
+                })
+                .filter((item): item is NonNullable<typeof item> => item !== null);
+              callback(links.length > 0 ? links : undefined);
+            },
+          }),
+        );
         terminal.open(host);
 
         // macOS: Lume global shortcuts and native copy/paste win over xterm.
@@ -370,6 +433,21 @@ export function TerminalSessionView({
       },
       clear: () => termRef.current?.clear(),
       focus: () => termRef.current?.focus(),
+      selection: () => termRef.current?.getSelection() ?? "",
+      search: (query, options) =>
+        termRef.current
+          ? searchTerminalBuffer(termRef.current, query, options)
+          : { matches: [], capped: false, invalid: false },
+      revealMatch: (match) => {
+        if (termRef.current) revealTerminalMatch(termRef.current, match);
+      },
+      clearSelection: () => termRef.current?.clearSelection(),
+      foreground: async () => {
+        const id = sessionRef.current;
+        if (!id) return { busy: false, name: null };
+        // Unknown counts as idle: a failed probe must not trap the user in a dialog.
+        return api.terminalForeground(id).catch(() => ({ busy: false, name: null }));
+      },
     });
     return () => registerHandle(sessionKey, null);
   }, [sessionKey, registerHandle, startSession]);

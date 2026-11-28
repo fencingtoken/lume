@@ -273,10 +273,18 @@ await step("group overflow menu lists add, reload and reveal; Escape and outside
   await page.locator('[data-workspace-menu="group"]').waitFor({ timeout: 5000 });
   await groupMenu();
   const labels = await menuLabels();
-  for (const expected of ["添加文件夹到工作区…", "重新加载工作区文件", "在访达中显示工作区文件", "关闭工作区"]) {
+  for (const expected of ["添加文件夹到工作区…", "重新加载工作区文件", "在访达中显示工作区文件", "从 Lume 移除"]) {
     if (!labels.some((label) => label.includes(expected))) {
       throw new Error("missing menu item " + expected + " in " + labels.join(" | "));
     }
+  }
+  // Folding the root sections has its own visible control in the header.
+  if (labels.some((label) => label.includes("折叠所有文件夹") || label.includes("展开所有文件夹"))) {
+    throw new Error("group menu duplicates the fold-roots control: " + labels.join(" | "));
+  }
+  // Adding a folder lives in this menu only, not as a header icon as well.
+  if ((await page.locator('.explorer-actions button[aria-label="添加文件夹到工作区…"]').count()) !== 0) {
+    throw new Error("header still duplicates add-folder");
   }
   await shot(page, { path: ".screenshots/workspace-manage-menu-ink.png" });
   await closeMenu();
@@ -286,13 +294,17 @@ await step("group overflow menu lists add, reload and reveal; Escape and outside
   await page.locator(".lm-menu").waitFor({ state: "detached", timeout: 3000 });
 });
 
-await step("root overflow menu exposes reveal, refresh and the dangerous remove action", async () => {
+await step("root overflow menu exposes reveal and the dangerous remove action only", async () => {
   await rootMenu(ATLAS);
   const labels = await menuLabels();
-  for (const expected of ["添加文件夹到工作区…", "重新加载工作区文件", "在访达中显示", "从工作区移除文件夹"]) {
+  for (const expected of ["在访达中显示", "从工作区移除此文件夹"]) {
     if (!labels.some((label) => label.includes(expected))) {
       throw new Error("missing root menu item " + expected + " in " + labels.join(" | "));
     }
+  }
+  // Group actions stay in the group menu.
+  if (labels.some((label) => label.includes("添加文件夹到工作区") || label.includes("重新加载工作区文件"))) {
+    throw new Error("root menu repeats group actions: " + labels.join(" | "));
   }
   const danger = page.locator(".lm-menu .lm-menu__item.is-danger");
   if ((await danger.count()) !== 1) throw new Error("remove root is not marked dangerous");
@@ -310,7 +322,7 @@ await step("removing a root confirms by name, keeps files on disk and closes onl
   }
   // Cancel first: nothing may change.
   await rootMenu(NOTES);
-  await clickMenu("从工作区移除文件夹");
+  await clickMenu("从工作区移除此文件夹");
   await page.locator(".lm-modal").waitFor({ timeout: 4000 });
   const modalText = await page.locator(".lm-modal").innerText();
   if (!modalText.includes("field-notes")) throw new Error("dialog does not name the root");
@@ -321,7 +333,7 @@ await step("removing a root confirms by name, keeps files on disk and closes onl
   if ((await rootSections()) !== 3) throw new Error("cancelled removal changed roots");
   // Confirm.
   await rootMenu(NOTES);
-  await clickMenu("从工作区移除文件夹");
+  await clickMenu("从工作区移除此文件夹");
   await confirmRemoveRoot({ expectName: "field-notes", expectText: "不会删除磁盘上的任何文件" });
   await waitManageToast("已从工作区移除「field-notes」");
   const sections = await rootSections();
@@ -399,7 +411,7 @@ await step("workspace menus render in the paper theme at 1440", async () => {
   await cycleThemeTo("paper");
   await rootMenu(ATLAS);
   const labels = await menuLabels();
-  if (!labels.some((label) => label.includes("从工作区移除文件夹"))) throw new Error("remove root missing in paper theme");
+  if (!labels.some((label) => label.includes("从工作区移除此文件夹"))) throw new Error("remove root missing in paper theme");
   await shot(page, { path: ".screenshots/workspace-manage-paper.png" });
   await closeMenu();
   await cycleThemeTo("ink");
@@ -528,17 +540,26 @@ await step("switcher exposes current-group actions and still closes on Escape or
 /* ------------------------------------------------------------------ */
 await step("the last root cannot be removed; closing the workspace returns to Welcome", async () => {
   await rootMenu(NOTES);
-  await clickMenu("从工作区移除文件夹");
+  await clickMenu("从工作区移除此文件夹");
   await confirmRemoveRoot({ expectName: "field-notes" });
   await waitManageToast("已从工作区移除「field-notes」");
   if ((await rootSections()) !== 1) throw new Error("expected a single remaining root");
   await rootMenu(ATLAS);
-  const removeItem = page.locator('.lm-menu .lm-menu__item', { hasText: "从工作区移除文件夹" }).first();
+  const removeItem = page.locator('.lm-menu .lm-menu__item', { hasText: "从工作区移除此文件夹" }).first();
   if (!(await removeItem.isDisabled())) throw new Error("last root was removable");
   await closeMenu();
   await shot(page, { path: ".screenshots/workspace-manage-last-root-ink.png" });
   await groupMenu();
-  await clickMenu("关闭工作区");
+  // Same wording and the same confirmation as the switcher's remove.
+  const confirmed = new Promise((resolve) => {
+    page.once("dialog", (dialog) => {
+      resolve(dialog.message());
+      void dialog.accept();
+    });
+  });
+  await clickMenu("从 Lume 移除");
+  const message = await confirmed;
+  if (!String(message).includes("磁盘上的文件不会被改动")) throw new Error("remove confirmation: " + message);
   await page.locator(".welcome-screen").waitFor({ timeout: 8000 });
   if ((await page.locator(".explorer-root").count()) !== 0) throw new Error("roots survived the workspace close");
   await openSwitcher();
@@ -559,7 +580,7 @@ if (results.some((result) => !result.ok) || errors.length > 0) harness.markFaile
 // tree, tabs, quick open, search, git sections, watchers, hydration and paper
 // theme. Screenshots land in .screenshots/multiroot-*.png.
 await harness.suite("multiroot", async () => {
-const { baseUrl, frames, getBrowser, quiet, shot, until, gotoApp, persisted } = harness;
+const { baseUrl, frames, getBrowser, quiet, shot, until, gotoApp, persisted, storeImport } = harness;
 const base = baseUrl;
 const GROUP = "lume";
 const ATLAS = "/Users/demo/atlas";
@@ -763,6 +784,44 @@ await step("quick open finds files from a non-first root and opens them in the g
   });
 });
 
+await step("the explorer filter covers every root, prefixes hits with the root and opens them", async () => {
+  await page.locator(".explorer--multiroot").waitFor({ timeout: 4000 });
+  await page.locator('.explorer--multiroot .explorer-actions button[aria-label="筛选文件"]').click();
+  const field = page.locator(".explorer-filterbar input");
+  await field.waitFor({ timeout: 4000 });
+  await field.fill("plan");
+  const hit = page.locator(".explorer-flat-row", { hasText: "plan.md" }).first();
+  await hit.waitFor({ timeout: 6000 });
+  const title = await hit.getAttribute("title");
+  if (!title?.startsWith("research/")) throw new Error("filter hit is not root-prefixed: " + title);
+  await field.press("Enter");
+  await until(async () => {
+    const active = await page.locator(".tabbar__tab.is-active").innerText();
+    if (!active.includes("plan.md")) throw new Error("filter did not open the hit: " + active);
+  });
+  await field.press("Escape");
+  await field.press("Escape");
+  await page.locator(".explorer-filterbar").waitFor({ state: "detached", timeout: 3000 });
+  if ((await page.locator(".explorer-root").count()) !== 3) throw new Error("roots did not come back after the filter");
+});
+
+await step("an unavailable root explains itself in place and comes back with Check again", async () => {
+  // Simulate an unplugged drive for one root; the mock can still open it.
+  await page.evaluate(
+    "(async () => { const { useAppStore } = await (" + storeImport + ");" +
+      " useAppStore.setState((s) => ({ workspaces: s.workspaces.map((w) => w.kind !== 'workspace' ? w : ({ ...w, available: false," +
+      " roots: w.roots.map((r) => r.path === " + JSON.stringify(NOTES) + " ? { ...r, available: false } : r) })) })); })()",
+  );
+  const missing = page.locator('[data-root-missing="' + NOTES + '"]');
+  await missing.waitFor({ timeout: 4000 });
+  const text = await missing.innerText();
+  if (text.includes("重启")) throw new Error("unavailable root still asks for a restart: " + text);
+  if (!text.includes("从工作区移除此文件夹") || !text.includes("重新检查")) throw new Error("root notice actions: " + text);
+  await missing.locator('[data-action="recheck"]').click();
+  await missing.waitFor({ state: "detached", timeout: 6000 });
+  await page.locator('.explorer-root[data-root="' + NOTES + '"] .explorer-row').first().waitFor({ timeout: 6000 });
+});
+
 /* ------------------------------------------------------------------ */
 /* 4. Search fans out across roots and labels the root                 */
 /* ------------------------------------------------------------------ */
@@ -780,7 +839,7 @@ await step("search merges results from every root with root badges", async () =>
     throw new Error("expected atlas + research hits, got: " + unique.join(","));
   }
   const scope = await page.locator(".search-scope").innerText();
-  if (!(scope.includes("全部根") || scope.includes("all roots")) || !scope.includes("3 个文件夹")) {
+  if (!(scope.includes("全部文件夹") || scope.includes("all folders")) || !scope.includes("3 个文件夹")) {
     throw new Error("search scope: " + scope);
   }
   await shot(page, { path: ".screenshots/multiroot-search-ink.png" });

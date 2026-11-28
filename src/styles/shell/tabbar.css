@@ -6,9 +6,12 @@
   height: var(--tabbar-h);
   flex: 0 0 auto;
   border-bottom: 1px solid var(--shell-divider);
-  background: rgb(var(--panel-rgb) / 0.5);
-  backdrop-filter: var(--material-blur);
-  -webkit-backdrop-filter: var(--material-blur);
+  /* Dark themes lower this so the tab bar stays a step below the lifted
+     sidebar card instead of matching it (see shellDepth.test.ts). */
+  background: rgb(var(--panel-rgb) / var(--tabbar-alpha, 0.5));
+  /* No backdrop blur: nothing scrolls under the tab bar, and the blur pulled
+     the viewer's top edge (the Markdown reading-progress line) up into the
+     strip as a coloured haze. */
   position: relative;
   z-index: 6;
 }

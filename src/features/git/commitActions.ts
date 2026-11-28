@@ -15,6 +15,13 @@ export function commitAuthorTime(commit: GitCommit, language: Language): string 
   return commit.email ? `${commit.author} <${commit.email}> · ${when}` : `${commit.author} · ${when}`;
 }
 
+/** The whole commit message: subject line, a blank line, then the body. */
+export function commitMessageText(commit: Pick<GitCommit, "summary" | "body">): string {
+  const summary = commit.summary.trim();
+  const body = (commit.body ?? "").replace(/^\s*\n/, "").trimEnd();
+  return body ? summary + "\n\n" + body : summary;
+}
+
 /**
  * Per-file reads run a few at a time: one IPC round trip per file made large
  * commits slow to copy, while unbounded fan-out would flood the backend pool.

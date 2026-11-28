@@ -20,6 +20,17 @@ touches (tab bar, viewer panes, outline, command palette, editor drafts).
        Terminal drawer (optional, bottom, resizable)
 ```
 
+**Surfaces.** The title bar, rail, status bar and the gaps between regions are
+the shell: one colour, no seams. The sidebar, the main area (tab bar + viewer),
+the outline and the terminal are rounded cards (`--card-radius`, 1 px
+`--shell-divider` edge) separated by a `--shell-gutter` (6 px) of shell. The
+sidebar resizer lives in that gutter and shows a short accent pill on hover.
+Depth order: light themes go shell < panel (sidebar, outline) < content, so the
+white/paper reading canvas is the brightest. Dark themes go shell < content <
+panel: elevated is lighter in the dark, so the sidebar and outline cards sit
+clearly above the editor and the near-black shell (as in JetBrains / VS Code
+dark UIs). Bounds live in `src/styles/shellDepth.test.ts`.
+
 The viewer area is the only region that can hold two documents at once. The
 sidebar, outline, terminal, title bar and status bar keep their existing
 behaviour; a split never duplicates them.

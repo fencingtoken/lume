@@ -74,6 +74,7 @@ export function Segmented<T extends string>({
             aria-selected={active}
             tabIndex={index === focusIndex ? 0 : -1}
             className={clsx("lm-segmented__item", active && "is-active")}
+            aria-label={typeof option.label === "string" ? option.label : undefined}
             onClick={() => onChange(option.value)}
             onKeyDown={(event) => onKeyDown(event, index)}
           >

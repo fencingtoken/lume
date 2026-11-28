@@ -1,4 +1,4 @@
-import { ExternalLink, FileText, Maximize2, Minus, Plus } from "lucide-react";
+import { ExternalLink, FileText, Maximize2, Minus, Plus, Search } from "lucide-react";
 import { useT } from "@/i18n";
 import { IconButton } from "@/ui/IconButton";
 import { LineIcon } from "@/ui/icon";
@@ -13,6 +13,8 @@ interface DocxToolbarProps {
   ready: boolean;
   onZoomIn: () => void;
   onZoomOut: () => void;
+  findOpen?: boolean;
+  onFind?: () => void;
   onFitWidth: () => void;
   onOpenExternal: () => void;
 }
@@ -31,6 +33,8 @@ export function DocxToolbar({
   ready,
   onZoomIn,
   onZoomOut,
+  findOpen,
+  onFind,
   onFitWidth,
   onOpenExternal,
 }: DocxToolbarProps) {
@@ -87,6 +91,16 @@ export function DocxToolbar({
             />
           </div>
 
+          {onFind ? (
+            <IconButton
+              icon={Search}
+              size="sm"
+              label={t("code.find")}
+              tip={t("code.find") + " · ⌘F"}
+              active={findOpen}
+              onClick={onFind}
+            />
+          ) : null}
           <span className="docx-sep" aria-hidden="true" />
         </>
       ) : null}

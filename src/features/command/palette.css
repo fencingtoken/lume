@@ -1,0 +1,18 @@
+/* Footer hints: key caps + verb, the same shape as the Quick Open footer. */
+.palette__hint {
+  gap: 14px;
+}
+
+.palette__hint-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+}
+
+.palette__hint-item .lm-kbd {
+  height: 16px;
+  min-width: 15px;
+  padding: 0 3px;
+  font-size: var(--fs-10);
+}

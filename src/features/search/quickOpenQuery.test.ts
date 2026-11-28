@@ -39,3 +39,8 @@ test("symbol score prefers prefixes, then substrings, then subsequences", () => 
   assert.equal(symbolScore("zz", "Serve"), null);
   assert.equal(symbolScore("", "Serve"), 0);
 });
+
+test("# asks for a workspace symbol or heading", () => {
+  assert.deepEqual(parseQuickQuery("#"), { kind: "workspaceSymbol", query: "" });
+  assert.deepEqual(parseQuickQuery("# DiffSurface "), { kind: "workspaceSymbol", query: "DiffSurface" });
+});

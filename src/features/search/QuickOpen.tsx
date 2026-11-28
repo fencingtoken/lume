@@ -20,6 +20,7 @@ import { prefetchFile } from "@/lib/filePrefetch";
 import { codeCursorOf, recordJumpOrigin } from "@/features/navigation/navigation";
 import { scrollToHeading, useOutlineStore } from "@/features/viewer/markdown/outlineStore";
 import { parseQuickQuery, symbolScore } from "./quickOpenQuery";
+import { buildWorkspaceSymbolRegex, parseWorkspaceSymbolHit, type WorkspaceSymbolEntry } from "./workspaceSymbols";
 import { Button } from "@/ui/Button";
 import { EmptyState } from "@/ui/EmptyState";
 import { Kbd } from "@/ui/Kbd";
@@ -398,7 +399,66 @@ export function QuickOpen() {
 
   const parsed = useMemo(() => parseQuickQuery(deferredQuery), [deferredQuery]);
   const trimmedQuery = parsed.kind === "file" ? parsed.query : "";
-  const locationMode = parsed.kind !== "file";
+  const workspaceSymbolMode = parsed.kind === "workspaceSymbol";
+  const locationMode = parsed.kind === "line" || parsed.kind === "symbol";
+
+  const [wsSymbols, setWsSymbols] = useState<WorkspaceSymbolEntry[]>([]);
+  const [wsSymbolsLoading, setWsSymbolsLoading] = useState(false);
+
+  useEffect(() => {
+    if (!open || parsed.kind !== "workspaceSymbol" || !workspace) {
+      setWsSymbols([]);
+      setWsSymbolsLoading(false);
+      return;
+    }
+    const q = parsed.query.trim();
+    if (!q) {
+      setWsSymbols([]);
+      setWsSymbolsLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setWsSymbolsLoading(true);
+    const timer = window.setTimeout(() => {
+      const pattern = buildWorkspaceSymbolRegex(q);
+      const group = workspace.kind === "workspace";
+      void Promise.all(
+        roots.map((root) =>
+          api
+            .searchText({
+              workspacePath: root.path,
+              query: pattern,
+              regex: true,
+              caseSensitive: false,
+              wholeWord: false,
+              ignore,
+              maxResults: 160,
+            })
+            .then(
+              (res) => ({ root, hits: res.hits }),
+              () => ({ root, hits: [] }),
+            ),
+        ),
+      ).then((batches) => {
+        if (cancelled) return;
+        const entries: WorkspaceSymbolEntry[] = [];
+        for (const batch of batches) {
+          const prefix = group ? batch.root.name + "/" : "";
+          for (const hit of batch.hits) {
+            const entry = parseWorkspaceSymbolHit(hit, q, workspace.id, prefix);
+            if (entry) entries.push(entry);
+          }
+        }
+        entries.sort((a, b) => b.score - a.score || a.relPath.localeCompare(b.relPath) || a.line - b.line);
+        setWsSymbols(entries.slice(0, MAX_SYMBOL_RESULTS));
+        setWsSymbolsLoading(false);
+      });
+    }, 90);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [open, parsed, workspace, roots, ignoreKey]);
 
   // The file ":line" and "@symbol" act on: the focused pane's file tab.
   const currentTab = useAppStore((state) => {
@@ -489,7 +549,7 @@ export function QuickOpen() {
     });
   }, [sections]);
 
-  const itemCount = locationMode ? locations.length : flat.length;
+  const itemCount = workspaceSymbolMode ? wsSymbols.length : locationMode ? locations.length : flat.length;
   useEffect(() => {
     if (itemCount === 0) {
       if (activeIndex !== 0) setActiveIndex(0);
@@ -509,7 +569,7 @@ export function QuickOpen() {
   const highlightRef = useSlidingHighlight(
     listRef,
     open && itemCount > 0 ? '[data-quick-index="' + activeIndex + '"]' : null,
-    locationMode ? locations : flat,
+    workspaceSymbolMode ? wsSymbols : locationMode ? locations : flat,
   );
 
   // Preview the highlighted entry: a file is read ahead so Enter opens it
@@ -531,7 +591,7 @@ export function QuickOpen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
   const activeLocation = locationMode ? locations[activeIndex] : undefined;
-  const activeFile = locationMode ? undefined : flat[activeIndex];
+  const activeFile = locationMode || workspaceSymbolMode ? undefined : flat[activeIndex];
   useEffect(() => {
     if (!open || !activeFile) return;
     const timer = window.setTimeout(() => void prefetchFile(activeFile.path).catch(() => undefined), 60);
@@ -580,6 +640,17 @@ export function QuickOpen() {
     close();
   };
 
+  const openWorkspaceSymbol = (entry: WorkspaceSymbolEntry, preview: boolean) => {
+    const store = useAppStore.getState();
+    store.openFile(entry.path, {
+      preview,
+      workspaceId: entry.workspaceId,
+      line: entry.line,
+      column: entry.column,
+    });
+    store.setQuickOpenOpen(false);
+  };
+
   const openEntry = (entry: QuickEntry, preview: boolean) => {
     const store = useAppStore.getState();
     // The explicit workspace id keeps multi-root hits in the group's unified
@@ -616,6 +687,16 @@ export function QuickOpen() {
       if (itemCount) setActiveIndex(itemCount - 1);
       return;
     }
+    if (workspaceSymbolMode) {
+      if (event.key === "Enter" || event.key === "Tab") {
+        const entry = wsSymbols[activeIndex] ?? wsSymbols[0];
+        if (entry) {
+          event.preventDefault();
+          openWorkspaceSymbol(entry, event.key === "Tab");
+        }
+      }
+      return;
+    }
     if (locationMode) {
       if (event.key === "Enter") {
         event.preventDefault();
@@ -644,7 +725,42 @@ export function QuickOpen() {
   if (!open) return null;
 
   let body: ReactNode;
-  if (locationMode) {
+  if (workspaceSymbolMode) {
+    const hasQuery = parsed.kind === "workspaceSymbol" && parsed.query.length > 0;
+    body = !hasQuery ? (
+      <EmptyState compact icon={Hash} title={t("search.quickWorkspaceSymbolHint")} />
+    ) : wsSymbolsLoading && wsSymbols.length === 0 ? (
+      <div className="quickopen-status" role="status" aria-live="polite">
+        <Spinner size={15} />
+        <span>{t("search.searching")}</span>
+      </div>
+    ) : wsSymbols.length === 0 ? (
+      <EmptyState compact icon={Hash} title={t("search.quickWorkspaceNoSymbols")} />
+    ) : (
+      <section className="quickopen-section">
+        {wsSymbols.map((entry, index) => (
+          <button
+            key={entry.key}
+            id={"quickopen-option-" + index}
+            type="button"
+            role="option"
+            aria-selected={index === activeIndex}
+            data-quick-index={index}
+            data-quick-ws-symbol={entry.name}
+            className={clsx("quickopen-item", "quickopen-item--location", index === activeIndex && "is-active")}
+            onMouseMove={() => setActiveIndex(index)}
+            onClick={() => openWorkspaceSymbol(entry, false)}
+          >
+            <LineIcon icon={Hash} size={14} className="quickopen-item-icon" />
+            <span className="quickopen-item-name">{entry.name}</span>
+            <span className="quickopen-item-dir">
+              {entry.kindLabel + " · " + entry.relPath + ":" + entry.line}
+            </span>
+          </button>
+        ))}
+      </section>
+    );
+  } else if (locationMode) {
     const symbolMode = parsed.kind === "symbol";
     body =
       locations.length === 0 ? (
@@ -737,7 +853,7 @@ export function QuickOpen() {
         compact
         icon={FileSearch}
         title={t("search.noFiles")}
-        description={trimmedQuery ? t("search.noResultsHint") : t("search.noQueryHint")}
+        description={trimmedQuery ? t("search.quickNoFilesHint") : t("search.quickIntroHint")}
       />
     );
   } else {

@@ -8,6 +8,8 @@ import type { OpenFileOptions } from "@/store/types";
 import { type PathOwner, resolvePathOwner, rootPathForFile } from "@/store/workspaceRoots";
 import { api } from "@/lib/ipc";
 import { isTauri } from "@/lib/platform";
+import { type RangeInput, rangeTarget } from "@/lib/gitRange";
+import { translate } from "@/i18n";
 import {
   type ClosedTab,
   closedTabOf,
@@ -46,6 +48,12 @@ export interface TabsSlice {
   clearCompareSelection: (workspaceId?: string) => void;
   /** Open (or focus) a read-only two-file comparison tab. */
   openFileCompare: (left: CompareFileRef, right: CompareFileRef, workspaceId?: string) => void;
+  /**
+   * Open (or focus) a branch / commit range comparison of one git root:
+   * "what head changed relative to base". head may be GIT_WORKTREE_REV.
+   */
+  openRangeCompare: (input: RangeInput & { workspaceId?: string }) => void;
+  openWorktreeStory: (rootPath: string, workspaceId?: string) => void;
   closeTab: (id: string) => Promise<void>;
   closeOtherTabs: (id: string) => Promise<void>;
   closeAllTabs: () => Promise<void>;
@@ -307,6 +315,58 @@ export const createTabsSlice: StateCreator<AppState, [], [], TabsSlice> = (set, 
     if (!current) return;
     if (workspaceId && current.workspaceId !== workspaceId) return;
     set({ compareSelection: null });
+  },
+
+  openWorktreeStory(rootPath, workspaceId) {
+    const state = get();
+    const workspace =
+      (workspaceId ? state.workspaces.find((item) => item.id === workspaceId) : null) ??
+      state.workspaces.find((item) => item.id === state.activeWorkspaceId);
+    if (!workspace || !rootPath) return;
+    const target: TabTarget = { kind: "git-story", rootPath };
+    const id = tabIdFor(target);
+    if (state.tabs.some((tab) => tab.id === id)) {
+      set((s) => ({
+        activeTabId: id,
+        activeTabByWorkspace: { ...s.activeTabByWorkspace, [workspace.id]: id },
+        welcomeOpen: false,
+      }));
+      return;
+    }
+    const tab = buildTab(workspace.id, target, false);
+    set((s) => ({
+      tabs: [...s.tabs, tab],
+      activeTabId: tab.id,
+      activeTabByWorkspace: { ...s.activeTabByWorkspace, [workspace.id]: tab.id },
+      welcomeOpen: false,
+    }));
+    schedulePersist();
+  },
+
+  openRangeCompare(input) {
+    const state = get();
+    const workspace =
+      (input.workspaceId ? state.workspaces.find((item) => item.id === input.workspaceId) : null) ??
+      state.workspaces.find((item) => item.id === state.activeWorkspaceId);
+    if (!workspace || !input.rootPath || !input.base || !input.head || input.base === input.head) return;
+    const target = rangeTarget(input, translate(state.settings.language, "git.range.worktree"));
+    const id = tabIdFor(target);
+    if (state.tabs.some((tab) => tab.id === id)) {
+      set((s) => ({
+        activeTabId: id,
+        activeTabByWorkspace: { ...s.activeTabByWorkspace, [workspace.id]: id },
+        welcomeOpen: false,
+      }));
+      return;
+    }
+    const tab = buildTab(workspace.id, target, false);
+    set((s) => ({
+      tabs: [...s.tabs, tab],
+      activeTabId: tab.id,
+      activeTabByWorkspace: { ...s.activeTabByWorkspace, [workspace.id]: tab.id },
+      welcomeOpen: false,
+    }));
+    schedulePersist();
   },
 
   openFileCompare(left, right, workspaceId) {

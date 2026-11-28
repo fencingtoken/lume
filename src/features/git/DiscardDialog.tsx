@@ -1,4 +1,4 @@
-import { AlertTriangle } from "lucide-react";
+import { AlertTriangle, CircleAlert } from "lucide-react";
 import { useT } from "@/i18n";
 import { Button } from "@/ui/Button";
 import { Modal } from "@/ui/Modal";
@@ -15,16 +15,18 @@ export interface DiscardRequest {
 interface DiscardDialogProps {
   request: DiscardRequest | null;
   busy: boolean;
+  /** Failure of the last confirm; the dialog stays open and shows it. */
+  error?: string | null;
   onCancel: () => void;
   onConfirm: () => void;
 }
 
 /**
- * Confirmation for destructive git actions. Tracked changes are restored from
- * the index; untracked files are permanently deleted. Both are explicit and
- * cannot be undone, so the dialog names the counts instead of a generic prompt.
+ * Confirmation for destructive git actions. Tracked files lose their unstaged
+ * edits (restored from the index, not recoverable); untracked files go to the
+ * system Trash. The dialog names the counts instead of a generic prompt.
  */
-export function DiscardDialog({ request, busy, onCancel, onConfirm }: DiscardDialogProps) {
+export function DiscardDialog({ request, busy, error, onCancel, onConfirm }: DiscardDialogProps) {
   const t = useT();
   const untrackedOnly = Boolean(request && request.trackedCount === 0 && request.untrackedCount > 0);
   const title = untrackedOnly ? t("git.deleteTitle") : t("git.discardTitle");
@@ -71,7 +73,14 @@ export function DiscardDialog({ request, busy, onCancel, onConfirm }: DiscardDia
                 : t("git.discardUntrackedBody", { n: request.untrackedCount })}
             </p>
           ) : null}
-          <p className="git-discard-dialog__warning">{t("git.discardWarning")}</p>
+          {request.trackedCount > 0 ? (
+            <p className="git-discard-dialog__warning">{t("git.discardWarning")}</p>
+          ) : null}
+          {error ? (
+            <p className="git-discard-dialog__warning" role="alert" data-discard-error>
+              <LineIcon icon={CircleAlert} size={12} aria-hidden="true" /> {error}
+            </p>
+          ) : null}
         </div>
       ) : null}
     </Modal>

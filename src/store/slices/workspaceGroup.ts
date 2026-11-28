@@ -22,6 +22,7 @@ import {
   rootFromInfo,
   rootsOf,
 } from "@/store/workspaceRoots";
+import { recheckWorkspace as recheckRoots } from "@/store/workspaceRecheck";
 import {
   closeTabsUnderRoots,
   defaultWorkspaceSavePath,
@@ -55,6 +56,13 @@ export interface WorkspaceGroupSlice {
   removeRootFromWorkspace: (workspaceId: string, rootId: string) => Promise<void>;
   /** Re-read the `.code-workspace` file and apply added / removed folders. */
   reloadWorkspaceSpec: (workspaceId: string) => Promise<void>;
+  /**
+   * "Check again" for an unavailable folder, file or root: re-register every
+   * root and mark each by the answer. Restored roots get their watcher (derived
+   * from the workspace list), tree and git status back. Null when the workspace
+   * is gone.
+   */
+  recheckWorkspace: (workspaceId: string) => Promise<{ restored: number; failed: number } | null>;
   dismissWorkspaceManage: () => void;
 }
 
@@ -555,6 +563,24 @@ export const createWorkspaceGroupSlice: StateCreator<AppState, [], [], Workspace
         };
       });
     }
+  },
+
+  async recheckWorkspace(workspaceId) {
+    const workspace = get().workspaces.find((item) => item.id === workspaceId);
+    if (!workspace) return null;
+    const result = await recheckRoots(workspace, (path) => api.workspaceOpen(path));
+    if (result.restored === 0) return { restored: 0, failed: result.failed };
+    set((state) => {
+      if (!state.workspaces.some((item) => item.id === workspaceId)) return {};
+      return {
+        workspaces: state.workspaces.map((item) => (item.id === workspaceId ? result.workspace : item)),
+        // Open tabs and trees under the restored roots read their files again.
+        ...bumpWorkspaceRevision(state, workspaceId),
+      };
+    });
+    if (result.workspace.isGit) void get().refreshGit(workspaceId);
+    schedulePersist();
+    return { restored: result.restored, failed: result.failed };
   },
 
   dismissWorkspaceManage() {

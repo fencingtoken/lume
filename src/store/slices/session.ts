@@ -26,6 +26,7 @@ import {
 import { syncOutsideGrants } from "@/store/dropOpen";
 import { buildTab } from "@/store/tabHelpers";
 import { pathKey, rootFromInfo } from "@/store/workspaceRoots";
+import { serializeReview } from "@/store/slices/review";
 import { specDisplayName } from "@/store/workspaceScopes";
 
 export interface SessionSlice {
@@ -288,6 +289,8 @@ export const createSessionSlice: StateCreator<AppState, [], [], SessionSlice> = 
         hydrated: true,
         welcomeOpen: workspaces.length === 0 || !hasSessionWorkspace,
       });
+      // Review marks: a malformed blob is dropped inside hydrateReview.
+      get().hydrateReview(session.reviewed);
       persistState.sessionLoaded = true;
 
       window.addEventListener("beforeunload", () => {
@@ -354,6 +357,7 @@ export const createSessionSlice: StateCreator<AppState, [], [], SessionSlice> = 
       blameOpen: state.blameOpen,
       // Always present: an empty array is what erases a draft after save/close.
       drafts: drafts?.drafts ?? [],
+      reviewed: serializeReview(state.reviewMarks),
     };
     if (drafts && drafts.skippedSize > 0) {
       publishDraftNotice({ kind: "size", count: drafts.skippedSize, limit: DRAFT_MAX_BYTES });

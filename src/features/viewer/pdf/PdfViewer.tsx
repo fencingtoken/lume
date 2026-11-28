@@ -12,6 +12,10 @@ import { useBinaryFile } from "../shared/useBinaryFile";
 import { PdfPage } from "./PdfPage";
 import type { PdfSource } from "./pdfSource";
 import { PdfToolbar } from "./PdfToolbar";
+import { usePdfFind } from "./usePdfFind";
+import { usePdfOutline } from "./usePdfOutline";
+import { FloatingFindCard } from "@/ui/FloatingFindCard";
+import { useViewerFindTrigger } from "../shared/useViewerFindTrigger";
 import { usePdfDocument } from "./usePdfDocument";
 import "../shared/office.css";
 import "./pdf.css";
@@ -103,6 +107,7 @@ export function PdfViewer({ tab }: ViewerProps) {
   }, [path, bytes, attempt]);
   const { state: load, submitPassword } = usePdfDocument(source);
 
+  const rootRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const pageNodes = useRef(new Map<number, HTMLDivElement>());
   const [stageSize, setStageSize] = useState({ width: 0, height: 0 });
@@ -113,6 +118,8 @@ export function PdfViewer({ tab }: ViewerProps) {
   const ready = load.kind === "ready";
   // Pages mount only once the stage has a width to fit them to.
   const showPages = ready && stageSize.width > 0;
+  const pdfFind = usePdfFind(load.kind === "ready" ? load.doc : null, stageRef, pageNodes);
+  useViewerFindTrigger(rootRef, pdfFind.openFind, showPages);
   const totalPages = ready ? load.numPages : 0;
   const baseWidth = ready ? load.baseWidth : 0;
   const baseHeight = ready ? load.baseHeight : 0;
@@ -168,6 +175,8 @@ export function PdfViewer({ tab }: ViewerProps) {
     },
     [totalPages],
   );
+
+  usePdfOutline(tab.id, load.kind === "ready" ? load.doc : null, currentPage, goToPage);
 
   const zoomIn = useCallback(() => {
     setZoomMode("custom");
@@ -330,6 +339,7 @@ export function PdfViewer({ tab }: ViewerProps) {
               estimateWidth={baseWidth * scale}
               estimateHeight={baseHeight * scale}
               eagerMeasure={load.numPages <= 100}
+              highlights={pdfFind.byPage.get(pageNumber)}
               registerNode={registerNode}
             />
           );
@@ -346,7 +356,7 @@ export function PdfViewer({ tab }: ViewerProps) {
   }
 
   return (
-    <div className="office-root pdf-root">
+    <div ref={rootRef} className="office-root pdf-root" style={{ position: "relative" }}>
       <PdfToolbar
         title={tab.title}
         meta={meta}
@@ -361,9 +371,27 @@ export function PdfViewer({ tab }: ViewerProps) {
         onZoomIn={zoomIn}
         onZoomOut={zoomOut}
         onFitWidth={fitWidth}
+        findOpen={pdfFind.open}
+        onFind={pdfFind.openFind}
         onActualSize={actualSize}
         onOpenExternal={openDefaultApp}
       />
+      {pdfFind.open ? (
+        <FloatingFindCard
+          query={pdfFind.query}
+          options={pdfFind.options}
+          current={pdfFind.current}
+          total={pdfFind.total}
+          capped={pdfFind.capped}
+          invalid={pdfFind.invalid}
+          focusToken={pdfFind.focusToken}
+          onQueryChange={pdfFind.setQuery}
+          onOptionsChange={pdfFind.setOptions}
+          onNext={pdfFind.nextMatch}
+          onPrev={pdfFind.prevMatch}
+          onClose={pdfFind.closeFind}
+        />
+      ) : null}
 
       <div
         ref={stageRef}

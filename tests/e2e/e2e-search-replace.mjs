@@ -1,6 +1,7 @@
 // Workspace search & replace (task-42) — browser mock coverage.
 //
-// Covers: replace input + count/disabled states, Replace current (one exact
+// Covers: the folded replace row (toggle, ⌘⌥F, Esc folds back, one match
+// count), replace input + disabled states, Replace current (one exact
 // match), Replace All (every occurrence on matched lines), regex capture-group
 // expansion, case-sensitive and whole-word options, dirty-tab confirmation and
 // skip, mtime CONFLICT abort, no-results state, fixture restore, 980 px linen
@@ -89,9 +90,17 @@ async function savedContent(path) {
   }, path);
 }
 
+// The replace row is folded by default; the toggle unfolds it.
+async function openReplace() {
+  if ((await page.locator(".search-replace").count()) === 0) {
+    await page.locator(".search-replace-toggle").click();
+  }
+  await page.locator(".search-replace-input input").waitFor({ timeout: 5000 });
+}
+
 async function replaceWith(value) {
+  await openReplace();
   const input = page.locator(".search-replace-input input");
-  await input.waitFor({ timeout: 5000 });
   await input.fill(value);
   await frames(page);
 }
@@ -135,13 +144,44 @@ function assert(condition, message) {
 /* ------------------------------------------------------------------ */
 /* 1. Literal replace current touches exactly one match               */
 /* ------------------------------------------------------------------ */
+await step("replace row starts folded and opens from the toggle or ⌘⌥F", async () => {
+  await open("/?scene=search&theme=ink&lang=en");
+  await setQuery("reading");
+  await setInclude("examples/compare-left.txt");
+  await waitHits(3);
+  assert((await page.locator(".search-replace").count()) === 0, "replace row is open before it was asked for");
+  assert(
+    (await page.locator(".search-replace-toggle").getAttribute("aria-expanded")) === "false",
+    "toggle does not report the folded row",
+  );
+  // ⌘↵ in the search field must not replace anything while the row is folded.
+  await page.locator(".search-input input").press("Meta+Enter");
+  assert((await page.locator(".search-confirm").count()) === 0, "⌘↵ started Replace All with the row folded");
+  await page.locator(".search-input input").press("Meta+Alt+KeyF");
+  await page.locator(".search-replace-input input").waitFor();
+  await until(async () =>
+    assert(
+      await page.locator(".search-replace-input input").evaluate((element) => element === document.activeElement),
+      "⌘⌥F did not focus the replace field",
+    ),
+  );
+  // Esc on the empty field folds the row and returns to the query.
+  await page.keyboard.press("Escape");
+  await page.locator(".search-replace").waitFor({ state: "detached" });
+  await page.locator(".search-replace-toggle").click();
+  await page.locator(".search-replace-input input").waitFor();
+  // One count only: the summary row; the replace row adds none.
+  const summary = await page.locator(".search-summary-count").innerText();
+  assert(summary.includes("3 results"), "summary count missing: " + summary);
+  const slot = await page.locator("[data-testid=search-replace-count]").innerText();
+  assert(slot.trim() === "", "replace row repeats the count: " + slot);
+});
+
 await step("replace current swaps one match and refreshes results", async () => {
   await open("/?scene=search&theme=ink&lang=en");
   await setQuery("reading");
   await setInclude("examples/compare-left.txt");
   await waitHits(3);
-  const count = await page.locator("[data-testid=search-replace-count]").innerText();
-  assert(count.includes("Matches: 3"), "count label missing: " + count);
   await replaceWith("browsing");
   await shot(page, { path: ".screenshots/search-replace-ink.png" });
   await replaceCurrent();
@@ -259,6 +299,9 @@ await step("whole-word option narrows results and disables replace", async () =>
   await until(async () => {
     assert((await page.locator(".search-hit").count()) === 0, "whole word did not narrow results");
   });
+  // The empty state names the cause and offers the way back.
+  await page.locator(".lm-empty").getByRole("button", { name: "Reset options" }).waitFor();
+  await openReplace();
   assert(
     await page.locator(".search-replace-all").isDisabled(),
     "Replace All stayed enabled with no whole-word results",
@@ -328,8 +371,9 @@ await step("no results leaves replace visible but disabled", async () => {
   await open("/?scene=search&theme=ink&lang=en");
   await setQuery("zzzz-no-such-token");
   await page.locator(".lm-empty__title").first().waitFor({ timeout: 6000 });
-  const count = await page.locator("[data-testid=search-replace-count]").innerText();
-  assert(count.trim() === "No results", "unexpected count label: " + count);
+  const title = await page.locator(".lm-empty__title").first().innerText();
+  assert(title.trim() === "No results", "unexpected empty title: " + title);
+  await openReplace();
   assert(await page.locator(".search-replace-current").isDisabled(), "Replace enabled with no results");
   assert(await page.locator(".search-replace-all").isDisabled(), "Replace All enabled with no results");
 });
@@ -345,8 +389,8 @@ await step("replace row fits the narrow linen sidebar", async () => {
   await replaceWith("浏览");
   const overflow = await page.locator(".search-replace").evaluate((element) => element.scrollWidth - element.clientWidth);
   assert(overflow <= 1, "replace row overflows horizontally by " + overflow + "px");
-  const count = await page.locator("[data-testid=search-replace-count]").innerText();
-  assert(count.includes("匹配 3"), "count label missing in zh: " + count);
+  const count = await page.locator(".search-summary-count").innerText();
+  assert(count.includes("3 个结果"), "summary count missing in zh: " + count);
   const all = page.locator(".search-replace-all");
   const box = await all.boundingBox();
   assert(box !== null && box.x + box.width <= 980, "Replace All is clipped at 980px");

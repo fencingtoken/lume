@@ -5,6 +5,7 @@ import { baseName, dirName, relativePath } from "@/lib/path";
 import type { AppState } from "@/store/appState";
 import { appStore } from "@/store/storeAccess";
 import { isSameOrInside, rootPathForFile } from "@/store/workspaceRoots";
+import { rangeTabId, rangeTitle } from "@/lib/gitRange";
 
 export function tabIdFor(target: TabTarget): string {
   if (target.kind === "file") return "file:" + target.path;
@@ -18,6 +19,8 @@ export function tabIdFor(target: TabTarget): string {
     return "file-diff:" + target.left.path + "\u0000" + target.right.path;
   }
   if (target.kind === "file-rev") return "file-rev:" + target.rev + ":" + target.rootPath + "/" + target.relPath;
+  if (target.kind === "git-range") return rangeTabId(target);
+  if (target.kind === "git-story") return "git-story:" + target.rootPath;
   return "diff:" + (target.commitId ?? "wt") + ":" + target.path;
 }
 
@@ -90,6 +93,29 @@ export function revisionTitle(target: Extract<TabTarget, { kind: "file-rev" }>):
 }
 
 export function buildTab(workspaceId: string, target: TabTarget, preview: boolean): Tab {
+  if (target.kind === "git-story") {
+    const lang = appStore().getState().settings.language;
+    return {
+      id: tabIdFor(target),
+      workspaceId,
+      target,
+      title: translate(lang, "git.story.title"),
+      subtitle: baseName(target.rootPath),
+      preview,
+      revealToken: 0,
+    };
+  }
+  if (target.kind === "git-range") {
+    return {
+      id: tabIdFor(target),
+      workspaceId,
+      target,
+      title: rangeTitle(target),
+      subtitle: "Compare",
+      preview,
+      revealToken: 0,
+    };
+  }
   if (target.kind === "file-rev") {
     const dir = dirName(target.relPath);
     return {

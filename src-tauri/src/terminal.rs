@@ -784,6 +784,88 @@ pub fn terminal_close(state: State<'_, TerminalState>, id: String) -> Result<(),
     Ok(())
 }
 
+/// Whether a program other than the shell owns the terminal right now, so the
+/// renderer can confirm before closing a session that is running something
+/// (a dev server, a build). An idle prompt closes without asking.
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalForeground {
+    pub busy: bool,
+    /// The foreground program's name when it can be read.
+    pub name: Option<String>,
+}
+
+impl TerminalForeground {
+    const IDLE: TerminalForeground = TerminalForeground {
+        busy: false,
+        name: None,
+    };
+}
+
+/// The PTY's foreground process group (tcgetpgrp) against the shell's own
+/// group: the shell leads its session, so any other foreground group is a job
+/// the shell started. Shells without job control keep jobs in their own group
+/// and always read as idle.
+#[cfg(unix)]
+fn foreground_of(master: &dyn MasterPty, shell: Option<u32>) -> TerminalForeground {
+    let Some(group) = master.process_group_leader() else {
+        return TerminalForeground::IDLE;
+    };
+    let shell = shell.and_then(|pid| libc::pid_t::try_from(pid).ok()).unwrap_or(0);
+    if group <= 1 || group == shell {
+        return TerminalForeground::IDLE;
+    }
+    TerminalForeground {
+        busy: true,
+        name: process_name(group),
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn process_name(pid: libc::pid_t) -> Option<String> {
+    let mut buffer = [0u8; 256];
+    // SAFETY: proc_name writes at most buffer.len() bytes into the buffer.
+    let written = unsafe {
+        libc::proc_name(pid, buffer.as_mut_ptr().cast(), buffer.len() as u32)
+    };
+    if written <= 0 {
+        return None;
+    }
+    let name = String::from_utf8_lossy(&buffer[..written as usize]).trim().to_string();
+    (!name.is_empty()).then_some(name)
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn process_name(pid: libc::pid_t) -> Option<String> {
+    let name = std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
+    let name = name.trim().to_string();
+    (!name.is_empty()).then_some(name)
+}
+
+#[tauri::command]
+pub fn terminal_foreground(
+    state: State<'_, TerminalState>,
+    id: String,
+) -> Result<TerminalForeground, String> {
+    let sessions = state
+        .0
+        .lock()
+        .map_err(|_| "Terminal state is unavailable".to_string())?;
+    // A session that already ended has nothing left to interrupt.
+    let Some(session) = sessions.get(&id) else {
+        return Ok(TerminalForeground::IDLE);
+    };
+    #[cfg(unix)]
+    {
+        Ok(foreground_of(session.master.as_ref(), session.pid))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = session;
+        Ok(TerminalForeground::IDLE)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -894,6 +976,47 @@ mod tests {
             0,
             "second shell exited with {second_status}"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn foreground_reports_a_running_job_and_an_idle_prompt() {
+        let cwd = std::env::temp_dir();
+        let mut process = spawn_pty(Path::new("/bin/sh"), &["-i"], &cwd, 80, 24)
+            .expect("spawn an interactive shell");
+        let shell = process.child.process_id();
+        // The job's group appears at fork, before it execs: on macOS also wait
+        // for the name to become the program's.
+        let wait_for = |want_busy: bool, process: &PtyProcess| {
+            let started = Instant::now();
+            loop {
+                let state = foreground_of(process.master.as_ref(), shell);
+                let named = !want_busy || !cfg!(target_os = "macos") || state.name.as_deref() == Some("sleep");
+                if state.busy == want_busy && named {
+                    return state;
+                }
+                assert!(
+                    started.elapsed() < Duration::from_secs(10),
+                    "foreground never became busy={want_busy}, last {state:?}"
+                );
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+
+        assert_eq!(wait_for(false, &process), TerminalForeground::IDLE);
+        send(&mut process, "sleep 30\n");
+        let busy = wait_for(true, &process);
+        #[cfg(target_os = "macos")]
+        assert_eq!(busy.name.as_deref(), Some("sleep"), "got {busy:?}");
+        #[cfg(not(target_os = "macos"))]
+        let _ = busy;
+
+        // Ctrl-C ends the job; the prompt is idle again.
+        send(&mut process, "\u{3}");
+        wait_for(false, &process);
+        send(&mut process, "exit\n");
+        let _ = drain_output(&mut process.reader);
+        let _ = process.child.wait();
     }
 
     #[test]

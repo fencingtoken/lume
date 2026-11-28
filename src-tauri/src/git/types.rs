@@ -127,6 +127,10 @@ pub struct GitDiff {
     pub modified: String,
     pub binary: bool,
     pub status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub original_image: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub modified_image: Option<String>,
 }
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]

@@ -103,6 +103,30 @@ export function useGlobalShortcuts(): void {
         return;
       }
 
+      // ⌥] / ⌥[: next / previous changed file not viewed yet; ⌥⇧]: mark the
+      // focused diff viewed and open the next one; ⌥V: toggle viewed. Matched
+      // by physical key (Option changes the typed character on macOS). Text
+      // fields keep the keys, except the read-only diff editors.
+      const reviewKey =
+        event.altKey && !event.metaKey && !event.ctrlKey && !mod
+          ? event.code === "BracketRight" || event.code === "BracketLeft" || (event.code === "KeyV" && !event.shiftKey)
+          : false;
+      if (
+        reviewKey &&
+        (!isTypingTarget(event.target) ||
+          (event.target instanceof HTMLElement && event.target.closest(".diff-root") !== null))
+      ) {
+        event.preventDefault();
+        if (event.code === "KeyV") {
+          void state.toggleFocusedReviewed();
+        } else if (event.shiftKey && event.code === "BracketRight") {
+          void state.reviewStep(1, { onlyUnviewed: true, markCurrent: true });
+        } else if (!event.shiftKey) {
+          void state.reviewStep(event.code === "BracketRight" ? 1 : -1, { onlyUnviewed: true });
+        }
+        return;
+      }
+
       const direction = navigationDirection(event);
       if (direction) {
         event.preventDefault();
@@ -215,6 +239,15 @@ export function useGlobalShortcuts(): void {
         if (event.altKey) state.requestSaveAll();
         else if (state.activeTabId) state.requestSave(state.activeTabId);
         return;
+      }
+      if (key === "f" && !event.altKey && !event.shiftKey) {
+        const active = document.activeElement;
+        const inEditor = active instanceof HTMLElement && active.closest(".cm-editor") !== null;
+        if (!inEditor && (!isTypingTarget(event.target) || (active instanceof HTMLElement && active.closest(".xterm") !== null))) {
+          event.preventDefault();
+          window.dispatchEvent(new CustomEvent("lume:find"));
+          return;
+        }
       }
       if (key === "k") {
         event.preventDefault();

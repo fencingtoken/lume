@@ -2,7 +2,7 @@ import type { en } from "../en/terminal";
 
 export const zh: Record<keyof typeof en, string> = {
   "terminal.title": "终端",
-  "terminal.toggle": "打开终端",
+  "terminal.toggle": "显示或隐藏终端",
   "terminal.new": "新建终端",
   "terminal.close": "关闭终端",
   "terminal.restart": "重启 Shell",
@@ -27,4 +27,6 @@ export const zh: Record<keyof typeof en, string> = {
   "terminal.empty": "没有终端会话",
   "terminal.emptyHint": "新建一个终端，在当前工作区启动 Shell。",
   "terminal.closeHint": "关闭会话会结束对应 Shell；收起面板会保持运行。",
+  "terminal.closeBusy": "「{name}」还在运行，关闭会话会结束它。仍要关闭吗？",
+  "terminal.closeBusyUnnamed": "终端里还有程序在运行，关闭会话会结束它。仍要关闭吗？",
 };

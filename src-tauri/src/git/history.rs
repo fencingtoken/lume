@@ -12,7 +12,10 @@ use super::{GitCommit, GitCommitDetail, GitCommitFile, GitCommitRef};
 
 const DEFAULT_LOG_LIMIT: usize = 100;
 const DEFAULT_FILE_HISTORY_LIMIT: usize = 50;
-const MAX_LIMIT: usize = 500;
+/// One history read never returns more rows than this. The History pane grows
+/// its request in steps up to the same number (GitPanel.tsx HISTORY_MAX) and
+/// says so at the bottom of the list once it is reached.
+const MAX_LIMIT: usize = 2_000;
 /// Decorations rendered on one history row; keeps the chip row readable.
 const MAX_REFS_PER_COMMIT: usize = 6;
 /// Upper bound for the local-only commits collected for one history read.

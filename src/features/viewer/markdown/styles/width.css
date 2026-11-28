@@ -27,6 +27,20 @@
   padding-right: 30px;
 }
 
+/* Tight viewer (sidebar + outline open on a laptop): give the side padding
+   back to the text so "wide" still widens past the 720 px measure. */
+@container viewer-pane (max-width: 880px) {
+  .md-doc:not([data-width="full"]) {
+    padding-left: 28px;
+    padding-right: 28px;
+  }
+
+  .md-doc[data-width="full"] {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+}
+
 .md-doc[data-width="full"] .md-content > * {
   max-width: 100%;
 }

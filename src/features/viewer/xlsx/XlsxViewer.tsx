@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ExternalLink, FileSpreadsheet, FileWarning, RefreshCw, Table2 } from "lucide-react";
+import { ExternalLink, FileSpreadsheet, FileWarning, RefreshCw, Search, Table2 } from "lucide-react";
+import { FloatingFindCard } from "@/ui/FloatingFindCard";
+import { useDomFind } from "../shared/useDomFind";
+import { useViewerFindTrigger } from "../shared/useViewerFindTrigger";
 import type { ViewerProps } from "@/types";
 import { useT } from "@/i18n";
 import { formatBytes } from "@/lib/format";
@@ -29,12 +32,21 @@ export function XlsxViewer({ tab }: ViewerProps) {
   const bytes = file.status === "ready" ? file.bytes : null;
   const state = useWorkbook(bytes);
 
+  const rootRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
+  const gridWrapRef = useRef<HTMLDivElement>(null);
   const [activeIndex, setActiveIndex] = useState(0);
 
   const sheets = state.kind === "ready" ? state.sheets : [];
   const ready = state.kind === "ready" && sheets.length > 0;
   const activeSheet = ready ? sheets[clamp(activeIndex, 0, sheets.length - 1)] : null;
+  const domFind = useDomFind({
+    contentRef: gridWrapRef,
+    scrollerRef: stageRef,
+    revision: activeSheet,
+    enabled: Boolean(activeSheet && !activeSheet.isEmpty),
+  });
+  useViewerFindTrigger(rootRef, domFind.openFind, Boolean(activeSheet && !activeSheet.isEmpty));
   const fileSize = file.status === "ready" ? file.size : null;
   const largeFile = fileSize !== null && fileSize > LARGE_FILE_BYTES;
 
@@ -102,14 +114,14 @@ export function XlsxViewer({ tab }: ViewerProps) {
         <div className="office-state__title">{t("office.xlsx.empty")}</div>
       </div>
     ) : (
-      <div className="xlsx-grid-wrap">
+      <div ref={gridWrapRef} className="xlsx-grid-wrap">
         <XlsxGrid sheet={activeSheet} />
       </div>
     );
   }
 
   return (
-    <div className="office-root xlsx-root">
+    <div ref={rootRef} className="office-root xlsx-root" style={{ position: "relative" }}>
       <div className="office-toolbar xlsx-toolbar" role="toolbar" aria-label={t("office.xlsx.title")}>
         <div className="office-toolbar__title">
           <LineIcon icon={FileSpreadsheet} size={14} className="xlsx-toolbar__icon" aria-hidden="true" />
@@ -119,6 +131,16 @@ export function XlsxViewer({ tab }: ViewerProps) {
           {meta ? <span className="office-toolbar__meta">{meta}</span> : null}
         </div>
         <div className="office-toolbar__spacer" />
+        {activeSheet && !activeSheet.isEmpty ? (
+          <IconButton
+            icon={Search}
+            size="sm"
+            label={t("code.find")}
+            tip={t("code.find") + " · ⌘F"}
+            active={domFind.open}
+            onClick={domFind.openFind}
+          />
+        ) : null}
         <IconButton
           icon={ExternalLink}
           size="sm"
@@ -128,6 +150,22 @@ export function XlsxViewer({ tab }: ViewerProps) {
         />
       </div>
 
+      {domFind.open ? (
+        <FloatingFindCard
+          query={domFind.query}
+          options={domFind.options}
+          current={domFind.current}
+          total={domFind.total}
+          capped={domFind.capped}
+          invalid={domFind.invalid}
+          focusToken={domFind.focusToken}
+          onQueryChange={domFind.setQuery}
+          onOptionsChange={domFind.setOptions}
+          onNext={domFind.nextMatch}
+          onPrev={domFind.prevMatch}
+          onClose={domFind.closeFind}
+        />
+      ) : null}
       {ready ? (
         <XlsxSheetBar sheets={sheets} activeIndex={activeIndex} fileSize={fileSize} onSelect={selectSheet} />
       ) : null}

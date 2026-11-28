@@ -18,6 +18,7 @@ import {
   MessageSquare,
   RefreshCw,
   Rows2,
+  ScrollText,
 } from "lucide-react";
 import type { GitCommitDetail, GitCommitFile, GitDiff, ViewerProps } from "@/types";
 import { useLanguage, useT } from "@/i18n";
@@ -28,7 +29,9 @@ import { IconButton } from "@/ui/IconButton";
 import { Segmented } from "@/ui/Segmented";
 import { Spinner } from "@/ui/Spinner";
 import { DiffSurface, type DiffNavState, type DiffSurfaceHandle } from "./DiffSurface";
-import { buildCommitPatch } from "./commitActions";
+import { ImageDiffSurface, isImageDiffPath } from "./ImageDiffSurface";
+import { StoryDiffList, type StoryFileItem } from "./StoryDiffList";
+import { buildCommitPatch, commitMessageText } from "./commitActions";
 import { CommitRefs } from "./CommitRefs";
 import { useGitCopy } from "./useGitCopy";
 import { useChangesView } from "./changesView";
@@ -89,6 +92,7 @@ export function CommitView({ tab, workspace }: ViewerProps) {
   const [diffReload, setDiffReload] = useState(0);
 
   const [mode, setMode] = useState<DiffMode>(readDiffMode);
+  const [layout, setLayout] = useState<"single" | "story">("single");
   const [diffCopying, setDiffCopying] = useState(false);
   const surfaceRef = useRef<DiffSurfaceHandle>(null);
   const [nav, setNav] = useState<DiffNavState>({ index: -1, count: 0 });
@@ -157,6 +161,24 @@ export function CommitView({ tab, workspace }: ViewerProps) {
     };
   }, [detail, selected, rootPath, commitId, diffReload]);
 
+  const storyItems = useMemo<StoryFileItem[]>(
+    () =>
+      (detail?.files ?? []).map((f) => ({
+        key: f.path,
+        relPath: f.path,
+        oldPath: f.oldPath,
+        status: f.status,
+        additions: f.additions,
+        deletions: f.deletions,
+        binary: f.binary,
+      })),
+    [detail],
+  );
+  const loadCommitStoryDiff = useCallback(
+    (item: StoryFileItem) => api.gitCommitDiff(rootPath, commitId, item.relPath),
+    [rootPath, commitId],
+  );
+
   const selectedFile = detail?.files.find((file) => file.path === selected) ?? null;
 
   const stats = useMemo(() => {
@@ -187,7 +209,7 @@ export function CommitView({ tab, workspace }: ViewerProps) {
 
   const copyCommitMessage = () => {
     if (!detail || !detail.commit.summary.trim()) return;
-    void copy(detail.commit.summary, t("git.copied"), t("git.copyFailed"));
+    void copy(commitMessageText(detail.commit), t("git.copied"), t("git.copyFailed"));
   };
 
   const copyCommitDiff = async () => {
@@ -250,6 +272,15 @@ export function CommitView({ tab, workspace }: ViewerProps) {
               <span className="commit-stats__add">{t("git.additions", { n: stats.additions })}</span>
               <span className="commit-stats__del">{t("git.deletions", { n: stats.deletions })}</span>
             </span>
+            <Segmented
+              size="sm"
+              value={layout}
+              onChange={setLayout}
+              options={[
+                { value: "single", label: t("git.story.singleView"), icon: FileDiff },
+                { value: "story", label: t("git.story.storyView"), icon: ScrollText },
+              ]}
+            />
             <div className="commit-head__actions">
               <IconButton
                 icon={Copy}
@@ -283,6 +314,14 @@ export function CommitView({ tab, workspace }: ViewerProps) {
         {body ? <pre className="commit-head__body">{body}</pre> : null}
       </header>
 
+      {layout === "story" ? (
+        <StoryDiffList
+          items={storyItems}
+          mode={mode}
+          workspaceId={workspace.id}
+          loadDiff={loadCommitStoryDiff}
+        />
+      ) : (
       <div className="commit-body">
         <aside className="commit-side">
           <section className="commit-meta" aria-label={t("git.commitView.summary")}>
@@ -407,6 +446,12 @@ export function CommitView({ tab, workspace }: ViewerProps) {
                       {t("common.retry")}
                     </button>
                   </div>
+                ) : diff && (diff.originalImage || diff.modifiedImage) && (selectedFile.binary || diff.binary || isImageDiffPath(selectedFile.path)) ? (
+                  <ImageDiffSurface
+                    originalSrc={diff.originalImage}
+                    modifiedSrc={diff.modifiedImage}
+                    alt={fileBase(selectedFile.path)}
+                  />
                 ) : selectedFile.binary || diff?.binary ? (
                   <EmptyState icon={Binary} title={t("git.diffBinary")} description={selectedFile.path} />
                 ) : !diff ? (
@@ -428,6 +473,7 @@ export function CommitView({ tab, workspace }: ViewerProps) {
           )}
         </section>
       </div>
+      )}
 
       {toast ? (
         <div
@@ -607,7 +653,7 @@ const CommitDirRow = memo(function CommitDirRow({
  * the rows below one folder. File rows are memoized and keyed by path, so
  * selecting another file re-renders two rows instead of all 275.
  */
-function CommitFilesSection({
+export function CommitFilesSection({
   files,
   selected,
   onSelect,

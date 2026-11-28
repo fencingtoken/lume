@@ -1,6 +1,6 @@
-import { memo, useMemo, useState, type KeyboardEvent } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import clsx from "clsx";
-import { Check, CircleAlert, GitCommitHorizontal, Minus, Plus } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, CircleAlert, GitCommitHorizontal } from "lucide-react";
 import { useT } from "@/i18n";
 import { Button } from "@/ui/Button";
 import { Spinner } from "@/ui/Spinner";
@@ -25,6 +25,26 @@ interface CommitComposerProps {
   onSelectRoot?: (path: string) => void;
 }
 
+const COLLAPSE_KEY = "lume.git.commitBox";
+
+/** The user's last explicit choice, or null when they never toggled the box. */
+function readCollapsePref(): boolean | null {
+  try {
+    const value = window.localStorage.getItem(COLLAPSE_KEY);
+    return value === "closed" ? true : value === "open" ? false : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeCollapsePref(collapsed: boolean) {
+  try {
+    window.localStorage.setItem(COLLAPSE_KEY, collapsed ? "closed" : "open");
+  } catch {
+    // Private mode or a full quota: the choice just lasts for this session.
+  }
+}
+
 /**
  * Commit composer pinned below the Changes tree. The button is disabled until
  * there is both a message and a staged change; Cmd/Ctrl+Enter commits.
@@ -43,7 +63,21 @@ export const CommitComposer = memo(function CommitComposer({
   onSelectRoot,
 }: CommitComposerProps) {
   const t = useT();
-  const [collapsed, setCollapsed] = useState(true);
+  // Without a remembered choice the box opens as soon as something is staged.
+  const [collapsed, setCollapsed] = useState(() => readCollapsePref() ?? stagedCount === 0);
+  const previousStaged = useRef(stagedCount);
+  useEffect(() => {
+    const before = previousStaged.current;
+    previousStaged.current = stagedCount;
+    // Staging the first change is the moment to write the message: open the
+    // box, unless the user explicitly asked to keep it closed.
+    if (before === 0 && stagedCount > 0 && readCollapsePref() === null) setCollapsed(false);
+  }, [stagedCount]);
+  const toggle = () => {
+    const next = !collapsed;
+    writeCollapsePref(next);
+    setCollapsed(next);
+  };
   const canCommit = message.trim().length > 0 && stagedCount > 0 && !busy;
   const multiRoot = (roots?.length ?? 0) > 1;
 
@@ -65,7 +99,8 @@ export const CommitComposer = memo(function CommitComposer({
       data-commit-box
       data-commit-collapsed={collapsed ? "true" : "false"}
     >
-      <div className="git-commit-box__head">
+      {/* The whole header toggles the box; the chevron stays as the labelled control. */}
+      <div className="git-commit-box__head" onClick={toggle}>
         <span className="git-commit-box__title">
           <LineIcon icon={GitCommitHorizontal} size={14} aria-hidden="true" />
           {t("git.commitTitle")}
@@ -83,9 +118,12 @@ export const CommitComposer = memo(function CommitComposer({
           aria-label={collapsed ? t("git.commitExpand") : t("git.commitMinimize")}
           title={collapsed ? t("git.commitExpand") : t("git.commitMinimize")}
           aria-expanded={!collapsed}
-          onClick={() => setCollapsed((value) => !value)}
+          onClick={(event) => {
+            event.stopPropagation();
+            toggle();
+          }}
         >
-          {collapsed ? <LineIcon icon={Plus} size={12} /> : <LineIcon icon={Minus} size={12} />}
+          {collapsed ? <LineIcon icon={ChevronUp} size={12} /> : <LineIcon icon={ChevronDown} size={12} />}
         </button>
       </div>
       {collapsed ? null : multiRoot ? (

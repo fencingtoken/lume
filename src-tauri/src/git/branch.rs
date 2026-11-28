@@ -1,10 +1,11 @@
 //! Branch listing and checkout for the title-bar switcher.
 
-use git2::{build::CheckoutBuilder, BranchType, Oid, Repository};
+use git2::{build::CheckoutBuilder, BranchType, CheckoutNotificationType, Oid, Repository};
+use std::cell::RefCell;
 use std::fs;
 use std::path::Path;
 
-use super::repo::{has_changes, open_for_write, open_repo};
+use super::repo::{has_tracked_changes, open_for_write, open_repo};
 use super::{GitBranch, GitBranches, GitCheckoutResult};
 
 /// Upper bound for the branch switcher list (local + remote refs).
@@ -156,10 +157,12 @@ fn branch_entry(
     ))
 }
 
-/// Cheap dirty check shared by checkout: any status entry (staged, worktree or
-/// untracked) means the working tree must not be switched under the user.
+/// Dirty check for checkout: a change to a tracked file (staged or not) or a
+/// conflict means the working tree must not be switched under the user.
+/// Untracked files do not block; the safe checkout refuses the ones it would
+/// overwrite and reports them as `OVERWRITE:`.
 fn worktree_has_changes(repo: &Repository) -> Result<bool, String> {
-    has_changes(repo).map_err(|e| format!("Cannot read the git status ({e})"))
+    has_tracked_changes(repo).map_err(|e| format!("Cannot read the git status ({e})"))
 }
 
 /// Folder of another worktree whose HEAD is `full_name`. Git refuses to check
@@ -219,7 +222,10 @@ fn normalize_branch_name(raw: &str) -> Result<String, String> {
 /// Switch the working tree to a local branch. Remote branches are checked out
 /// through a local tracking branch: an existing local branch is reused,
 /// otherwise one is created at the remote tip with the remote configured as its
-/// upstream. A dirty working tree is always refused (no forced checkout).
+/// upstream. Changes to tracked files are always refused (no forced checkout);
+/// untracked files stay in place unless the target branch has a file at the
+/// same path, in which case nothing moves and the paths come back tagged
+/// `OVERWRITE:` (one per line).
 #[tauri::command]
 pub async fn git_checkout(
     workspace_path: String,
@@ -237,12 +243,15 @@ pub(crate) fn git_checkout_sync(
 
     if worktree_has_changes(&repo)? {
         return Err(
-            "DIRTY: The working tree has uncommitted changes. Commit or stash them before switching branches."
+            "DIRTY: Tracked files have uncommitted changes. Commit or stash them before switching branches."
                 .into(),
         );
     }
 
     let current = current_branch(&repo);
+    // Set when this call creates the local tracking branch, so a refused
+    // checkout does not leave a stray branch behind.
+    let mut created_local = false;
 
     let (local_name, target_ref) = match repo.find_branch(&requested, BranchType::Local) {
         Ok(branch) => {
@@ -287,6 +296,7 @@ pub(crate) fn git_checkout_sync(
                 // A missing remote configuration simply leaves the new local
                 // branch without an upstream; the checkout still succeeds.
                 let _ = created.set_upstream(Some(&requested));
+                created_local = true;
             }
             (local_name.clone(), format!("refs/heads/{local_name}"))
         }
@@ -307,10 +317,39 @@ pub(crate) fn git_checkout_sync(
     let target = repo
         .revparse_single(&target_ref)
         .map_err(|e| format!("Cannot read branch \"{local_name}\" ({e})"))?;
-    let mut options = CheckoutBuilder::new();
-    options.safe().remove_untracked(false).update_index(true);
-    repo.checkout_tree(&target, Some(&mut options))
-        .map_err(|e| format!("Cannot switch to branch \"{local_name}\" ({e})"))?;
+    // Paths the safe checkout refuses to overwrite (untracked files in the way).
+    let blocked: RefCell<Vec<String>> = RefCell::new(Vec::new());
+    let checkout = {
+        let mut options = CheckoutBuilder::new();
+        options
+            .safe()
+            .remove_untracked(false)
+            .update_index(true)
+            .notify_on(CheckoutNotificationType::CONFLICT)
+            .notify(|_, path, _, _, _| {
+                if let Some(path) = path {
+                    blocked
+                        .borrow_mut()
+                        .push(path.to_string_lossy().replace('\\', "/"));
+                }
+                true
+            });
+        repo.checkout_tree(&target, Some(&mut options))
+    };
+    if let Err(error) = checkout {
+        if created_local {
+            if let Ok(mut branch) = repo.find_branch(&local_name, BranchType::Local) {
+                let _ = branch.delete();
+            }
+        }
+        let mut paths = blocked.into_inner();
+        if !paths.is_empty() {
+            paths.sort();
+            paths.dedup();
+            return Err(format!("OVERWRITE: {}", paths.join("\n")));
+        }
+        return Err(format!("Cannot switch to branch \"{local_name}\" ({error})"));
+    }
     repo.set_head(&target_ref)
         .map_err(|e| format!("Cannot switch to branch \"{local_name}\" ({e})"))?;
     if let Ok(mut index) = repo.index() {
@@ -549,17 +588,127 @@ mod tests {
             "dirty\n"
         );
 
-        // Untracked files also count as a dirty worktree.
+        // Discarding clears the block; a staged-only change blocks again.
         git_discard(temp.display(), vec!["a.txt".into()], false).expect("restore tracked");
-        write_file(&repo, "scratch.txt", "scratch\n");
-        let error = git_checkout(temp.display(), "feature".into()).expect_err("untracked checkout");
-        assert!(
-            error.contains("DIRTY"),
-            "untracked error should be tagged: {error}"
-        );
+        assert!(!worktree_has_changes(&repo).expect("clean after discard"));
+        write_file(&repo, "a.txt", "staged\n");
+        stage(&repo, "a.txt");
+        write_file(&repo, "a.txt", "main\n");
+        let error = git_checkout(temp.display(), "feature".into()).expect_err("staged checkout");
+        assert!(error.contains("DIRTY"), "staged error should be tagged: {error}");
         assert_eq!(repo.head().unwrap().shorthand(), Some("main"));
-        assert!(workdir.join("scratch.txt").exists());
-        let _ = fs::remove_file(workdir.join("scratch.txt"));
+    }
+
+    #[test]
+    fn checkout_keeps_untracked_files_that_the_target_does_not_track() {
+        let temp = TempDir::new();
+        let repo = init_repo(&temp);
+        let workdir = repo.workdir().expect("workdir").to_path_buf();
+        write_file(&repo, "a.txt", "main\n");
+        let base = commit_all(&repo, "base");
+        {
+            let base_commit = repo.find_commit(base).expect("base commit");
+            repo.branch("feature", &base_commit, false).expect("feature");
+        }
+
+        // An untracked scratch file (.env, notes) no longer blocks a switch.
+        write_file(&repo, "scratch.txt", "scratch\n");
+        let switched = git_checkout(temp.display(), "feature".into()).expect("untracked stays");
+        assert_eq!(switched.branch, "feature");
+        assert_eq!(repo.head().unwrap().shorthand(), Some("feature"));
+        assert_eq!(
+            fs::read_to_string(workdir.join("scratch.txt")).unwrap(),
+            "scratch\n"
+        );
+    }
+
+    #[test]
+    fn checkout_refuses_to_overwrite_an_untracked_file_and_names_it() {
+        let temp = TempDir::new();
+        let repo = init_repo(&temp);
+        let workdir = repo.workdir().expect("workdir").to_path_buf();
+        write_file(&repo, "a.txt", "main\n");
+        commit_all(&repo, "base");
+        git_checkout(temp.display(), "main".into()).expect("on main");
+        {
+            let head = repo
+                .find_commit(repo.head().unwrap().target().unwrap())
+                .expect("head commit");
+            repo.branch("feature", &head, false).expect("feature");
+        }
+        git_checkout(temp.display(), "feature".into()).expect("switch feature");
+        write_file(&repo, "notes/plan.md", "feature plan\n");
+        stage(&repo, "notes/plan.md");
+        let feature_tip = stage_commit(&repo, "feature plan");
+        git_checkout(temp.display(), "main".into()).expect("back to main");
+        assert!(!workdir.join("notes/plan.md").exists());
+
+        // The same path exists untracked on main: switching would overwrite it.
+        write_file(&repo, "notes/plan.md", "my local draft\n");
+        let error = git_checkout(temp.display(), "feature".into()).expect_err("overwrite");
+        assert!(error.starts_with("OVERWRITE: "), "{error}");
+        assert!(error.contains("notes/plan.md"), "{error}");
+        assert_eq!(repo.head().unwrap().shorthand(), Some("main"));
+        assert_eq!(
+            fs::read_to_string(workdir.join("notes/plan.md")).unwrap(),
+            "my local draft\n"
+        );
+        assert_eq!(fs::read_to_string(workdir.join("a.txt")).unwrap(), "main\n");
+
+        // A refused remote checkout does not leave a new local branch behind.
+        repo.reference("refs/remotes/origin/plan", feature_tip, true, "fetch")
+            .expect("remote ref");
+        repo.remote("origin", "https://example.com/lume.git")
+            .expect("remote");
+        let error = git_checkout(temp.display(), "origin/plan".into()).expect_err("remote overwrite");
+        assert!(error.starts_with("OVERWRITE: "), "{error}");
+        assert!(repo.find_branch("plan", BranchType::Local).is_err());
+        assert_eq!(repo.head().unwrap().shorthand(), Some("main"));
+    }
+
+    #[test]
+    fn submodule_work_does_not_block_but_a_staged_submodule_pointer_does() {
+        let upstream_dir = TempDir::new();
+        let upstream = init_repo(&upstream_dir);
+        write_file(&upstream, "lib.txt", "v1\n");
+        commit_all(&upstream, "lib v1");
+
+        let temp = TempDir::new();
+        let repo = init_repo(&temp);
+        write_file(&repo, "a.txt", "main\n");
+        commit_all(&repo, "base");
+        {
+            let url = format!("file://{}", upstream_dir.display());
+            let mut module = repo
+                .submodule(&url, Path::new("vendor/lib"), true)
+                .expect("add submodule");
+            module.clone(None).expect("clone submodule");
+            module.add_finalize().expect("finalize submodule");
+        }
+        let with_module = stage_commit(&repo, "add submodule");
+        {
+            let commit = repo.find_commit(with_module).expect("commit");
+            repo.branch("feature", &commit, false).expect("feature");
+        }
+
+        // New commits and edits inside the submodule stay in its own repository.
+        let inner = Repository::open(temp.path().join("vendor/lib")).expect("open submodule");
+        {
+            let mut config = inner.config().expect("config");
+            config.set_str("user.name", "Test Author").expect("name");
+            config.set_str("user.email", "test@example.com").expect("email");
+        }
+        write_file(&inner, "lib.txt", "v2\n");
+        commit_all(&inner, "lib v2");
+        write_file(&inner, "lib.txt", "v3 draft\n");
+        assert!(!worktree_has_changes(&repo).expect("status"));
+        git_checkout(temp.display(), "feature".into()).expect("submodule work does not block");
+        assert_eq!(repo.head().unwrap().shorthand(), Some("feature"));
+
+        // Staging the new submodule commit is a change Lume would carry over.
+        stage(&repo, "vendor/lib");
+        let error = git_checkout(temp.display(), "main".into()).expect_err("staged pointer");
+        assert!(error.contains("DIRTY"), "{error}");
     }
 
     #[test]

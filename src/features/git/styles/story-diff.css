@@ -1,0 +1,160 @@
+.story-diff {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.story-diff__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 42px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+  flex: 0 0 auto;
+}
+
+.story-diff__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: var(--fs-13);
+  font-weight: 600;
+  color: var(--text);
+  min-width: 0;
+}
+
+.story-diff__sub {
+  color: var(--text-3);
+  font-size: var(--fs-12);
+  font-weight: 400;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.story-diff__spacer {
+  flex: 1 1 auto;
+}
+
+.story-diff__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.story-diff__scroller {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 16px 40px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.story-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  overflow: hidden;
+  flex: 0 0 auto;
+}
+
+.story-card.is-viewed {
+  border-color: color-mix(in srgb, var(--border) 75%, transparent);
+}
+
+.story-card__head {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 10px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+  font-size: var(--fs-12);
+  user-select: none;
+}
+
+.story-card.is-collapsed .story-card__head {
+  border-bottom: 0;
+}
+
+.story-card__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.story-card__name {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.story-card__dir {
+  color: var(--text-3);
+  font-size: var(--fs-11);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.story-card__stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+  flex: 0 0 auto;
+}
+
+.story-card__body {
+  position: relative;
+  min-height: 54px;
+  max-height: 620px;
+  overflow: auto;
+  background: var(--code-bg);
+}
+
+/* Inside a story card, DiffSurface sizes naturally to its lines up to max-height. */
+.story-card__body .diff-surface {
+  height: auto;
+  min-height: 44px;
+}
+
+.story-card__body .diff-surface.is-unified .diff-surface__host > .cm-editor,
+.story-card__body .diff-surface .cm-mergeView {
+  height: auto;
+  max-height: 600px;
+}
+
+.story-card__folded-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 14px;
+  background: var(--code-bg);
+  color: var(--text-3);
+  font-size: var(--fs-12);
+}

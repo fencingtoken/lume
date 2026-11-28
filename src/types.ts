@@ -22,6 +22,8 @@ export interface AppSettings {
   docFontSize: number;
   wordWrap: boolean;
   lineNumbers: boolean;
+  /** Diff views hide changes that only touch whitespace (like git diff -w). */
+  diffIgnoreWhitespace: boolean;
   docWidth: DocWidth;
   docTableWrap: boolean;
   showOutline: boolean;
@@ -306,6 +308,12 @@ export interface TerminalInfo {
   rows: number;
 }
 
+/** Whether a program other than the shell owns the session's foreground. */
+export interface TerminalForeground {
+  busy: boolean;
+  name: string | null;
+}
+
 export interface BinaryFile {
   path: string;
   name: string;
@@ -460,6 +468,36 @@ export interface GitCommitDetail {
   files: GitCommitFile[];
 }
 
+/** Head revision that stands for the working tree in a range comparison. */
+export const GIT_WORKTREE_REV = ":worktree";
+
+/** "mergeBase" = git diff base...head (since the fork); "direct" = base head. */
+export type GitRangeMode = "mergeBase" | "direct";
+
+export interface GitRangeEnd {
+  rev: string;
+  /** Full commit id; empty for the working tree. */
+  id: string;
+  shortId: string;
+  summary: string;
+  worktree: boolean;
+}
+
+export interface GitRangeDiff {
+  base: GitRangeEnd;
+  head: GitRangeEnd;
+  mode: GitRangeMode;
+  mergeBase: string | null;
+  ahead: number;
+  behind: number;
+  /** Repository-relative paths, capped (see truncated / totalFiles). */
+  files: GitCommitFile[];
+  totalFiles: number;
+  additions: number;
+  deletions: number;
+  truncated: boolean;
+}
+
 /** Result state of git_blame; anything but "ok" carries no hunks. */
 export type GitBlameState =
   | "ok"
@@ -554,7 +592,41 @@ export interface GitDiff {
   modified: string;
   binary: boolean;
   status: GitFileStatus;
+  originalImage?: string | null;
+  modifiedImage?: string | null;
 }
+
+/** One hunk of the working tree: "unstaged" is index -> worktree, "staged" is HEAD -> index. */
+export interface GitHunk {
+  id: string;
+  side: "unstaged" | "staged";
+  header: string;
+  oldStart: number;
+  oldLines: number;
+  newStart: number;
+  newLines: number;
+  /** 1-based worktree line the hunk sits above. */
+  anchorLine: number;
+  /** Hunk lines with " ", "+", "-" prefixes; sent back to prove the hunk is current. */
+  body: string;
+}
+
+export interface GitHunkSet {
+  unstaged: GitHunk[];
+  staged: GitHunk[];
+  /** Why per-hunk actions are unavailable, or null when they work. */
+  unsupported:
+    | "untracked"
+    | "new"
+    | "deleted"
+    | "renamed"
+    | "typechange"
+    | "conflicted"
+    | "binary"
+    | null;
+}
+
+export type GitHunkOp = "stage" | "unstage" | "discard";
 
 export interface SearchOptions {
   workspacePath: string;
@@ -726,6 +798,22 @@ export type TabTarget =
       right: CompareFileRef;
       workspaceId: string;
     }
+  // Branch / commit range comparison ("feature ↔ main"). Read-only. base and
+  // head are revisions of the git root rootPath; head may be GIT_WORKTREE_REV.
+  // The labels are fixed at open time (short ids, localized "working tree").
+  | {
+      kind: "git-range";
+      rootPath: string;
+      base: string;
+      head: string;
+      mode: GitRangeMode;
+      baseLabel: string;
+      headLabel: string;
+    }
+  | {
+      kind: "git-story";
+      rootPath: string;
+    }
   // A file as it was in one commit ("Show the version before this change").
   // Read-only, never dirty, never watched and not restored after a restart.
   | {
@@ -809,6 +897,24 @@ export interface PersistedSession {
    * the restored tabs on launch. Absent in sessions written by older builds.
    */
   drafts?: PersistedDraft[];
+  /**
+   * "Viewed" marks of the Changes review (task-8): per root path, per
+   * root-relative file, a fingerprint of the file's diff when it was marked.
+   * Only fingerprints are stored, never file content. Absent in older builds.
+   */
+  reviewed?: PersistedReview;
+}
+
+/** One file marked as viewed: fingerprint of its HEAD..worktree diff and when. */
+export interface PersistedReviewMark {
+  fp: string;
+  at: number;
+}
+
+/** Version-tagged review marks: root path -> relative path -> mark. */
+export interface PersistedReview {
+  version: 1;
+  roots: Record<string, Record<string, PersistedReviewMark>>;
 }
 
 /**

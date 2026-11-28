@@ -111,3 +111,21 @@
   margin-top: 0;
 }
 
+/* Several actions in a narrow sidebar wrap instead of overflowing. */
+.explorer-state__actions {
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.explorer-root__missing .explorer-state__actions {
+  justify-content: flex-start;
+}
+
+.explorer-state__note {
+  max-width: 226px;
+  margin-top: 8px;
+  color: var(--git-deleted);
+  font-size: var(--fs-12);
+  line-height: 1.5;
+}
+

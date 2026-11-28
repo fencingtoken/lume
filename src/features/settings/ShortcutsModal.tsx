@@ -1,9 +1,15 @@
-import { Fragment, memo } from "react";
+import { Fragment, memo, useEffect, useMemo, useState } from "react";
+import { Search, X } from "lucide-react";
 import { useAppStore } from "@/store/appStore";
 import { useT, type TKey } from "@/i18n";
 import { isMac } from "@/lib/platform";
 import { Modal } from "@/ui/Modal";
 import { Kbd } from "@/ui/Kbd";
+import { TextField } from "@/ui/TextField";
+import { IconButton } from "@/ui/IconButton";
+import { EmptyState } from "@/ui/EmptyState";
+import { LineIcon } from "@/ui/icon";
+import { shortcut } from "@/lib/platform";
 
 type ShortcutItem = {
   labelKey: TKey;
@@ -103,16 +109,29 @@ const GROUPS: { titleKey: TKey; items: ShortcutItem[] }[] = [
     ],
   },
   {
+    // Changes review (docs/GIT.md, "Review progress"): Option + bracket walks
+    // the changed files that are not viewed yet.
+    titleKey: "shortcut.review",
+    items: [
+      { labelKey: "shortcut.reviewNext", keys: "alt+]" },
+      { labelKey: "shortcut.reviewPrev", keys: "alt+[" },
+      { labelKey: "shortcut.reviewToggle", keys: "alt+v" },
+      { labelKey: "shortcut.reviewMarkNext", keys: "alt+shift+]" },
+    ],
+  },
+  {
     titleKey: "shortcut.view",
     items: [
       { labelKey: "shortcut.sidebar", keys: "mod+b" },
-      { labelKey: "shortcut.terminal", keys: "ctrl+`" },
+      // Both work (app/shortcuts.ts); ⌘J is the one the palette and menu show.
+      { labelKey: "shortcut.terminal", keys: ["mod+j", "ctrl+`"] },
       { labelKey: "shortcut.toggleOutline", keys: "mod+shift+u" },
       { labelKey: "blame.toggle", keys: "mod+alt+a" },
       { labelKey: "shortcut.zoomIn", keys: "mod+=" },
       { labelKey: "shortcut.zoomOut", keys: "mod+-" },
       { labelKey: "shortcut.zoomReset", keys: "mod+0" },
       { labelKey: "shortcut.settings", keys: "mod+," },
+      { labelKey: "cmd.shortcuts", keys: "mod+/" },
       { labelKey: "shortcut.refresh", keys: "mod+r" },
       { labelKey: "shortcut.openFile", keys: "mod+shift+o" },
       { labelKey: "shortcut.openWorkspaceFile", keys: "mod+alt+o" },
@@ -144,11 +163,52 @@ export const ShortcutsModal = memo(function ShortcutsModal() {
   const t = useT();
   const open = useAppStore((state) => state.shortcutsOpen);
   const setOpen = useAppStore((state) => state.setShortcutsOpen);
+  const [filter, setFilter] = useState("");
+
+  useEffect(() => {
+    if (!open) setFilter("");
+  }, [open]);
+
+  // Matches the action name, its group, or the key glyphs ("⌘J", "ctrl").
+  const groups = useMemo(() => {
+    const needle = filter.trim().toLowerCase();
+    if (!needle) return GROUPS;
+    return GROUPS.map((group) => ({
+      ...group,
+      items: group.items.filter((item) => {
+        const chords = typeof item.keys === "string" ? [item.keys] : item.keys;
+        const haystack = [t(item.labelKey), t(group.titleKey), ...chords, ...chords.map((chord) => shortcut(chord))]
+          .join(" ")
+          .toLowerCase();
+        return needle.split(/\s+/).every((part) => haystack.includes(part));
+      }),
+    })).filter((group) => group.items.length > 0);
+  }, [filter, t]);
 
   return (
     <Modal open={open} onClose={() => setOpen(false)} title={t("shortcut.title")} size="md">
+      <div style={{ marginBottom: 12 }}>
+      <TextField
+        inputSize="sm"
+        className="shortcuts__filter"
+        icon={<LineIcon icon={Search} size={14} />}
+        placeholder={t("shortcut.filter")}
+        aria-label={t("shortcut.filter")}
+        // Modal focuses the first field on open, so typing filters at once.
+        value={filter}
+        spellCheck={false}
+        autoComplete="off"
+        onChange={(event) => setFilter(event.target.value)}
+        trailing={
+          filter ? (
+            <IconButton size="sm" icon={X} label={t("settings.searchClear")} onClick={() => setFilter("")} />
+          ) : null
+        }
+      />
+      </div>
+      {groups.length === 0 ? <EmptyState compact icon={Search} title={t("shortcut.noMatch")} /> : null}
       <div className="shortcuts">
-        {GROUPS.map((group) => (
+        {groups.map((group) => (
           <section className="shortcuts__group" key={group.titleKey}>
             <h4 className="shortcuts__title">{t(group.titleKey)}</h4>
             {group.items.map((item) => (

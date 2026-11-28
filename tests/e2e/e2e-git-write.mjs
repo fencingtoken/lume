@@ -1,4 +1,4 @@
-import { animationsDone, baseUrl, frames, getBrowser, quiet, shot as takeShot, storeImport, until, gotoApp, reloadApp } from "./harness.mjs";
+import { animationsDone, baseUrl, frames, getBrowser, persisted, quiet, shot as takeShot, storeImport, until, gotoApp, reloadApp } from "./harness.mjs";
 
 /**
  * Git working-tree write workflow e2e (task-31).
@@ -12,7 +12,7 @@ import { animationsDone, baseUrl, frames, getBrowser, quiet, shot as takeShot, s
  *  - hover/focus row actions, keyboard focus, icon labels/tooltips
  *  - view toggle persisted in localStorage; stage all / unstage all / refresh
  *  - collapse state across refresh
- *  - discard confirmation for tracked restore and untracked delete (single + folder)
+ *  - discard confirmation for tracked restore and untracked move-to-Trash (single + folder, failure keeps the dialog)
  *  - commit composer: disabled states, button commit, Cmd+Enter, history refresh
  *  - context menu and diff tab still work
  *  - ink + paper screenshots at 1440 and 980 (tree + flat), zero console errors
@@ -156,13 +156,13 @@ async function waitMode(mode) {
 
 await open("diff", "ink", "en");
 
-await step("sections render as Staged / Changes / Untracked with seeded counts", async () => {
+await step("sections render as Staged / Unstaged / Untracked with seeded counts", async () => {
   await waitVisible(section("staged"));
   const labels = (await page.locator(".git-section__head .git-group__label").allInnerTexts()).map(
     (label) => label.toLowerCase(),
   );
   assert(labels.includes("staged"), "missing Staged: " + JSON.stringify(labels));
-  assert(labels.includes("changes"), "missing Changes: " + JSON.stringify(labels));
+  assert(labels.includes("unstaged"), "missing Unstaged: " + JSON.stringify(labels));
   assert(labels.includes("untracked"), "missing Untracked: " + JSON.stringify(labels));
   assert((await fileCount("staged")) === 2, "staged count " + (await fileCount("staged")));
   assert((await fileCount("changes")) === 3, "changes count " + (await fileCount("changes")));
@@ -491,7 +491,8 @@ await step("discard a tracked change requires confirmation and can be cancelled"
   const text = await dialog.innerText();
   assert(text.includes("Discard changes?"), "unexpected dialog title: " + text.replace(/\n/g, " | "));
   assert(text.includes("1 tracked file"), "tracked count missing: " + text.replace(/\n/g, " | "));
-  assert(text.includes("cannot be undone"), "missing irreversibility warning");
+  assert(text.includes("Staged content is kept"), "discard must say staged content stays: " + text.replace(/\n/g, " | "));
+  assert(text.includes("cannot be recovered"), "missing irreversibility warning");
   await shot("e2e-git-write-discard-ink");
   await page.locator('[data-action="cancel-discard"]').click();
   await dialog.waitFor({ state: "detached", timeout: 4000 });
@@ -507,29 +508,40 @@ await step("discard a tracked change requires confirmation and can be cancelled"
   assert(toast.includes("1 change discarded"), "unexpected discard toast: " + toast);
 });
 
-await step("deleting a single untracked file uses the delete confirmation", async () => {
+await step("a single untracked file moves to the Trash; a failure keeps the dialog open", async () => {
   await rowAction("untracked", "docs/guide/keyboard.md", "discard");
   const dialog = page.locator(".git-discard-dialog");
   await dialog.waitFor({ state: "visible", timeout: 4000 });
   const text = await dialog.innerText();
-  assert(text.includes("Delete untracked files?"), "unexpected delete title: " + text.replace(/\n/g, " | "));
-  assert(text.includes("permanently deleted"), "missing permanent delete warning");
+  assert(text.includes("Move untracked files to the Trash?"), "unexpected trash title: " + text.replace(/\n/g, " | "));
+  assert(text.includes("moved to the Trash"), "missing Trash explanation");
+  assert(!text.includes("permanently"), "untracked removal must not claim a permanent delete");
+  // First attempt fails like a refused Trash move: the dialog stays, with the reason.
+  await page.evaluate(() => {
+    window.__lumeMockTrashFail = true;
+  });
   await page.locator('[data-action="confirm-discard"]').click();
+  await dialog.locator("[data-discard-error]").waitFor({ state: "visible", timeout: 4000 });
+  const failure = await dialog.locator("[data-discard-error]").innerText();
+  assert(failure.includes("Could not move to the Trash"), "trash failure copy: " + failure);
+  assert((await fileRow("untracked", "docs/guide/keyboard.md").count()) === 1, "failed trash removed the row");
+  await page.locator('[data-action="confirm-discard"]').click();
+  await dialog.waitFor({ state: "detached", timeout: 4000 });
   await waitGone(fileRow("untracked", "docs/guide/keyboard.md"));
   const toast = await toastText();
-  assert(toast.includes("1 untracked file deleted"), "unexpected delete toast: " + toast);
+  assert(toast.includes("1 untracked file moved to the Trash"), "unexpected trash toast: " + toast);
 });
 
 await step("deleting an untracked folder applies to its descendants", async () => {
   await dirAction("untracked", "src/components", "discard");
   const dialog = page.locator(".git-discard-dialog");
   await dialog.waitFor({ state: "visible", timeout: 4000 });
-  assert((await dialog.innerText()).includes("Delete untracked files?"), "folder delete title");
+  assert((await dialog.innerText()).includes("Move untracked files to the Trash?"), "folder trash title");
   await page.locator('[data-action="confirm-discard"]').click();
   await waitGone(dirNode("untracked", "src/components"));
   await waitGone(fileRow("untracked", "src/components/icons/moon.tsx"));
   const toast = await toastText();
-  assert(toast.includes("1 untracked file deleted"), "folder delete toast: " + toast);
+  assert(toast.includes("1 untracked file moved to the Trash"), "folder trash toast: " + toast);
 });
 
 // ---------------------------------------------------------------------------
@@ -596,7 +608,7 @@ await step("Cmd+Enter commits the staged index", async () => {
 // 6. Existing diff + context menu behaviour survives the rewrite
 // ---------------------------------------------------------------------------
 
-await step("context menu adds absolute-path copy and open-original", async () => {
+await step("context menu has open, write actions and path copies (no duplicate open)", async () => {
   const row = fileRow("untracked", "assets/lume-cover.png");
   assert((await row.count()) === 1, "no untracked row to open");
   await row.click({ button: "right" });
@@ -606,27 +618,30 @@ await step("context menu adds absolute-path copy and open-original", async () =>
     "Open diff",
     "Open file",
     "Reveal in Finder",
+    "Stage",
+    "Move to Trash",
     "Copy relative path",
     "Copy absolute path",
-    "Open original file",
   ]) {
     assert(menu.includes(label), "context menu missing '" + label + "': " + menu.replace(/\n/g, " | "));
   }
+  assert(!menu.includes("Open original file"), "duplicate Open original file is back: " + menu.replace(/\n/g, " | "));
   await shot("e2e-git-write-menu-ink");
   await page.locator(".lm-menu__item", { hasText: "Copy absolute path" }).click();
   await until(async () => {
     const copied = await page.evaluate(() => window.__lumeClipboard?.at(-1));
     assert(copied === "/Users/demo/atlas/assets/lume-cover.png", "absolute path clipboard: " + copied);
   });
+  assert((await toastText()).includes("Copied"), "path copy shows no Copied toast");
 
   await row.click({ button: "right" });
   await page.locator(".lm-menu").first().waitFor({ timeout: 4000 });
-  await page.locator(".lm-menu__item", { hasText: "Open original file" }).click();
+  await page.locator(".lm-menu__item", { hasText: "Open file" }).click();
   await until(async () => {
-    assert((await page.locator(".lm-menu").count()) === 0, "open original did not close the menu");
+    assert((await page.locator(".lm-menu").count()) === 0, "open file did not close the menu");
   });
   const labels = await page.locator(".tabbar__label").allInnerTexts();
-  assert(labels.includes("lume-cover.png"), "open original did not open a file tab: " + JSON.stringify(labels));
+  assert(labels.includes("lume-cover.png"), "open file did not open a file tab: " + JSON.stringify(labels));
 
   await frames(page);
   await row.click();
@@ -637,6 +652,113 @@ await step("context menu adds absolute-path copy and open-original", async () =>
   });
   assert(selectable !== "none", "diff content is not selectable");
   await shot("e2e-git-write-diff-ink");
+});
+
+await step("a working-tree diff tab stages and unstages its file", async () => {
+  const row = section("changes").locator(".git-tree__file").first();
+  await waitVisible(row);
+  const rel = await row.getAttribute("data-rel-path");
+  await row.click();
+  const stageButton = page.locator('.diff-root [data-action="diff-stage"]');
+  await stageButton.first().waitFor({ state: "visible", timeout: 9000 });
+  assert((await page.locator('.diff-root [data-action="diff-discard"]').count()) === 1, "diff tab has no discard");
+  await stageButton.first().click();
+  await waitVisible(fileRow("staged", rel));
+  const unstageButton = page.locator('.diff-root [data-action="diff-unstage"]');
+  await unstageButton.first().waitFor({ state: "visible", timeout: 5000 });
+  await unstageButton.first().click();
+  await waitVisible(fileRow("changes", rel));
+  await stageButton.first().waitFor({ state: "visible", timeout: 5000 });
+});
+
+await step("hunks stage, unstage and discard one at a time; ignoring whitespace turns them off", async () => {
+  // README.md was committed by the commit steps above; any modified file works.
+  const row = section("changes").locator(".git-tree__file").first();
+  await waitVisible(row);
+  await row.click();
+  // Earlier diff tabs stay mounted (hidden) in the viewer cache; scope to the visible one.
+  const root = page.locator(".diff-root:visible");
+  const bars = root.locator(".diff-hunk-bar");
+  const op = (name, side = "unstaged") =>
+    root.locator('.diff-hunk-bar__item[data-side="' + side + '"] .diff-hunk-bar__btn[data-hunk-op="' + name + '"]');
+  await until(
+    async () => {
+      const shown = await op("stage").count();
+      if (shown === 0) {
+        const diag = await page.evaluate(() => ({
+          roots: document.querySelectorAll(".diff-root").length,
+          bars: document.querySelectorAll(".diff-hunk-bar").length,
+          head: [...document.querySelectorAll(".diff-head__name")].map((node) => node.textContent).join(","),
+        }));
+        throw new Error("no hunk bars yet: " + JSON.stringify(diag));
+      }
+    },
+    { timeout: 9000 },
+  );
+  const unstagedBefore = await op("stage").count();
+  assert(unstagedBefore >= 1, "no hunk bars on a modified file");
+  // Split is the default layout: the buttons live in the gap between the two
+  // editors, not in a bar that pushes the code apart.
+  if ((await root.locator(".diff-surface.is-split").count()) > 0) {
+    assert((await root.locator(".diff-hunk-gap .diff-hunk-bar__btn").count()) > 0, "split view has no gap buttons");
+    assert((await root.locator(".cm-editor .diff-hunk-bar").count()) === 0, "split view still draws bars inside the code");
+  }
+  // The buttons are keyboard reachable: focus one and press Enter.
+  await op("stage").first().focus();
+  await page.keyboard.press("Enter");
+  await until(async () => {
+    assert((await op("unstage", "staged").count()) === 1, "staged hunk did not appear");
+    assert((await op("stage").count()) === unstagedBefore - 1, "staged hunk is still offered as unstaged");
+  });
+  await op("unstage", "staged").first().click();
+  await until(async () => {
+    assert((await op("unstage", "staged").count()) === 0, "hunk did not unstage");
+    assert((await op("stage").count()) === unstagedBefore, "unstaged hunk did not come back");
+  });
+
+  // Ignore whitespace: no hunk actions, and a note says why; turning it off restores them.
+  const toggle = root.locator('[data-action="diff-ignore-whitespace"]');
+  await toggle.click();
+  await until(async () => {
+    assert((await toggle.getAttribute("aria-pressed")) === "true", "toggle did not turn on");
+    assert((await bars.count()) === 0, "hunk bars stayed while whitespace is ignored");
+    assert((await root.locator('[data-hunk-notice="whitespace"]').count()) === 1, "no note about disabled hunks");
+  });
+  await toggle.click();
+  await until(async () => {
+    assert((await op("stage").count()) === unstagedBefore, "hunk bars did not come back");
+  });
+
+  // Discard asks first; cancelling keeps the hunk, confirming removes it.
+  page.once("dialog", (dialog) => void dialog.dismiss());
+  await op("discard").first().click();
+  await until(async () => {
+    assert((await op("discard").count()) === unstagedBefore, "a cancelled discard removed the hunk");
+  });
+  let confirmText = "";
+  page.once("dialog", (dialog) => {
+    confirmText = dialog.message();
+    void dialog.accept();
+  });
+  await op("discard").first().click();
+  await until(async () => {
+    assert(confirmText.includes("Discard this hunk?"), "discard did not ask first: " + confirmText);
+    assert((await op("discard").count()) === unstagedBefore - 1, "confirmed discard kept the hunk");
+  });
+});
+
+await step("a diff opens its file (edit / preview) from the toolbar", async () => {
+  const row = section("changes").locator(".git-tree__file").first();
+  await waitVisible(row);
+  await row.click();
+  const root = page.locator(".diff-root:visible");
+  await root.locator('[data-action="diff-open-file"]').waitFor();
+  const name = (await root.locator(".diff-head__name").innerText()).trim();
+  await root.locator('[data-action="diff-open-file"]').click();
+  await until(async () => {
+    const active = (await page.locator(".tabbar__tab.is-active").innerText()).trim();
+    if (!active.includes(name) || active.includes("Diff")) throw new Error("active tab is " + JSON.stringify(active));
+  });
 });
 
 await noOverflow("ink app at 1440px");
@@ -651,7 +773,7 @@ await step("paper tree and flat render at 1440px with zh labels", async () => {
   await expandCommitBox();
   await waitVisible(section("staged"));
   const labels = await page.locator(".git-section__head .git-group__label").allInnerTexts();
-  for (const label of ["已暂存", "变更", "未跟踪"]) {
+  for (const label of ["已暂存", "未暂存", "未跟踪"]) {
     assert(labels.includes(label), "missing zh section " + label + ": " + JSON.stringify(labels));
   }
   const placeholder = await page.locator(".git-commit-box__input").getAttribute("placeholder");
@@ -696,7 +818,8 @@ await step("zh discard confirmation is localized and non-destructive on cancel",
   await dialog.waitFor({ state: "visible", timeout: 4000 });
   const text = await dialog.innerText();
   assert(text.includes("放弃更改？"), "zh discard title missing: " + text.replace(/\n/g, " | "));
-  assert(text.includes("无法撤销"), "zh irreversibility warning missing");
+  assert(text.includes("已暂存的内容会保留"), "zh discard must say staged content stays");
+  assert(text.includes("无法找回"), "zh irreversibility warning missing");
   await page.locator('[data-action="cancel-discard"]').click();
   await dialog.waitFor({ state: "detached", timeout: 4000 });
   assert((await row.count()) === 1, "zh cancel discarded the file");
@@ -713,6 +836,101 @@ await step("zh folder discard confirms and applies to descendants", async () => 
   await waitGone(dirNode("changes", "src"));
   const toast = await toastText();
   assert(toast.includes("已放弃 2 处更改"), "folder discard toast: " + toast);
+});
+
+// ---------------------------------------------------------------------------
+// Review progress: viewed marks, mark-and-next, changed-since-viewed, reload,
+// finish -> commit box (store/slices/review.ts, docs/GIT.md "Review progress")
+// ---------------------------------------------------------------------------
+
+const anyRow = (rel) => page.locator('.git-tree__file[data-rel-path="' + rel + '"]').first();
+const reviewBar = () => page.locator("[data-review-bar]").first();
+const barNumber = async (name) => Number(await reviewBar().getAttribute(name));
+
+await step("review: the row checkbox marks a file viewed and the bar counts it", async () => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open("diff", "ink", "en");
+  await waitVisible(reviewBar());
+  const clear = reviewBar().locator('[data-action="review-clear"]');
+  if ((await clear.count()) > 0) await clear.click();
+  await until(async () => assert((await barNumber("data-viewed")) === 0, "viewed count did not reset"));
+  const row = anyRow("README.md");
+  await row.hover();
+  await row.locator('[data-action="toggle-viewed"]').click();
+  await until(async () => {
+    assert((await row.getAttribute("data-viewed")) === "true", "README.md row is not marked viewed");
+    assert((await barNumber("data-viewed")) === 1, "bar did not count the viewed file");
+  });
+  const text = (await reviewBar().innerText()).replace(/\s+/g, " ");
+  assert(/Viewed 1\/\d+/.test(text), "bar text: " + text);
+});
+
+await step("review: Mark viewed, open next walks to the next unviewed diff", async () => {
+  await anyRow("src/app/session.ts").click();
+  const button = page.locator('.diff-root [data-action="review-mark-next"]');
+  await button.waitFor({ state: "visible", timeout: 6000 });
+  await until(async () =>
+    assert((await page.locator(".diff-head__name").first().innerText()).trim() === "session.ts", "session diff not shown"),
+  );
+  await button.click();
+  await until(async () => {
+    assert((await anyRow("src/app/session.ts").getAttribute("data-viewed")) === "true", "session.ts not marked");
+    assert((await barNumber("data-viewed")) === 2, "viewed count is not 2");
+    const name = (await page.locator(".diff-head__name").first().innerText()).trim();
+    assert(name !== "session.ts", "the next diff did not open");
+  });
+  await shot("e2e-git-review-ink");
+});
+
+await step("review: a viewed file edited again turns into changed since viewed", async () => {
+  await page.evaluate(async () => {
+    const { api } = await window.__lumeE2e.module("ipc");
+    await api.writeFile("/Users/demo/atlas/README.md", "# Lume\n\nEdited again by an agent after review.\n");
+  });
+  const row = anyRow("README.md");
+  await until(async () => {
+    assert((await row.getAttribute("data-review-stale")) === "true", "README.md is not flagged as changed");
+    assert((await row.getAttribute("data-viewed")) === null, "README.md is still viewed");
+    assert((await barNumber("data-viewed")) === 1, "viewed count did not drop");
+  }, { timeout: 8000 });
+  await reviewBar().locator("[data-review-stale-count]").waitFor({ timeout: 4000 });
+});
+
+await step("review: viewed marks survive a reload", async () => {
+  await persisted(page);
+  await reloadApp(page);
+  await waitVisible(reviewBar());
+  await until(async () => {
+    assert((await anyRow("src/app/session.ts").getAttribute("data-viewed")) === "true", "mark lost on reload");
+  }, { timeout: 8000 });
+});
+
+await step("review: Option-] past the last unviewed file finishes and focuses the commit box", async () => {
+  await page.evaluate(async (imp) => {
+    const { useAppStore } = await eval(imp);
+    const state = useAppStore.getState();
+    for (const [rootId, entries] of Object.entries(state.rootGitStatus)) {
+      for (const entry of entries) await useAppStore.getState().markReviewed(rootId, entry.relPath);
+    }
+  }, storeImport);
+  await until(async () => assert((await reviewBar().getAttribute("data-done")) === "true", "bar is not done"));
+  await anyRow("README.md").click();
+  await page.locator(".diff-root").first().waitFor({ timeout: 6000 });
+  await page.locator(".git-panel").click({ position: { x: 4, y: 4 } });
+  await page.keyboard.press("Alt+BracketRight");
+  await until(async () => {
+    const focused = await page.evaluate(() => document.activeElement?.className ?? "");
+    assert(String(focused).includes("git-commit-box__input"), "commit box not focused: " + focused);
+  }, { timeout: 6000 });
+});
+
+await step("review: Clear viewed resets the count", async () => {
+  await reviewBar().locator('[data-action="review-clear"]').click();
+  await until(async () => {
+    assert((await barNumber("data-viewed")) === 0, "clear did not reset");
+    assert((await page.locator('.git-tree__file[data-viewed="true"]').count()) === 0, "rows still viewed");
+  });
+  await page.setViewportSize({ width: 980, height: 620 });
 });
 
 await step("no horizontal overflow at 980px and zero console errors", async () => {

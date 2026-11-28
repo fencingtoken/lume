@@ -10,11 +10,15 @@ import {
 import type { Extension } from "@codemirror/state";
 import type { Chunk, MergeView as MergeViewType } from "@codemirror/merge";
 import type { EditorView as EditorViewType } from "@codemirror/view";
+import type { GitHunk, GitHunkOp } from "@/types";
 import { useAppStore } from "@/store/appStore";
 import { useT } from "@/i18n";
 import { Spinner } from "@/ui/Spinner";
-import { CircleAlert } from "lucide-react";
-import { clampCodeSize, type DiffMode } from "./diffModel";
+import { CircleAlert, Pilcrow } from "lucide-react";
+import { clampCodeSize, whitespaceInsensitiveDiff, type DiffMode } from "./diffModel";
+import { buildHunkBars, hunkBarsKey, mountHunkGap } from "./hunkBars";
+import { openFind as openEditorFind, searchHabits } from "@/features/viewer/code/editorKeys";
+import { useViewerFindTrigger } from "@/features/viewer/shared/useViewerFindTrigger";
 import { LineIcon } from "@/ui/icon";
 
 const CODE_FONT_STACKS: Record<string, string> = {
@@ -37,6 +41,9 @@ export interface DiffSurfaceHandle {
   nextChange: () => void;
   prevChange: () => void;
   resetSplit: () => void;
+  /** 1-based line of the current (or first) change on the new side, if any. */
+  currentLine: () => number | null;
+  openFind: () => void;
 }
 
 interface DiffSurfaceProps {
@@ -47,6 +54,20 @@ interface DiffSurfaceProps {
   className?: string;
   /** Reports the current change cursor so the parent toolbar can render prev/next. */
   onNavChange?: (state: DiffNavState) => void;
+  /**
+   * Hide whitespace-only changes (git diff -w). Defaults to the
+   * diffIgnoreWhitespace setting; pass it to pin a value.
+   */
+  ignoreWhitespace?: boolean;
+  /**
+   * Working-tree hunks to offer per-hunk actions on (from useWorktreeHunks).
+   * Drawn above their worktree line on the modified side. Ignored while
+   * whitespace is hidden: the visible blocks no longer match the real hunks.
+   */
+  hunks?: readonly GitHunk[];
+  onHunkAction?: (hunk: GitHunk, op: GitHunkOp) => void;
+  /** Id of the hunk whose action is running; its buttons are disabled. */
+  hunkBusyId?: string | null;
 }
 
 type Disposable = { destroy: () => void };
@@ -57,10 +78,12 @@ type DiffInstance =
 
 // Code size and line box in whole pixels: the line height keeps the 1.55
 // ratio, rounded so every line starts on a pixel at 1x (13px -> 20px).
+// Same metrics as the code viewer (editor.ts): code font size, 1.65 line
+// height, and line numbers in the code font at the code size.
 const SURFACE_STYLE = (size: number, family: string): CSSProperties =>
   ({
     "--git-code-size": size + "px",
-    "--git-code-line": Math.round(size * 1.55) + "px",
+    "--git-code-line": "1.65",
     "--git-code-font": family,
   }) as CSSProperties;
 
@@ -90,10 +113,33 @@ function writeSplitRatio(value: number): void {
 }
 
 export const DiffSurface = forwardRef<DiffSurfaceHandle, DiffSurfaceProps>(function DiffSurface(
-  { original, modified, path, mode, className, onNavChange },
+  {
+    original,
+    modified,
+    path,
+    mode,
+    className,
+    onNavChange,
+    ignoreWhitespace: ignoreWhitespaceProp,
+    hunks,
+    onHunkAction,
+    hunkBusyId,
+  },
   ref,
 ) {
   const t = useT();
+  const ignoreWhitespaceSetting = useAppStore((state) => state.settings.diffIgnoreWhitespace);
+  const ignoreWhitespace = ignoreWhitespaceProp ?? Boolean(ignoreWhitespaceSetting);
+  // Per-hunk actions need the real hunks to match what is drawn.
+  const activeHunks = !ignoreWhitespace && hunks && hunks.length > 0 ? hunks : null;
+  const hunksBlocked = ignoreWhitespace && Boolean(hunks && hunks.length > 0);
+  const hunksKey = activeHunks ? hunkBarsKey(activeHunks) : "";
+  const activeHunksRef = useRef(activeHunks);
+  activeHunksRef.current = activeHunks;
+  const onHunkActionRef = useRef(onHunkAction);
+  useEffect(() => {
+    onHunkActionRef.current = onHunkAction;
+  }, [onHunkAction]);
   const hostRef = useRef<HTMLDivElement>(null);
   const surfaceRef = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
@@ -187,12 +233,34 @@ export const DiffSurface = forwardRef<DiffSurfaceHandle, DiffSurfaceProps>(funct
     [emitNav, scrollToChunk],
   );
 
+  const triggerFind = useCallback(() => {
+    const instance = instanceRef.current;
+    if (!instance) return;
+    if (instance.mode === "unified") {
+      openEditorFind(instance.view, false);
+      return;
+    }
+    const active = document.activeElement;
+    const target = active && instance.view.a.dom.contains(active) ? instance.view.a : instance.view.b;
+    openEditorFind(target, false);
+  }, []);
+
+  useViewerFindTrigger(surfaceRef, triggerFind, status === "ready");
+
   useImperativeHandle(
     ref,
     () => ({
       nextChange: () => navigate(1),
       prevChange: () => navigate(-1),
       resetSplit,
+      openFind: triggerFind,
+      currentLine: () => {
+        const instance = instanceRef.current;
+        const chunk = chunksRef.current[Math.max(0, navIndexRef.current)];
+        if (!instance || !chunk) return null;
+        const doc = instance.mode === "split" ? instance.view.b.state.doc : instance.view.state.doc;
+        return doc.lineAt(Math.min(chunk.fromB, doc.length)).number;
+      },
     }),
     [navigate, resetSplit],
   );
@@ -245,8 +313,12 @@ export const DiffSurface = forwardRef<DiffSurfaceHandle, DiffSurfaceProps>(funct
       setDragging(true);
       document.body.classList.add("is-resizing-git-split");
 
+      // With the hunk gap between the editors the ratio covers the width left
+      // after it (diff-surface.css), so the divider follows the pointer.
+      const gapWidth = host.querySelector<HTMLElement>(".diff-hunk-gap")?.getBoundingClientRect().width ?? 0;
+      const usable = Math.max(1, rect.width - gapWidth);
       const onMove = (moveEvent: PointerEvent) => {
-        applyRatio(clampRatio((moveEvent.clientX - rect.left) / rect.width));
+        applyRatio(clampRatio((moveEvent.clientX - rect.left) / usable));
       };
       const finish = () => {
         window.removeEventListener("pointermove", onMove);
@@ -305,7 +377,18 @@ export const DiffSurface = forwardRef<DiffSurfaceHandle, DiffSurfaceProps>(funct
       if (cancelled) return;
       viewModuleRef.current = viewMod;
 
-      const { MergeView, unifiedMergeView, getChunks } = merge;
+      const { MergeView, unifiedMergeView, getChunks, Change, diff: plainDiff } = merge;
+      const diffConfig = ignoreWhitespace
+        ? {
+            override: (a: string, b: string) =>
+              whitespaceInsensitiveDiff(
+                a,
+                b,
+                (x: string, y: string) => plainDiff(x, y),
+                (fromA, toA, fromB, toB) => new Change(fromA, toA, fromB, toB),
+              ),
+          }
+        : undefined;
       const { EditorState } = stateMod;
       const { EditorView, lineNumbers, highlightSpecialChars, drawSelection } = viewMod;
       const { HighlightStyle, LanguageDescription, syntaxHighlighting } = languageMod;
@@ -373,10 +456,13 @@ export const DiffSurface = forwardRef<DiffSurfaceHandle, DiffSurfaceProps>(funct
             color: "var(--text-3)",
             border: "none",
             borderRight: "1px solid var(--border)",
+            fontFamily: "var(--git-code-font, var(--font-mono))",
+            fontSize: "var(--git-code-size, var(--fs-code))",
           },
+          // What the code viewer actually renders: CodeMirror's 5px/3px number
+          // padding inside a 46px column.
           ".cm-lineNumbers .cm-gutterElement": {
-            padding: "0 9px 0 12px",
-            fontSize: "var(--fs-11)",
+            minWidth: "46px",
           },
           ".cm-activeLine": { backgroundColor: "transparent" },
           ".cm-activeLineGutter": { backgroundColor: "transparent" },
@@ -400,14 +486,36 @@ export const DiffSurface = forwardRef<DiffSurfaceHandle, DiffSurfaceProps>(funct
         { dark },
       );
 
+      const hunkLabels = {
+        stage: t("git.hunk.stage"),
+        unstage: t("git.hunk.unstage"),
+        discard: t("git.hunk.discard"),
+        unstaged: t("git.hunk.unstagedLabel"),
+        staged: t("git.hunk.stagedLabel"),
+        lines: (from: number, to: number) => t("git.hunk.lines", { from, to }),
+      };
+      const onHunk = (hunk: GitHunk, op: GitHunkOp) => onHunkActionRef.current?.(hunk, op);
+      // Unified view: a slim bar above each hunk. Split view uses the middle
+      // gap instead (mountHunkGap below), so the code is not pushed apart.
+      const hunkBars: Extension =
+        activeHunksRef.current && mode !== "split"
+          ? buildHunkBars(viewMod, stateMod, activeHunksRef.current, { labels: hunkLabels, onAction: onHunk })
+          : [];
+      let gapSchedule: (() => void) | null = null;
+      const gapListener = EditorView.updateListener.of((update) => {
+        if (update.geometryChanged || update.heightChanged || update.viewportChanged) gapSchedule?.();
+      });
+
       const createSideExtensions = (): Extension[] => [
         editorTheme,
+        searchHabits({ t: (key, params) => t(key, params), useSelectionFind: true }),
         syntaxHighlighting(highlightStyle),
         ...languageExtensions,
         highlightSpecialChars(),
         drawSelection(),
         EditorState.readOnly.of(true),
         EditorView.editable.of(false),
+        EditorView.contentAttributes.of({ tabindex: "0" }),
         wordWrap ? EditorView.lineWrapping : [],
         showLineNumbers ? lineNumbers() : [],
       ];
@@ -422,14 +530,24 @@ export const DiffSurface = forwardRef<DiffSurfaceHandle, DiffSurfaceProps>(funct
       if (mode === "split") {
         const view = new MergeView({
           a: { doc: originalText, extensions: createSideExtensions() },
-          b: { doc: modifiedText, extensions: createSideExtensions() },
+          b: { doc: modifiedText, extensions: [...createSideExtensions(), gapListener] },
           parent: host,
           orientation: "a-b",
           highlightChanges: true,
           gutter: true,
           revertControls: undefined,
+          diffConfig,
         });
-        disposable = { destroy: () => view.destroy() };
+        const gap = activeHunksRef.current
+          ? mountHunkGap(view, activeHunksRef.current, { labels: hunkLabels, onAction: onHunk })
+          : null;
+        gapSchedule = gap?.schedule ?? null;
+        disposable = {
+          destroy: () => {
+            gap?.destroy();
+            view.destroy();
+          },
+        };
         instanceRef.current = { mode: "split", view };
         syncChunks(view.chunks);
       } else {
@@ -437,6 +555,7 @@ export const DiffSurface = forwardRef<DiffSurfaceHandle, DiffSurfaceProps>(funct
           doc: modifiedText,
           extensions: [
             ...createSideExtensions(),
+            hunkBars,
             unifiedMergeView({
               original: originalText,
               highlightChanges: true,
@@ -444,6 +563,7 @@ export const DiffSurface = forwardRef<DiffSurfaceHandle, DiffSurfaceProps>(funct
               mergeControls: false,
               syntaxHighlightDeletions: false,
               allowInlineDiffs: false,
+              diffConfig,
             }),
           ],
         });
@@ -468,10 +588,25 @@ export const DiffSurface = forwardRef<DiffSurfaceHandle, DiffSurfaceProps>(funct
       disposable?.destroy();
       instanceRef.current = null;
     };
-  }, [original, modified, path, mode, showLineNumbers, wordWrap, dark, syncChunks]);
+    // hunksKey stands in for the hunk list (same ids, same bars); t re-labels them.
+  }, [original, modified, path, mode, showLineNumbers, wordWrap, dark, syncChunks, ignoreWhitespace, hunksKey, t]);
 
-  // clampCodeSize falls back to 12.75 when the setting is missing; keep whole pixels.
-  const size = Math.round(clampCodeSize(codeFontSize));
+  // Busy state toggles the bar buttons in place, without rebuilding the editor.
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+    // One hunk action at a time: every bar waits while one runs.
+    for (const button of host.querySelectorAll<HTMLButtonElement>(".diff-hunk-bar__btn")) {
+      button.disabled = Boolean(hunkBusyId);
+    }
+    for (const bar of host.querySelectorAll<HTMLElement>(".diff-hunk-bar")) {
+      const ids = bar.dataset.hunkIds?.split(" ") ?? [];
+      bar.toggleAttribute("data-busy", Boolean(hunkBusyId) && ids.includes(hunkBusyId ?? ""));
+    }
+  }, [hunkBusyId, hunksKey, status]);
+
+  // The code viewer uses the setting as is; the diff matches it exactly.
+  const size = clampCodeSize(codeFontSize);
   const family = CODE_FONT_STACKS[codeFontFamily] ?? CODE_FONT_STACKS.jetbrains;
 
   return (
@@ -486,6 +621,12 @@ export const DiffSurface = forwardRef<DiffSurfaceHandle, DiffSurfaceProps>(funct
       style={SURFACE_STYLE(size, family)}
       data-mode={mode}
     >
+      {hunksBlocked ? (
+        <div className="diff-surface__notice" role="note" data-hunk-notice="whitespace">
+          <LineIcon icon={Pilcrow} size={12} />
+          <span>{t("git.hunk.offWhitespace")}</span>
+        </div>
+      ) : null}
       <div ref={hostRef} className="diff-surface__host" aria-label={t("git.tabTitle")} />
       {mode === "split" ? (
         <button
@@ -518,3 +659,27 @@ export const DiffSurface = forwardRef<DiffSurfaceHandle, DiffSurfaceProps>(funct
     </div>
   );
 });
+
+/**
+ * Toolbar toggle for the diffIgnoreWhitespace setting. Every DiffSurface that
+ * does not pin ignoreWhitespace follows it.
+ */
+export function DiffWhitespaceToggle({ className }: { className?: string }) {
+  const t = useT();
+  const on = useAppStore((state) => Boolean(state.settings.diffIgnoreWhitespace));
+  const updateSettings = useAppStore((state) => state.updateSettings);
+  return (
+    <button
+      type="button"
+      className={"diff-ws-toggle" + (on ? " is-on" : "") + (className ? " " + className : "")}
+      aria-pressed={on}
+      data-action="diff-ignore-whitespace"
+      aria-label={t("git.diff.ignoreWhitespace")}
+      title={t("git.diff.ignoreWhitespaceHint")}
+      onClick={() => updateSettings({ diffIgnoreWhitespace: !on })}
+    >
+      <LineIcon icon={Pilcrow} size={12} />
+      <span>{t("git.diff.ignoreWhitespace")}</span>
+    </button>
+  );
+}

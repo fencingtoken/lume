@@ -20,6 +20,8 @@ Multiple terminals can run at once. Each session is an independent shell process
 - The drawer header is a tab strip: one tab per session, with its own status dot and a
   close button. **Terminal N** labels are stable for the app run; a small **+** button
   creates a new shell in the current workspace directory. Arrow keys move between tabs.
+  In a multi-root workspace **+** opens a folder menu anchored under the button (also when
+  pressed from the keyboard). The header shows the active cwd with the home folder as `~`.
 - Every tab keeps its own xterm.js instance **mounted**. Inactive tabs are
   `display:none`, so scrollback, cursor position and running output survive switching.
 - Closing the drawer (rail button, `⌘J`, or the chevron in the header) only **hides** the
@@ -28,6 +30,11 @@ Multiple terminals can run at once. Each session is an independent shell process
 - Only the per-tab **close** button (or quitting the app) ends a shell. Closing the active
   tab activates its neighbour; closing the last tab shows the empty state with a
   "New terminal" action.
+- Before closing, the panel asks `terminal_foreground` what owns the PTY. At an idle
+  prompt the tab closes at once. While a job runs (a dev server, a build) a confirmation
+  names it ("「npm」还在运行…"); cancelling keeps the session. A failed probe counts as
+  idle so the tab can always be closed. Shells without job control keep jobs in their own
+  process group and therefore always read as idle.
 - `Esc` is not intercepted: it goes to the shell. The drawer is hidden with `⌘J`, the rail
   button, the header chevron, or the command palette.
 
@@ -35,7 +42,7 @@ Multiple terminals can run at once. Each session is an independent shell process
 | --- | --- |
 | Hide drawer (`⌘J`, rail, chevron) | keep running |
 | Switch tab | keep running |
-| Close tab (x on the tab) | only that shell is killed |
+| Close tab (x on the tab) | only that shell is killed; asks first while a program runs in it |
 | Close last tab | all shells for that drawer are gone; empty state |
 | Quit app | every shell is killed |
 
@@ -117,6 +124,7 @@ Commands (registered in `lib.rs`, wrappers in `src/lib/ipc.ts`):
 | `terminal_write` | `{ id: string, data: string }` | `void` — raw bytes of the keystroke/paste string |
 | `terminal_resize` | `{ id: string, cols: number, rows: number }` | `void` — clamps to 2..500 |
 | `terminal_close` | `{ id: string }` | `void` — kills that shell and drops the session |
+| `terminal_foreground` | `{ id: string }` | `TerminalForeground { busy, name }` — `busy` when the PTY's foreground process group (tcgetpgrp) is not the shell's; `name` from `proc_name` (macOS) or `/proc/<pid>/comm`, else `null`. An ended session is idle. |
 
 Events (Tauri `listen`; names are literal, not shell URIs):
 
@@ -206,8 +214,10 @@ Run against the packaged/debug app (`pnpm tauri dev` or the built `Lume.app`):
    one tab, switch back and forth: both keep running and scrollback is preserved.
 4. Hide the drawer with the chevron (or `⌘J`), wait, reopen with `⌘J`: both tabs are
    still there, the shells still running, output produced while hidden is visible.
-5. Close "Terminal 2" with its tab x: only that shell exits; "Terminal 1" keeps running.
-   Confirm with `pgrep -fl 'zsh|bash'` that only the remaining shell exists.
+5. Close "Terminal 2" with its tab x while `sleep 30` runs in it: a confirmation names
+   `sleep`; Cancel keeps it. Close again and confirm: only that shell exits; "Terminal 1"
+   (idle prompt) closes later without asking. Confirm with `pgrep -fl 'zsh|bash'` that only
+   the remaining shell exists.
 6. Close the last tab: the empty state appears; **New terminal** starts a fresh shell in
    the current workspace.
 7. Drag the drawer's top edge: the prompt reflows; `stty size` reports the new rows/cols.

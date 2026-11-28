@@ -60,8 +60,9 @@ before.
 - **ConfirmDialog for Trash** — names the item, says it goes to the system Trash,
   and warns how many open tabs with unsaved edits will be closed.
 - After any operation the store bumps `fsRevision` (silent tree refresh) and
-  `refreshToken` (file index/search/git), expands the destination folder and
-  best-effort focuses the new row. Create-file opens the new file in a tab.
+  `refreshToken` (file index/search/git; the tree re-reads its loaded folders in
+  place instead of remounting, so scroll and focus stay), expands the destination
+  folder and best-effort focuses the new row. Create-file opens the new file in a tab.
 - A sidebar toast reports Created / Renamed / Moved / Moved to Trash.
 
 ## Open tabs follow the file

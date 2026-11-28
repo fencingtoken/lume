@@ -39,6 +39,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   docFontSize: 16,
   wordWrap: false,
   lineNumbers: true,
+  diffIgnoreWhitespace: false,
   docWidth: "narrow",
   docTableWrap: true,
   showOutline: true,

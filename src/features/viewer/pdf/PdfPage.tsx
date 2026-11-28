@@ -3,6 +3,7 @@ import { FileWarning } from "lucide-react";
 import clsx from "clsx";
 import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from "pdfjs-dist";
 import { LineIcon } from "@/ui/icon";
+import type { PdfHitRect } from "./usePdfFind";
 
 interface PageSize {
   width: number;
@@ -23,6 +24,7 @@ interface PdfPageProps {
   estimateHeight: number;
   /** Measure the page box even while off screen (cheap for ordinary PDFs). */
   eagerMeasure: boolean;
+  highlights?: PdfHitRect[];
   registerNode: (page: number, node: HTMLDivElement | null) => void;
 }
 
@@ -50,6 +52,7 @@ export function PdfPage({
   estimateWidth,
   estimateHeight,
   eagerMeasure,
+  highlights,
   registerNode,
 }: PdfPageProps) {
   const wrapperRef = useRef<HTMLDivElement | null>(null);
@@ -211,6 +214,22 @@ export function PdfPage({
         role="img"
         aria-label={label}
       />
+      {highlights && highlights.length > 0 ? (
+        <div className="pdf-page__highlights" aria-hidden="true">
+          {highlights.map((rect, idx) => (
+            <span
+              key={idx}
+              className={clsx("pdf-page__hit", rect.active && "is-active")}
+              style={{
+                left: rect.left * 100 + "%",
+                top: rect.top * 100 + "%",
+                width: rect.width * 100 + "%",
+                height: rect.height * 100 + "%",
+              }}
+            />
+          ))}
+        </div>
+      ) : null}
       {!ready ? (
         <div className="pdf-page__placeholder" aria-hidden="true">
           <span className="pdf-page__shimmer" />

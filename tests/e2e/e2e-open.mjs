@@ -7,7 +7,7 @@
 // The native macOS menu is not available in Chromium, so App.tsx exposes the
 // same handler on a `lume:menu` CustomEvent. Dialog/spec results are overridden
 // through `window.__lumeMockOpen` (the browser-only seam in src/lib/ipc.ts).
-import { baseUrl, frames, getBrowser, quiet, shot, until, gotoApp, persisted } from "./harness.mjs";
+import { baseUrl, frames, getBrowser, quiet, shot, until, gotoApp, persisted, storeImport } from "./harness.mjs";
 
 const base = baseUrl;
 const results = [];
@@ -298,6 +298,53 @@ await step("card action opens the parent folder as a folder workspace", async ()
   if ((await page.locator(".explorer-filecard").count()) !== 0) throw new Error("file card still visible");
   if ((await page.locator(".explorer-actions").count()) === 0) throw new Error("folder header actions missing");
   if ((await activeWorkspaceName()) !== "docs") throw new Error("parent folder was not activated");
+});
+
+/* ------------------------------------------------------------------ */
+/* 11. Welcome: every open entry, a short recent list, per-row remove   */
+/* ------------------------------------------------------------------ */
+await step("welcome offers all three open entries, shows 8 recent, expands to all and removes one", async () => {
+  await gotoApp(page, base + "/?scene=welcome&theme=ink&lang=zh");
+  await page.locator(".welcome-screen").waitFor({ timeout: 6000 });
+  for (const action of ["open-file", "open-workspace-file"]) {
+    if ((await page.locator('.welcome-actions [data-action="' + action + '"]').count()) !== 1) {
+      throw new Error("welcome misses the " + action + " entry");
+    }
+  }
+  await page.evaluate(
+    "(async () => { const { useAppStore } = await (" + storeImport + ");" +
+      " const now = Date.now();" +
+      " const extra = Array.from({ length: 10 }, (_, i) => ({ id: '/Users/demo/recent-' + i, path: '/Users/demo/recent-' + i," +
+      " name: 'recent-' + i, kind: 'folder', isGit: false, gitBranch: null, gitRoot: null, ignore: [], addedAt: now," +
+      " lastOpenedAt: now + 100 - i, available: true }));" +
+      " useAppStore.setState({ workspaces: [...useAppStore.getState().workspaces, ...extra] }); })()",
+  );
+  const rows = page.locator(".welcome-recent-row");
+  await until(async () => {
+    if ((await rows.count()) !== 8) throw new Error("expected 8 recent rows, got " + (await rows.count()));
+  });
+  const total = await page.evaluate(
+    "(async () => { const { useAppStore } = await (" + storeImport + "); return useAppStore.getState().workspaces.length; })()",
+  );
+  const more = page.locator(".welcome-recent-more");
+  if (!(await more.innerText()).includes("显示全部 " + total + " 个")) throw new Error("show-all label: " + (await more.innerText()));
+  await more.click();
+  await until(async () => {
+    if ((await rows.count()) !== total) throw new Error("show all lists " + (await rows.count()) + " of " + total);
+  });
+  const row = page.locator('.welcome-recent-row[data-workspace-id="/Users/demo/recent-0"]');
+  await row.hover();
+  const confirmed = new Promise((resolve) => {
+    page.once("dialog", (dialog) => {
+      resolve(dialog.message());
+      void dialog.accept();
+    });
+  });
+  await row.locator(".welcome-recent-row__remove").click();
+  if (!String(await confirmed).includes("磁盘上的文件不会被改动")) throw new Error("remove did not confirm");
+  await row.waitFor({ state: "detached", timeout: 4000 });
+  if ((await rows.count()) !== total - 1) throw new Error("remove left " + (await rows.count()) + " rows");
+  await shot(page, { path: ".screenshots/welcome-recent-ink.png" });
 });
 
 console.log("\nSUMMARY " + JSON.stringify({ results, errors: errors.slice(0, 10) }, null, 2));

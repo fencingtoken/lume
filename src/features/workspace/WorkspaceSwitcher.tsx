@@ -9,7 +9,6 @@ import {
 import { createPortal } from "react-dom";
 import clsx from "clsx";
 import {
-  Check,
   ChevronDown,
   CircleAlert,
   FolderGit2,
@@ -20,7 +19,7 @@ import {
 import type { Workspace } from "@/types";
 import { useT } from "@/i18n";
 import { useConfirm } from "@/ui/useConfirm";
-import { compactHomePath } from "@/lib/path";
+import { compactHomePath, locationParts } from "@/lib/path";
 import { rootsOf, useAppStore } from "@/store/appStore";
 import { Kbd } from "@/ui/Kbd";
 import "../explorer/explorer.css";
@@ -43,7 +42,10 @@ const VIEWPORT_MARGIN = 10;
 
 function initialOf(workspace: Workspace | null): string {
   const name = workspace?.name?.trim();
-  return name ? name.slice(0, 1).toUpperCase() : "";
+  if (!name) return "";
+  // ".kube" reads as "K", not ".".
+  const letter = name.match(/[\p{L}\p{N}]/u)?.[0] ?? name.slice(0, 1);
+  return letter.toUpperCase();
 }
 
 export function WorkspaceSwitcher({ compact }: WorkspaceSwitcherProps) {
@@ -300,6 +302,8 @@ export function WorkspaceSwitcher({ compact }: WorkspaceSwitcherProps) {
                     const isCurrent = workspace.id === activeWorkspaceId;
                     const unavailable = workspace.available === false;
                     const dirty = isDirty(workspace);
+                    const location = workspace.specPath ?? workspace.path;
+                    const where = locationParts(location, workspace.name);
                     return (
                       <div
                         key={workspace.id}
@@ -319,8 +323,8 @@ export function WorkspaceSwitcher({ compact }: WorkspaceSwitcherProps) {
                       >
                         <span className="ws-switcher-item__avatar">{initialOf(workspace)}</span>
                         <span className="ws-switcher-item__text">
-                          <span className="ws-switcher-item__name">
-                            {workspace.name}
+                          <span className="ws-switcher-item__name" title={workspace.name}>
+                            <span className="ws-switcher-item__name-text">{workspace.name}</span>
                             {dirty ? (
                               <span
                                 className="ws-switcher-item__dirty"
@@ -328,8 +332,14 @@ export function WorkspaceSwitcher({ compact }: WorkspaceSwitcherProps) {
                               />
                             ) : null}
                           </span>
-                          <span className="ws-switcher-item__path">
-                            {compactHomePath(workspace.specPath ?? workspace.path)}
+                          <span
+                            className="ws-switcher-item__path"
+                            title={compactHomePath(location)}
+                          >
+                            {where.head ? (
+                              <span className="ws-switcher-item__path-head">{where.head}</span>
+                            ) : null}
+                            <span className="ws-switcher-item__path-tail">{where.tail}</span>
                           </span>
                         </span>
                         <span className="ws-switcher-item__meta">
@@ -356,15 +366,6 @@ export function WorkspaceSwitcher({ compact }: WorkspaceSwitcherProps) {
                                 {workspace.gitBranch}
                               </span>
                             </span>
-                          ) : (
-                            <span className="ws-switcher-item__nogit">{t("workspace.noGit")}</span>
-                          )}
-                          {isCurrent ? (
-                            <LineIcon
-                              icon={Check}
-                              size={14}
-                              className="ws-switcher-item__check"
-                            />
                           ) : null}
                         </span>
                         <button

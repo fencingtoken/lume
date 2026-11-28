@@ -11,7 +11,7 @@ import {
   type MouseEvent,
 } from "react";
 import clsx from "clsx";
-import { ChevronRight, Minus, Plus, Trash2, Undo2 } from "lucide-react";
+import { Check, ChevronRight, Circle, CircleCheck, Minus, Plus, Trash2, Undo2 } from "lucide-react";
 import type { GitStatusEntry } from "@/types";
 import { useT } from "@/i18n";
 import { FileTypeIcon } from "@/ui/FileTypeIcon";
@@ -46,6 +46,11 @@ interface ChangesSectionProps {
   /** Section-wide action on the group header (stage all / unstage all). */
   onSectionStage?: (entries: GitStatusEntry[], rootPath: string) => void;
   onSectionUnstage?: (entries: GitStatusEntry[], rootPath: string) => void;
+  /** Viewed marks of this root (relative path -> mark); see store/slices/review.ts. */
+  viewed?: Record<string, unknown>;
+  /** Files that changed after they were marked viewed. */
+  stale?: Record<string, true>;
+  onToggleViewed?: (entry: GitStatusEntry, rootPath: string) => void;
 }
 
 interface ActionSpec {
@@ -66,7 +71,13 @@ interface RowApi {
   contextMenu: (event: MouseEvent<HTMLElement>, entry: GitStatusEntry) => void;
   toggleDir: (key: string) => void;
   trigger: (event: MouseEvent<HTMLButtonElement>, action: GitRowAction, files: GitTreeFile[]) => void;
+  toggleViewed: (entry: GitStatusEntry) => void;
 }
+
+/** Viewed state per relative path, read by rows through context (no prop drilling through folders). */
+const ReviewContext = createContext<{ viewed?: Record<string, unknown>; stale?: Record<string, true>; enabled: boolean }>({
+  enabled: false,
+});
 
 /**
  * The write-busy flag of the section. Row buttons own no disabled prop: the
@@ -89,7 +100,7 @@ const ActionButton = memo(function ActionButton({
   useLayoutEffect(() => {
     if (buttonRef.current) buttonRef.current.disabled = busy.current;
   }, [busy]);
-  const Icon = spec.danger ? Trash2 : spec.icon;
+  const Icon = spec.icon;
   return (
     <button
       ref={buttonRef}
@@ -147,23 +158,36 @@ const FileRow = memo(function FileRow({
   api: RowApi;
 }) {
   const t = useT();
+  const review = useContext(ReviewContext);
+  const viewed = Boolean(review.viewed?.[entry.relPath]);
+  const stale = !viewed && Boolean(review.stale?.[entry.relPath]);
   const name = entry.relPath.slice(entry.relPath.lastIndexOf("/") + 1);
   const dir = fileDir(entry.relPath);
   const statusLabel = t(STATUS_LABEL_KEY[entry.status]);
+  const reviewLabel = viewed ? t("git.review.unmarkViewed") : t("git.review.markViewed");
+  const stateLabel = viewed ? " — " + t("git.review.viewed") : stale ? " — " + t("git.review.changedSince") : "";
   return (
     <div
-      className="git-row git-tree__file"
+      className={clsx("git-row git-tree__file", viewed && "is-viewed", stale && "is-stale")}
       data-git-row
       data-rel-path={entry.relPath}
       data-status={entry.status}
       data-staged={entry.staged ? "true" : "false"}
+      data-viewed={viewed ? "true" : undefined}
+      data-review-stale={stale ? "true" : undefined}
       role="button"
       tabIndex={0}
-      aria-label={entry.relPath + " — " + statusLabel}
-      title={entry.relPath + " — " + statusLabel}
+      aria-label={entry.relPath + " — " + statusLabel + stateLabel}
+      title={entry.relPath + " — " + statusLabel + stateLabel}
       style={{ paddingLeft: 20 + depth * 14 } as CSSProperties}
       onClick={() => api.open(entry)}
       onKeyDown={(event) => {
+        // ⌥V on a focused row flips its viewed mark (the global ⌥V needs a diff tab).
+        if (review.enabled && event.altKey && !event.metaKey && !event.ctrlKey && event.code === "KeyV") {
+          event.preventDefault();
+          api.toggleViewed(entry);
+          return;
+        }
         if (event.key !== "Enter" && event.key !== " ") return;
         // Enter/Space on a nested stage/discard button must activate that
         // button, not open the diff (preventDefault here cancelled its click).
@@ -173,8 +197,31 @@ const FileRow = memo(function FileRow({
       }}
       onContextMenu={(event) => api.contextMenu(event, entry)}
     >
+      {review.enabled ? (
+        <button
+          type="button"
+          className={clsx("git-row__viewed", viewed && "is-checked")}
+          role="checkbox"
+          aria-checked={viewed}
+          aria-label={reviewLabel}
+          title={reviewLabel + " · ⌥V"}
+          data-action="toggle-viewed"
+          onClick={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            api.toggleViewed(entry);
+          }}
+        >
+          <LineIcon icon={viewed ? CircleCheck : Circle} size={14} aria-hidden="true" />
+        </button>
+      ) : null}
       <FileTypeIcon name={name} size={18} className="git-row__icon" />
       <span className="git-row__name">{name}</span>
+      {stale ? (
+        <span className="git-row__stale" title={t("git.review.changedSince")}>
+          {t("git.review.changedShort")}
+        </span>
+      ) : null}
       <span
         className={"git-status-badge git-status-badge--" + entry.status}
         role="img"
@@ -287,6 +334,9 @@ export const ChangesSection = memo(function ChangesSection({
   onAction,
   onSectionStage,
   onSectionUnstage,
+  viewed,
+  stale,
+  onToggleViewed,
 }: ChangesSectionProps) {
   const t = useT();
   const treeRef = useRef<HTMLDivElement>(null);
@@ -296,10 +346,14 @@ export const ChangesSection = memo(function ChangesSection({
   useLayoutEffect(() => playStaging(reduced));
 
   // Rows read the latest props through one stable object (see RowApi).
-  const latest = useRef({ busy, reduced, rootPath, onToggleDir, onOpen, onContextMenu, onAction });
+  const latest = useRef({ busy, reduced, rootPath, onToggleDir, onOpen, onContextMenu, onAction, onToggleViewed });
   useLayoutEffect(() => {
-    latest.current = { busy, reduced, rootPath, onToggleDir, onOpen, onContextMenu, onAction };
+    latest.current = { busy, reduced, rootPath, onToggleDir, onOpen, onContextMenu, onAction, onToggleViewed };
   });
+  const reviewValue = useMemo(
+    () => ({ viewed, stale, enabled: Boolean(onToggleViewed) }),
+    [viewed, stale, onToggleViewed],
+  );
   // See BusyContext: one DOM pass instead of a render of every row button.
   const busyRef = useRef(busy);
   useLayoutEffect(() => {
@@ -315,6 +369,7 @@ export const ChangesSection = memo(function ChangesSection({
       latest.current.onContextMenu(event, entry);
     },
     toggleDir: (key) => latest.current.onToggleDir(key),
+    toggleViewed: (entry) => latest.current.onToggleViewed?.(entry, latest.current.rootPath),
     trigger: (event, action, files) => {
       event.preventDefault();
       event.stopPropagation();
@@ -355,12 +410,21 @@ export const ChangesSection = memo(function ChangesSection({
           action: "discard",
           label: section === "untracked" ? t("git.deleteUntracked") : t("git.discard"),
           folderLabel: section === "untracked" ? t("git.deleteFolder") : t("git.discardFolder"),
-          icon: Undo2,
+          // Undo for edits that go back to the index, Trash for files that leave.
+          icon: section === "untracked" ? Trash2 : Undo2,
           danger: true,
         },
       ];
     }
-    return [];
+    // Staging a conflicted file is how git marks it resolved.
+    return [
+      {
+        action: "stage",
+        label: t("git.markResolved"),
+        folderLabel: t("git.markResolvedFolder"),
+        icon: Check,
+      },
+    ];
   }, [section, t]);
 
   const onTreeKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -435,6 +499,11 @@ export const ChangesSection = memo(function ChangesSection({
         ) : null}
         <span className="git-group__count">{entries.length}</span>
       </header>
+      {section === "conflicted" ? (
+        <div className="git-root-empty" data-conflict-hint>
+          {t("git.conflictHint")}
+        </div>
+      ) : null}
       <div
         ref={treeRef}
         className={clsx("git-group__rows", "git-tree", mode === "flat" && "is-flat")}
@@ -444,6 +513,7 @@ export const ChangesSection = memo(function ChangesSection({
         onKeyDown={onTreeKeyDown}
         onDragStart={(event) => event.preventDefault()}
       >
+        <ReviewContext.Provider value={reviewValue}>
         <BusyContext.Provider value={busyRef}>
           {mode === "flat"
             ? flatEntries.map((entry) => (
@@ -465,6 +535,7 @@ export const ChangesSection = memo(function ChangesSection({
                 ),
               )}
         </BusyContext.Provider>
+        </ReviewContext.Provider>
       </div>
     </section>
   );

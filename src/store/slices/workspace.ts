@@ -249,7 +249,7 @@ export const createWorkspaceSlice: StateCreator<AppState, [], [], WorkspaceSlice
         drafts: withoutDrafts(state.drafts, removedTabIds),
         compareSelection:
           state.compareSelection?.workspaceId === id ? null : state.compareSelection,
-        welcomeOpen: workspaces.length === 0,
+        welcomeOpen: workspaces.length === 0 || state.welcomeOpen,
       };
     });
     schedulePersist(DRAFT_FLUSH_DELAY);

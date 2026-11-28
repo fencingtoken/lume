@@ -1,6 +1,6 @@
 import { memo, useRef } from "react";
 import { Files, GitBranch, Search, PanelRight } from "lucide-react";
-import { useAppStore } from "@/store/appStore";
+import { rootsOf, useAppStore } from "@/store/appStore";
 import { useT } from "@/i18n";
 import { IconButton } from "@/ui/IconButton";
 import { ACTION_ICON } from "@/ui/actionIcons";
@@ -20,6 +20,12 @@ export const ActivityRail = memo(function ActivityRail() {
   const sidebarOpen = useAppStore((state) => state.sidebarOpen);
   const activeWorkspaceId = useAppStore((state) => state.activeWorkspaceId);
   const gitStatus = useAppStore((state) => (state.activeWorkspaceId ? state.gitStatus[state.activeWorkspaceId] : undefined));
+  // No Git root in the current workspace: the Changes entry stays in place
+  // (stable rail positions) but steps back instead of inviting a click.
+  const noGit = useAppStore((state) => {
+    const workspace = state.workspaces.find((item) => item.id === state.activeWorkspaceId);
+    return workspace ? !rootsOf(workspace).some((root) => root.isGit) : false;
+  });
   const outlineOpen = useAppStore((state) => state.outlineOpen);
   const toggleOutline = useAppStore((state) => state.toggleOutline);
   const terminalOpen = useAppStore((state) => state.terminalOpen);
@@ -60,7 +66,13 @@ export const ActivityRail = memo(function ActivityRail() {
             onClick={() => activate("files")}
           />
         </div>
-        <div className={"activity-rail__item" + (sidebarOpen && sidebarView === "git" ? " is-active" : "")}>
+        <div
+          className={
+            "activity-rail__item" +
+            (sidebarOpen && sidebarView === "git" ? " is-active" : "") +
+            (noGit ? " is-muted" : "")
+          }
+        >
           <IconButton
             iconSize={ICON.lg}
             icon={GitBranch}

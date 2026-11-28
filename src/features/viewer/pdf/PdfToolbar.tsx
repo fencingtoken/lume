@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, ExternalLink, FileText, Maximize2, Minus, Plus, Scan } from "lucide-react";
+import { ChevronLeft, ChevronRight, ExternalLink, FileText, Maximize2, Minus, Plus, Scan, Search } from "lucide-react";
 import { useT } from "@/i18n";
 import { IconButton } from "@/ui/IconButton";
 import { LineIcon } from "@/ui/icon";
@@ -18,6 +18,8 @@ interface PdfToolbarProps {
   onZoomIn: () => void;
   onZoomOut: () => void;
   onFitWidth: () => void;
+  findOpen?: boolean;
+  onFind?: () => void;
   onActualSize: () => void;
   onOpenExternal: () => void;
 }
@@ -40,6 +42,8 @@ export function PdfToolbar({
   onZoomIn,
   onZoomOut,
   onFitWidth,
+  findOpen,
+  onFind,
   onActualSize,
   onOpenExternal,
 }: PdfToolbarProps) {
@@ -174,6 +178,16 @@ export function PdfToolbar({
             />
           </div>
 
+          {onFind ? (
+            <IconButton
+              icon={Search}
+              size="sm"
+              label={t("code.find")}
+              tip={t("code.find") + " · ⌘F"}
+              active={findOpen}
+              onClick={onFind}
+            />
+          ) : null}
           <span className="pdf-sep" aria-hidden="true" />
         </>
       ) : null}

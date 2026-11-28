@@ -7,7 +7,7 @@
 // entries, and 980 px responsive layout. Ink + Linen screenshots.
 //
 // Run with the shared dev server: node tests/e2e/e2e-split-view.mjs
-import { animationsDone, baseUrl, frames, getBrowser, quiet, shot, until, gotoApp, reloadApp, resetApp } from "./harness.mjs";
+import { animationsDone, baseUrl, clipboardPermissions, frames, getBrowser, quiet, shot, until, gotoApp, reloadApp, resetApp } from "./harness.mjs";
 
 const base = baseUrl;
 const RATIO_KEY = "lume.split.ratio";
@@ -23,6 +23,7 @@ const browser = await getBrowser();
 const context = await browser.newContext({
   viewport: { width: 1440, height: 900 },
   deviceScaleFactor: 2,
+  permissions: clipboardPermissions,
 });
 const page = await context.newPage();
 page.setDefaultTimeout(20000);
@@ -141,6 +142,32 @@ await step("active tab cannot open to the side; two tabs are required", async ()
   assert(!labels.includes("关闭分屏"), "close-split must not show while closed");
   assert(await menuItem("在侧边打开").isDisabled(), "active tab must not open to the side");
   await closeMenu();
+});
+
+await step("tab menu copies the absolute and relative path with a copied notice", async () => {
+  for (const [label, expected] of [
+    ["复制绝对路径", ATLAS + "/README.md"],
+    ["复制相对路径", "README.md"],
+  ]) {
+    // Start from a known clipboard so a stale value cannot pass the check.
+    await page.evaluate(() => navigator.clipboard.writeText("lume-e2e-empty"));
+    await until(async () => {
+      const text = await page.evaluate(() => navigator.clipboard.readText());
+      assert(text === "lume-e2e-empty", "clipboard not cleared: " + text);
+    });
+    await openTabMenu(README_ID);
+    await menuItem(label).click();
+    await page.locator(".lm-menu").waitFor({ state: "detached" });
+    await until(async () => {
+      const text = await page.evaluate(() => navigator.clipboard.readText());
+      assert(text === expected, label + " copied " + JSON.stringify(text));
+    });
+    await until(async () => {
+      const notice = page.locator('.tabbar-toast[data-copy-result="ok"]');
+      assert((await notice.count()) === 1, "copied notice missing after " + label);
+      assert((await notice.innerText()).includes("已复制"), "notice text: " + (await notice.innerText()));
+    });
+  }
 });
 
 await step("open-to-side splits the viewer beside the active tab", async () => {

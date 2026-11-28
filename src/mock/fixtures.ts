@@ -263,6 +263,14 @@ MOCK_ATLAS_FILES.push(
   { path: "config/broken.json", content: MOCK_BROKEN_JSON },
   { path: "config/settings.yaml", content: MOCK_SETTINGS_YAML },
   { path: "config/inventory.json", content: mockInventoryJson() },
+  {
+    path: "data/eval-metrics.csv",
+    content: "model,accuracy,latency_ms,note\nclaude-4,96.4,820,baseline\ngemini-4,97.8,610,fastest\ngpt-5,95.9,940,steady\n",
+  },
+  {
+    path: "data/runs.jsonl",
+    content: '{"run":1,"status":"pass","tokens":412}\n{"run":2,"status":"fail","tokens":890,"reason":"timeout"}\n',
+  },
 );
 
 

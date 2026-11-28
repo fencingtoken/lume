@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from "react";
 import {
+  Check,
+  CircleAlert,
   Columns2,
   Ellipsis,
   FileDiff,
   GitCommitHorizontal,
   GitCompareArrows,
+  GitPullRequestArrow,
   PanelRightClose,
+  ScrollText,
   X,
 } from "lucide-react";
 import { useAppStore } from "@/store/appStore";
@@ -38,6 +42,10 @@ function tabTooltip(tab: Tab, language: Language): string {
     return tab.target.rootPath.replace(/\/+$/, "") + "/" + tab.target.relPath + "\n@ " + tab.target.shortRev + time;
   }
   if (tab.target.kind === "file" || tab.target.kind === "git-diff") return tab.target.path;
+  if (tab.target.kind === "git-story") return tab.target.rootPath;
+  if (tab.target.kind === "git-range") {
+    return tab.target.headLabel + " ↔ " + tab.target.baseLabel + "\n" + tab.target.rootPath;
+  }
   return tab.title;
 }
 
@@ -98,6 +106,24 @@ export function TabBar() {
 
   const [menu, setMenu] = useState<{ x: number; y: number; tab: Tab } | null>(null);
   const [moreMenu, setMoreMenu] = useState<{ x: number; y: number } | null>(null);
+  // Copy actions close their menu at once; the result shows under the bar.
+  const [copyToast, setCopyToast] = useState<{ id: number; ok: boolean } | null>(null);
+  const copyToastTimer = useRef<number | null>(null);
+  const copyWithFeedback = useCallback(async (text: string) => {
+    const ok = await copyText(text);
+    if (copyToastTimer.current !== null) window.clearTimeout(copyToastTimer.current);
+    setCopyToast({ id: Date.now(), ok });
+    copyToastTimer.current = window.setTimeout(() => {
+      copyToastTimer.current = null;
+      setCopyToast(null);
+    }, ok ? 1500 : 3000);
+  }, []);
+  useEffect(
+    () => () => {
+      if (copyToastTimer.current !== null) window.clearTimeout(copyToastTimer.current);
+    },
+    [],
+  );
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const trackRef = useRef<HTMLDivElement>(null);
   const drag = useRef<DragCandidate | null>(null);
@@ -399,7 +425,7 @@ export function TabBar() {
         icon: ACTION_ICON.copyPath,
         disabled: !pathTarget,
         onSelect: () => {
-          if (pathTarget) void copyText(pathTarget.path);
+          if (pathTarget) void copyWithFeedback(pathTarget.path);
         },
       },
       {
@@ -408,7 +434,7 @@ export function TabBar() {
         icon: ACTION_ICON.copyRelativePath,
         disabled: !pathTarget,
         onSelect: () => {
-          if (pathTarget) void copyText(pathTarget.relPath);
+          if (pathTarget) void copyWithFeedback(pathTarget.relPath);
         },
       },
       {
@@ -503,6 +529,10 @@ export function TabBar() {
                 <LineIcon icon={GitCompareArrows} size={16} className="tabbar__icon" />
               ) : tab.target.kind === "file-diff" ? (
                 <LineIcon icon={FileDiff} size={16} className="tabbar__icon" />
+              ) : tab.target.kind === "git-range" ? (
+                <LineIcon icon={GitPullRequestArrow} size={16} className="tabbar__icon" />
+              ) : tab.target.kind === "git-story" ? (
+                <LineIcon icon={ScrollText} size={16} className="tabbar__icon" />
               ) : (
                 <LineIcon icon={GitCommitHorizontal} size={16} className="tabbar__icon" />
               )}
@@ -578,6 +608,17 @@ export function TabBar() {
           ]}
           onClose={() => setMoreMenu(null)}
         />
+      ) : null}
+      {copyToast ? (
+        <div
+          key={copyToast.id}
+          className={"tabbar-toast" + (copyToast.ok ? "" : " is-error")}
+          role={copyToast.ok ? "status" : "alert"}
+          data-copy-result={copyToast.ok ? "ok" : "failed"}
+        >
+          <LineIcon icon={copyToast.ok ? Check : CircleAlert} size={12} aria-hidden="true" />
+          {copyToast.ok ? t("common.copied") : t("tabs.copyFailed")}
+        </div>
       ) : null}
       <TabSwitcher />
     </div>

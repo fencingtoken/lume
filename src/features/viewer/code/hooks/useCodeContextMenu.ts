@@ -132,7 +132,7 @@ export function useCodeContextMenu({ path, workspace, viewRef, tRef, setToast }:
   const copySelection = useCallback(() => {
     const text = getSelectionText();
     if (!text) return;
-    void copyText(text).then(() => setToast(tRef.current("common.copied")));
+    void copyText(text).then((ok) => setToast(tRef.current(ok ? "common.copied" : "common.copyFailed")));
   }, [getSelectionText, setToast, tRef]);
 
   const cutSelection = useCallback(() => {
@@ -141,11 +141,16 @@ export function useCodeContextMenu({ path, workspace, viewRef, tRef, setToast }:
     const { from, to } = view.state.selection.main;
     if (from === to) return;
     const text = view.state.sliceDoc(from, to);
-    void copyText(text).then(() => {
+    // Cut only removes the text once it is safely on the clipboard.
+    void copyText(text).then((ok) => {
+      if (!ok) {
+        setToast(tRef.current("common.copyFailed"));
+        return;
+      }
       view.dispatch({ changes: { from, to, insert: "" } });
       view.focus();
     });
-  }, [viewRef]);
+  }, [setToast, tRef, viewRef]);
 
   const pasteClipboard = useCallback(async () => {
     const view = viewRef.current;

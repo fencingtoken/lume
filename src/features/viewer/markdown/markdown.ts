@@ -152,6 +152,9 @@ function codeBlockMarkup(
 function mermaidMarkup(source: string, language: Language, line?: string): string {
   const label = t(language, "markdown.mermaidLoading");
   const alt = t(language, "markdown.diagram");
+  const expandLabel = t(language, "markdown.mermaid.expand");
+  const copySvgLabel = t(language, "markdown.mermaid.copySvg");
+  const sourceLabel = t(language, "markdown.mermaid.source");
   return (
     '<div class="md-mermaid" data-mermaid="1" data-state="pending"' +
     (line ? ' data-source-line="' + line + '"' : "") +
@@ -167,6 +170,30 @@ function mermaidMarkup(source: string, language: Language, line?: string): strin
     "<span>" +
     escapeHtml(label) +
     "</span></span>" +
+    "</div>" +
+    '<div class="md-mermaid__tools">' +
+    '<button type="button" class="md-mermaid__btn" data-mermaid-source aria-label="' +
+    attr(sourceLabel) +
+    '" title="' +
+    attr(sourceLabel) +
+    '">' +
+    svgIcon("code", 13, "md-mermaid__btn-icon") +
+    "</button>" +
+    '<button type="button" class="md-mermaid__btn" data-mermaid-copy aria-label="' +
+    attr(copySvgLabel) +
+    '" title="' +
+    attr(copySvgLabel) +
+    '">' +
+    svgIcon("copy", 13, "md-mermaid__btn-icon") +
+    svgIcon("check", 13, "md-mermaid__btn-icon md-mermaid__btn-icon--check") +
+    "</button>" +
+    '<button type="button" class="md-mermaid__btn" data-mermaid-expand aria-label="' +
+    attr(expandLabel) +
+    '" title="' +
+    attr(expandLabel) +
+    '">' +
+    svgIcon("maximize", 13, "md-mermaid__btn-icon") +
+    "</button>" +
     "</div></div>"
   );
 }
@@ -350,8 +377,7 @@ function createMarkdownIt(language: Language): MarkdownItInstance {
       (image.absolute ? ' data-md-image="' + attr(image.absolute) + '"' : "");
 
     return (
-      '<figure class="md-figure' +
-      (image.absolute ? " md-figure--tappable" : "") +
+      '<figure class="md-figure md-figure--tappable' +
       '"' +
       (image.absolute ? ' data-md-figure="' + attr(image.absolute) + '"' : "") +
       ">" +

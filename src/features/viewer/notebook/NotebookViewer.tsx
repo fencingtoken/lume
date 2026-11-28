@@ -18,6 +18,7 @@ import {
   Copy,
   FileCode2,
   FileWarning,
+  Search,
 } from "lucide-react";
 import katex from "katex";
 import type { FileContent, ViewerProps } from "@/types";
@@ -27,10 +28,19 @@ import { baseName } from "@/lib/path";
 import { useAppStore } from "@/store/appStore";
 import { useLanguage, useT } from "@/i18n";
 import { Button } from "@/ui/Button";
+import { IconButton } from "@/ui/IconButton";
+import { FloatingFindCard } from "@/ui/FloatingFindCard";
+import { useDomFind } from "@/features/viewer/shared/useDomFind";
+import { useViewerFindTrigger } from "@/features/viewer/shared/useViewerFindTrigger";
 import { EmptyState } from "@/ui/EmptyState";
 import { Spinner } from "@/ui/Spinner";
 import { highlightCode, languageLabelFor } from "@/features/viewer/markdown/highlight";
-import { renderMarkdown, type RenderResult } from "@/features/viewer/markdown/markdown";
+import { renderMarkdown, type Heading, type RenderResult } from "@/features/viewer/markdown/markdown";
+import {
+  registerHeadingScroll,
+  resetOutline,
+  useOutlineStore,
+} from "@/features/viewer/markdown/outlineStore";
 import { attachMermaid } from "@/features/viewer/markdown/mermaid";
 import { sanitizeHtml } from "@/features/viewer/markdown/sanitize";
 import { matchAnchor } from "@/features/viewer/markdown/slug";
@@ -398,7 +408,7 @@ function CodeCellView({
   );
 }
 
-export function NotebookViewer({ tab, workspace }: ViewerProps) {
+export function NotebookViewer({ tab, workspace, active = true }: ViewerProps) {
   const t = useT();
   const lang = useLanguage();
   const settings = useAppStore((state) => state.settings);
@@ -408,9 +418,12 @@ export function NotebookViewer({ tab, workspace }: ViewerProps) {
 
   const [load, setLoad] = useState<LoadState>({ status: "loading" });
   const [reloadToken, setReloadToken] = useState(0);
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const contentDomRef = useRef<HTMLDivElement | null>(null);
   const [contentNode, setContentNode] = useState<HTMLDivElement | null>(null);
   const setContentNodeRef = useCallback((node: HTMLDivElement | null) => {
+    contentDomRef.current = node;
     setContentNode(node);
   }, []);
 
@@ -517,6 +530,72 @@ export function NotebookViewer({ tab, workspace }: ViewerProps) {
     });
   }, [settings.reduceMotion, contentNode]);
 
+  const notebookHeadings = useMemo<Heading[]>(() => {
+    const out: Heading[] = [];
+    if (parsed.status === "ready" && parsed.title) {
+      out.push({ id: "__nb_top__", text: parsed.title, level: 1 });
+    }
+    for (const cell of markdownCells) {
+      if (cell) out.push(...cell.headings);
+    }
+    return out;
+  }, [parsed, markdownCells]);
+
+  const scrollToHeadingOrTop = useCallback(
+    (id: string) => {
+      if (id === "__nb_top__") {
+        scrollRef.current?.scrollTo({ top: 0, behavior: settings.reduceMotion ? "auto" : "smooth" });
+        useOutlineStore.getState().setActiveId("__nb_top__");
+        return;
+      }
+      scrollToAnchor(id);
+      useOutlineStore.getState().setActiveId(id);
+    },
+    [scrollToAnchor, settings.reduceMotion],
+  );
+
+  useEffect(() => {
+    if (!active) return;
+    useOutlineStore.getState().setOutline(notebookHeadings);
+    useOutlineStore.getState().setActiveId(notebookHeadings[0]?.id ?? null);
+    return () => resetOutline();
+  }, [active, notebookHeadings]);
+
+  useEffect(() => {
+    if (!active) return;
+    return registerHeadingScroll(scrollToHeadingOrTop);
+  }, [active, scrollToHeadingOrTop]);
+
+  useEffect(() => {
+    const container = scrollRef.current;
+    const root = contentNode;
+    if (!active || !container || !root || notebookHeadings.length === 0) return;
+    let frame = 0;
+    const update = () => {
+      frame = 0;
+      const headings = Array.from(root.querySelectorAll<HTMLElement>("[data-heading]"));
+      const line = container.getBoundingClientRect().top + 120;
+      let currentId = notebookHeadings[0]?.id ?? null;
+      for (const h of headings) {
+        if (h.getBoundingClientRect().top <= line) {
+          currentId = h.dataset.heading ?? currentId;
+        } else {
+          break;
+        }
+      }
+      if (currentId) useOutlineStore.getState().setActiveId(currentId);
+    };
+    const onScroll = () => {
+      if (!frame) frame = requestAnimationFrame(update);
+    };
+    container.addEventListener("scroll", onScroll, { passive: true });
+    update();
+    return () => {
+      container.removeEventListener("scroll", onScroll);
+      if (frame) cancelAnimationFrame(frame);
+    };
+  }, [active, contentNode, notebookHeadings]);
+
   const headingLink = useCallback((slug: string) => relPath + "#" + slug, [relPath]);
 
   useMarkdownDom(contentNode, parsed.status + ":" + lang + ":" + raw.length, {
@@ -532,6 +611,14 @@ export function NotebookViewer({ tab, workspace }: ViewerProps) {
     };
     return style as unknown as CSSProperties;
   }, [settings.docWidth, settings.docFontSize, settings.codeFontSize]);
+
+  const domFind = useDomFind({
+    contentRef: contentDomRef,
+    scrollerRef: scrollRef,
+    revision: parsed.status + ":" + raw.length,
+    enabled: parsed.status === "ready",
+  });
+  useViewerFindTrigger(rootRef, domFind.openFind, parsed.status === "ready");
 
   const toolbar = (
     <div className="nb-toolbar">
@@ -554,14 +641,38 @@ export function NotebookViewer({ tab, workspace }: ViewerProps) {
               <span>{formatTime(load.file.mtime, lang)}</span>
             </>
           ) : null}
+          <IconButton
+            icon={Search}
+            size="sm"
+            label={t("code.find")}
+            tip={t("code.find") + " · ⌘F"}
+            active={domFind.open}
+            onClick={domFind.openFind}
+          />
         </span>
       ) : null}
     </div>
   );
 
   const shell = (body: ReactNode) => (
-    <div className="nb-viewer" data-code-font={settings.codeFontFamily}>
+    <div ref={rootRef} className="nb-viewer" data-code-font={settings.codeFontFamily} style={{ position: "relative" }}>
       {toolbar}
+      {domFind.open ? (
+        <FloatingFindCard
+          query={domFind.query}
+          options={domFind.options}
+          current={domFind.current}
+          total={domFind.total}
+          capped={domFind.capped}
+          invalid={domFind.invalid}
+          focusToken={domFind.focusToken}
+          onQueryChange={domFind.setQuery}
+          onOptionsChange={domFind.setOptions}
+          onNext={domFind.nextMatch}
+          onPrev={domFind.prevMatch}
+          onClose={domFind.closeFind}
+        />
+      ) : null}
       {body}
     </div>
   );

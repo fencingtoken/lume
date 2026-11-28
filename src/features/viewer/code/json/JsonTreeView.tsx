@@ -87,10 +87,10 @@ export function JsonTree({ model, flavor, onNotify }: JsonTreeProps) {
 
   const copy = useCallback(
     async (text: string, message: string) => {
-      await copyText(text);
-      onNotify(message);
+      const ok = await copyText(text);
+      onNotify(ok ? message : t("common.copyFailed"));
     },
-    [onNotify],
+    [onNotify, t],
   );
 
   const handleKeyDown = useCallback(

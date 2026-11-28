@@ -4,6 +4,7 @@ import type { Language } from "@/types";
 import { copyText, openExternal } from "@/lib/ipc";
 import { useAppStore } from "@/store/appStore";
 import { findInPath } from "./eventPath";
+import { openMediaLightbox } from "./MediaLightbox";
 import { scrollToHeading, setPendingAnchor } from "./outlineStore";
 import { isExternalUrl, splitHref } from "./paths";
 
@@ -32,10 +33,11 @@ function currentLanguage(): Language {
   return useAppStore.getState().settings.language;
 }
 
-function flash(element: HTMLElement, label: string, restore: string): void {
+function flash(element: HTMLElement, label: string, restore: string, ok = true): void {
   const previousTip = element.getAttribute("data-tip");
   const previousLabel = element.getAttribute("aria-label");
-  element.classList.add("is-copied");
+  // The check mark only appears when the copy really happened.
+  if (ok) element.classList.add("is-copied");
   element.setAttribute("aria-label", label);
   if (previousTip !== null) element.setAttribute("data-tip", label);
   window.setTimeout(() => {
@@ -97,12 +99,14 @@ export function useMarkdownDom(
         const block = copyButton.closest("[data-code-block]");
         const code = block?.querySelector("code")?.textContent ?? "";
         if (!code) return;
-        void copyText(code);
         const language = currentLanguage();
-        flash(
-          copyButton,
-          translate(language, "markdown.copied"),
-          translate(language, "markdown.copyCode"),
+        void copyText(code).then((ok) =>
+          flash(
+            copyButton,
+            translate(language, ok ? "markdown.copied" : "common.copyFailed"),
+            translate(language, "markdown.copyCode"),
+            ok,
+          ),
         );
         return;
       }
@@ -114,21 +118,90 @@ export function useMarkdownDom(
         const url = headingLink
           ? headingLink(slug)
           : window.location.origin + window.location.pathname + window.location.search + "#" + slug;
-        void copyText(url);
         const language = currentLanguage();
-        flash(
-          anchorButton,
-          translate(language, "markdown.linkCopied"),
-          translate(language, "markdown.copyLink"),
+        void copyText(url).then((ok) =>
+          flash(
+            anchorButton,
+            translate(language, ok ? "markdown.linkCopied" : "common.copyFailed"),
+            translate(language, "markdown.copyLink"),
+            ok,
+          ),
         );
         return;
       }
 
-      const image = target.closest<HTMLImageElement>("[data-md-image]");
-      if (image) {
+      const mermaidExpand = target.closest<HTMLElement>("[data-mermaid-expand]");
+      if (mermaidExpand) {
         event.preventDefault();
-        const path = image.getAttribute("data-md-image");
-        if (path) useAppStore.getState().openFile(path);
+        const block = mermaidExpand.closest<HTMLElement>("[data-mermaid]");
+        const svgNode = block?.querySelector<SVGElement>(".md-mermaid__svg svg");
+        const source = block?.querySelector<HTMLElement>(".md-mermaid__src")?.textContent ?? "";
+        if (svgNode) {
+          openMediaLightbox({
+            kind: "mermaid",
+            svg: svgNode.outerHTML,
+            source,
+            title: translate(currentLanguage(), "markdown.diagram"),
+          });
+        }
+        return;
+      }
+
+      const mermaidCopy = target.closest<HTMLElement>("[data-mermaid-copy]");
+      if (mermaidCopy) {
+        event.preventDefault();
+        const block = mermaidCopy.closest<HTMLElement>("[data-mermaid]");
+        const svgNode = block?.querySelector<SVGElement>(".md-mermaid__svg svg");
+        if (!svgNode) return;
+        const language = currentLanguage();
+        void copyText(svgNode.outerHTML).then((ok) =>
+          flash(
+            mermaidCopy,
+            translate(language, ok ? "markdown.copied" : "common.copyFailed"),
+            translate(language, "markdown.mermaid.copySvg"),
+            ok,
+          ),
+        );
+        return;
+      }
+
+      const mermaidSource = target.closest<HTMLElement>("[data-mermaid-source]");
+      if (mermaidSource) {
+        event.preventDefault();
+        const block = mermaidSource.closest<HTMLElement>("[data-mermaid]");
+        const srcPre = block?.querySelector<HTMLElement>(".md-mermaid__src");
+        if (!block || !srcPre) return;
+        const next = block.dataset.showSource !== "true";
+        if (next) {
+          block.dataset.showSource = "true";
+          srcPre.removeAttribute("hidden");
+          srcPre.removeAttribute("aria-hidden");
+        } else {
+          delete block.dataset.showSource;
+          srcPre.setAttribute("hidden", "");
+          srcPre.setAttribute("aria-hidden", "true");
+        }
+        mermaidSource.setAttribute("aria-pressed", String(next));
+        return;
+      }
+
+      const image = target.closest<HTMLImageElement>(".md-figure__img");
+      if (image && !image.closest("a[href]")) {
+        const figure = image.closest<HTMLElement>(".md-figure");
+        if (figure?.classList.contains("is-broken")) return;
+        event.preventDefault();
+        const filePath = image.getAttribute("data-md-image") ?? undefined;
+        // Cmd/Ctrl+Click opens the image directly as its own tab; plain click opens the in-place lightbox.
+        if ((event.metaKey || event.ctrlKey) && filePath) {
+          useAppStore.getState().openFile(filePath, { preview: false });
+          return;
+        }
+        openMediaLightbox({
+          kind: "image",
+          src: image.currentSrc || image.getAttribute("src") || "",
+          alt: image.getAttribute("alt") ?? "",
+          filePath,
+        });
         return;
       }
 

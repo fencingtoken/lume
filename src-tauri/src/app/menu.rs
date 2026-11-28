@@ -203,6 +203,13 @@ pub fn build(app: &AppHandle, lang: &str) -> tauri::Result<Menu<Wry>> {
             app,
             Some(if zh { "全选" } else { "Select All" }),
         )?)
+        .separator()
+        .item(&custom(
+            app,
+            "find",
+            text(lang, "查找…", "Find…"),
+            "CmdOrCtrl+F",
+        )?)
         .build()?;
 
     let view_menu = SubmenuBuilder::new(app, if zh { "显示" } else { "View" })

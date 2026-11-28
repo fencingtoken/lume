@@ -63,27 +63,29 @@
   animation-delay: calc(6 * var(--motion-stagger-step));
 }
 
+/* backwards, not both: a filled transform keeps the row on its own WebKit
+   layer, which then out-hit-tests the row's remove button. */
 .welcome-recent-item {
-  animation: lm-reveal var(--motion-base) var(--motion-ease-emphasized) both;
+  animation: lm-reveal var(--motion-base) var(--motion-ease-emphasized) backwards;
 }
 
-.welcome-recent-item:nth-child(1) {
+.welcome-recent-row:nth-child(1) .welcome-recent-item {
   animation-delay: calc(4 * var(--motion-stagger-step));
 }
 
-.welcome-recent-item:nth-child(2) {
+.welcome-recent-row:nth-child(2) .welcome-recent-item {
   animation-delay: calc(5 * var(--motion-stagger-step));
 }
 
-.welcome-recent-item:nth-child(3) {
+.welcome-recent-row:nth-child(3) .welcome-recent-item {
   animation-delay: calc(6 * var(--motion-stagger-step));
 }
 
-.welcome-recent-item:nth-child(4) {
+.welcome-recent-row:nth-child(4) .welcome-recent-item {
   animation-delay: calc(7 * var(--motion-stagger-step));
 }
 
-.welcome-recent-item:nth-child(n + 5) {
+.welcome-recent-row:nth-child(n + 5) .welcome-recent-item {
   animation-delay: calc(8 * var(--motion-stagger-step));
 }
 
@@ -420,4 +422,71 @@
   .welcome-recent-item__branch {
     display: none;
   }
+}
+/* One row = the open button plus a remove button revealed on hover / focus. */
+/* The remove button sits beside the open button, not on top of it: an overlay
+   loses WebKit hit-testing to the row button's own text while motion runs. */
+.welcome-recent-row {
+  display: flex;
+  align-items: center;
+  transition: background var(--motion-fast) var(--ease);
+}
+
+.welcome-recent-row:hover {
+  background: var(--surface-2);
+}
+
+.welcome-recent-row .welcome-recent-item {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.welcome-recent-row .welcome-recent-item:hover:not(.is-current) {
+  background: transparent;
+}
+
+.welcome-recent-row + .welcome-recent-row,
+.welcome-recent-row + .welcome-recent-more {
+  border-top: 1px solid var(--border);
+}
+
+.welcome-recent-row .welcome-recent-item {
+  border-top: 0;
+}
+
+.welcome-recent-row__remove {
+  flex: 0 0 auto;
+  margin-right: 10px;
+  opacity: 0;
+  transition: opacity var(--motion-fast) var(--ease);
+}
+
+.welcome-recent-row:hover .welcome-recent-row__remove,
+.welcome-recent-row:focus-within .welcome-recent-row__remove {
+  opacity: 1;
+}
+
+.welcome-recent-row:hover .welcome-recent-item__arrow,
+.welcome-recent-row:focus-within .welcome-recent-item__arrow {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.welcome-recent-row__remove:hover {
+  background: var(--diff-del-bg);
+  color: var(--git-deleted);
+}
+
+.welcome-recent-more {
+  width: 100%;
+  padding: 9px 14px;
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  text-align: center;
+  transition: background var(--motion-fast) var(--ease);
+}
+
+.welcome-recent-more:hover {
+  background: var(--surface-2);
+  color: var(--text);
 }

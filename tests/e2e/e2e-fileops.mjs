@@ -6,7 +6,7 @@
 // screenshots of the dialogs.
 //
 // Run with the shared dev server: node scripts/e2e-fileops.mjs
-import { baseUrl, getBrowser, quiet, shot, gotoApp, resetApp } from "./harness.mjs";
+import { baseUrl, getBrowser, quiet, shot, gotoApp, resetApp, until } from "./harness.mjs";
 
 const base = baseUrl;
 const results = [];
@@ -116,6 +116,27 @@ await step("New file creates an empty file, toast and opens a tab", async () => 
   if (!labels.some((label) => label.includes("e2e-created.md"))) {
     throw new Error("created file was not opened: " + labels.join(", "));
   }
+});
+
+await step("a new empty code file opens straight into an editable editor", async () => {
+  await openNewMenu();
+  await menuItem("新建文件").click();
+  await dialog().waitFor();
+  await submitPrompt("e2e-empty.ts");
+  await dialogClosed();
+  await row("e2e-empty.ts").waitFor();
+  // Not the read-only "empty file" state: the editor is mounted and accepts text.
+  const content = page.locator(".code-editor .cm-content");
+  await content.waitFor({ state: "visible" });
+  if ((await page.locator(".code-state").count()) !== 0) throw new Error("empty file still shows the empty state");
+  if ((await content.getAttribute("contenteditable")) !== "true") throw new Error("empty file editor is read-only");
+  await content.click();
+  await page.keyboard.type("export {};");
+  await until(async () => (await content.innerText()).includes("export {};"));
+  await page.locator(".tabbar__dirty").first().waitFor();
+  // Save so later steps do not meet an unsaved tab.
+  await page.keyboard.press("Meta+s");
+  await page.locator(".tabbar__dirty").first().waitFor({ state: "detached" });
 });
 
 await step("New folder creates a folder row", async () => {

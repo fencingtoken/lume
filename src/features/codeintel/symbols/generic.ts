@@ -267,5 +267,5 @@ export function declarationInclude(path: string): string | null {
 
 export function isCodeSymbolPath(path: string): boolean {
   const ext = extOf(path);
-  return !["md", "markdown", "mdx", "json", "jsonc"].includes(ext);
+  return !["md", "markdown", "mdx", "json", "jsonc", "jsonl", "ndjson", "csv", "tsv", "ipynb", "pdf", "docx", "pptx", "xlsx", "xls", "xlsm", "zip", "patch", "diff", "png", "jpg", "jpeg", "gif", "webp", "svg", "avif", "bmp", "ico", "mp4", "mov", "webm", "mp3", "wav", "flac", "ogg", "m4a"].includes(ext);
 }

@@ -10,10 +10,12 @@ import {
   GitCompare,
   Keyboard,
   ShieldCheck,
+  Trash2,
   X,
 } from "lucide-react";
 import type { Workspace } from "@/types";
 import { useLanguage, useT } from "@/i18n";
+import { useConfirm } from "@/ui/useConfirm";
 import { formatTime } from "@/lib/format";
 import { compactHomePath } from "@/lib/path";
 import { rootsOf, useAppStore } from "@/store/appStore";
@@ -25,6 +27,9 @@ import { FolderDropOverlay } from "../explorer/useFolderDrop";
 import "../explorer/explorer.css";
 import { LineIcon } from "@/ui/icon";
 import { ACTION_ICON } from "@/ui/actionIcons";
+
+/** Recent rows shown before "Show all": enough to pick from, short enough to scan. */
+const RECENT_VISIBLE = 8;
 
 const SHORTCUTS = [
   { keys: "mod+p", labelKey: "shortcut.quickOpen" },
@@ -45,6 +50,11 @@ export function Welcome() {
   const activeWorkspaceId = useAppStore((state) => state.activeWorkspaceId);
   const selectWorkspace = useAppStore((state) => state.selectWorkspace);
   const addWorkspaceInteractive = useAppStore((state) => state.addWorkspaceInteractive);
+  const openFileInteractive = useAppStore((state) => state.openFileInteractive);
+  const openWorkspaceFileInteractive = useAppStore((state) => state.openWorkspaceFileInteractive);
+  const removeWorkspace = useAppStore((state) => state.removeWorkspace);
+  const confirm = useConfirm();
+  const [showAll, setShowAll] = useState(false);
   const welcomeOpen = useAppStore((state) => state.welcomeOpen);
   const setWelcomeOpen = useAppStore((state) => state.setWelcomeOpen);
   const sidebarOpen = useAppStore((state) => state.sidebarOpen);
@@ -64,6 +74,18 @@ export function Welcome() {
     }
   }, [addWorkspaceInteractive]);
 
+  const requestRemove = useCallback(
+    (workspace: Workspace) => {
+      void (async () => {
+        if (!(await confirm(t("explorer.workspaceRemoveConfirm")))) return;
+        removeWorkspace(workspace.id);
+      })();
+    },
+    [confirm, removeWorkspace, t],
+  );
+
+  const visible = showAll ? recent : recent.slice(0, RECENT_VISIBLE);
+  const hidden = recent.length - RECENT_VISIBLE;
   const showClose = welcomeOpen && workspaces.length > 0;
 
   return (
@@ -95,6 +117,18 @@ export function Welcome() {
             {opening ? <Spinner size={13} /> : <LineIcon icon={ACTION_ICON.chooseFolder} size={14} />}
             {t("welcome.openFolder")}
           </Button>
+          <Button variant="ghost" data-action="open-file" onClick={() => void openFileInteractive()}>
+            <LineIcon icon={ACTION_ICON.openFile} size={14} />
+            {t("welcome.openFile")}
+          </Button>
+          <Button
+            variant="ghost"
+            data-action="open-workspace-file"
+            onClick={() => void openWorkspaceFileInteractive()}
+          >
+            <LineIcon icon={FolderTree} size={14} />
+            {t("welcome.openWorkspaceFile")}
+          </Button>
           <span className="welcome-drop-hint">
             <LineIcon icon={ACTION_ICON.chooseFolder} size={14} />
             {t("welcome.dropHint")}
@@ -108,11 +142,11 @@ export function Welcome() {
           </div>
           {recent.length > 0 ? (
             <div className="welcome-recent-list">
-              {recent.map((workspace) => {
+              {visible.map((workspace) => {
                 const unavailable = workspace.available === false;
                 return (
+                  <div key={workspace.id} className="welcome-recent-row" data-workspace-id={workspace.id}>
                   <button
-                    key={workspace.id}
                     type="button"
                     className={clsx(
                       "welcome-recent-item",
@@ -164,8 +198,26 @@ export function Welcome() {
                       />
                     </span>
                   </button>
+                  <IconButton
+                    icon={Trash2}
+                    size="sm"
+                    className="welcome-recent-row__remove"
+                    label={t("workspace.remove")}
+                    onClick={() => requestRemove(workspace)}
+                  />
+                  </div>
                 );
               })}
+              {hidden > 0 ? (
+                <button
+                  type="button"
+                  className="welcome-recent-more"
+                  aria-expanded={showAll}
+                  onClick={() => setShowAll((value) => !value)}
+                >
+                  {showAll ? t("welcome.showLess") : t("welcome.showAll", { count: recent.length })}
+                </button>
+              ) : null}
             </div>
           ) : (
             <div className="welcome-recent-empty">

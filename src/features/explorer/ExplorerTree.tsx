@@ -731,6 +731,17 @@ export function ExplorerTree({
     };
   }, [workspaceId]);
 
+  // An explicit refresh (Refresh, a discard, a file operation, a folder that
+  // came back) re-reads every loaded folder in place. The tree used to be
+  // remounted for it, which dropped the scroll position and keyboard focus.
+  const refreshToken = useAppStore((state) => state.refreshToken);
+  const listedRefreshToken = useRef(refreshToken);
+  useEffect(() => {
+    if (listedRefreshToken.current === refreshToken) return;
+    listedRefreshToken.current = refreshToken;
+    refreshDirs(Object.keys(dirsRef.current));
+  }, [refreshToken, refreshDirs]);
+
   // New ignore rules (Settings, a reloaded workspace file) change what every
   // loaded folder lists, and the tree is not remounted for them.
   const listedIgnoreKey = useRef(ignoreKey);

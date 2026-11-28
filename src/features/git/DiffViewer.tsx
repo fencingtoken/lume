@@ -2,9 +2,20 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   Binary,
+  Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
+  Circle,
   CircleAlert,
+  CircleCheck,
+  ChevronsRight,
+  FileText,
+  Minus,
+  Plus,
+  Trash2,
+  Undo2,
   Columns2,
   FileDiff,
   GitCommitHorizontal,
@@ -12,7 +23,7 @@ import {
   RefreshCw,
   Rows2,
 } from "lucide-react";
-import type { GitCommit, GitDiff, ViewerProps } from "@/types";
+import type { GitCommit, GitDiff, GitStatusEntry, ViewerProps } from "@/types";
 import { useT } from "@/i18n";
 import { rootPathForFile, useAppStore } from "@/store/appStore";
 import { normalizeSlashes } from "@/lib/path";
@@ -22,7 +33,9 @@ import { IconButton } from "@/ui/IconButton";
 import { Menu, type MenuEntry } from "@/ui/Menu";
 import { Segmented } from "@/ui/Segmented";
 import { Spinner } from "@/ui/Spinner";
-import { DiffSurface, type DiffNavState, type DiffSurfaceHandle } from "./DiffSurface";
+import { DiffSurface, DiffWhitespaceToggle, type DiffNavState, type DiffSurfaceHandle } from "./DiffSurface";
+import { ImageDiffSurface, isImageDiffPath } from "./ImageDiffSurface";
+import { useWorktreeHunks } from "./hunkActions";
 import {
   countLineStats,
   fileBase,
@@ -33,10 +46,14 @@ import {
   writeDiffMode,
   type DiffMode,
 } from "./diffModel";
+import { DiscardDialog, type DiscardRequest } from "./DiscardDialog";
+import { gitErrorText } from "./gitErrors";
+import { useGitCopy } from "./useGitCopy";
 import "./git.css";
 import { LineIcon } from "@/ui/icon";
 
 const EMPTY_PATHS: string[] = [];
+const EMPTY_ENTRIES: GitStatusEntry[] = [];
 
 function errorMessage(error: unknown): string {
   if (error instanceof Error) return error.message;
@@ -47,7 +64,9 @@ function errorMessage(error: unknown): string {
 export function DiffViewer({ tab, workspace }: ViewerProps) {
   const t = useT();
   const openCommit = useAppStore((state) => state.openCommit);
+  const openFile = useAppStore((state) => state.openFile);
   const refreshToken = useAppStore((state) => state.refreshToken);
+  const autoRefresh = useAppStore((state) => state.settings.autoRefresh !== false);
   const gitMetadataVersion = useAppStore((state) => state.gitMetadataVersion);
   const workspaceFsRevision = useAppStore(
     (state) => state.fsRevision[workspace.id] ?? 0,
@@ -79,8 +98,45 @@ export function DiffViewer({ tab, workspace }: ViewerProps) {
     null,
   );
   const surfaceRef = useRef<DiffSurfaceHandle>(null);
+  const stageGit = useAppStore((state) => state.stageGit);
+  const unstageGit = useAppStore((state) => state.unstageGit);
+  const discardGit = useAppStore((state) => state.discardGit);
+  const statusEntries = useAppStore((state) => state.gitStatus[workspace.id] ?? EMPTY_ENTRIES);
+  const [writeBusy, setWriteBusy] = useState(false);
+  const [discardRequest, setDiscardRequest] = useState<DiscardRequest | null>(null);
+  const [discardError, setDiscardError] = useState<string | null>(null);
+  const { toast, show } = useGitCopy();
   const [nav, setNav] = useState<DiffNavState>({ index: -1, count: 0 });
   const hasChanges = nav.count > 0;
+  // Review progress (store/slices/review.ts): only working-tree diffs take part.
+  const reviewable = !commitId && Boolean(relPath);
+  const viewed = useAppStore((state) => (reviewable ? Boolean(state.reviewMarks[rootPath]?.[relPath]) : false));
+  const changedSinceViewed = useAppStore((state) =>
+    reviewable && !state.reviewMarks[rootPath]?.[relPath] ? Boolean(state.reviewStale[rootPath]?.[relPath]) : false,
+  );
+  const reviewStep = useAppStore((state) => state.reviewStep);
+  const toggleReviewed = useAppStore((state) => state.toggleReviewed);
+  const unmarkReviewed = useAppStore((state) => state.unmarkReviewed);
+  const [reviewBusy, setReviewBusy] = useState(false);
+  const markAndNext = async () => {
+    if (reviewBusy) return;
+    setReviewBusy(true);
+    try {
+      const result = await reviewStep(1, { onlyUnviewed: true, markCurrent: true, diff });
+      if (result === "done") show(t("git.review.done"), "ok");
+    } finally {
+      setReviewBusy(false);
+    }
+  };
+  const toggleViewed = () => {
+    if (viewed) {
+      unmarkReviewed(rootPath, relPath);
+      return;
+    }
+    void toggleReviewed(rootPath, relPath).then((ok) => {
+      if (!ok) show(t("git.review.markFailed"), "error");
+    });
+  };
 
   // Reload only when the file this diff represents changed. Builds routinely
   // write other files in the workspace; those used to bump gitVersion and made
@@ -143,8 +199,75 @@ export function DiffViewer({ tab, workspace }: ViewerProps) {
 
   const status = diff?.status ?? tabStatus;
   const isBinary = Boolean(diff?.binary);
+  // Per-hunk stage / unstage / discard (hunkActions.ts); working-tree text diffs only.
+  const hunkState = useWorktreeHunks({
+    workspaceId: workspace.id,
+    rootPath,
+    relPath,
+    enabled: !commitId && Boolean(diff) && !isBinary,
+    notify: show,
+  });
   const unchanged =
     Boolean(diff) && !isBinary && diff!.original === diff!.modified && status !== "deleted";
+
+  // Working-tree diffs offer the same stage / unstage / discard as the Changes
+  // pane, read from the live status of this file (commit diffs offer none).
+  const fileEntries = useMemo(() => {
+    if (commitId || !absolutePath) return EMPTY_ENTRIES;
+    const target = normalizeSlashes(absolutePath);
+    return statusEntries.filter((entry) => normalizeSlashes(entry.path) === target);
+  }, [commitId, absolutePath, statusEntries]);
+  const conflictedEntry = fileEntries.find((entry) => entry.status === "conflicted") ?? null;
+  const unstagedEntry = fileEntries.find((entry) => !entry.staged && entry.status !== "conflicted") ?? null;
+  const stagedEntry = fileEntries.find((entry) => entry.staged && entry.status !== "conflicted") ?? null;
+  const writeOptions = { workspaceId: workspace.id, rootPath };
+
+  const runWrite = async (task: () => Promise<void>, success: string) => {
+    if (writeBusy) return;
+    setWriteBusy(true);
+    try {
+      await task();
+      show(success, "ok");
+    } catch (reason: unknown) {
+      show(gitErrorText(reason, t), "error");
+    } finally {
+      setWriteBusy(false);
+    }
+  };
+
+  const stageEntry = (entry: GitStatusEntry, resolving: boolean) =>
+    void runWrite(
+      () => stageGit([entry.relPath], writeOptions),
+      resolving ? t("git.resolvedSuccessOne") : t("git.stageSuccessOne"),
+    );
+  const unstageEntry = (entry: GitStatusEntry) =>
+    void runWrite(() => unstageGit([entry.relPath], writeOptions), t("git.unstageSuccessOne"));
+  const requestDiscard = (entry: GitStatusEntry) => {
+    const untracked = entry.status === "untracked";
+    setDiscardError(null);
+    setDiscardRequest({
+      workspaceId: workspace.id,
+      rootPath,
+      paths: [entry.relPath],
+      trackedCount: untracked ? 0 : 1,
+      untrackedCount: untracked ? 1 : 0,
+    });
+  };
+  const confirmDiscard = async () => {
+    const request = discardRequest;
+    if (!request || writeBusy) return;
+    setWriteBusy(true);
+    setDiscardError(null);
+    try {
+      await discardGit(request.paths, request.untrackedCount > 0, writeOptions);
+      setDiscardRequest(null);
+      show(request.untrackedCount > 0 ? t("git.deleteSuccessOne") : t("git.discardSuccessOne"), "ok");
+    } catch (reason: unknown) {
+      setDiscardError(gitErrorText(reason, t));
+    } finally {
+      setWriteBusy(false);
+    }
+  };
 
   const openFileHistory = async (event: React.MouseEvent<HTMLButtonElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
@@ -203,6 +326,93 @@ export function DiffViewer({ tab, workspace }: ViewerProps) {
           ) : null}
         </div>
         <div className="diff-head__actions">
+          {conflictedEntry ? (
+            <IconButton
+              icon={Check}
+              size="sm"
+              label={t("git.markResolved")}
+              data-action="diff-resolve"
+              disabled={writeBusy}
+              onClick={() => stageEntry(conflictedEntry, true)}
+            />
+          ) : unstagedEntry ? (
+            <>
+              <IconButton
+                icon={Plus}
+                size="sm"
+                label={t("git.stage")}
+                data-action="diff-stage"
+                disabled={writeBusy}
+                onClick={() => stageEntry(unstagedEntry, false)}
+              />
+              <IconButton
+                icon={unstagedEntry.status === "untracked" ? Trash2 : Undo2}
+                size="sm"
+                variant="danger"
+                label={unstagedEntry.status === "untracked" ? t("git.deleteUntracked") : t("git.discard")}
+                data-action="diff-discard"
+                disabled={writeBusy}
+                onClick={() => requestDiscard(unstagedEntry)}
+              />
+            </>
+          ) : stagedEntry ? (
+            <IconButton
+              icon={Minus}
+              size="sm"
+              label={t("git.unstage")}
+              data-action="diff-unstage"
+              disabled={writeBusy}
+              onClick={() => unstageEntry(stagedEntry)}
+            />
+          ) : null}
+          {reviewable ? (
+            <div className="diff-review" role="group" aria-label={t("shortcut.review")}>
+              <IconButton
+                icon={ChevronLeft}
+                size="sm"
+                label={t("git.review.prevFile")}
+                data-action="review-prev-file"
+                onClick={() => void reviewStep(-1)}
+              />
+              <IconButton
+                icon={ChevronRight}
+                size="sm"
+                label={t("git.review.nextFile")}
+                data-action="review-next-file"
+                onClick={() => void reviewStep(1)}
+              />
+              {viewed ? (
+                <IconButton
+                  icon={CircleCheck}
+                  size="sm"
+                  className="diff-review__toggle is-viewed"
+                  label={t("git.review.viewed") + " · " + t("git.review.unmarkViewed") + " · ⌥V"}
+                  data-action="review-unmark"
+                  aria-pressed="true"
+                  onClick={toggleViewed}
+                />
+              ) : (
+                <>
+                  <IconButton
+                    icon={Circle}
+                    size="sm"
+                    label={t("git.review.markViewed") + " · ⌥V"}
+                    data-action="review-mark"
+                    onClick={toggleViewed}
+                  />
+                  <IconButton
+                    icon={ChevronsRight}
+                    size="sm"
+                    className="diff-review__next"
+                    label={t("git.review.markAndNext") + " · ⌥⇧]"}
+                    data-action="review-mark-next"
+                    disabled={reviewBusy}
+                    onClick={() => void markAndNext()}
+                  />
+                </>
+              )}
+            </div>
+          ) : null}
           {commitId ? (
             <button
               type="button"
@@ -235,6 +445,20 @@ export function DiffViewer({ tab, workspace }: ViewerProps) {
             />
           </div>
           <IconButton
+            icon={FileText}
+            size="sm"
+            label={t("git.openFileAtChange")}
+            data-action="diff-open-file"
+            disabled={!absolutePath || status === "deleted"}
+            onClick={() =>
+              openFile(absolutePath, {
+                workspaceId: workspace.id,
+                line: surfaceRef.current?.currentLine() ?? undefined,
+                preview: false,
+              })
+            }
+          />
+          <IconButton
             icon={History}
             size="sm"
             label={t("git.fileHistory")}
@@ -242,6 +466,7 @@ export function DiffViewer({ tab, workspace }: ViewerProps) {
             disabled={historyLoading || !relPath}
             className={historyLoading ? "is-busy" : undefined}
           />
+          <DiffWhitespaceToggle />
           <Segmented
             size="sm"
             value={mode}
@@ -251,16 +476,27 @@ export function DiffViewer({ tab, workspace }: ViewerProps) {
               { value: "unified", label: t("git.diffUnified"), icon: Rows2 },
             ]}
           />
-          <IconButton
-            icon={RefreshCw}
-            size="sm"
-            label={t("common.refresh")}
-            onClick={() => setReload((value) => value + 1)}
-            className={loading ? "is-busy" : undefined}
-          />
+          {/* With auto refresh on the diff follows the file and the index by
+              itself (watcher + git metadata); the button only matters when
+              the user turned auto refresh off. */}
+          {autoRefresh ? null : (
+            <IconButton
+              icon={RefreshCw}
+              size="sm"
+              label={t("common.refresh")}
+              onClick={() => setReload((value) => value + 1)}
+              className={loading ? "is-busy" : undefined}
+            />
+          )}
         </div>
       </header>
 
+      {changedSinceViewed ? (
+        <div className="diff-review-note" role="status" data-review-stale>
+          <LineIcon icon={CircleAlert} size={12} aria-hidden="true" />
+          {t("git.review.changedSince")}
+        </div>
+      ) : null}
       <div className="diff-body">
         {loading && !diff ? (
           <div className="diff-state">
@@ -278,6 +514,12 @@ export function DiffViewer({ tab, workspace }: ViewerProps) {
           </div>
         ) : !diff ? (
           <EmptyState icon={FileDiff} title={t("git.diffNoChanges")} />
+        ) : (diff.originalImage || diff.modifiedImage) && (isBinary || isImageDiffPath(relPath)) ? (
+          <ImageDiffSurface
+            originalSrc={diff.originalImage}
+            modifiedSrc={diff.modifiedImage}
+            alt={fileBase(relPath)}
+          />
         ) : isBinary ? (
           <EmptyState
             icon={Binary}
@@ -294,6 +536,9 @@ export function DiffViewer({ tab, workspace }: ViewerProps) {
             path={absolutePath || relPath}
             mode={mode}
             onNavChange={setNav}
+            hunks={hunkState.hunks}
+            hunkBusyId={hunkState.busyId}
+            onHunkAction={hunkState.act}
           />
         )}
         {status === "deleted" && diff && !isBinary ? (
@@ -309,6 +554,26 @@ export function DiffViewer({ tab, workspace }: ViewerProps) {
           minWidth={280}
           onClose={() => setHistoryMenu(null)}
         />
+      ) : null}
+      <DiscardDialog
+        request={discardRequest}
+        busy={writeBusy}
+        error={discardError}
+        onCancel={() => {
+          setDiscardRequest(null);
+          setDiscardError(null);
+        }}
+        onConfirm={() => void confirmDiscard()}
+      />
+      {toast ? (
+        <div
+          className={"git-toast git-toast--" + toast.tone}
+          role={toast.tone === "error" ? "alert" : "status"}
+          aria-live="polite"
+        >
+          <LineIcon icon={toast.tone === "error" ? CircleAlert : Check} size={14} />
+          <span>{toast.message}</span>
+        </div>
       ) : null}
     </div>
   );

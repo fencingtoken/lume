@@ -2,12 +2,14 @@
  * What the quick-open field asks for, VS Code style:
  * - "name", "name:12", "name:12:5" — a file, optionally at a line and column;
  * - ":12", ":12:5" — a line (and column) in the current file;
- * - "@name" — a symbol (or Markdown heading) in the current file.
+ * - "@name" — a symbol (or Markdown heading) in the current file;
+ * - "#name" — a symbol or Markdown heading across the workspace.
  */
 export type QuickQuery =
   | { kind: "file"; query: string; line?: number; column?: number }
   | { kind: "line"; line?: number; column?: number }
-  | { kind: "symbol"; query: string };
+  | { kind: "symbol"; query: string }
+  | { kind: "workspaceSymbol"; query: string };
 
 function positive(text: string | undefined): number | undefined {
   if (!text) return undefined;
@@ -18,6 +20,7 @@ function positive(text: string | undefined): number | undefined {
 export function parseQuickQuery(raw: string): QuickQuery {
   const text = raw.trim();
   if (text.startsWith("@")) return { kind: "symbol", query: text.slice(1).trim() };
+  if (text.startsWith("#")) return { kind: "workspaceSymbol", query: text.slice(1).trim() };
   if (text.startsWith(":")) {
     const match = /^:\s*(\d+)?\s*(?:[:,]\s*(\d+))?\s*:?$/.exec(text);
     if (!match) return { kind: "line" };
@@ -26,7 +29,6 @@ export function parseQuickQuery(raw: string): QuickQuery {
     const column = positive(match[2]);
     return column ? { kind: "line", line, column } : { kind: "line", line };
   }
-  // "name:12:5", "name:12", "name:" (a trailing colon is still being typed).
   const match = /^(.*?)(?::(\d*))?(?::(\d*))?$/.exec(text);
   const query = (match?.[1] ?? text).trim();
   const line = positive(match?.[2]);

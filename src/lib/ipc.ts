@@ -10,8 +10,13 @@ import type {
   GitCheckoutResult,
   GitCommit,
   GitCommitDetail,
+  GitRangeDiff,
+  GitRangeMode,
   GitCommitResult,
   GitDiff,
+  GitHunk,
+  GitHunkOp,
+  GitHunkSet,
   GitFileAt,
   GitInfo,
   GitLineBefore,
@@ -32,6 +37,7 @@ import type {
   PersistedState,
   SearchOptions,
   SearchResult,
+  TerminalForeground,
   TerminalInfo,
   JavaDefinition,
   JavaHover,
@@ -335,6 +341,8 @@ export const api = {
   terminalResize: (id: string, cols: number, rows: number) =>
     invoke<void>("terminal_resize", { id, cols, rows }),
   terminalClose: (id: string) => invoke<void>("terminal_close", { id }),
+  terminalForeground: (id: string) =>
+    invoke<TerminalForeground>("terminal_foreground", { id }),
   listDir: (workspacePath: string, relPath: string, ignore: string[], showIgnored: boolean) =>
     invoke<FileNode[]>("fs_list_dir", { workspacePath, relPath, ignore, showIgnored }),
   grantRead: (path: string) => invoke<void>("fs_grant_read", { path }),
@@ -511,8 +519,32 @@ export const api = {
     invoke<GitCommitDetail>("git_commit_detail", { workspacePath, commitId }),
   gitWorktreeDiff: (workspacePath: string, relPath: string) =>
     invoke<GitDiff>("git_worktree_diff", { workspacePath, relPath }),
+  /** Unstaged (index -> worktree) and staged (HEAD -> index) hunks of one file. */
+  gitWorktreeHunks: (workspacePath: string, relPath: string) =>
+    invoke<GitHunkSet>("git_worktree_hunks", { workspacePath, relPath }),
+  /** Stage / unstage / discard one hunk; rejects with GIT_HUNK_STALE when the file moved on. */
+  gitApplyHunk: (workspacePath: string, relPath: string, hunk: GitHunk, op: GitHunkOp) =>
+    invoke<void>("git_apply_hunk", {
+      workspacePath,
+      relPath,
+      side: hunk.side,
+      op,
+      header: hunk.header,
+      body: hunk.body,
+    }),
   gitCommitDiff: (workspacePath: string, commitId: string, relPath: string) =>
     invoke<GitDiff>("git_commit_diff", { workspacePath, commitId, relPath }),
+  /** Read-only comparison of two revisions (head may be GIT_WORKTREE_REV). */
+  gitDiffRange: (workspacePath: string, base: string, head: string, mode: GitRangeMode) =>
+    invoke<GitRangeDiff>("git_diff_range", { workspacePath, base, head, mode }),
+  /** One file of a range comparison; relPath is repository-relative as listed. */
+  gitDiffRangeFile: (
+    workspacePath: string,
+    base: string,
+    head: string,
+    mode: GitRangeMode,
+    relPath: string,
+  ) => invoke<GitDiff>("git_diff_range_file", { workspacePath, base, head, mode, relPath }),
   gitFileHistory: (workspacePath: string, relPath: string, limit?: number) =>
     invoke<GitCommit[]>("git_file_history", { workspacePath, relPath, limit: limit ?? 50 }),
   /**
@@ -783,10 +815,11 @@ export function fileUrl(absolutePath: string): string {
   return host + encoded;
 }
 
-export async function copyText(text: string): Promise<void> {
+/** Resolves true when the text reached the clipboard; never rejects. */
+export async function copyText(text: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(text);
-    return;
+    return true;
   } catch {
     const textarea = document.createElement("textarea");
     textarea.value = text;
@@ -794,8 +827,14 @@ export async function copyText(text: string): Promise<void> {
     textarea.style.opacity = "0";
     document.body.appendChild(textarea);
     textarea.select();
-    document.execCommand("copy");
+    let ok = false;
+    try {
+      ok = document.execCommand("copy");
+    } catch {
+      ok = false;
+    }
     textarea.remove();
+    return ok;
   }
 }
 

@@ -142,7 +142,9 @@ export const createGitSlice: StateCreator<AppState, [], [], GitSlice> = (set, ge
     if (!target || paths.length === 0) return;
     await api.gitStage(target.rootPath, paths);
     await get().refreshGit(target.workspace.id);
-    bumpRefreshToken(set);
+    // Only the index / HEAD moved: tell git views (diffs, history) without
+    // re-listing the file tree, search or quick open (nothing changed on disk).
+    set((state) => ({ gitMetadataVersion: state.gitMetadataVersion + 1 }));
   },
 
   async unstageGit(paths, options) {
@@ -150,7 +152,9 @@ export const createGitSlice: StateCreator<AppState, [], [], GitSlice> = (set, ge
     if (!target || paths.length === 0) return;
     await api.gitUnstage(target.rootPath, paths);
     await get().refreshGit(target.workspace.id);
-    bumpRefreshToken(set);
+    // Only the index / HEAD moved: tell git views (diffs, history) without
+    // re-listing the file tree, search or quick open (nothing changed on disk).
+    set((state) => ({ gitMetadataVersion: state.gitMetadataVersion + 1 }));
   },
 
   async discardGit(paths, includeUntracked, options) {
@@ -166,7 +170,9 @@ export const createGitSlice: StateCreator<AppState, [], [], GitSlice> = (set, ge
     if (!target) throw new Error("No workspace is open");
     const result = await api.gitCommit(target.rootPath, message);
     await get().refreshGit(target.workspace.id);
-    bumpRefreshToken(set);
+    // Only the index / HEAD moved: tell git views (diffs, history) without
+    // re-listing the file tree, search or quick open (nothing changed on disk).
+    set((state) => ({ gitMetadataVersion: state.gitMetadataVersion + 1 }));
     return result;
   },
 });

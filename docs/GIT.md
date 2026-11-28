@@ -12,9 +12,15 @@ The Changes tab groups the worktree status into four sections:
 | Section | Entries | Write actions |
 | --- | --- | --- |
 | **Staged** | index changes (staged: true) | Unstage (file or folder) |
-| **Changes** | tracked modifications/deletions in the worktree | Stage, Discard (file or folder) |
-| **Untracked** | files that are not in the index | Stage, Delete (file or folder) |
-| **Conflicts** | conflicted entries | none (resolve in your editor) |
+| **Unstaged** (未暂存) | tracked modifications/deletions in the worktree | Stage, Discard (file or folder) |
+| **Untracked** | files that are not in the index | Stage, Move to Trash (file or folder) |
+| **Conflicts** | conflicted entries | Mark as resolved (stages the file; file or folder) |
+
+The Conflicts section carries a one-line hint: fix the conflict in your editor,
+then Mark as resolved. Staging a conflicted path is what `git add` does: git2's
+`add_path` / `remove_path` drop the conflict stages (moved to REUC), so the
+file lands in Staged and the commit that concludes the merge can go through.
+"Stage all" still skips conflicts; resolving is always a per-file decision.
 
 Each section is a collapsible **directory tree** built from the relPath segments;
 a directory row is an aggregate with the descendant file count (no status dot —
@@ -25,7 +31,14 @@ filename, a compact solid status badge (M/A/D/U/R/C), the relative directory and
 a reserved action slot. Actions appear on hover or keyboard focus and never
 overlay the badge, count or path. Row text is not selectable (rows are controls);
 diff and code content stay selectable. The commit composer sits below the tree
-with a staged count and a Commit button.
+with a staged count and a Commit button. Its whole header toggles it (chevron
+icon). With no remembered choice it opens as soon as the first change is staged;
+an explicit open/close is remembered in localStorage under lume.git.commitBox.
+
+Working-tree Diff tabs repeat the row actions in their header: Stage and
+Discard / Move to Trash for an unstaged file, Unstage for a staged one, Mark as
+resolved for a conflict. They read the file's live status, use the same
+confirmation dialog, and show nothing for commit diffs.
 
 The write IPC is:
 
@@ -56,16 +69,25 @@ selector when a group contains more than one repository.
 - Discard: only **worktree** changes are touched. Tracked modifications,
   deletions and type changes are restored from the index with
   repo.checkout_index + CheckoutBuilder::force(). Untracked files are only
-  deleted when the caller passes includeUntracked: true; deletion is file-by-file
-  and never removes a directory or anything under .git.
+  removed when the caller passes includeUntracked: true; they are moved to the
+  system Trash (trash::delete_all, the same crate as the file tree's delete),
+  file by file, never a directory and never anything under .git. Unit tests
+  inject a plain remover (git_discard_with) so fixtures do not land in the
+  developer's Trash.
 - Commit: trims the message (non-empty, max 10 000 chars), refreshes/writes the
   index, builds the tree and requires it to differ from HEAD (or a non-empty
   index in an unborn repo). The author/committer come from repo.signature()
   (repo or global git config); Lume never invents an identity. repo.commit
   updates HEAD, then the index stat cache is refreshed and the new
   { id, shortId, summary } is returned.
-- Errors are user-safe English strings and are surfaced inline in the composer
-  or as a localized toast; no partial write is reported as success.
+- Errors are `CODE: English detail` strings with a stable code: GIT_PATH,
+  GIT_TOO_MANY, GIT_STATUS, GIT_INDEX, GIT_MISSING, GIT_DISCARD, GIT_TRASH,
+  GIT_MESSAGE_EMPTY, GIT_MESSAGE_LONG, GIT_CONFLICTS, GIT_NOTHING_STAGED,
+  GIT_IDENTITY, GIT_COMMIT and GIT_REPO. src/features/git/gitErrors.ts maps each
+  code to localized copy (`git.err.*`); an uncoded error keeps its detail
+  behind "Git action failed". A commit failure shows once, inline in the
+  composer; every other failure shows once, as a toast. A failed discard keeps
+  its dialog open with the error inside. No partial write is reported as success.
 
 There is no push, pull, merge, rebase, amend, tag or history rewrite. Branch
 checkout is the one ref-moving command, and it refuses a dirty worktree instead
@@ -73,23 +95,28 @@ of forcing over local changes.
 
 ## Discard semantics
 
-- Discard on a tracked file restores the version in the index. If the file was
-  also staged, the staged version is preserved.
+- Discard on a tracked file restores the version in the index: unstaged edits
+  are undone, a staged version is preserved. The dialog says exactly that and
+  warns that undone edits cannot be recovered.
 - Discard on a folder applies to every tracked worktree change below it.
-- Delete on an untracked file (or folder of untracked files) removes those files
-  from disk and is irreversible. Empty folders are left in place.
-- Both paths open a confirmation dialog that names the tracked/untracked counts
-  and warns that the action cannot be undone. Cancel is always safe.
+- Move to Trash on an untracked file (or folder of untracked files) moves those
+  files to the system Trash; they can be restored from Finder. Empty folders are
+  left in place. The row icon is a trash can only here; discarding tracked edits
+  uses an undo arrow.
+- Both paths open a confirmation dialog that names the tracked/untracked counts.
+  Cancel is always safe; a failure keeps the dialog open and shows why.
 - Worktree renames are restored by checkout on the reported path; the old path
   may reappear as an untracked file. This edge case is documented rather than
   auto-resolved.
 
 ## File row context menu
 
-Right-click a file row for: Open diff (row click), Open file, Reveal in Finder,
-Copy relative path, Copy absolute path, and Open original file (opens the
-working-tree file in a normal Lume tab, exactly like the explorer tree). The row
-click itself keeps opening the diff.
+Right-click a file row for: Open diff (row click), Open file (the working-tree
+file in a normal Lume tab), Reveal in Finder, then the row's write actions
+(Stage and Discard / Move to Trash, Unstage, or Mark as resolved), then Copy
+relative path and Copy absolute path. Copies confirm with a "Copied" toast, or
+"Could not copy" when nothing reached the clipboard. The row click itself keeps
+opening the diff.
 
 ## Commit behaviour
 
@@ -118,9 +145,14 @@ History remains read-only, but each row now carries its Git decorations:
 - The history row shows compact chips under the summary: HEAD/local branch with
   a branch icon (accent), remote branches with a cloud icon (muted blue), tags
   with a dashed tag chip, and a Local badge with a cloud-off icon for local-only
-  commits (`尚未推送到远端` / `Not pushed to the remote yet` tooltip). Chips shrink
+  commits (`尚未推送到远程` / `Not pushed to the remote yet` tooltip). Chips shrink
   and ellipsize, and live on their own line so author, time and short hash never
   move. The commit detail header repeats the same chips.
+- History loads 100 commits, then grows in steps (+100 up to 500, then +500)
+  up to 2000, the MAX_LIMIT of git_log. Once the cap is reached the list ends
+  with "Showing the latest 2000 commits". The filter only searches loaded
+  commits; while more can be loaded and a filter is active, a note says so above
+  Load more. Copy commit message copies the subject and the body.
 - The history list refreshes when Git status refreshes after stage/unstage/
   discard/commit; refresh keeps the previous rows visible until the new page
   arrives, so a new local commit appears with its Local badge without a reload.
@@ -131,8 +163,8 @@ The branch chip in the title bar is now interactive: it opens a portal popover
 anchored under the chip instead of switching the sidebar to the Git panel. The
 workspace chip stays separate.
 
-- The popover has an autofocus search field, **Recent / Local** sections by
-  default, a current-branch check, the upstream shorthand, ahead/behind counts,
+- The popover has an autofocus search field, **Recent / Local** sections, a
+  current-branch check, the upstream shorthand, ahead/behind counts,
   the relative tip time, loading/error states and an inline error area. The list
   scrolls inside a capped max-height; at 980x620 the popover stays inside the
   viewport with no horizontal overflow.
@@ -140,9 +172,12 @@ workspace chip stays separate.
   (`includeRemote=false`); a full-width footer button labelled
   "Remote branches (N)" / "远程分支（N）" shows the cheap `remoteCount` and loads
   the remote rows on click (`includeRemote=true`), with a spinner while it runs
-  and a retry when it fails. The **Remote** section appears only after that
-  click, and search filters the already-loaded set — typing a remote-only name
-  never auto-fetches thousands of refs. The footer button is keyboard reachable;
+  and a retry when it fails. The **Remote** section appears after that click,
+  or when a search matches no local branch: then the remote refs load once
+  (empty state "No local match. Searching remote branches…" while it runs) and
+  the search covers them too. A search with a local match never loads them, and
+  a failed automatic load is not retried (the footer keeps its retry). The
+  footer button is keyboard reachable;
   ArrowUp/Down/Enter keep working on rows and hand focus back to search after
   the Remote section is revealed.
 - Keyboard: ArrowUp / ArrowDown move the active row, Enter checks it out,
@@ -169,9 +204,20 @@ workspace chip stays separate.
 
 ### Checkout safety (Rust, git2)
 
-- A dirty worktree is always refused before any ref moves. The error is tagged
-  `DIRTY:`; the popover maps it to the localized `branch.dirty` message and
-  stays open so the user can go and commit/stash.
+- Changes to tracked files are refused before any ref moves: staged or
+  unstaged edits, deletions and conflicts (`repo::has_tracked_changes`). The
+  error is tagged `DIRTY:`; the popover shows `branch.dirty` ("commit, or
+  stash with git stash in the terminal"), stays open and offers **Review
+  changes**, which opens the Git panel.
+- Untracked files do not block. The safe checkout keeps them unless the target
+  branch has a file at the same path; then nothing moves, the conflicting paths
+  (collected through the checkout CONFLICT notification) come back as
+  `OVERWRITE: path\npath…`, and the popover lists up to four of them
+  ("and N more") with the same Review changes action. A local tracking branch
+  created for that attempt from a remote branch is deleted again.
+- Submodules: new commits or edits inside a submodule do not block (they live in
+  its own repository and checkout does not touch it, as with plain
+  `git switch` without `--recurse-submodules`); a staged submodule pointer does.
 - A local branch is checked out with `CheckoutBuilder::safe()` against the
   target tree **while HEAD still points at the old branch**, then `set_head`
   moves HEAD. Doing it the other way round makes the index look staged against
@@ -187,8 +233,14 @@ workspace chip stays separate.
   enclosing repository worktree (same as stage/commit); this is a documented
   limitation rather than a silent surprise.
 - On success the component calls `refreshGit` + `refreshWorkspace`, updates the
-  chip and shows a "Switched to <branch>" toast. Recently checked-out branches
-  are remembered in localStorage under `lume.git.recentBranches.v1`.
+  chip and shows a "Switched to <branch>" toast.
+- **Recent** is per repository: localStorage `lume.git.recentBranches.v2` maps
+  the git root path to its branch names, most recent first (up to 50
+  repositories). A switch records both the branch switched to and the one left,
+  so the previous branch is one click away; the current branch is hidden. With
+  no recorded switch the section is absent (no fallback to the newest local
+  tips), and it is hidden while searching because Local already holds every
+  match. The old shared `v1` list is ignored.
 - Multi-root groups show the branches of their first available git root and
   name that root in the popover ("Branches from atlas (first git root)"). Lume
   does not merge branches across repositories.
@@ -197,8 +249,177 @@ i18n keys live in `src/i18n/{en,zh}/git.ts`: `branch.switch`, `branch.search`,
 `branch.recent`, `branch.local`, `branch.remote`, `branch.remoteBranches`,
 `branch.current`, `branch.switched`, `branch.dirty`, `branch.none`,
 `branch.loadFailed`, plus `branch.noMatches`, `branch.noUpstream`,
-`branch.checkoutFailed`, `branch.rootHint`, `branch.navHint` and
-`branch.openHint`.
+`branch.checkoutFailed`, `branch.rootHint`, `branch.navHint`,
+`branch.openHint`, `branch.overwrite`, `branch.overwriteMore`,
+`branch.reviewChanges` and `branch.searchingRemote`.
+
+## Range comparison
+
+A read-only tab (`kind: "git-range"`, src/features/git/CompareView.tsx) that answers
+"what did **head** change relative to **base**". Nothing is written to the repository.
+
+**Entry points**
+
+- Branch switcher: every non-current row has a compare button (and ⌥↵ on the
+  highlighted row). It opens *current branch ↔ chosen branch*: base = the chosen
+  branch, head = the current branch, merge-base mode. That is "what my branch
+  did since it forked from that one".
+- History panel, commit row menu: "Compare with working tree" (base = the commit,
+  head = the working tree) and "Compare with current HEAD" (base = the commit,
+  head = HEAD). Both open in direct mode.
+
+**Modes** (switchable in the tab header; the tab keeps the mode it opened with)
+
+| Mode | git equivalent | Old side |
+| --- | --- | --- |
+| Since the fork (`mergeBase`, default) | `git diff base...head` | merge base of base and head |
+| Direct (`direct`) | `git diff base head` | base as it is |
+
+Unrelated histories have no merge base: the tab says so (`GIT_NO_BASE`) and offers
+"Compare directly". The header also shows how many commits head is ahead of /
+behind base (`graph_ahead_behind`, counted up to 10 000).
+
+**Working tree as head** (`:worktree`, never a valid ref name): the new side is the
+files on disk plus the index (`diff_tree_to_workdir_with_index`). **Untracked files
+are included** and listed as added (ignored files are not), and the header says
+the working-tree side contains untracked files. Merge-base mode uses HEAD to find
+the fork. Swapping sides is disabled for the working tree.
+
+**Rust** (src-tauri/src/git/range.rs)
+
+- `git_diff_range(workspacePath, base, head, mode)` → sides (rev, id, short id,
+  summary), mode, merge base, ahead/behind, files (repository-relative path, old
+  path for renames/copies, status, +/−, binary), totals and `truncated`. At most
+  3 000 files are listed; the rest are counted (`totalFiles`). Renames and copies
+  use the commit view's detection budget (200).
+- `git_diff_range_file(…, relPath)` → one `GitDiff`; each side is capped like other
+  diffs (1.5 MiB, larger or binary sides show as binary). `relPath` gets the
+  write commands' checks (relative, no `..`, nothing in `.git`); the working-tree
+  side is only read inside the opened workspace folder, a symlink is its target
+  path and non-regular files have no content.
+- Revisions are branch names or commit ids. Empty values, range syntax (`..`),
+  option-like values (`-…`) and path forms (`rev:path`) are refused before
+  rev-parse. Errors: `GIT_REV: <rev>` (not found), `GIT_NO_BASE`, `GIT_RANGE`,
+  `GIT_PATH`, `GIT_REPO`; gitErrors.ts maps them to copy.
+
+**Restored tabs.** A range tab is part of the session. If a branch was deleted or a
+commit is gone since, the tab shows "`<rev>` was not found" with Retry and Close tab
+instead of an empty page.
+
+**Mock** (src/mock/gitRange.ts): known branch names and mock commit ids resolve;
+anything else rejects with `GIT_REV`. Four files change since the fork; direct mode
+adds the base branch's `CHANGELOG.md`; the working tree adds untracked
+`scratch/notes.txt`; `orphan/history` has no merge base. e2e: `e2e-git-read` suite
+`compare`.
+
+## Hunk actions and ignoring whitespace
+
+A working-tree Diff tab offers per-hunk buttons. In **split** view they sit in a
+32 px column between the two editors (`mountHunkGap` in `hunkBars.ts`), as an
+icon stack top-aligned with the hunk's first changed line: **+** stage, **→**
+discard (put the original back), **−** unstage; names are in the tooltip. The
+split ratio applies to the width left after that column. In **unified** view a
+small bar sits above every hunk instead:
+
+- **Unstaged** hunks (index -> worktree) offer **暂存这块** (stage) and
+  **撤销这块** (discard). Discard asks first and cannot be undone.
+- **Staged** hunks (HEAD -> index) offer **取消暂存这块** (unstage).
+- The bar sits above the first changed line (git's anchor plus its leading
+  context). Staged hunks are mapped from index lines to worktree lines through
+  the unstaged hunks, because the tab shows HEAD -> worktree. A staged and an
+  unstaged hunk on the same line share one bar.
+- The buttons are real buttons inside the read-only editor: Tab reaches them,
+  Enter / Space run them. One hunk action runs at a time.
+- After an action Lume re-reads the status and bumps `gitMetadataVersion`, so
+  the diff, the hunks, the Changes list and the status bar refresh. The file
+  tree is not re-listed.
+- No per-hunk actions for untracked, new (staged as added), deleted, renamed,
+  type-changed, conflicted or binary files; the whole-file buttons stay.
+
+Rust (`git_worktree_hunks` in diff.rs, `git_apply_hunk` in write.rs):
+
+- Hunks come from git2 with 3 lines of context. The renderer sends a hunk's
+  header and body back; `git_apply_hunk` recomputes the diff and looks the hunk
+  up again. If it is gone (the file changed in between) the call fails with
+  `GIT_HUNK_STALE`; the renderer says "文件已经变了，差异已刷新" and reloads.
+- The patch is rebuilt from the fresh diff's bytes, never from renderer text,
+  and applied with `Diff::from_buffer` + `Repository::apply`: stage = the hunk
+  onto the index; unstage = the staged hunk reversed onto the index; discard =
+  the unstaged hunk reversed onto the worktree. Reversing swaps the ranges and
+  +/- and keeps removals before additions so "No newline at end of file"
+  markers stay valid. The index is written after an index apply.
+- Paths go through the same checks as the other writes (`GIT_PATH`: relative,
+  no `..`, no absolute paths, no `.git`). Other failures are `GIT_HUNK`.
+- Tests: staging only the middle of three hunks and unstaging it, discarding
+  one hunk, a stale hunk being refused (nothing written), CRLF files keeping
+  their line endings, a file without a final newline plus a path with spaces,
+  and the unsupported cases.
+
+**忽略空白** (Ignore whitespace) is a toggle in the Diff toolbar
+(`DiffWhitespaceToggle`), saved as `settings.diffIgnoreWhitespace`. Every
+`DiffSurface` follows it unless the caller pins `ignoreWhitespace`, so commit
+diffs, file comparisons and range comparisons use it too. It is done in the
+renderer: `whitespaceInsensitiveDiff` (diffModel.ts) is passed to
+@codemirror/merge as `diffConfig.override`. Lines that only differ in
+whitespace (like `git diff -w`) count as equal; changed blocks are diffed
+again on the real text so word highlights still work. The text on screen is
+unchanged. While it is on, hunk bars are hidden and a note explains why: the
+blocks on screen no longer match the real hunks.
+
+The browser mock (src/mock/hunks.ts) keeps a mock index text per file next to
+HEAD and the worktree, so stage / unstage / discard behave like the Rust
+commands for e2e.
+
+## Review progress (viewed marks)
+
+Diff toolbar notes: "mark viewed, open next" and the viewed toggle are icon
+buttons (names and shortcuts in the tooltip). An **open file** button opens the
+working copy in its normal editor / preview tab at the current change. The
+manual refresh button only shows when *Settings → auto refresh* is off; with it
+on, the diff follows edits to the file and index writes (the watcher's `.git`
+marker) by itself.
+
+Reviewing a large change (an agent touching 40 files) needs to remember what
+was already read. Implementation: `src/store/slices/review.ts` (store),
+`src/features/git/reviewBar.tsx`, `ChangesTree.tsx`, `DiffViewer.tsx`.
+
+- **Marking.** Every file row in Changes has a round checkbox in its indent
+  (shown on hover / focus, always shown once checked), the row context menu
+  has "Mark as viewed / Mark as not viewed", and ⌥V toggles the focused row or
+  the focused working-tree diff tab. Viewed rows fade to 50 %.
+- **What a mark means.** A mark is keyed by root path + root-relative path and
+  stores a 64-bit FNV-1a fingerprint of the file's HEAD..worktree diff
+  (status, binary flag, both sides). Staging or unstaging does not change that
+  diff, so marks survive stage / unstage. A file staged *and* edited again
+  counts once.
+- **Changed after viewing.** When a filesystem batch touches a marked file, its
+  diff is read again (4 at a time); a different fingerprint removes the mark
+  and flags the row "changed" (pill) with "Changed since you viewed it" on the
+  diff tab. All marks of a root are re-checked once per session when its
+  status first loads, which covers edits made while Lume was closed. Files that
+  leave the Changes list (committed, discarded, reverted) lose their mark.
+- **Progress bar.** Above each root's sections: "Viewed 12/40", the number of
+  files changed since viewed, a "next not viewed" button and "Clear viewed".
+  Multi-root groups show one bar per root. When every file is viewed the bar
+  says so and offers "Write commit message", which opens the commit box and
+  focuses it.
+- **Diff tab.** Working-tree diffs get previous / next changed file, a mark
+  toggle and the primary "Mark viewed, open next". Commit and range diffs show
+  none of these.
+- **Keys.** ⌥] / ⌥[ open the next / previous changed file not viewed yet
+  (wrapping, across roots of a group); ⌥⇧] marks the focused diff and opens the
+  next; ⌥V toggles. Stepping past the last unviewed file shows the finished
+  state: the Git pane opens and the commit box gets focus. Text fields keep
+  these keys, except the read-only diff editors.
+- **Persistence.** Marks ride in the session blob (`session.reviewed`,
+  `{ version: 1, roots: { rootPath: { relPath: { fp, at } } } }`): only
+  fingerprints and timestamps, never content. Writes keep the newest 500 marks
+  per root and the newest 50 roots. Hydration validates the shape (relative
+  paths only, no `..` / `.git`, 16-hex fingerprints) and drops anything
+  else instead of throwing. "Changed since viewed" flags are session-only.
+- **Browser mock.** git_worktree_diff returns saved edits (fs_write) on the
+  worktree side, so e2e can edit a viewed file and see the flag; a scene URL
+  keeps `session.reviewed` across reloads like drafts.
 
 ## Browser mock
 
@@ -216,9 +437,13 @@ upstream/ahead/behind hints, honours `includeRemote` (local rows only by
 default, remote rows on demand) and always reports `remoteCount`, and
 `git_checkout` moves the mock current branch (creating a local tracking branch
 for remote refs) or throws the same `DIRTY:` error when the seeded worktree has
-changes.
+tracked changes. `experiment/reading` is seeded as tracking two files that are
+untracked in atlas, so switching to it with only untracked files left throws
+`OVERWRITE:` with those paths.
 `window.__lumeMockCleanWorktree()` empties those statuses so a Playwright run
-can prove the rejection first and then a successful checkout.
+can prove the rejection first and then a successful checkout;
+`__lumeMockCleanWorktree(undefined, { keepUntracked: true })` drops only the
+tracked changes.
 
 ## QA
 
@@ -237,6 +462,7 @@ ink/paper, 1440/980, plus the after-commit Local badge) and
 .screenshots/e2e-branch-*.png (local-only popover and the revealed Remote
 section in ink/paper at 1440/980, remote-loading spinner, dirty rejection,
 switched chip and the multi-root root note). Packaged-app smoke: open a scratch repository, stage a file,
-unstage it, discard a modification, commit with Cmd+Enter, then verify with the
-git CLI that the index/worktree match the UI. Keep a copy of the repo first —
-discard and untracked deletion are irreversible by design.
+unstage it, discard a modification, move an untracked file to the Trash (check
+it is in Finder's Trash), commit with Cmd+Enter, then verify with the git CLI
+that the index/worktree match the UI. Keep a copy of the repo first — discarding
+tracked edits is irreversible by design.

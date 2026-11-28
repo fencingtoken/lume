@@ -519,7 +519,10 @@ await harness.suite("markdown-habits", async () => {
     await mdCursor(1, 0);
     await page.keyboard.press("Meta+f");
     await page.locator(".md-source-editor .cm-search").waitFor({ timeout: 5000 });
-    const panel = await page.locator(".md-source-editor .cm-search").innerText();
+    // Icon buttons: the localized names live in aria-label / title.
+    const panel = await page.locator(".md-source-editor .cm-search").evaluate((node) =>
+      [...node.querySelectorAll("[aria-label]")].map((item) => item.getAttribute("aria-label")).join(" "),
+    );
     if (!panel.includes("区分大小写") && !panel.includes("Match case")) throw new Error("find panel not localized: " + panel);
     const field = page.locator(".md-source-editor .cm-search input[main-field]");
     await field.click();

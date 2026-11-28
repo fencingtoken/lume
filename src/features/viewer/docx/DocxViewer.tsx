@@ -9,6 +9,9 @@ import { Button } from "@/ui/Button";
 import { Spinner } from "@/ui/Spinner";
 import { useBinaryFile } from "../shared/useBinaryFile";
 import { DocxToolbar } from "./DocxToolbar";
+import { FloatingFindCard } from "@/ui/FloatingFindCard";
+import { useDomFind } from "../shared/useDomFind";
+import { useViewerFindTrigger } from "../shared/useViewerFindTrigger";
 import { classifyDocxHref } from "./docxSafety";
 import { useDocxRender } from "./useDocxRender";
 import "../shared/office.css";
@@ -39,6 +42,7 @@ export function DocxViewer({ tab }: ViewerProps) {
   const file = useBinaryFile(path);
   const bytes = file.status === "ready" ? file.bytes : null;
 
+  const rootRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const styleRef = useRef<HTMLDivElement>(null);
@@ -51,6 +55,13 @@ export function DocxViewer({ tab }: ViewerProps) {
   const [currentPage, setCurrentPage] = useState(1);
 
   const ready = render.kind === "ready";
+  const domFind = useDomFind({
+    contentRef: bodyRef,
+    scrollerRef: stageRef,
+    revision: ready ? render.pages : 0,
+    enabled: ready,
+  });
+  useViewerFindTrigger(rootRef, domFind.openFind, ready);
   const totalPages = ready ? render.pages : 0;
   const fileSize = file.status === "ready" ? file.size : null;
 
@@ -259,7 +270,7 @@ export function DocxViewer({ tab }: ViewerProps) {
   const scalerHeight = docSize.height > 0 ? docSize.height * scale : undefined;
 
   return (
-    <div className="office-root docx-root">
+    <div ref={rootRef} className="office-root docx-root" style={{ position: "relative" }}>
       <DocxToolbar
         title={tab.title}
         meta={meta}
@@ -270,9 +281,27 @@ export function DocxViewer({ tab }: ViewerProps) {
         ready={ready}
         onZoomIn={zoomIn}
         onZoomOut={zoomOut}
+        findOpen={domFind.open}
+        onFind={domFind.openFind}
         onFitWidth={fitWidth}
         onOpenExternal={openDefaultApp}
       />
+      {domFind.open ? (
+        <FloatingFindCard
+          query={domFind.query}
+          options={domFind.options}
+          current={domFind.current}
+          total={domFind.total}
+          capped={domFind.capped}
+          invalid={domFind.invalid}
+          focusToken={domFind.focusToken}
+          onQueryChange={domFind.setQuery}
+          onOptionsChange={domFind.setOptions}
+          onNext={domFind.nextMatch}
+          onPrev={domFind.prevMatch}
+          onClose={domFind.closeFind}
+        />
+      ) : null}
 
       <div
         ref={stageRef}

@@ -291,7 +291,10 @@ await step("Markdown preview and source expose the Lume menu", async () => {
   }
   await page.locator(".lm-menu__item", { hasText: "在文件中查找" }).click();
   await page.locator(".md-source-editor .cm-search").waitFor({ timeout: 5000 });
-  const panel = await page.locator(".md-source-editor .cm-search").innerText();
+  // Icon buttons: the localized names live in aria-label / title.
+  const panel = await page.locator(".md-source-editor .cm-search").evaluate((node) =>
+    [...node.querySelectorAll("[aria-label]")].map((item) => item.getAttribute("aria-label")).join(" "),
+  );
   if (!panel.includes("下一个") && !panel.includes("区分大小写")) {
     throw new Error("find panel is not localized: " + panel);
   }

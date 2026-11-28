@@ -613,7 +613,7 @@
    one width (column) or one height band (row). The record stays the hero, up to
    480px; the panel never drops below a readable 300px. */
 .media-audio__inner {
-  --media-disc: clamp(240px, min(100cqw, 100cqh - 250px), 480px);
+  --media-disc: clamp(240px, min(100cqw, 100cqh - 190px), 480px);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -626,7 +626,7 @@
 }
 
 .media-audio[data-layout="row"] .media-audio__inner {
-  --media-disc: clamp(260px, min(100cqw - 440px, 100cqh - 24px), 480px);
+  --media-disc: clamp(260px, min(100cqw - 420px, 100cqh - 24px), 520px);
   flex-direction: row;
   justify-content: center;
   gap: clamp(36px, 5cqw, 64px);
@@ -1050,7 +1050,7 @@
 /* The record gives way to the panel first, so the transport stays in view;
    below a 200px record the stage scrolls instead. */
 .media-audio[data-compact="true"] .media-audio__inner {
-  --media-disc: clamp(200px, min(100cqw - 24px, 100cqh - 150px), 300px);
+  --media-disc: clamp(200px, min(100cqw - 24px, 100cqh - 160px), 300px);
   gap: 16px;
 }
 

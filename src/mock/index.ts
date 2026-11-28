@@ -32,6 +32,9 @@ import {
   type MockFile,
 } from "./fixtures";
 import { bigTreeFiles } from "./bigtree";
+import { mockApplyHunk, mockWorktreeHunks } from "./hunks";
+import { mockGitRange, mockGitRangeFile } from "./gitRange";
+import { rangeTabId } from "@/lib/gitRange";
 import { benchListDir, benchTreeFiles } from "./bench";
 import { benchCommitFiles, benchGitStatuses } from "./bench-git";
 import {
@@ -233,6 +236,14 @@ const MOCK_BRANCH_SEEDS: Record<string, MockBranchSeed[]> = {
   ],
 };
 
+/**
+ * Files a branch tracks that are untracked in the seeded atlas worktree, so a
+ * switch to it is refused with OVERWRITE: like the Rust safe checkout.
+ */
+const MOCK_BRANCH_TRACKED_FILES: Record<string, string[]> = {
+  "experiment/reading": ["docs/guide/keyboard.md", "docs/product-notes.md"],
+};
+
 const MOCK_DEFAULT_BRANCHES: Record<string, string> = {
   "/Users/demo/atlas": "feat/lume-v1",
   "/Users/demo/research": "notes-v2",
@@ -291,12 +302,18 @@ function mockSortedBranches(root: string): GitBranch[] {
  */
 function exposeMockCleanWorktree() {
   if (typeof window === "undefined") return;
-  window.__lumeMockCleanWorktree = (workspacePath?: string) => {
+  window.__lumeMockCleanWorktree = (workspacePath?: string, options?: { keepUntracked?: boolean }) => {
+    // keepUntracked: drop only tracked changes, so the untracked-file rules of
+    // git_checkout (switch allowed / OVERWRITE:) can be exercised.
+    const clean = (key: string) => {
+      const list = options?.keepUntracked ? mockStatusList(key) : [];
+      mockGitStatuses[key] = list.filter((entry) => entry.status === "untracked");
+    };
     if (workspacePath) {
-      mockGitStatuses[gitRootKey(workspacePath)] = [];
+      clean(gitRootKey(workspacePath));
       return;
     }
-    for (const key of Object.keys(mockGitStatuses)) mockGitStatuses[key] = [];
+    for (const key of Object.keys(mockGitStatuses)) clean(key);
   };
 }
 exposeMockCleanWorktree();
@@ -315,7 +332,7 @@ if (typeof window !== "undefined") {
 declare global {
   interface Window {
     /** e2e helper: empty the mock working tree so a branch checkout succeeds. */
-    __lumeMockCleanWorktree?: (workspacePath?: string) => void;
+    __lumeMockCleanWorktree?: (workspacePath?: string, options?: { keepUntracked?: boolean }) => void;
     /** e2e: fixed mock latency in ms; absent = random 0-5 ms. */
     __lumeE2eMockDelay?: number;
     /** e2e page reuse: drop session-registered mock workspaces. */
@@ -967,6 +984,8 @@ function tabIdForTarget(target: TabTarget): string {
     return "file-diff:" + target.left.path + "\u0000" + target.right.path;
   }
   if (target.kind === "file-rev") return "file-rev:" + target.rev + ":" + target.rootPath + "/" + target.relPath;
+  if (target.kind === "git-range") return rangeTabId(target);
+  if (target.kind === "git-story") return "git-story:" + target.rootPath;
   return "diff:" + (target.commitId ?? "wt") + ":" + target.path;
 }
 
@@ -1219,8 +1238,9 @@ function mockStagePaths(workspacePath: string, paths: unknown): number {
     for (const match of matches) {
       const index = list.indexOf(match);
       if (index >= 0) list.splice(index, 1);
+      // Staging a conflicted file marks it resolved, as git add does.
       const stagedStatus: GitStatusEntry["status"] =
-        match.status === "untracked" ? "added" : match.status;
+        match.status === "untracked" ? "added" : match.status === "conflicted" ? "modified" : match.status;
       if (!list.some((entry) => entry.rel === match.rel && entry.staged)) {
         list.push({ rel: match.rel, status: stagedStatus, staged: true });
       }
@@ -1255,6 +1275,12 @@ function mockUnstagePaths(workspacePath: string, paths: unknown): number {
 
 function mockDiscardPaths(workspacePath: string, paths: unknown, includeUntracked: boolean): number {
   const list = mockStatusList(workspacePath);
+  // e2e seam: the next untracked discard fails like a refused Trash move.
+  const seam = globalThis as { __lumeMockTrashFail?: boolean };
+  if (includeUntracked && seam.__lumeMockTrashFail) {
+    seam.__lumeMockTrashFail = false;
+    throw new Error("GIT_TRASH: Cannot move to the Trash (mock)");
+  }
   let touched = 0;
   for (const raw of Array.isArray(paths) ? paths : []) {
     const rel = normalizeMockRel(raw);
@@ -1374,12 +1400,14 @@ function worktreeDiff(relPath: string): GitDiff {
   const base = relPath.slice(relPath.lastIndexOf("/") + 1);
   const workspace = MOCK_WORKSPACES[0];
   const current = findMockFile(workspace.path, relPath);
+  // Saved edits (fs_write) show up in the worktree side, as on disk.
+  const modified = current ? (mockContentFor(workspace.path, current) ?? "") : "";
   if (relPath === "README.md") {
     return {
       path: workspace.path + "/" + relPath,
       oldPath: null,
       original: MOCK_README_ORIGINAL,
-      modified: current?.content ?? "",
+      modified,
       binary: false,
       status: "modified",
     };
@@ -1389,16 +1417,30 @@ function worktreeDiff(relPath: string): GitDiff {
       path: workspace.path + "/" + relPath,
       oldPath: null,
       original: MOCK_ARCH_ORIGINAL,
-      modified: current?.content ?? "",
+      modified,
       binary: false,
       status: "modified",
+    };
+  }
+  if (/\.(png|jpe?g|gif|webp|svg)$/i.test(relPath)) {
+    const svgBefore = "data:image/svg+xml;base64," + btoa('<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80"><rect width="120" height="80" fill="#2a3240"/><circle cx="42" cy="40" r="22" fill="#5da8ff"/></svg>');
+    const svgAfter = "data:image/svg+xml;base64," + btoa('<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80"><rect width="120" height="80" fill="#2a3240"/><circle cx="76" cy="40" r="22" fill="#6ee7b7"/></svg>');
+    return {
+      path: workspace.path + "/" + relPath,
+      oldPath: null,
+      original: "",
+      modified: "",
+      binary: true,
+      status: "modified",
+      originalImage: svgBefore,
+      modifiedImage: svgAfter,
     };
   }
   return {
     path: workspace.path + "/" + relPath,
     oldPath: null,
     original: "// " + base + "\n// previous revision\n",
-    modified: current?.content ?? "",
+    modified,
     binary: false,
     status: "modified",
   };
@@ -1658,6 +1700,8 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
       if (Array.isArray(savedDrafts) && savedDrafts.length > 0) {
         session.drafts = savedDrafts;
       }
+      // Review marks ride along the same way (the store validates them).
+      if (saved?.session?.reviewed) session.reviewed = saved.session.reviewed;
       return delay({
         settings: settingsForScene(),
         // The multiroot scene opens one group (three roots, one tab set) so it
@@ -1687,6 +1731,8 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
     case "terminal_resize":
     case "terminal_close":
       return delay(undefined as unknown as T);
+    case "terminal_foreground":
+      return delay({ busy: false, name: null } as unknown as T);
     case "workspace_close": {
       const path = String(a.path ?? ATLAS).replace(/\/+$/, "");
       mockSessionWorkspaces.delete(path);
@@ -1948,10 +1994,10 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
     case "git_commit": {
       const workspacePath = String(a.workspacePath ?? ATLAS);
       const message = String(a.message ?? "").trim();
-      if (!message) throw new Error("A commit message is required");
+      if (!message) throw new Error("GIT_MESSAGE_EMPTY: A commit message is required");
       const list = mockStatusList(workspacePath);
       const staged = list.filter((entry) => entry.staged);
-      if (staged.length === 0) throw new Error("There are no staged changes to commit");
+      if (staged.length === 0) throw new Error("GIT_NOTHING_STAGED: There are no staged changes to commit");
       const parentId = mockCommits[0]?.id;
       const id = mockCommitId();
       const shortId = id.slice(0, 7);
@@ -2013,11 +2059,20 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
       const remote = local ? undefined : list.find((branch) => branch.isRemote && branch.name === requested);
       const targetLocal = local?.name ?? (remote ? requested.split("/").slice(1).join("/") : null);
       if (!targetLocal) throw new Error('Branch "' + requested + '" does not exist');
-      if (mockStatusList(root).length > 0) {
+      // Mirrors the Rust rules: only tracked changes block; an untracked file
+      // blocks only when the target branch has a file at the same path.
+      const statuses = mockStatusList(root);
+      if (statuses.some((entry) => entry.status !== "untracked")) {
         throw new Error(
-          "DIRTY: The working tree has uncommitted changes. Commit or stash them before switching branches.",
+          "DIRTY: Tracked files have uncommitted changes. Commit or stash them before switching branches.",
         );
       }
+      const tracked = MOCK_BRANCH_TRACKED_FILES[targetLocal] ?? [];
+      const inTheWay = statuses
+        .filter((entry) => entry.status === "untracked" && tracked.includes(entry.rel))
+        .map((entry) => entry.rel)
+        .sort();
+      if (inTheWay.length > 0) throw new Error("OVERWRITE: " + inTheWay.join("\n"));
       if (remote && !list.some((branch) => !branch.isRemote && branch.name === targetLocal)) {
         list.push({
           name: targetLocal,
@@ -2034,7 +2089,7 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
       return delay({ branch: targetLocal } as unknown as T);
     }
     case "git_log":
-      return delay(mockCommits as unknown as T);
+      return delay(mockCommits.slice(0, Math.max(1, Number(a.limit ?? 100))) as unknown as T);
     case "git_file_history":
       return delay(mockCommits.slice(0, 3) as unknown as T);
     case "git_commit_detail": {
@@ -2064,6 +2119,49 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
       const rel = String(a.relPath ?? "README.md");
       const workspace = workspaceForPath(workspacePath) ?? MOCK_WORKSPACES[0];
       return delay(worktreeDiff(rel) as unknown as T);
+    }
+    case "git_worktree_hunks": {
+      const rel = String(a.relPath ?? "README.md");
+      const diff = worktreeDiff(rel);
+      return delay(mockWorktreeHunks(rel, diff.original, diff.modified) as unknown as T);
+    }
+    case "git_apply_hunk": {
+      const rel = String(a.relPath ?? "README.md");
+      const diff = worktreeDiff(rel);
+      const next = mockApplyHunk(
+        rel,
+        diff.original,
+        diff.modified,
+        {
+          side: a.side === "staged" ? "staged" : "unstaged",
+          header: String(a.header ?? ""),
+          body: String(a.body ?? ""),
+        },
+        a.op === "unstage" ? "unstage" : a.op === "discard" ? "discard" : "stage",
+      );
+      if (next !== null) {
+        // A discard rewrites the worktree file, like an fs_write.
+        const path = MOCK_WORKSPACES[0].path + "/" + rel;
+        mockEdits.set(path, { content: next, mtime: Math.max(Date.now(), mockMtime(path) + 1000) });
+        persistMockEdits();
+      }
+      return delay(undefined as unknown as T);
+    }
+    case "git_diff_range":
+    case "git_diff_range_file": {
+      const root = gitRootKey(String(a.workspacePath ?? ATLAS));
+      const known = (rev: string) =>
+        rev === "HEAD" ||
+        rev === "orphan/history" ||
+        mockBranchList(root).some((branch) => branch.name === rev) ||
+        (rev.length >= 7 && mockCommits.some((commit) => commit.id.startsWith(rev)));
+      const mode = a.mode === "direct" ? "direct" : "mergeBase";
+      const base = String(a.base ?? "");
+      const head = String(a.head ?? "");
+      if (command === "git_diff_range") {
+        return delay(mockGitRange(base, head, mode, known) as unknown as T);
+      }
+      return delay(mockGitRangeFile(root, base, head, mode, String(a.relPath ?? ""), known) as unknown as T);
     }
     case "git_commit_diff": {
       const rel = String(a.relPath ?? "src/app/reading.ts");

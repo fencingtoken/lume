@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef } from "react";
-import { ArrowLeftRight, Focus, GitCommitHorizontal, GitCompareArrows, FileDiff, X } from "lucide-react";
+import { ArrowLeftRight, Focus, GitCommitHorizontal, GitCompareArrows, FileDiff, ScrollText, X } from "lucide-react";
 import type { Tab, Workspace } from "@/types";
 import { useT, type TFn } from "@/i18n";
 import { baseName } from "@/lib/path";
@@ -167,6 +167,7 @@ function paneTooltip(tab: Tab): string {
   }
   if (tab.target.kind === "file" || tab.target.kind === "git-diff") return tab.target.path;
   if (tab.target.kind === "file-rev") return tab.target.path + " @ " + tab.target.shortRev;
+  if (tab.target.kind === "git-range" || tab.target.kind === "git-story") return tab.target.rootPath;
   return tab.title;
 }
 
@@ -213,6 +214,8 @@ export function SplitPane({
           <LineIcon icon={GitCompareArrows} size={14} className="split-pane__icon" />
         ) : kind === "file-diff" ? (
           <LineIcon icon={FileDiff} size={14} className="split-pane__icon" />
+        ) : kind === "git-story" ? (
+          <LineIcon icon={ScrollText} size={14} className="split-pane__icon" />
         ) : (
           <LineIcon icon={GitCommitHorizontal} size={14} className="split-pane__icon" />
         )}

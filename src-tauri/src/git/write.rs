@@ -11,7 +11,37 @@ use super::repo::{
     abs_path, canonical_workdir, clean_relative_path, lossy, open_for_write, path_string,
     repo_path, short_oid, status_entry_path, status_options,
 };
+use super::diff::{collect_hunks, hunk_support, side_diff, HunkSide, RawHunk};
 use super::GitCommitResult;
+
+/// Stable error codes. Every write error is "CODE: detail"; the renderer maps
+/// the code to localized copy and only falls back to the English detail for
+/// errors raised outside this module (workspace scope, repository open).
+const E_PATH: &str = "GIT_PATH";
+const E_TOO_MANY: &str = "GIT_TOO_MANY";
+const E_STATUS: &str = "GIT_STATUS";
+const E_INDEX: &str = "GIT_INDEX";
+const E_MISSING: &str = "GIT_MISSING";
+const E_DISCARD: &str = "GIT_DISCARD";
+const E_TRASH: &str = "GIT_TRASH";
+const E_MESSAGE_EMPTY: &str = "GIT_MESSAGE_EMPTY";
+const E_MESSAGE_LONG: &str = "GIT_MESSAGE_LONG";
+const E_CONFLICTS: &str = "GIT_CONFLICTS";
+const E_NOTHING_STAGED: &str = "GIT_NOTHING_STAGED";
+const E_IDENTITY: &str = "GIT_IDENTITY";
+const E_COMMIT: &str = "GIT_COMMIT";
+const E_REPO: &str = "GIT_REPO";
+const E_HUNK: &str = "GIT_HUNK";
+const E_HUNK_STALE: &str = "GIT_HUNK_STALE";
+
+/// `open_for_write` with its error coded (no repository, not a workspace).
+fn open_repo(workspace_path: &str) -> Result<(Repository, PathBuf, String), String> {
+    open_for_write(workspace_path).map_err(|e| coded(E_REPO, e))
+}
+
+fn coded(code: &str, detail: impl std::fmt::Display) -> String {
+    format!("{code}: {detail}")
+}
 
 /// Upper bound for one staged / discarded request. Keeps a runaway renderer
 /// from handing the index thousands of paths in a single call.
@@ -36,7 +66,7 @@ fn resolve_write_target(
     prefix: &str,
     raw: &str,
 ) -> Result<WriteTarget, String> {
-    let rel = clean_relative_path(raw)?;
+    let rel = clean_relative_path(raw).map_err(|e| coded(E_PATH, e))?;
     let abs = abs_path(workspace, &rel);
     let mut probe = abs.clone();
     let mut existing: Option<PathBuf> = None;
@@ -52,22 +82,22 @@ fn resolve_write_target(
             _ => break,
         }
     }
-    let existing = existing.ok_or_else(|| "This path is outside the workspace".to_string())?;
+    let existing = existing.ok_or_else(|| coded(E_PATH, "This path is outside the workspace"))?;
     let canonical =
-        fs::canonicalize(&existing).map_err(|_| "This path cannot be resolved".to_string())?;
+        fs::canonicalize(&existing).map_err(|_| coded(E_PATH, "This path cannot be resolved"))?;
     if !canonical.starts_with(workspace_root) {
-        return Err("This path is outside the workspace".into());
+        return Err(coded(E_PATH, "This path is outside the workspace"));
     }
-    crate::files::scope::require(&canonical)?;
+    crate::files::scope::require(&canonical).map_err(|e| coded(E_PATH, e))?;
     let repo_rel = repo_path(prefix, &rel);
     if repo_rel.is_empty() {
-        return Err("No file path was given".into());
+        return Err(coded(E_PATH, "No file path was given"));
     }
     if repo_rel
         .split('/')
         .any(|part| part.eq_ignore_ascii_case(".git"))
     {
-        return Err("The .git folder cannot be modified".into());
+        return Err(coded(E_PATH, "The .git folder cannot be modified"));
     }
     Ok(WriteTarget { rel, repo_rel })
 }
@@ -78,7 +108,7 @@ fn resolve_write_targets(
     paths: &[String],
 ) -> Result<Vec<WriteTarget>, String> {
     if paths.len() > MAX_WRITE_PATHS {
-        return Err("Too many paths in one request".into());
+        return Err(coded(E_TOO_MANY, "Too many paths in one request"));
     }
     // Canonicalised once per request rather than once per path.
     let workspace_root = fs::canonicalize(workspace).unwrap_or_else(|_| workspace.to_path_buf());
@@ -91,7 +121,7 @@ fn resolve_write_targets(
         }
     }
     if targets.is_empty() {
-        return Err("No file paths were given".into());
+        return Err(coded(E_PATH, "No file paths were given"));
     }
     Ok(targets)
 }
@@ -101,7 +131,7 @@ fn resolve_write_targets(
 fn repo_status_entries(repo: &Repository) -> Result<Vec<(String, Status)>, String> {
     let statuses = repo
         .statuses(Some(&mut status_options()))
-        .map_err(|e| format!("Cannot read the git status ({e})"))?;
+        .map_err(|e| coded(E_STATUS, format!("Cannot read the git status ({e})")))?;
     let mut entries: Vec<(String, Status)> = statuses
         .iter()
         .filter_map(|entry| {
@@ -147,7 +177,7 @@ pub async fn git_stage(workspace_path: String, paths: Vec<String>) -> Result<usi
 }
 
 pub(crate) fn git_stage_sync(workspace_path: String, paths: Vec<String>) -> Result<usize, String> {
-    let (repo, workspace, prefix) = open_for_write(&workspace_path)?;
+    let (repo, workspace, prefix) = open_repo(&workspace_path)?;
     let targets = resolve_write_targets(&workspace, &prefix, &paths)?;
     let workdir = canonical_workdir(&repo)?;
     let statuses = repo_status_entries(&repo)?;
@@ -179,13 +209,16 @@ pub(crate) fn git_stage_sync(workspace_path: String, paths: Vec<String>) -> Resu
         } else if workdir_has_file(&workdir, &target.repo_rel) {
             to_add.insert(target.repo_rel.clone());
         } else {
-            return Err(format!("{} does not exist in the working tree", target.rel));
+            return Err(coded(
+                E_MISSING,
+                format!("{} does not exist in the working tree", target.rel),
+            ));
         }
     }
 
     let mut index = repo
         .index()
-        .map_err(|e| format!("Cannot open the git index ({e})"))?;
+        .map_err(|e| coded(E_INDEX, format!("Cannot open the git index ({e})")))?;
     let mut touched = 0usize;
     let mut first_error: Option<String> = None;
     for (path, added) in to_add
@@ -201,14 +234,15 @@ pub(crate) fn git_stage_sync(workspace_path: String, paths: Vec<String>) -> Resu
         match result {
             Ok(()) => touched += 1,
             Err(error) => {
-                first_error.get_or_insert_with(|| format!("Cannot stage {path} ({error})"));
+                first_error
+                    .get_or_insert_with(|| coded(E_INDEX, format!("Cannot stage {path} ({error})")));
             }
         }
     }
     if touched > 0 {
         index
             .write()
-            .map_err(|e| format!("Cannot update the git index ({e})"))?;
+            .map_err(|e| coded(E_INDEX, format!("Cannot update the git index ({e})")))?;
     } else if let Some(error) = first_error {
         // Nothing changed, so report why instead of a silent no-op. Partial
         // failures keep succeeding so the caller still refreshes the list.
@@ -226,11 +260,11 @@ pub(crate) fn git_unstage_sync(
     workspace_path: String,
     paths: Vec<String>,
 ) -> Result<usize, String> {
-    let (repo, workspace, prefix) = open_for_write(&workspace_path)?;
+    let (repo, workspace, prefix) = open_repo(&workspace_path)?;
     let targets = resolve_write_targets(&workspace, &prefix, &paths)?;
     let mut index = repo
         .index()
-        .map_err(|e| format!("Cannot open the git index ({e})"))?;
+        .map_err(|e| coded(E_INDEX, format!("Cannot open the git index ({e})")))?;
     // Unborn HEAD (fresh repository): every index entry shows up as added, so
     // unstaging simply makes those files untracked again.
     let head_tree = repo.head().ok().and_then(|head| head.peel_to_tree().ok());
@@ -240,7 +274,7 @@ pub(crate) fn git_unstage_sync(
     // and pairing renames lets the renamed row restore its old path as well.
     let mut diff = repo
         .diff_tree_to_index(head_tree.as_ref(), Some(&index), None)
-        .map_err(|e| format!("Cannot read the staged changes ({e})"))?;
+        .map_err(|e| coded(E_INDEX, format!("Cannot read the staged changes ({e})")))?;
     let mut find = DiffFindOptions::new();
     find.renames(true);
     let _ = diff.find_similar(Some(&mut find));
@@ -266,12 +300,12 @@ pub(crate) fn git_unstage_sync(
     for position in &selected {
         if let Some(delta) = diff.get_delta(*position) {
             reset_to_head(&mut index, head_tree.as_ref(), &delta)
-                .map_err(|e| format!("Cannot unstage these paths ({e})"))?;
+                .map_err(|e| coded(E_INDEX, format!("Cannot unstage these paths ({e})")))?;
         }
     }
     index
         .write()
-        .map_err(|e| format!("Cannot update the git index ({e})"))?;
+        .map_err(|e| coded(E_INDEX, format!("Cannot update the git index ({e})")))?;
     Ok(selected.len())
 }
 
@@ -329,12 +363,29 @@ pub async fn git_discard(
     crate::blocking::run(move || git_discard_sync(workspace_path, paths, include_untracked)).await
 }
 
+/// Untracked files have no copy anywhere else, so they go to the system
+/// Trash (recoverable from Finder) like file-tree deletes, never `remove_file`.
+fn move_to_trash(files: &[PathBuf]) -> Result<(), String> {
+    trash::delete_all(files).map_err(|e| coded(E_TRASH, format!("Cannot move to the Trash ({e})")))
+}
+
 pub(crate) fn git_discard_sync(
     workspace_path: String,
     paths: Vec<String>,
     include_untracked: bool,
 ) -> Result<usize, String> {
-    let (repo, workspace, prefix) = open_for_write(&workspace_path)?;
+    git_discard_with(workspace_path, paths, include_untracked, move_to_trash)
+}
+
+/// The discard itself, with the untracked-file remover injected so unit tests
+/// do not fill the developer's Trash with fixture files.
+pub(crate) fn git_discard_with(
+    workspace_path: String,
+    paths: Vec<String>,
+    include_untracked: bool,
+    remove_untracked: impl Fn(&[PathBuf]) -> Result<(), String>,
+) -> Result<usize, String> {
+    let (repo, workspace, prefix) = open_repo(&workspace_path)?;
     let targets = resolve_write_targets(&workspace, &prefix, &paths)?;
     let workdir = canonical_workdir(&repo)?;
     let statuses = repo_status_entries(&repo)?;
@@ -379,10 +430,11 @@ pub(crate) fn git_discard_sync(
             options.path(path.as_str());
         }
         repo.checkout_index(None, Some(&mut options))
-            .map_err(|e| format!("Cannot discard these changes ({e})"))?;
+            .map_err(|e| coded(E_DISCARD, format!("Cannot discard these changes ({e})")))?;
         changed += checkout_paths.len();
     }
 
+    let mut untracked_files: Vec<PathBuf> = Vec::new();
     for repo_rel in &delete_paths {
         if repo_rel
             .split('/')
@@ -392,15 +444,15 @@ pub(crate) fn git_discard_sync(
         }
         let absolute = workdir.join(repo_rel);
         match fs::symlink_metadata(&absolute) {
-            // Never remove a directory: an untracked folder is deleted file by
+            // Never remove a directory: an untracked folder is trashed file by
             // file, leaving the folder itself in place.
-            Ok(meta) if !meta.is_dir() => {
-                fs::remove_file(&absolute)
-                    .map_err(|e| format!("Cannot delete {repo_rel} ({e})"))?;
-                changed += 1;
-            }
+            Ok(meta) if !meta.is_dir() => untracked_files.push(absolute),
             _ => {}
         }
+    }
+    if !untracked_files.is_empty() {
+        remove_untracked(&untracked_files)?;
+        changed += untracked_files.len();
     }
 
     Ok(changed)
@@ -432,13 +484,13 @@ pub(crate) fn git_commit_sync(
     workspace_path: String,
     message: String,
 ) -> Result<GitCommitResult, String> {
-    let (mut repo, _workspace, _prefix) = open_for_write(&workspace_path)?;
+    let (mut repo, _workspace, _prefix) = open_repo(&workspace_path)?;
     let message = message.trim();
     if message.is_empty() {
-        return Err("A commit message is required".into());
+        return Err(coded(E_MESSAGE_EMPTY, "A commit message is required"));
     }
     if message.len() > MAX_COMMIT_MESSAGE {
-        return Err("The commit message is too long".into());
+        return Err(coded(E_MESSAGE_LONG, "The commit message is too long"));
     }
 
     // The commit that concludes a merge must also record the merged heads;
@@ -450,24 +502,24 @@ pub(crate) fn git_commit_sync(
             merge_heads.push(*oid);
             true
         })
-        .map_err(|e| format!("Cannot read the merge heads ({e})"))?;
+        .map_err(|e| coded(E_COMMIT, format!("Cannot read the merge heads ({e})")))?;
     }
 
     let mut index = repo
         .index()
-        .map_err(|e| format!("Cannot open the git index ({e})"))?;
+        .map_err(|e| coded(E_INDEX, format!("Cannot open the git index ({e})")))?;
     if index.has_conflicts() {
-        return Err("Resolve the merge conflicts before committing".into());
+        return Err(coded(E_CONFLICTS, "Resolve the merge conflicts before committing"));
     }
     index
         .write()
-        .map_err(|e| format!("Cannot update the git index ({e})"))?;
+        .map_err(|e| coded(E_INDEX, format!("Cannot update the git index ({e})")))?;
     let tree_id = index
         .write_tree()
-        .map_err(|e| format!("Cannot write the staged tree ({e})"))?;
+        .map_err(|e| coded(E_COMMIT, format!("Cannot write the staged tree ({e})")))?;
     let tree = repo
         .find_tree(tree_id)
-        .map_err(|e| format!("Cannot read the staged tree ({e})"))?;
+        .map_err(|e| coded(E_COMMIT, format!("Cannot read the staged tree ({e})")))?;
 
     let parent = repo
         .head()
@@ -478,12 +530,12 @@ pub(crate) fn git_commit_sync(
         Some(parent) => {
             // A merge may legitimately keep HEAD's tree (for example "ours").
             if merge_heads.is_empty() && parent.tree_id() == tree_id {
-                return Err("There are no staged changes to commit".into());
+                return Err(coded(E_NOTHING_STAGED, "There are no staged changes to commit"));
             }
         }
         None => {
             if index.is_empty() {
-                return Err("There are no staged changes to commit".into());
+                return Err(coded(E_NOTHING_STAGED, "There are no staged changes to commit"));
             }
         }
     }
@@ -491,19 +543,19 @@ pub(crate) fn git_commit_sync(
     // Prefer the repository/global user identity; never invent an author.
     let author = repo
         .signature()
-        .map_err(|_| "Set git user.name and user.email before committing".to_string())?;
+        .map_err(|_| coded(E_IDENTITY, "Set git user.name and user.email before committing"))?;
     let committer = repo.signature().unwrap_or_else(|_| author.clone());
     let mut parent_commits: Vec<git2::Commit> = parent.into_iter().collect();
     for oid in &merge_heads {
         let merged = repo
             .find_commit(*oid)
-            .map_err(|e| format!("Cannot read the merged commit ({e})"))?;
+            .map_err(|e| coded(E_COMMIT, format!("Cannot read the merged commit ({e})")))?;
         parent_commits.push(merged);
     }
     let parents: Vec<&git2::Commit> = parent_commits.iter().collect();
     let oid = repo
         .commit(Some("HEAD"), &author, &committer, message, &tree, &parents)
-        .map_err(|e| format!("Cannot create the commit ({e})"))?;
+        .map_err(|e| coded(E_COMMIT, format!("Cannot create the commit ({e})")))?;
     for name in concluded_state_files(state) {
         // Missing files are fine; the operation is over either way.
         let _ = fs::remove_file(repo.path().join(name));
@@ -521,6 +573,183 @@ pub(crate) fn git_commit_sync(
     })
 }
 
+// ---------------------------------------------------------------------------
+// Per-hunk stage / unstage / discard. The renderer names a hunk by its header
+// and body from git_worktree_hunks; the hunk is looked up again in a fresh
+// diff, so a file that changed in between is refused (GIT_HUNK_STALE) instead
+// of patching the wrong lines. The patch itself is rebuilt from the fresh
+// diff's bytes, never from renderer text.
+// ---------------------------------------------------------------------------
+
+/// A hunk body larger than this is refused outright (the diff view caps
+/// files at ~1.5 MB anyway).
+const MAX_HUNK_BODY: usize = 4 * 1024 * 1024;
+
+/// C-style quoting for a patch header path when it needs it.
+fn patch_path(prefix: &str, repo_rel: &str) -> String {
+    let plain = repo_rel
+        .bytes()
+        .all(|byte| byte.is_ascii_graphic() && byte != b'"' && byte != b'\\' || byte == b' ');
+    if plain {
+        return format!("{prefix}{repo_rel}");
+    }
+    let mut quoted = String::from("\"");
+    quoted.push_str(prefix);
+    for byte in repo_rel.bytes() {
+        match byte {
+            b'"' => quoted.push_str("\\\""),
+            b'\\' => quoted.push_str("\\\\"),
+            b'\t' => quoted.push_str("\\t"),
+            b'\n' => quoted.push_str("\\n"),
+            0x20..=0x7e => quoted.push(byte as char),
+            _ => quoted.push_str(&format!("\\{byte:03o}")),
+        }
+    }
+    quoted.push('"');
+    quoted
+}
+
+/// The hunk turned around: old and new ranges swapped, "+" and "-" swapped.
+/// Inside each run of changed lines the (new) removals go first, and a
+/// "\\ No newline at end of file" marker stays with the line it describes;
+/// libgit2 rejects a hunk that adds lines before removing them past such a
+/// marker.
+fn reversed_hunk_patch(hunk: &RawHunk) -> Vec<u8> {
+    let mut out = format!(
+        "@@ -{},{} +{},{} @@\n",
+        hunk.new_start, hunk.new_lines, hunk.old_start, hunk.old_lines
+    )
+    .into_bytes();
+    let body_start = hunk
+        .patch
+        .iter()
+        .position(|byte| *byte == b'\n')
+        .map(|index| index + 1)
+        .unwrap_or(hunk.patch.len());
+    // (prefix, rest of the line including "\n" and any marker line after it)
+    let mut lines: Vec<(u8, Vec<u8>)> = Vec::new();
+    for raw in hunk.patch[body_start..].split_inclusive(|byte| *byte == b'\n') {
+        match raw.first() {
+            Some(b'\\') => {
+                if let Some(last) = lines.last_mut() {
+                    last.1.extend_from_slice(raw);
+                }
+            }
+            Some(prefix) => lines.push((*prefix, raw[1..].to_vec())),
+            None => {}
+        }
+    }
+    let mut removed: Vec<(u8, Vec<u8>)> = Vec::new();
+    let mut added: Vec<(u8, Vec<u8>)> = Vec::new();
+    let flush = |out: &mut Vec<u8>, removed: &mut Vec<(u8, Vec<u8>)>, added: &mut Vec<(u8, Vec<u8>)>| {
+        for (prefix, rest) in removed.drain(..).chain(added.drain(..)) {
+            out.push(prefix);
+            out.extend_from_slice(&rest);
+        }
+    };
+    for (prefix, rest) in lines {
+        match prefix {
+            b'+' => removed.push((b'-', rest)),
+            b'-' => added.push((b'+', rest)),
+            other => {
+                flush(&mut out, &mut removed, &mut added);
+                out.push(other);
+                out.extend_from_slice(&rest);
+            }
+        }
+    }
+    flush(&mut out, &mut removed, &mut added);
+    out
+}
+
+fn single_hunk_patch(repo_rel: &str, hunk_bytes: &[u8]) -> Vec<u8> {
+    let a = patch_path("a/", repo_rel);
+    let b = patch_path("b/", repo_rel);
+    let mut patch = format!("diff --git {a} {b}\n--- {a}\n+++ {b}\n").into_bytes();
+    patch.extend_from_slice(hunk_bytes);
+    patch
+}
+
+#[tauri::command]
+pub async fn git_apply_hunk(
+    workspace_path: String,
+    rel_path: String,
+    side: String,
+    op: String,
+    header: String,
+    body: String,
+) -> Result<(), String> {
+    crate::blocking::run(move || {
+        git_apply_hunk_sync(workspace_path, rel_path, side, op, header, body)
+    })
+    .await
+}
+
+pub(crate) fn git_apply_hunk_sync(
+    workspace_path: String,
+    rel_path: String,
+    side: String,
+    op: String,
+    header: String,
+    body: String,
+) -> Result<(), String> {
+    if body.len() > MAX_HUNK_BODY || header.len() > 4096 {
+        return Err(coded(E_HUNK, "This hunk is too large"));
+    }
+    let side = HunkSide::parse(&side).ok_or_else(|| coded(E_HUNK, "Unknown diff side"))?;
+    // stage: index -> worktree hunk onto the index; discard: the same hunk
+    // reversed onto the worktree; unstage: HEAD -> index hunk reversed onto
+    // the index.
+    let (location, reverse) = match (side, op.as_str()) {
+        (HunkSide::Unstaged, "stage") => (git2::ApplyLocation::Index, false),
+        (HunkSide::Unstaged, "discard") => (git2::ApplyLocation::WorkDir, true),
+        (HunkSide::Staged, "unstage") => (git2::ApplyLocation::Index, true),
+        _ => return Err(coded(E_HUNK, "This hunk action does not apply to that side")),
+    };
+    let (repo, workspace, prefix) = open_repo(&workspace_path)?;
+    let workspace_root = fs::canonicalize(&workspace).unwrap_or_else(|_| workspace.clone());
+    let target = resolve_write_target(&workspace, &workspace_root, &prefix, &rel_path)?;
+    if let Some(reason) = hunk_support(&repo, &target.repo_rel) {
+        return Err(coded(
+            E_HUNK,
+            format!("Hunk actions are not available for this file ({reason})"),
+        ));
+    }
+    let diff = side_diff(&repo, &target.repo_rel, side)
+        .map_err(|e| coded(E_STATUS, format!("Cannot compute the diff ({e})")))?;
+    let (hunks, binary) =
+        collect_hunks(&diff).map_err(|e| coded(E_STATUS, format!("Cannot read the diff ({e})")))?;
+    if binary {
+        return Err(coded(E_HUNK, "Hunk actions are not available for binary files"));
+    }
+    let hunk = hunks
+        .iter()
+        .find(|hunk| hunk.header == header.trim_end() && hunk.body == body)
+        .ok_or_else(|| coded(E_HUNK_STALE, "The file changed since this diff was shown"))?;
+    let hunk_bytes = if reverse {
+        reversed_hunk_patch(hunk)
+    } else {
+        hunk.patch.clone()
+    };
+    let patch = single_hunk_patch(&target.repo_rel, &hunk_bytes);
+    let parsed = git2::Diff::from_buffer(&patch)
+        .map_err(|e| coded(E_HUNK, format!("Cannot build the hunk patch ({e})")))?;
+    repo.apply(&parsed, location, None).map_err(|e| {
+        if e.code() == git2::ErrorCode::ApplyFail || e.class() == git2::ErrorClass::Patch {
+            coded(E_HUNK_STALE, format!("The hunk no longer applies ({e})"))
+        } else {
+            coded(E_HUNK, format!("Cannot apply the hunk ({e})"))
+        }
+    })?;
+    if matches!(location, git2::ApplyLocation::Index) {
+        // git_apply updates the repository's index in memory; persist it.
+        repo.index()
+            .and_then(|mut index| index.write())
+            .map_err(|e| coded(E_INDEX, format!("Cannot update the git index ({e})")))?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::test_support::*;
@@ -528,9 +757,24 @@ mod tests {
     // The command wrappers above only forward to the blocking pool; the tests
     // exercise the synchronous implementations directly.
     use super::{
-        git_commit_sync as git_commit, git_discard_sync as git_discard,
-        git_stage_sync as git_stage, git_unstage_sync as git_unstage,
+        git_commit_sync as git_commit, git_discard_with, git_stage_sync as git_stage,
+        git_unstage_sync as git_unstage,
     };
+
+    /// Same discard as the command, but fixtures are removed instead of being
+    /// moved to the developer's Trash.
+    fn git_discard(
+        workspace_path: String,
+        paths: Vec<String>,
+        include_untracked: bool,
+    ) -> Result<usize, String> {
+        git_discard_with(workspace_path, paths, include_untracked, |files| {
+            for file in files {
+                fs::remove_file(file).map_err(|e| e.to_string())?;
+            }
+            Ok(())
+        })
+    }
 
     use crate::git::{git_log_sync, git_status_sync};
 
@@ -685,6 +929,30 @@ mod tests {
         assert!(!workdir.join("nested/untracked.txt").exists());
         assert!(workdir.join("nested").is_dir());
         assert!(workdir.join("untracked.txt").exists());
+    }
+
+    #[test]
+    fn untracked_discard_hands_files_to_the_remover_and_reports_its_failure() {
+        let temp = TempDir::new();
+        let repo = init_repo(&temp);
+        let workdir = repo.workdir().expect("workdir").to_path_buf();
+        write_file(&repo, "a.txt", "a\n");
+        stage(&repo, "a.txt");
+        stage_commit(&repo, "initial");
+        write_file(&repo, "notes/scratch.txt", "scratch\n");
+
+        let seen = std::cell::RefCell::new(Vec::new());
+        let error = git_discard_with(temp.display(), vec!["notes".into()], true, |files| {
+            seen.borrow_mut().extend(files.iter().cloned());
+            Err("GIT_TRASH: Cannot move to the Trash (denied)".into())
+        })
+        .expect_err("remover failure surfaces");
+        assert!(error.starts_with("GIT_TRASH:"), "{error}");
+        let seen = seen.into_inner();
+        assert_eq!(seen.len(), 1);
+        assert!(seen[0].ends_with("notes/scratch.txt"), "{seen:?}");
+        // The failed remover left the file where it was.
+        assert!(workdir.join("notes/scratch.txt").exists());
     }
 
     fn staged_status(temp: &TempDir, rel: &str) -> Option<String> {
@@ -859,8 +1127,12 @@ mod tests {
         stage(&repo, "a.txt");
         stage_commit(&repo, "initial");
 
-        assert!(git_commit(temp.display(), "   ".into()).is_err());
-        assert!(git_commit(temp.display(), "nothing staged".into()).is_err());
+        let empty = git_commit(temp.display(), "   ".into()).err().expect("empty message");
+        assert!(empty.starts_with("GIT_MESSAGE_EMPTY:"), "{empty}");
+        let nothing = git_commit(temp.display(), "nothing staged".into())
+            .err()
+            .expect("nothing staged");
+        assert!(nothing.starts_with("GIT_NOTHING_STAGED:"), "{nothing}");
 
         write_file(&repo, "a.txt", "b\n");
         git_stage(temp.display(), vec!["a.txt".into()]).expect("stage");
@@ -896,9 +1168,196 @@ mod tests {
         assert!(git_stage(temp.display(), vec!["../".to_string() + &outside_name]).is_err());
         assert!(git_stage(temp.display(), vec![outside.to_string_lossy().to_string()]).is_err());
         assert!(git_unstage(temp.display(), vec!["../escape.txt".into()]).is_err());
-        assert!(git_discard(temp.display(), vec!["../escape.txt".into()], true).is_err());
+        let escaped = git_discard(temp.display(), vec!["../escape.txt".into()], true)
+            .expect_err("escape");
+        assert!(escaped.starts_with("GIT_"), "write errors carry a code: {escaped}");
         assert!(git_stage(temp.display(), vec![".git/config".into()]).is_err());
         assert!(outside.exists());
         let _ = fs::remove_file(outside);
+    }
+}
+
+
+#[cfg(test)]
+mod hunk_tests {
+    use super::super::diff::{git_worktree_hunks_sync, GitHunk, GitHunkSet};
+    use super::super::test_support::*;
+    use super::*;
+
+    fn lines(count: usize) -> Vec<String> {
+        (1..=count).map(|n| format!("line {n}")).collect()
+    }
+
+    fn join(lines: &[String], eol: &str) -> String {
+        let mut text = lines.join(eol);
+        text.push_str(eol);
+        text
+    }
+
+    fn index_text(repo: &Repository, rel: &str) -> String {
+        let mut index = repo.index().expect("index");
+        index.read(true).expect("reload index");
+        let entry = index.get_path(Path::new(rel), 0).expect("index entry");
+        let blob = repo.find_blob(entry.id).expect("blob");
+        String::from_utf8(blob.content().to_vec()).expect("utf8")
+    }
+
+    fn worktree_text(repo: &Repository, rel: &str) -> String {
+        fs::read_to_string(repo.workdir().unwrap().join(rel)).expect("read worktree")
+    }
+
+    fn hunks(temp: &TempDir, rel: &str) -> GitHunkSet {
+        git_worktree_hunks_sync(temp.display(), rel.into()).expect("hunks")
+    }
+
+    fn apply(temp: &TempDir, rel: &str, hunk: &GitHunk, op: &str) -> Result<(), String> {
+        git_apply_hunk_sync(
+            temp.display(),
+            rel.into(),
+            hunk.side.clone(),
+            op.into(),
+            hunk.header.clone(),
+            hunk.body.clone(),
+        )
+    }
+
+    /// 30 lines with edits on lines 2, 15 and 28: three separate hunks.
+    fn three_hunk_repo(temp: &TempDir, rel: &str, eol: &str) -> (Repository, Vec<String>, Vec<String>) {
+        let repo = init_repo(temp);
+        let base = lines(30);
+        write_file(&repo, rel, &join(&base, eol));
+        commit_all(&repo, "initial");
+        let mut edited = base.clone();
+        edited[1] = "line 2 edited".into();
+        edited[14] = "line 15 edited".into();
+        edited[27] = "line 28 edited".into();
+        write_file(&repo, rel, &join(&edited, eol));
+        (repo, base, edited)
+    }
+
+    #[test]
+    fn stages_only_the_middle_hunk_and_unstages_it_again() {
+        let temp = TempDir::new();
+        let (repo, base, edited) = three_hunk_repo(&temp, "notes.txt", "\n");
+        let listed = hunks(&temp, "notes.txt");
+        assert_eq!(listed.unsupported, None);
+        assert_eq!(listed.unstaged.len(), 3, "{:?}", listed.unstaged);
+        assert!(listed.staged.is_empty());
+        assert_eq!(listed.unstaged[1].anchor_line, 12, "context starts 3 lines above");
+
+        apply(&temp, "notes.txt", &listed.unstaged[1], "stage").expect("stage middle");
+        let mut expected = base.clone();
+        expected[14] = "line 15 edited".into();
+        assert_eq!(index_text(&repo, "notes.txt"), join(&expected, "\n"));
+        assert_eq!(worktree_text(&repo, "notes.txt"), join(&edited, "\n"));
+
+        let after = hunks(&temp, "notes.txt");
+        assert_eq!(after.unstaged.len(), 2);
+        assert_eq!(after.staged.len(), 1);
+        // The staged hunk sits where the worktree shows it.
+        assert_eq!(after.staged[0].anchor_line, 12);
+
+        apply(&temp, "notes.txt", &after.staged[0], "unstage").expect("unstage");
+        assert_eq!(index_text(&repo, "notes.txt"), join(&base, "\n"));
+        let back = hunks(&temp, "notes.txt");
+        assert_eq!((back.unstaged.len(), back.staged.len()), (3, 0));
+    }
+
+    #[test]
+    fn discards_one_hunk_and_keeps_the_others() {
+        let temp = TempDir::new();
+        let (repo, _base, edited) = three_hunk_repo(&temp, "notes.txt", "\n");
+        let listed = hunks(&temp, "notes.txt");
+        apply(&temp, "notes.txt", &listed.unstaged[0], "discard").expect("discard first");
+        let mut expected = edited.clone();
+        expected[1] = "line 2".into();
+        assert_eq!(worktree_text(&repo, "notes.txt"), join(&expected, "\n"));
+        assert_eq!(hunks(&temp, "notes.txt").unstaged.len(), 2);
+        // Wrong side / op pairs are refused.
+        let error = apply(&temp, "notes.txt", &listed.unstaged[1], "unstage").unwrap_err();
+        assert!(error.starts_with("GIT_HUNK:"), "{error}");
+    }
+
+    #[test]
+    fn a_hunk_from_an_older_listing_is_refused_as_stale() {
+        let temp = TempDir::new();
+        let (repo, _base, mut edited) = three_hunk_repo(&temp, "notes.txt", "\n");
+        let listed = hunks(&temp, "notes.txt");
+        edited[14] = "line 15 edited twice".into();
+        write_file(&repo, "notes.txt", &join(&edited, "\n"));
+        let error = apply(&temp, "notes.txt", &listed.unstaged[1], "stage").unwrap_err();
+        assert!(error.starts_with("GIT_HUNK_STALE:"), "{error}");
+        let discard = apply(&temp, "notes.txt", &listed.unstaged[1], "discard").unwrap_err();
+        assert!(discard.starts_with("GIT_HUNK_STALE:"), "{discard}");
+        // Nothing was written.
+        assert_eq!(worktree_text(&repo, "notes.txt"), join(&edited, "\n"));
+        assert!(hunks(&temp, "notes.txt").staged.is_empty());
+        // The untouched hunks of the old listing still apply.
+        apply(&temp, "notes.txt", &listed.unstaged[0], "stage").expect("first hunk still current");
+    }
+
+    #[test]
+    fn crlf_files_keep_their_line_endings() {
+        let temp = TempDir::new();
+        let (repo, base, edited) = three_hunk_repo(&temp, "win.txt", "\r\n");
+        let listed = hunks(&temp, "win.txt");
+        assert_eq!(listed.unstaged.len(), 3);
+        apply(&temp, "win.txt", &listed.unstaged[2], "stage").expect("stage last");
+        let mut expected = base.clone();
+        expected[27] = "line 28 edited".into();
+        assert_eq!(index_text(&repo, "win.txt"), join(&expected, "\r\n"));
+        apply(&temp, "win.txt", &listed.unstaged[0], "discard").expect("discard first");
+        let mut worktree = edited.clone();
+        worktree[1] = "line 2".into();
+        assert_eq!(worktree_text(&repo, "win.txt"), join(&worktree, "\r\n"));
+    }
+
+    #[test]
+    fn missing_final_newline_and_spaced_paths_round_trip() {
+        let temp = TempDir::new();
+        let repo = init_repo(&temp);
+        write_file(&repo, "dir/my file.txt", "one\ntwo\nthree");
+        commit_all(&repo, "initial");
+        write_file(&repo, "dir/my file.txt", "one\ntwo\nthree!");
+        let listed = hunks(&temp, "dir/my file.txt");
+        assert_eq!(listed.unstaged.len(), 1);
+        assert!(listed.unstaged[0].body.contains("No newline"), "{}", listed.unstaged[0].body);
+        apply(&temp, "dir/my file.txt", &listed.unstaged[0], "stage").expect("stage");
+        assert_eq!(index_text(&repo, "dir/my file.txt"), "one\ntwo\nthree!");
+        let staged = hunks(&temp, "dir/my file.txt");
+        apply(&temp, "dir/my file.txt", &staged.staged[0], "unstage").expect("unstage");
+        assert_eq!(index_text(&repo, "dir/my file.txt"), "one\ntwo\nthree");
+        let again = hunks(&temp, "dir/my file.txt");
+        apply(&temp, "dir/my file.txt", &again.unstaged[0], "discard").expect("discard");
+        assert_eq!(worktree_text(&repo, "dir/my file.txt"), "one\ntwo\nthree");
+    }
+
+    #[test]
+    fn new_untracked_and_unsafe_paths_have_no_hunk_actions() {
+        let temp = TempDir::new();
+        let repo = init_repo(&temp);
+        write_file(&repo, "kept.txt", "a\n");
+        commit_all(&repo, "initial");
+        write_file(&repo, "fresh.txt", "new\n");
+        assert_eq!(hunks(&temp, "fresh.txt").unsupported.as_deref(), Some("untracked"));
+        stage(&repo, "fresh.txt");
+        assert_eq!(hunks(&temp, "fresh.txt").unsupported.as_deref(), Some("new"));
+        let fake = GitHunk {
+            id: String::new(),
+            side: "unstaged".into(),
+            header: "@@ -1 +1 @@".into(),
+            old_start: 1,
+            old_lines: 1,
+            new_start: 1,
+            new_lines: 1,
+            anchor_line: 1,
+            body: "-a\n+b\n".into(),
+        };
+        let error = apply(&temp, "fresh.txt", &fake, "stage").unwrap_err();
+        assert!(error.starts_with("GIT_HUNK:"), "{error}");
+        for bad in ["../outside.txt", "/etc/passwd", ".git/config"] {
+            let error = apply(&temp, bad, &fake, "stage").unwrap_err();
+            assert!(error.starts_with("GIT_PATH:"), "{bad}: {error}");
+        }
     }
 }

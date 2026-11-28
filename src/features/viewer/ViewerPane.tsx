@@ -35,6 +35,8 @@ const VIEWERS = {
   gitDiff: viewer(() => import("@/features/git/DiffViewer").then((m) => m.DiffViewer)),
   fileDiff: viewer(() => import("@/features/git/FileCompareViewer").then((m) => m.FileCompareViewer)),
   commit: viewer(() => import("@/features/git/CommitView").then((m) => m.CommitView)),
+  range: viewer(() => import("@/features/git/CompareView").then((m) => m.CompareView)),
+  gitStory: viewer(() => import("@/features/git/WorktreeStoryViewer").then((m) => m.WorktreeStoryViewer)),
 } satisfies Record<string, ModuleLoader<Viewer>>;
 
 type SplitViewer = keyof typeof VIEWERS;
@@ -44,6 +46,8 @@ function splitViewerFor(tab: Tab): SplitViewer | null {
   if (tab.target.kind === "git-diff") return "gitDiff";
   if (tab.target.kind === "file-diff") return "fileDiff";
   if (tab.target.kind === "commit") return "commit";
+  if (tab.target.kind === "git-range") return "range";
+  if (tab.target.kind === "git-story") return "gitStory";
   // A revision is always text from git_file_at: the code viewer, read-only.
   if (tab.target.kind === "file-rev") return null;
   const kind = viewerKindForPath(tab.target.path);

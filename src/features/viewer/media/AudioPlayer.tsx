@@ -60,7 +60,7 @@ export function AudioPlayer({ src, name, path, tags, durationSeconds, metadataRe
     // Measure before the first paint so a narrow pane never flashes the wide
     // layout for a frame.
     const apply = (width = root.clientWidth, height = root.clientHeight) => {
-      setCompact(width < 560);
+      setCompact(width < 620);
       setLayout(width >= 920 || (width >= 720 && height < 600) ? "row" : "stack");
     };
     apply();

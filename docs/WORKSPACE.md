@@ -134,12 +134,28 @@ three-root group for screenshots and hydration tests.
 `src/features/explorer/MultiRootExplorer.tsx` renders groups; single folders keep
 using `Explorer` + one `ExplorerTree` unchanged.
 
-- Group header: label, aggregate change count, refresh / collapse-all / show-ignored
-  / add-folder actions, a `…` overflow menu (add folder, reload spec, reveal spec,
-  refresh), spec basename and a `N 个文件夹` hint.
+- Group header: label, aggregate change count, filter / expand-all / collapse-all /
+  show-ignored / new-file actions, a `…` overflow menu (add folder, reload spec,
+  reveal spec, remove from Lume), and a meta row with the group name, a `N 个文件夹`
+  hint and the one control that folds or unfolds the root sections.
+- Each action has one home: **Add Folder to Workspace…** and **Reload Workspace
+  File** are group actions (group `…` menu and the Workspace Switcher), folding the
+  root sections is the meta-row button, collapsing folders inside the roots is the
+  header button.
+- The filter (`useExplorerFilter` + `useFileIndex`) indexes every available root
+  and shows hits as `<root name>/path` like quick open; two roots with the same
+  name become `name/` and `name (2)/` (`indexTargets.ts`). One failing root does
+  not hide the others' files.
 - Per root: a collapsible header with the root name, relative path, git branch and
-  change count (or a muted `文件夹不可用` badge), a `…` overflow menu (add folder,
-  reload spec, reveal, refresh, remove folder) and an `ExplorerTree`.
+  change count (or a muted `文件夹不可用` badge), a `…` overflow menu (reveal,
+  remove this folder) and an `ExplorerTree`. An unavailable root shows its own
+  notice in place of the tree with **Check again** (`recheckWorkspace`) and, when the
+  group has more than one root, **Remove this folder from the workspace**.
+- Trees are not remounted on `refreshToken`: an explicit refresh (Refresh, discard,
+  file operations, a folder that came back) re-reads every loaded folder in place,
+  so scroll position, expansion and keyboard focus survive. Stage, unstage and commit
+  do not touch `refreshToken` at all (nothing changed on disk); they bump
+  `gitMetadataVersion`, which diffs and history already follow.
 - `ExplorerTree` gained optional props:
   - `openInWorkspaceId` — the group id used for `store.openFile`;
   - `gitEntriesOverride` — the per-root status entries;
@@ -150,6 +166,10 @@ using `Explorer` + one `ExplorerTree` unchanged.
   - `rootPath` — the folder this tree lists (defaults to `workspace.path`).
 - Collapse-all clears every root's expansion key. Removing the group removes every
   root section and its tabs.
+- Welcome (`src/features/workspace/Welcome.tsx`) offers all three entries (Open
+  Folder, Open File, Open Workspace File), lists the 8 most recent workspaces with a
+  "Show all N" toggle, and every row has a hover / focus **Remove from Lume** button
+  with the same confirmation as the switcher.
 - Git status badges were redesigned in the same pass: a solid 16px rounded-square
   badge with a bold `M/A/D/U/R/C` letter on the status colour (theme background as
   the letter colour, so it stays readable in Paper/Linen/Ink/Slate), and a small
@@ -157,12 +177,13 @@ using `Explorer` + one `ExplorerTree` unchanged.
 
 ## 5. Managing roots in an open group (task-36)
 
-A group is manageable after it has been opened: the group header and every root
-header have a `…` overflow menu. Both offer **Add Folder to Workspace…**,
-**Reload Workspace File**, **Reveal in Finder** and **Refresh**; the root menu adds
-**Remove Folder from Workspace** as a danger action. The Workspace Switcher repeats
-the two group actions for the current group, and every group row shows its folder
-count.
+A group is manageable after it has been opened. The group `…` menu offers **Add
+Folder to Workspace…**, **Reload Workspace File**, **Reveal Workspace File in
+Finder** and **Remove from Lume** (confirmed, files on disk untouched — the same
+wording and confirmation as the Workspace Switcher and the unavailable state). Each
+root's `…` menu offers **Reveal in Finder** and **Remove this folder from the
+workspace** as a danger action. The Workspace Switcher repeats the two group actions
+for the current group, and every group row shows its folder count.
 
 ### Add Folder to Workspace…
 
@@ -282,7 +303,15 @@ merges the results:
   refreshing `isGit`, branch and git root. A missing root keeps its place with
   `available: false`; the group is marked `available: false` when any root is
   missing, but the remaining roots still render and stay usable. If every root is
-  missing the sidebar shows the unavailable state with a remove action.
+  missing the sidebar shows the unavailable state with **Check again**, **Reload
+  Workspace File** (when there is a spec) and **Remove from Lume**.
+- **Check again** (`recheckWorkspace(workspaceId)`, `src/store/workspaceRecheck.ts`)
+  works for a folder, a standalone file (its parent scope) and a group with or
+  without a spec: it re-registers every root through `workspaceOpen`, marks each by
+  the answer, keeps id / name / spec path / root names / recent order, and bumps
+  `fsRevision` / `refreshToken` and refreshes Git when something came back. The
+  watcher hook derives its set from `available`, so restored roots are watched again
+  without a restart. A root that is still missing says so inline.
 - Tabs restore with the group id; the active tab per group is restored from
   `activeTabByWorkspace[groupId]` exactly like a folder workspace.
 - `removeWorkspace(groupId)` unregisters **every root** whose canonical path is not
@@ -330,10 +359,10 @@ Deliberate, documented gaps (no fakes):
 8. **Git scope** — a root is a workspace, so Git status is walked from that root
    (matching the existing single-folder rule). A root nested inside a larger repo
    shows only the root's subtree; branches are per root.
-9. **Unavailable roots** — surfaced in the root header and the group header warning.
-   A missing root can be removed from its `…` menu (files on disk untouched) or
-   reconnected by moving the folder back and using **Reload Workspace File**; there
-   is no "relocate this root" picker yet.
+9. **Unavailable roots** — surfaced in the root header, the group header warning and
+   a notice in the root's section. A missing root can be removed (files on disk
+   untouched) or, once the folder is back, restored with **Check again**; there is
+   no "relocate this root" picker yet.
 
 ### Possible follow-ups
 

@@ -2,6 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Workspace } from "@/types";
 import { api } from "@/lib/ipc";
 import { useAppStore } from "@/store/appStore";
+import { indexTargets, type IndexTarget } from "./indexTargets";
+
+export { resolveIndexPath, type IndexTarget } from "./indexTargets";
 
 export type FileIndexStatus = "idle" | "loading" | "ready" | "error";
 
@@ -49,13 +52,21 @@ function messageOf(error: unknown): string {
  * deleted outside the app show up. Changes are only tracked while the filter is
  * open, bursts settle into one walk, and only one walk runs at a time.
  */
-export function useFileIndex(workspace: Workspace | null, enabled: boolean): FileIndexState & { reload: () => void } {
+export function useFileIndex(
+  workspace: Workspace | null,
+  enabled: boolean,
+): FileIndexState & { reload: () => void; targets: IndexTarget[] } {
   const ignorePatterns = useAppStore((state) => state.settings.ignorePatterns);
   const refreshToken = useAppStore((state) => state.refreshToken);
   // The store replaces the workspace object on every git refresh; depend on
   // the fields the index is built from, not on the object.
   const workspaceId = workspace?.id ?? null;
-  const workspacePath = workspace?.path ?? null;
+  const targetsKey = indexTargets(workspace)
+    .map((target) => target.prefix + "\u0002" + target.path)
+    .join("\u0003");
+  // Keyed by content so a git refresh (new workspace object) keeps the identity.
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- targetsKey is the content of the workspace's targets
+  const targets = useMemo(() => indexTargets(workspace), [targetsKey]);
   const workspaceIgnore = workspace?.ignore;
   const liveRevision = useAppStore((state) =>
     enabled && workspaceId ? (state.fsRevision[workspaceId] ?? 0) : null,
@@ -70,11 +81,13 @@ export function useFileIndex(workspace: Workspace | null, enabled: boolean): Fil
     () => (workspaceIgnore ? [...ignorePatterns, ...workspaceIgnore] : ignorePatterns),
     [ignorePatterns, workspaceIgnore],
   );
-  const key = workspaceId ? workspaceId + "\u0000" + ignore.join("\u0001") : "";
+  const key = workspaceId && targets.length > 0
+    ? workspaceId + "\u0000" + targetsKey + "\u0000" + ignore.join("\u0001")
+    : "";
   const token = refreshToken + ":" + (settledRevision ?? 0);
   // What the next walk should build; read when a walk starts and when it ends.
-  const request = useRef({ key, token, path: workspacePath, ignore, enabled });
-  request.current = { key, token, path: workspacePath, ignore, enabled };
+  const request = useRef({ key, token, targets, ignore, enabled });
+  request.current = { key, token, targets, ignore, enabled };
 
   useEffect(() => {
     alive.current = true;
@@ -101,11 +114,26 @@ export function useFileIndex(workspace: Workspace | null, enabled: boolean): Fil
 
   const walk = useCallback(() => {
     if (running.current) return;
-    const { key: walkKey, token: walkToken, path, ignore: walkIgnore } = request.current;
-    if (!path) return;
+    const { key: walkKey, token: walkToken, targets: walkTargets, ignore: walkIgnore } = request.current;
+    if (walkTargets.length === 0) return;
     running.current = true;
-    api
-      .fileIndex(path, walkIgnore, INDEX_LIMIT)
+    // Every root is walked; one failing root does not hide the others' files.
+    let firstError: unknown = null;
+    Promise.all(
+      walkTargets.map((target) =>
+        api.fileIndex(target.path, walkIgnore, INDEX_LIMIT).then(
+          (found) => (target.prefix ? found.map((path) => target.prefix + path) : found),
+          (error: unknown) => {
+            firstError ??= error;
+            return null;
+          },
+        ),
+      ),
+    )
+      .then((lists) => {
+        if (lists.every((list) => list === null)) throw firstError;
+        return lists.flatMap((list) => list ?? []);
+      })
       .then((paths) => {
         remember(walkKey, { token: walkToken, paths });
         if (alive.current && request.current.key === walkKey) {
@@ -126,7 +154,7 @@ export function useFileIndex(workspace: Workspace | null, enabled: boolean): Fil
   }, []);
 
   useEffect(() => {
-    if (!enabled || !workspacePath || settledRevision === null) return;
+    if (!enabled || !key || settledRevision === null) return;
     const cached = cache.get(key);
     if (cached && cached.token === token) {
       setState((current) =>
@@ -141,7 +169,7 @@ export function useFileIndex(workspace: Workspace | null, enabled: boolean): Fil
       current.key === key && current.status === "ready" ? current : { ...LOADING, key },
     );
     walk();
-  }, [enabled, workspacePath, key, token, settledRevision, attempt, walk]);
+  }, [enabled, key, token, settledRevision, attempt, walk]);
 
   const reload = useCallback(() => {
     cache.delete(key);
@@ -151,5 +179,5 @@ export function useFileIndex(workspace: Workspace | null, enabled: boolean): Fil
 
   // An index built for another workspace or other ignore rules is never shown.
   const visible: FileIndexState = state.key === key ? state : enabled ? LOADING : IDLE;
-  return { status: visible.status, paths: visible.paths, error: visible.error, reload };
+  return { status: visible.status, paths: visible.paths, error: visible.error, reload, targets };
 }

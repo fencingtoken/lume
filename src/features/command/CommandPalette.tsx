@@ -10,6 +10,7 @@ import { waitForAnimations } from "@/lib/motion";
 import { commandsFor, COMMAND_GROUPS } from "./paletteModel";
 import { LineIcon } from "@/ui/icon";
 import { useSlidingHighlight } from "./slidingHighlight";
+import "./palette.css";
 
 export function CommandPalette() {
   const t = useT();
@@ -162,9 +163,17 @@ export function CommandPalette() {
             );
           })}
         </div>
+        {/* Esc already shows in the field; Tab preview belongs to Quick Open. */}
         <div className="palette__hint">
-          <span>↑↓</span>
-          <span>{t("search.quickOpenHint")}</span>
+          <div className="palette__hint-item">
+            <Kbd keys="up" />
+            <Kbd keys="down" />
+            {t("search.hintNavigate")}
+          </div>
+          <div className="palette__hint-item">
+            <Kbd keys="enter" />
+            {t("palette.hintRun")}
+          </div>
         </div>
       </div>
     </div>,

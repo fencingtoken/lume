@@ -155,6 +155,10 @@
 }
 
 @container viewer-pane (max-width: 380px) {
+  .app-viewer__pane .md-toolbar .md-toolbar__find {
+    display: none;
+  }
+
   .app-viewer__pane .md-toolbar {
     gap: 6px;
     padding: 0 6px 0 9px;

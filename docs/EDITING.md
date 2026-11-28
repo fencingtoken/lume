@@ -104,11 +104,22 @@ Closing affordances:
 
 ## 4. Editors
 
+**Find / replace** (code viewer and both Markdown editors) is one floating card in
+the editor's top-right corner (`findPanel.ts` via `search({ createPanel })`,
+styles in `src/styles/find.css`); it never pushes the code down. Row 1: a chevron
+that folds the replace row, the query field with the live "3/12" count and the
+Aa / ab / .* toggles inside it, previous / next / select all, close. Row 2
+(editable editors only; absent when read-only): replace field, Replace, Replace
+all. Keys: Enter / ⇧Enter / ⌥Enter in the query, Enter / ⌘Enter in replace,
+⌘F, ⌥⌘F (opens the replace row), ⌘G / ⇧⌘G, Esc. Matches use the theme accent.
+
 **CodeViewer** (`src/features/viewer/code/CodeViewer.tsx`) keeps syntax highlight,
 folding, find panel, go-to-line, line anchors, copy-link and reading position. When
 editable it adds CodeMirror `history()` (native undo/redo keys), `defaultKeymap`,
 `indentWithTab` and a `Mod-s` binding. Read-only guards: editing setting off,
-`content.truncated`, encoding ≠ UTF-8, binary kind, or an empty file. Recreating the
+`content.truncated`, encoding ≠ UTF-8 or binary kind. An empty UTF-8 file is editable
+(a file just created from the tree opens straight into the editor); it shows the
+"empty file" state only when editing is off. Recreating the
 editor (theme/font/wrap changes, conflict reload) starts from the draft when one
 exists, so a re-render cannot lose text.
 
@@ -166,7 +177,7 @@ excluded. The feature lives in `src/features/viewer/code/json/`:
 - The CodeMirror editor stays mounted behind the tree (`visibility: hidden`),
   so switching Tree view back preserves scroll, selection and undo history. The
   floating toolbar remains above the tree in both modes.
-- **Read-only JSON** (editing setting off, non-UTF-8, truncated, empty) disables
+- **Read-only JSON** (editing setting off, non-UTF-8, truncated) disables
   Format/Minify with a native hint; validation and the tree remain available.
 
 ## 5. Document width
@@ -179,6 +190,9 @@ Layout rules (`markdown.css`):
 
 - the text column keeps `--md-measure`; paragraphs, headings, lists and blockquotes
   are centred within it;
+- when the viewer pane is 880 px or narrower (sidebar and outline open on a
+  laptop), the side padding drops from 44 px to 28 px (16 px in `full`), so
+  `wide` still widens past the 720 px measure;
 - fenced code blocks, tables and Mermaid diagrams break out of the measure
   (full document width) and scroll horizontally inside their own wrapper;
   Mermaid centres when the diagram fits and does not clip at the edges;

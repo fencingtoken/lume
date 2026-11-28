@@ -1,5 +1,5 @@
 import clsx from "clsx";
-import { Check, ExternalLink, Hash, Link2, Save, Search, UserRoundPen, WrapText } from "lucide-react";
+import { Check, ExternalLink, Hash, Link2, Save, Search, Table2, UserRoundPen, WrapText } from "lucide-react";
 import { shortcut } from "@/lib/platform";
 import { useT } from "@/i18n";
 import { IconButton } from "@/ui/IconButton";
@@ -25,6 +25,8 @@ interface CodeToolbarProps {
   onOpenExternal: () => void;
   /** Git blame toggle; disabledReason explains why this file has no annotations. */
   blame?: { open: boolean; disabledReason: string | null; onToggle: () => void };
+  /** CSV / TSV / JSONL table preview toggle. */
+  tabular?: { active: boolean; onToggle: () => void };
 }
 
 /**
@@ -50,13 +52,14 @@ export function CodeToolbar({
   onCopyLineLink,
   onOpenExternal,
   blame,
+  tabular,
 }: CodeToolbarProps) {
   const t = useT();
   return (
     <div
       className={clsx(
         "code-toolbar",
-        (findOpen || goLineOpen || savePhase === "saving" || savePhase === "saved" || json.jsonMode === "tree") &&
+        (findOpen || goLineOpen || savePhase === "saving" || savePhase === "saved" || json.jsonMode === "tree" || tabular?.active) &&
           "is-visible",
       )}
     >
@@ -87,7 +90,7 @@ export function CodeToolbar({
         icon={Search}
         size="sm"
         label={t("code.find")}
-        tip={t("code.find")}
+        tip={t("code.find") + " · " + shortcut("mod+f")}
         active={findOpen}
         onClick={onFind}
       />
@@ -95,7 +98,7 @@ export function CodeToolbar({
         icon={Hash}
         size="sm"
         label={t("code.goToLine")}
-        tip={t("code.goToLine")}
+        tip={t("code.goToLine") + " · " + shortcut("ctrl+g")}
         active={goLineOpen}
         aria-pressed={goLineOpen}
         onClick={() => {
@@ -127,6 +130,18 @@ export function CodeToolbar({
           onClick={() => {
             if (!blame.disabledReason) blame.onToggle();
           }}
+        />
+      ) : null}
+      {tabular ? (
+        <IconButton
+          icon={Table2}
+          size="sm"
+          label={tabular.active ? t("code.table.source") : t("code.table.toggle")}
+          tip={tabular.active ? t("code.table.source") : t("code.table.toggle")}
+          active={tabular.active}
+          aria-pressed={tabular.active}
+          data-tabular-toggle=""
+          onClick={tabular.onToggle}
         />
       ) : null}
       {json.jsonFlavor ? (

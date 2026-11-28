@@ -104,6 +104,8 @@ export interface CodeEditorOptions {
   symbolCard: Extension;
   /** Git blame gutter, card and loader (blame/controller.ts). */
   blame?: Extension;
+  /** Live working-tree Git gutter vs HEAD. */
+  gitGutter?: Extension;
   onDefinitionClick: (event: MouseEvent, view: EditorView) => boolean;
   onDocChanged: (text: string) => void;
   onSave: () => void;
@@ -128,6 +130,7 @@ export function codeEditorExtensions(options: CodeEditorOptions): Extension[] {
     options.blame ?? [],
     compartments.lineNumbers.of(options.lineNumbers ? lineNumbers() : []),
     // After line numbers so the change bar sits between numbers and text.
+    options.gitGutter ?? [],
     changeMarksExtension(),
     jumpScrollTracker,
     compartments.wrap.of(options.wordWrap ? EditorView.lineWrapping : []),

@@ -1,9 +1,13 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
-import { ChevronDown, Eraser, Folder, FolderGit2, Plus, X } from "lucide-react";
+import { ChevronDown, Eraser, Folder, FolderGit2, Plus, Search, X } from "lucide-react";
+import { FloatingFindCard, type FindQueryOptions } from "@/ui/FloatingFindCard";
+import { FIND_EVENT } from "@/features/viewer/shared/useViewerFindTrigger";
+import type { TerminalMatch } from "./terminalSearch";
 import { useT, type TFn } from "@/i18n";
 import { isTauri, nativeDialogTitle } from "@/lib/platform";
-import { dirName } from "@/lib/path";
+import { compactHomePath, dirName } from "@/lib/path";
+import { useConfirm } from "@/ui/useConfirm";
 import { pickFolder } from "@/lib/ipc";
 import { rootsOf, useAppStore } from "@/store/appStore";
 import { Menu, type MenuEntry } from "@/ui/Menu";
@@ -57,6 +61,7 @@ function sessionLabel(meta: TerminalSessionMeta | null, t: TFn): string {
  */
 export const TerminalPanel = memo(function TerminalPanel({ visible = true }: { visible?: boolean }) {
   const t = useT();
+  const confirm = useConfirm();
   const setTerminalOpen = useAppStore((state) => state.setTerminalOpen);
   const activeWorkspace = useAppStore(
     (state) => state.workspaces.find((item) => item.id === state.activeWorkspaceId) ?? null,
@@ -72,6 +77,7 @@ export const TerminalPanel = memo(function TerminalPanel({ visible = true }: { v
     : null;
   const cwd = defaultCwd;
 
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const cwdRef = useRef<string | null>(cwd);
   const [cwdMenu, setCwdMenu] = useState<{ x: number; y: number } | null>(null);
   const nextOrdinalRef = useRef(isTauri ? 2 : 1);
@@ -163,6 +169,21 @@ export const TerminalPanel = memo(function TerminalPanel({ visible = true }: { v
     });
   }, []);
 
+  /** Closes at once at an idle prompt; asks first while a program is running. */
+  const requestCloseSession = useCallback(
+    async (key: string) => {
+      const foreground = await viewHandles.current.get(key)?.foreground();
+      if (foreground?.busy) {
+        const message = foreground.name
+          ? t("terminal.closeBusy", { name: foreground.name })
+          : t("terminal.closeBusyUnnamed");
+        if (!(await confirm(message))) return;
+      }
+      closeSession(key);
+    },
+    [closeSession, confirm, t],
+  );
+
   const onTabsKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
     if (panel.sessions.length < 2) return;
@@ -175,7 +196,85 @@ export const TerminalPanel = memo(function TerminalPanel({ visible = true }: { v
   };
 
   const active = panel.sessions.find((session) => session.key === panel.activeKey) ?? null;
-  const activeHandle = () => (panel.activeKey ? viewHandles.current.get(panel.activeKey) : undefined);
+  const activeHandle = useCallback(
+    () => (panel.activeKey ? viewHandles.current.get(panel.activeKey) : undefined),
+    [panel.activeKey],
+  );
+
+  const [findOpen, setFindOpen] = useState(false);
+  const [findFocusToken, setFindFocusToken] = useState(0);
+  const [findQuery, setFindQuery] = useState("");
+  const [findOptions, setFindOptions] = useState<FindQueryOptions>({
+    caseSensitive: false,
+    wholeWord: false,
+    regexp: false,
+  });
+  const [findMatches, setFindMatches] = useState<TerminalMatch[]>([]);
+  const [findCapped, setFindCapped] = useState(false);
+  const [findInvalid, setFindInvalid] = useState(false);
+  const [findIndex, setFindIndex] = useState(0);
+
+  const openTerminalFind = useCallback(() => {
+    const sel = activeHandle()?.selection().trim() ?? "";
+    if (sel && !sel.includes("\n") && sel.length <= 160) {
+      setFindQuery(sel);
+    }
+    setFindOpen(true);
+    setFindFocusToken((v) => v + 1);
+  }, [activeHandle]);
+
+  const closeTerminalFind = useCallback(() => {
+    setFindOpen(false);
+    activeHandle()?.clearSelection();
+    activeHandle()?.focus();
+  }, [activeHandle]);
+
+  useEffect(() => {
+    if (!visible) return;
+    const handler = () => {
+      const root = rootRef.current;
+      const activeEl = document.activeElement;
+      if (root && activeEl && root.contains(activeEl)) {
+        openTerminalFind();
+      }
+    };
+    window.addEventListener(FIND_EVENT, handler);
+    return () => window.removeEventListener(FIND_EVENT, handler);
+  }, [visible, openTerminalFind]);
+
+  useEffect(() => {
+    if (!findOpen || !panel.activeKey) {
+      setFindMatches([]);
+      setFindCapped(false);
+      setFindInvalid(false);
+      return;
+    }
+    const handle = activeHandle();
+    if (!handle || !findQuery) {
+      setFindMatches([]);
+      setFindCapped(false);
+      setFindInvalid(false);
+      handle?.clearSelection();
+      return;
+    }
+    const res = handle.search(findQuery, findOptions);
+    setFindMatches(res.matches);
+    setFindCapped(res.capped);
+    setFindInvalid(res.invalid);
+    setFindIndex(0);
+    if (res.matches[0]) handle.revealMatch(res.matches[0]);
+  }, [findOpen, findQuery, findOptions, panel.activeKey, activeHandle]);
+
+  const stepTerminalFind = useCallback(
+    (delta: 1 | -1) => {
+      if (findMatches.length === 0) return;
+      const next = (findIndex + delta + findMatches.length) % findMatches.length;
+      setFindIndex(next);
+      const target = findMatches[next];
+      if (target) activeHandle()?.revealMatch(target);
+    },
+    [findMatches, findIndex, activeHandle],
+  );
 
   if (!isTauri) {
     return (
@@ -191,6 +290,16 @@ export const TerminalPanel = memo(function TerminalPanel({ visible = true }: { v
             <span>{t("terminal.title")}</span>
           </div>
           <div className="terminal-toolbar__actions">
+          <IconButton
+            size="sm"
+            iconSize={14}
+            icon={Search}
+            label={t("code.find")}
+            tip={t("code.find") + " · ⌘F"}
+            active={findOpen}
+            disabled={!active}
+            onClick={openTerminalFind}
+          />
             <IconButton
               size="sm"
               iconSize={14}
@@ -217,7 +326,9 @@ export const TerminalPanel = memo(function TerminalPanel({ visible = true }: { v
 
   return (
     <div
+      ref={rootRef}
       className="terminal-root"
+      style={{ position: "relative" }}
       data-terminal-mode="pty"
       data-panel-visible={visible ? "true" : "false"}
       data-session-count={panel.sessions.length}
@@ -243,7 +354,7 @@ export const TerminalPanel = memo(function TerminalPanel({ visible = true }: { v
                   className="terminal-tab__close"
                   aria-label={t("terminal.kill")}
                   title={t("terminal.closeHint")}
-                  onClick={() => closeSession(session.key)}
+                  onClick={() => void requestCloseSession(session.key)}
                 >
                   <LineIcon icon={X} size={12} aria-hidden="true" />
                 </button>
@@ -259,8 +370,11 @@ export const TerminalPanel = memo(function TerminalPanel({ visible = true }: { v
           tip={t("terminal.newTab")}
           className="terminal-new-tab"
           onClick={(event) => {
-            if (roots.length > 1) setCwdMenu({ x: event.clientX, y: event.clientY });
-            else addSession();
+            if (roots.length > 1) {
+              // Anchor to the button, not the pointer: Enter/Space report 0,0.
+              const rect = event.currentTarget.getBoundingClientRect();
+              setCwdMenu({ x: rect.left, y: rect.bottom + 4 });
+            } else addSession();
           }}
         />
         <IconButton
@@ -276,7 +390,7 @@ export const TerminalPanel = memo(function TerminalPanel({ visible = true }: { v
           <span className="terminal-meta__shell">{sessionLabel(active, t)}</span>
           {active && active.status === "running" && active.cwd ? (
             <span className="terminal-meta__cwd" title={active.cwd}>
-              {active.cwd}
+              {compactHomePath(active.cwd)}
             </span>
           ) : null}
         </div>
@@ -311,6 +425,22 @@ export const TerminalPanel = memo(function TerminalPanel({ visible = true }: { v
           />
         </div>
       </header>
+      {findOpen ? (
+        <FloatingFindCard
+          query={findQuery}
+          options={findOptions}
+          current={findMatches.length > 0 ? findIndex + 1 : 0}
+          total={findMatches.length}
+          capped={findCapped}
+          invalid={findInvalid}
+          focusToken={findFocusToken}
+          onQueryChange={setFindQuery}
+          onOptionsChange={setFindOptions}
+          onNext={() => stepTerminalFind(1)}
+          onPrev={() => stepTerminalFind(-1)}
+          onClose={closeTerminalFind}
+        />
+      ) : null}
       {panel.sessions.length === 0 ? (
         <div className="terminal-stage terminal-stage--centered">
           <div className="terminal-empty">

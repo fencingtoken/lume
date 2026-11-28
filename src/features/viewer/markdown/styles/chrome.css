@@ -21,20 +21,24 @@
 
 /* Progress ---------------------------------------------------------------- */
 
+/* Sits on the toolbar's bottom rule (not under the tab bar, where it read as
+   a tab underline): a zero-height anchor with the line drawn over the rule. */
 .md-progress {
-  position: absolute;
-  inset: 0 0 auto 0;
-  height: 2px;
+  position: relative;
+  flex: 0 0 auto;
+  height: 0;
   z-index: 8;
   pointer-events: none;
-  background: transparent;
 }
 
 .md-progress__bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -2px;
   display: block;
-  width: 100%;
-  height: 100%;
-  background: var(--accent);
+  height: 2px;
+  background: rgb(var(--accent-rgb) / 0.7);
   transform: scaleX(0);
   transform-origin: 0 50%;
   transition: transform var(--motion-fast) linear;

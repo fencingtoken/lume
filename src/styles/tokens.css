@@ -27,6 +27,10 @@
   --titlebar-h: 46px;
   --statusbar-h: 26px;
   --rail-w: 62px;
+  /* Cards on the shell: sidebar, main area, outline and terminal float on the
+     shell colour with this gap between them instead of 1px seams. */
+  --shell-gutter: 4px;
+  --card-radius: 10px;
   /* Explorer tree row height; uniform rows, read by the virtualized tree. */
   --tree-row-h: 30px;
   /* Fixed row heights that follow the interface text size (see the
@@ -127,8 +131,8 @@
      themes, deeper in dark themes. Content keeps --bg / --code-bg. The
      backdrop behind the shell is painted the same colour (app.css), so the
      material opacity setting changes the accent glow, never the depth. */
-  --shell-bg: #0d0e13;
-  --shell-rgb: 13 14 19;
+  --shell-bg: #090a0d;
+  --shell-rgb: 9 10 13;
   --shell-hover: #191e27;
   --shell-active: #212630;
   --shell-selected: #30271d;
@@ -155,20 +159,21 @@
      content canvas. Its background is translucent over the shell (the material
      opacity setting still moves it); the reset of the layering is done by
      app/sidebar CSS so the header row stays on the shell. */
-  --panel-rgb: 19 21 27;
-  --panel-elev: #13151b;
-  --panel-hover: #16181e;
-  --panel-active: #171a20;
-  --panel-selected: #32291f;
+  --panel-rgb: 33 35 40;
+  --tabbar-alpha: 0.32;
+  --panel-elev: #232529;
+  --panel-hover: #27292d;
+  --panel-active: #2e3034;
+  --panel-selected: #37302c;
   --panel-text: #e9e4db;
-  --panel-text-2: #b0aaa1;
-  --panel-text-3: #a09b92;
-  --panel-accent: #e3a267;
-  --panel-git-added: #7fbf8f;
+  --panel-text-2: #b4afa6;
+  --panel-text-3: #aaa59d;
+  --panel-accent: #e5a870;
+  --panel-git-added: #84c293;
   --panel-git-modified: #e0b36a;
-  --panel-git-deleted: #e08c82;
-  --panel-git-untracked: #7fb3c9;
-  --panel-git-conflicted: #d79ac9;
+  --panel-git-deleted: #e49a91;
+  --panel-git-untracked: #85b7cc;
+  --panel-git-conflicted: #d89dca;
   --text: #e9e4db;
   /* >= 4.5:1 on every surface up to --surface-3 (was #a29c92 / #6f6a62). */
   --text-2: #b0aaa1;
@@ -300,8 +305,8 @@
      themes, deeper in dark themes. Content keeps --bg / --code-bg. The
      backdrop behind the shell is painted the same colour (app.css), so the
      material opacity setting changes the accent glow, never the depth. */
-  --shell-bg: #0d0e13;
-  --shell-rgb: 13 14 19;
+  --shell-bg: #090a0d;
+  --shell-rgb: 9 10 13;
   --shell-hover: #191e27;
   --shell-active: #212630;
   --shell-selected: #30271d;
@@ -328,20 +333,21 @@
      content canvas. Its background is translucent over the shell (the material
      opacity setting still moves it); the reset of the layering is done by
      app/sidebar CSS so the header row stays on the shell. */
-  --panel-rgb: 19 21 27;
-  --panel-elev: #13151b;
-  --panel-hover: #16181e;
-  --panel-active: #171a20;
-  --panel-selected: #32291f;
+  --panel-rgb: 33 35 40;
+  --tabbar-alpha: 0.32;
+  --panel-elev: #232529;
+  --panel-hover: #27292d;
+  --panel-active: #2e3034;
+  --panel-selected: #37302c;
   --panel-text: #e9e4db;
-  --panel-text-2: #b0aaa1;
-  --panel-text-3: #a09b92;
-  --panel-accent: #e3a267;
-  --panel-git-added: #7fbf8f;
+  --panel-text-2: #b4afa6;
+  --panel-text-3: #aaa59d;
+  --panel-accent: #e5a870;
+  --panel-git-added: #84c293;
   --panel-git-modified: #e0b36a;
-  --panel-git-deleted: #e08c82;
-  --panel-git-untracked: #7fb3c9;
-  --panel-git-conflicted: #d79ac9;
+  --panel-git-deleted: #e49a91;
+  --panel-git-untracked: #85b7cc;
+  --panel-git-conflicted: #d89dca;
   --text: #e9e4db;
   /* >= 4.5:1 on every surface up to --surface-3 (was #a29c92 / #6f6a62). */
   --text-2: #b0aaa1;
@@ -394,8 +400,8 @@
   --surface: #1d232d;
   --surface-2: #232c37;
   --surface-3: #2c3643;
-  --shell-bg: #080e12;
-  --shell-rgb: 8 14 18;
+  --shell-bg: #05090c;
+  --shell-rgb: 5 9 12;
   --shell-hover: #171f2a;
   --shell-active: #202938;
   --shell-selected: #1d2f42;
@@ -413,20 +419,21 @@
   --shell-git-deleted: #e08b8b;
   --shell-git-untracked: #7fb8d9;
   --shell-git-conflicted: #c99ae0;
-  --panel-rgb: 16 21 25;
-  --panel-elev: #101519;
-  --panel-hover: #14181d;
-  --panel-active: #15191f;
-  --panel-selected: #1f3144;
+  --panel-rgb: 29 34 42;
+  --tabbar-alpha: 0.28;
+  --panel-elev: #1f242b;
+  --panel-hover: #23282f;
+  --panel-active: #2a2f35;
+  --panel-selected: #253241;
   --panel-text: #e3e9f0;
-  --panel-text-2: #a2aebc;
-  --panel-text-3: #93a0ac;
-  --panel-accent: #6aa6e0;
+  --panel-text-2: #a3afbd;
+  --panel-text-3: #9eaab4;
+  --panel-accent: #7ab0e3;
   --panel-git-added: #7fc49a;
   --panel-git-modified: #d9b56c;
-  --panel-git-deleted: #e08b8b;
-  --panel-git-untracked: #7fb8d9;
-  --panel-git-conflicted: #c99ae0;
+  --panel-git-deleted: #e49898;
+  --panel-git-untracked: #83bada;
+  --panel-git-conflicted: #cb9de1;
   --text: #e3e9f0;
   /* >= 4.5:1 on every surface up to --surface-3 (was #99a6b5 / #697785). */
   --text-2: #a2aebc;
@@ -588,7 +595,8 @@
 }
 
 :root[data-theme="linen"] {
-  --bg: #f1f3f5;
+  /* White reading canvas: Linen is the "white paper" theme (Paper stays warm). */
+  --bg: #ffffff;
   --bg-elev: #f7f8fa;
   --surface: #ffffff;
   --surface-2: #eceff2;
@@ -603,29 +611,30 @@
   --float-rgb: 255 255 255;
   --float-hover: #f1f3f5;
   --float-active: #e6eaee;
+  /* Chrome text keeps >= min(7, its ratio on the white canvas) on shell and panel. */
   --shell-text: #10151b;
-  --shell-text-2: #434d57;
-  --shell-text-3: #525b65;
-  --shell-accent: #0c6461;
-  --shell-git-added: #156737;
-  --shell-git-modified: #7d5100;
-  --shell-git-deleted: #983c34;
-  --shell-git-untracked: #2d6076;
-  --shell-git-conflicted: #823f7b;
-  --panel-rgb: 234 236 237;
-  --panel-elev: #eaeced;
+  --shell-text-2: #3c454e;
+  --shell-text-3: #4b545d;
+  --shell-accent: #0b5d5a;
+  --shell-git-added: #146033;
+  --shell-git-modified: #744b00;
+  --shell-git-deleted: #8d3830;
+  --shell-git-untracked: #2a596e;
+  --shell-git-conflicted: #783a71;
+  --panel-rgb: 241 243 244;
+  --panel-elev: #f1f3f4;
   --panel-hover: #e2e4e6;
   --panel-active: #dfe1e3;
   --panel-selected: #d3ece2;
   --panel-text: #181d23;
-  --panel-text-2: #47525c;
-  --panel-text-3: #57606a;
-  --panel-accent: #166a66;
-  --panel-git-added: #1e6d3c;
-  --panel-git-modified: #835600;
-  --panel-git-deleted: #9e423a;
-  --panel-git-untracked: #33657c;
-  --panel-git-conflicted: #884480;
+  --panel-text-2: #46515b;
+  --panel-text-3: #545d67;
+  --panel-accent: #156662;
+  --panel-git-added: #1d693a;
+  --panel-git-modified: #7f5300;
+  --panel-git-deleted: #994038;
+  --panel-git-untracked: #316278;
+  --panel-git-conflicted: #84427c;
   --text: #1e252b;
   /* Secondary text meets 4.5:1 on every surface up to --surface-3; --text-2 moves down one step so
      the two greys stay distinct. Was #5c6873 / #8c97a3 (2.6:1). */
@@ -679,7 +688,7 @@
   --syn-punctuation: #5b6773;
   --syn-heading: #1e252b;
   --syn-invalid: #c62828;
-  --code-bg: #fbfcfd;
+  --code-bg: #ffffff;
   --code-gutter: #f2f5f7;
   --md-code-bg: #f2f5f7;
   --md-quote-bg: #f4f7f9;
@@ -798,7 +807,7 @@
 }
 
 :root[data-theme="linen"] {
-  --bg-rgb: 241 243 245;
+  --bg-rgb: 255 255 255;
   --surface-rgb: 255 255 255;
   --accent-rgb: 31 112 108;
   --material-bg: rgb(var(--shell-rgb) / var(--material-alpha));

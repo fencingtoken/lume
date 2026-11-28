@@ -44,4 +44,13 @@ export const en = {
   "markdown.mode.split": "Split",
   "markdown.splitDivider": "Resize editor and preview",
   "markdown.readOnly": "Read-only",
+  "markdown.lightbox.openTab": "Open in tab",
+  "markdown.lightbox.reset": "Reset view",
+  "markdown.mermaid.expand": "Expand diagram",
+  "markdown.mermaid.copySvg": "Copy SVG",
+  "markdown.mermaid.source": "Toggle source",
+  "markdown.outlineFilter": "Filter outline…",
+  "markdown.outlineCollapseAll": "Collapse sub-items",
+  "markdown.outlineExpandAll": "Expand all",
+  "markdown.outlineNoMatch": "No matching outline items",
 } as const;

@@ -278,10 +278,6 @@ function buildCodeTheme(dark: boolean): Extension {
         borderRadius: "var(--radius-sm)",
         boxShadow: "var(--shadow-2)",
       },
-      ".cm-panels": {
-        backgroundColor: "var(--surface)",
-        color: "var(--text)",
-      },
     },
     { dark },
   );
