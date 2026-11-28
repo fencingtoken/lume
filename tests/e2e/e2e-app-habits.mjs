@@ -7,7 +7,7 @@
 // "@symbol" targets, ⇧⌘F seeding the search field from the selection, F4
 // result stepping, the file tree keys (Enter/F2 rename, ⌘↓ open, ⌘⌫ trash,
 // ⌥⌘C / ⌥⇧⌘C copy paths), ⌃\` terminal and the path-keyed view state restored
-// after a restart.
+// after a restart, and the in-app update flow (suite app-update).
 //
 // Run with the shared server: node tests/e2e/run-all.mjs app-habits
 import {
@@ -726,6 +726,227 @@ await suite("shell-chrome", async () => {
       if ((await page.locator(".statusbar__readonly").count()) !== 0) throw new Error("read-only chip on the welcome page");
       if ((await page.locator(".statusbar__path").count()) !== 0) throw new Error("file path on the welcome page");
     });
+  });
+
+  done();
+  await browser.close();
+});
+
+// In-app update (browser mock, src/mock/updater.ts): the status bar button,
+// the popover, a download that only starts on request, Later, Skip, the
+// automatic-check switch and the error explanations.
+await suite("app-update", async () => {
+  const { step, watch, done } = (await import("./harness.mjs")).createRunner();
+  const browser = await getBrowser();
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  // Opt the browser preview into automatic checks, launch check at once.
+  await context.addInitScript(() => {
+    window.__lumeE2eUpdateStartupMs = 0;
+  });
+  const page = watch(await context.newPage());
+  let nonce = 0;
+  const open = async (query) => {
+    nonce += 1;
+    await resetApp(page, base + "/?scene=docs&theme=ink&lang=en&n=" + nonce + (query ? "&" + query : ""));
+    await animationsDone(page);
+  };
+  const button = () => page.locator(".statusbar__update").first();
+  const popover = () => page.locator(".update-pop").first();
+  const mock = (expr) => page.evaluate("window.__lumeMockUpdate." + expr);
+  const label = async () => ((await button().textContent()) ?? "").trim();
+  /** Move the scheduler clock past the 6-hour mark and let a focus event check. */
+  const nextPeriod = async (hours) => {
+    await page.evaluate((ms) => {
+      window.__lumeE2eUpdateClockOffset = ms;
+      window.dispatchEvent(new Event("focus"));
+    }, hours * 3600 * 1000);
+  };
+
+  await step("an update shows as an accent button; the popover lists version, date and clean notes", async () => {
+    await open("update=0.2.0");
+    await until(async () => {
+      if ((await label()) !== "Update to 0.2.0") throw new Error("button=" + (await label()));
+    });
+    const box = await button().boundingBox();
+    if (!box || box.height < 24) throw new Error("hit area " + JSON.stringify(box));
+    const look = await button().evaluate((node) => {
+      const style = getComputedStyle(node);
+      return { background: style.backgroundColor, color: style.color, accent: getComputedStyle(document.documentElement).getPropertyValue("--accent") };
+    });
+    if (look.background !== "rgba(0, 0, 0, 0)") throw new Error("button has a fill: " + JSON.stringify(look));
+    if ((await page.locator(".statusbar__right .statusbar__muted").count()) !== 0) throw new Error("grey version still shown");
+    if ((await page.locator(".app-toast").count()) !== 0) throw new Error("a toast announced the update");
+    await button().click();
+    await popover().waitFor();
+    const text = await popover().innerText();
+    for (const want of ["Version 0.2.0", "Released Dec 1, 2026", "Faster diffs", "View full notes on GitHub", "Update and restart", "Later", "Skip this version"]) {
+      if (!text.includes(want)) throw new Error("popover misses " + JSON.stringify(want) + ": " + text);
+    }
+    await until(async () => {
+      if ((await popover().locator(".update-pop__notes li").count()) < 3) throw new Error("notes not rendered");
+    });
+    const unsafe = await page.evaluate(() => ({
+      script: document.querySelectorAll(".update-pop script").length,
+      ran: window.__lumeMockUpdateXss === true,
+    }));
+    if (unsafe.script || unsafe.ran) throw new Error("notes not sanitized: " + JSON.stringify(unsafe));
+    const pop = await popover().boundingBox();
+    if (!pop || !box || pop.y + pop.height > box.y) throw new Error("popover not above the button: " + JSON.stringify({ pop, box }));
+    if ((await mock("installs")) !== 0) throw new Error("installed without a click");
+    await page.keyboard.press("Escape");
+    await until(async () => {
+      if ((await page.locator(".update-pop").count()) !== 0) throw new Error("Escape left the popover open");
+    });
+  });
+
+  await step("long notes are cut and keep the GitHub link", async () => {
+    await open("update=0.2.0&update_notes=long");
+    await button().click();
+    await until(async () => {
+      const items = await popover().locator(".update-pop__notes li").count();
+      if (items === 0 || items >= 120) throw new Error("items=" + items);
+    });
+    if ((await popover().locator(".update-pop__link").count()) !== 1) throw new Error("no GitHub link");
+  });
+
+  await step("download progress shows in the popover and the button; cancel; then restart", async () => {
+    await open("update=0.2.0&update_hold=42");
+    await button().click();
+    await popover().getByRole("button", { name: "Update and restart" }).click();
+    await until(async () => {
+      if ((await label()) !== "Downloading 42%") throw new Error("button=" + (await label()));
+      if (!(await popover().innerText()).includes("Downloading… 42%")) throw new Error("popover has no progress");
+    });
+    if ((await popover().locator('[role="progressbar"][aria-valuenow="42"]').count()) !== 1) throw new Error("progress bar not at 42");
+    await popover().getByRole("button", { name: "Cancel" }).click();
+    await until(async () => {
+      if ((await label()) !== "Update to 0.2.0") throw new Error("after cancel: " + (await label()));
+    });
+    if ((await mock("installs")) !== 0) throw new Error("cancelled download was installed");
+    await popover().getByRole("button", { name: "Update and restart" }).click();
+    await until(async () => {
+      if ((await label()) !== "Restart to finish update") throw new Error("button=" + (await label()));
+    });
+    if ((await mock("installs")) !== 1) throw new Error("installs=" + (await mock("installs")));
+    if ((await mock("restarts")) !== 0) throw new Error("restarted before the second click");
+    await button().click();
+    await until(async () => {
+      if ((await mock("restarts")) !== 1) throw new Error("restart not requested");
+    });
+  });
+
+  await step("unsaved tabs: cancelling the prompt keeps 'Restart to finish update'", async () => {
+    await open("update=0.2.0");
+    await page.locator('[data-rel="README.md"]').first().dblclick();
+    await page.locator('.tabbar__tab[data-tab-id="file:/Users/demo/atlas/README.md"]').first().waitFor();
+    await page.evaluate(async () => {
+      const { useAppStore } = await window.__lumeE2e.module("appStore");
+      const id = useAppStore.getState().activeTabId;
+      useAppStore.setState({ tabs: useAppStore.getState().tabs.map((tab) => (tab.id === id ? { ...tab, dirty: true } : tab)) });
+    });
+    await button().click();
+    await popover().getByRole("button", { name: "Update and restart" }).click();
+    await until(async () => {
+      if ((await label()) !== "Restart to finish update") throw new Error("button=" + (await label()));
+    });
+    let asked = "";
+    page.once("dialog", (dialog) => {
+      asked = dialog.message();
+      void dialog.dismiss();
+    });
+    await button().click();
+    await until(async () => {
+      if (!asked.includes("unsaved")) throw new Error("no unsaved prompt");
+      if (!(await popover().innerText()).includes("Restart cancelled")) throw new Error("no cancel note");
+    });
+    if ((await mock("restarts")) !== 0) throw new Error("restarted despite the cancel");
+    if ((await label()) !== "Restart to finish update") throw new Error("button=" + (await label()));
+  });
+
+  await step("Later hides the button until the next check; Skip keeps that version hidden", async () => {
+    await open("update=0.2.0");
+    await button().click();
+    await popover().getByRole("button", { name: "Later" }).click();
+    await until(async () => {
+      if ((await page.locator(".statusbar__update").count()) !== 0) throw new Error("button still shown after Later");
+      if (((await page.locator(".statusbar__right .statusbar__muted").textContent()) ?? "") !== "v0.1.0") throw new Error("no grey version");
+    });
+    const checks = await mock("checks");
+    await nextPeriod(7);
+    await until(async () => {
+      if ((await mock("checks")) !== checks + 1) throw new Error("no check after 6 h");
+      if ((await label()) !== "Update to 0.2.0") throw new Error("not offered again");
+    });
+    await button().click();
+    await popover().getByRole("button", { name: "Skip this version" }).click();
+    await until(async () => {
+      if ((await page.locator(".statusbar__update").count()) !== 0) throw new Error("button still shown after Skip");
+      if ((await appStore(page, "return s.settings.skippedUpdateVersion")) !== "0.2.0") throw new Error("skip not stored");
+    });
+    await persisted(page);
+    await nextPeriod(14);
+    await until(async () => {
+      if ((await mock("checks")) !== checks + 2) throw new Error("no second periodic check");
+    });
+    if ((await page.locator(".statusbar__update").count()) !== 0) throw new Error("skipped version offered again");
+    // A newer release is offered again.
+    await page.evaluate(() => {
+      window.__lumeMockUpdate.version = "0.3.0";
+    });
+    await nextPeriod(21);
+    await until(async () => {
+      if ((await label()) !== "Update to 0.3.0") throw new Error("0.3.0 not offered: " + (await label()));
+    });
+  });
+
+  await step("automatic checks stop when the switch is off; a manual check says up to date", async () => {
+    await open("");
+    await until(async () => {
+      if ((await mock("checks")) < 1) throw new Error("launch check did not run");
+    });
+    await appStore(page, "s.setSettingsOpen(true)");
+    const dialog = page.locator(".settings-modal").first();
+    await dialog.waitFor();
+    await dialog.locator('[data-settings-section="privacy"]').scrollIntoViewIfNeeded();
+    const toggle = dialog.getByRole("switch", { name: "Check for updates automatically" });
+    if ((await toggle.getAttribute("aria-checked")) !== "true") throw new Error("not on by default");
+    if (!(await dialog.innerText()).includes("Nothing about you or your files is sent")) throw new Error("privacy text missing");
+    await toggle.click();
+    await until(async () => {
+      if ((await appStore(page, "return s.settings.autoCheckUpdates")) !== false) throw new Error("switch did not turn off");
+    });
+    const checks = await mock("checks");
+    await nextPeriod(7);
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    // Absence check: give a due check the time it would need to run.
+    await page.waitForTimeout(150);
+    if ((await mock("checks")) !== checks) throw new Error("checked although automatic checks are off");
+    await dialog.getByRole("button", { name: "Check for updates" }).click();
+    await until(async () => {
+      const result = dialog.locator('[data-update-result="upToDate"]');
+      if ((await result.count()) !== 1) throw new Error("no up-to-date feedback");
+      if (!((await result.textContent()) ?? "").includes("Lume is up to date (0.1.0)")) throw new Error(await result.textContent());
+      if ((await dialog.locator("[data-update-last-check]").count()) !== 1) throw new Error("no last check time");
+    });
+    if ((await mock("checks")) !== checks + 1) throw new Error("manual check did not ask");
+  });
+
+  await step("errors explain the cause: disk image, signature, network with retry", async () => {
+    const reason = async (query, kind, text) => {
+      await open("update=0.2.0&update_error=" + query);
+      await button().click();
+      await popover().getByRole("button", { name: "Update and restart" }).click();
+      await until(async () => {
+        const error = popover().locator('[data-update-error="' + kind + '"]');
+        if ((await error.count()) !== 1) throw new Error(query + ": no " + kind + " error");
+        if (!((await error.textContent()) ?? "").includes(text)) throw new Error(query + ": " + (await error.textContent()));
+      });
+    };
+    await reason("dmg", "notWritableDmg", "Drag Lume into the Applications folder");
+    if ((await mock("installs")) !== 0) throw new Error("installed from the disk image");
+    await reason("signature", "signature", "Installation was stopped");
+    await reason("network", "network", "Download failed");
+    if ((await popover().getByRole("button", { name: "Try again" }).count()) !== 1) throw new Error("no retry");
   });
 
   done();

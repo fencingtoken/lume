@@ -1,6 +1,6 @@
 # Browser e2e suites
 
-37 scripts (42 named suites inside the merged scripts: e2e-code, e2e-git-read,
+37 scripts (43 named suites inside the merged scripts: e2e-code, e2e-git-read,
 e2e-markdown, e2e-office, ...), all running against the browser mock in Chromium
 and Playwright WebKit. A script filter matches the script name exactly (the
 `e2e-` prefix and `.mjs` suffix are optional); a suite filter matches suite
