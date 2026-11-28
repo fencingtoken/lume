@@ -77,7 +77,7 @@ fn macos_titlebar_double_click(app: tauri::AppHandle) -> Result<(), String> {
 /// The scope is narrowed to the canonical file itself; no parent directory.
 #[tauri::command]
 fn fs_grant_read(path: String) -> Result<(), String> {
-    let canonical = std::fs::canonicalize(path.trim()).map_err(|error| error.to_string())?;
+    let canonical = dunce::canonicalize(path.trim()).map_err(|error| error.to_string())?;
     if !canonical.is_file() {
         return Err("Not a file".into());
     }

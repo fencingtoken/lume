@@ -6,7 +6,6 @@
 
 use git2::{Delta, Oid, Repository, Status, StatusOptions};
 use globset::{Glob, GlobSet, GlobSetBuilder};
-use std::fs;
 use std::path::{Path, PathBuf};
 
 /// Hard cap for one side of a text diff (1.5 MiB). Larger blobs are truncated.
@@ -40,7 +39,7 @@ fn confirm_dir(path: &str) -> Result<PathBuf, String> {
     if trimmed.is_empty() {
         return Err("No workspace path was given".into());
     }
-    let canonical = fs::canonicalize(trimmed)
+    let canonical = dunce::canonicalize(trimmed)
         .map_err(|_| "The workspace folder cannot be opened".to_string())?;
     if !canonical.is_dir() {
         return Err("The workspace path is not a folder".into());
@@ -60,7 +59,7 @@ pub(super) fn canonical_workdir(repo: &Repository) -> Result<PathBuf, String> {
     let workdir = repo
         .workdir()
         .ok_or_else(|| "This repository has no working tree".to_string())?;
-    Ok(fs::canonicalize(workdir).unwrap_or_else(|_| workdir.to_path_buf()))
+    Ok(dunce::canonicalize(workdir).unwrap_or_else(|_| workdir.to_path_buf()))
 }
 
 pub(super) fn open_for_write(

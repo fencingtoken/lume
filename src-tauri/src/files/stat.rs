@@ -31,7 +31,7 @@ pub(crate) fn fs_stat_sync(paths: Vec<String>) -> Vec<Option<FileStat>> {
 }
 
 fn stat_one(path: &str) -> Option<FileStat> {
-    let canonical = fs::canonicalize(path.trim()).ok()?;
+    let canonical = dunce::canonicalize(path.trim()).ok()?;
     if !crate::files::scope::is_readable_file(&canonical) {
         return None;
     }

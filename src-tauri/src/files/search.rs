@@ -776,7 +776,7 @@ mod tests {
         assert_eq!(first.column, 3);
         assert_eq!(first.preview, "Lume reads well.");
         assert_eq!((first.match_start, first.match_end), (0, 4));
-        assert!(first.path.ends_with("docs/notes.md"));
+        assert!(Path::new(&first.path).ends_with("docs/notes.md"));
 
         let second = &result.hits[1];
         assert_eq!(second.rel_path, "src/main.rs");
@@ -1118,11 +1118,12 @@ mod tests {
                     stack.push(path);
                     continue;
                 }
+                // rel_path uses forward slashes on every platform.
                 let rel = path
                     .strip_prefix(root)
                     .unwrap()
                     .to_string_lossy()
-                    .to_string();
+                    .replace('\\', "/");
                 let text = fs::read_to_string(&path).expect("read");
                 for (index, line) in text.split('\n').enumerate() {
                     if matcher.is_match(line) {

@@ -486,7 +486,7 @@ fn worktree_bytes(
     let absolute = abs_path(workdir, repo_relative);
     let parent_inside = absolute
         .parent()
-        .and_then(|parent| fs::canonicalize(parent).ok())
+        .and_then(|parent| dunce::canonicalize(parent).ok())
         .map(|parent| parent.starts_with(workspace))
         .unwrap_or(false);
     if !parent_inside {

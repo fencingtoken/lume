@@ -21,6 +21,7 @@ import { cachedGitTree, stabilizeTree } from "./gitTreeReuse";
 import { LineIcon } from "@/ui/icon";
 import { useReducedMotion } from "@/hooks/useMotion";
 import { captureStaging, playStaging } from "./stagingFlip";
+import { shortcut } from "@/lib/platform";
 
 export type GitRowAction = "stage" | "unstage" | "discard";
 
@@ -212,7 +213,7 @@ const FileRow = memo(function FileRow({
           role="checkbox"
           aria-checked={viewed}
           aria-label={reviewLabel}
-          title={reviewLabel + " · ⌥V"}
+          title={reviewLabel + " · " + shortcut("alt+v")}
           data-action="toggle-viewed"
           onClick={(event) => {
             event.preventDefault();

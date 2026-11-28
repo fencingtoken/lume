@@ -100,7 +100,7 @@ fn head_blob_oid(repo: &Repository, repo_relative: &str) -> Option<Oid> {
 fn parent_is_inside(workspace: &Path, absolute: &Path) -> bool {
     absolute
         .parent()
-        .and_then(|parent| fs::canonicalize(parent).ok())
+        .and_then(|parent| dunce::canonicalize(parent).ok())
         .map(|parent| parent.starts_with(workspace))
         .unwrap_or(false)
 }
@@ -820,9 +820,11 @@ mod tests {
         // bytes never ride in the reply.
         let original = binary.original_image.as_deref().unwrap_or("");
         let modified = binary.modified_image.as_deref().unwrap_or("");
-        assert!(original.starts_with("lume://localhost/__git-blob/"), "{original}");
+        // http://lume.localhost on Windows, where WebView2 maps the scheme.
+        let host = crate::git::blob::scheme_host();
+        assert!(original.starts_with(&format!("{host}/__git-blob/")), "{original}");
         assert!(original.contains(".png?ws="), "{original}");
-        assert!(modified.starts_with("lume://localhost/"), "{modified}");
+        assert!(modified.starts_with(&format!("{host}/")), "{modified}");
         assert!(modified.contains("/assets/logo.png?v=6-"), "{modified}");
         assert!(!modified.contains("__git-blob"));
 

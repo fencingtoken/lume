@@ -290,13 +290,18 @@ masters with plain downscales.
 | Favicon | `public/favicon.svg` (full-bleed squircle, 16 px proportions) + `favicon-32.png` |
 | `<Logo>` | same squircle + crescent as SVG, fixed colours (no theme accent), `useId` gradient ids |
 
-Lume ships for macOS only, so the script writes no `.ico` and no Windows Store tiles.
-Outputs: `src-tauri/icons/{app-icon.png,icon.png,32x32.png,128x128.png,128x128@2x.png,icon.icns}`
-and the same set under `src-tauri/icons/qa/` (used by `src-tauri/tauri.qa.conf.json`).
-The DMG volume icon reuses `icon.icns` (`scripts/release-dmg.sh`).
+Outputs: `src-tauri/icons/{app-icon.png,icon.png,32x32.png,128x128.png,128x128@2x.png,icon.icns,icon.ico}`
+and the same set without `icon.ico` under `src-tauri/icons/qa/` (used by
+`src-tauri/tauri.qa.conf.json`, a macOS-only build). The DMG volume icon reuses `icon.icns`
+(`scripts/release-dmg.sh`).
+
+`icon.ico` is for the Windows build (executable resource and NSIS installer). It holds
+16, 32, 48, 64, 128 and 256 px, each taken from the same masters as the PNGs, so the 16/32 px
+entries are the hand-tuned ones; Pillow writes it, no `iconutil` needed. There are no Windows
+Store tiles.
 
 `bundle.icon` in both Tauri configs lists `32x32.png`, `128x128.png`, `128x128@2x.png` and
-`icon.icns`. `app-icon.png` is the 1024 px master and `icon.png` the 512 px copy. Those six
-files are everything kept in `src-tauri/icons/` and `src-tauri/icons/qa/`. The `pnpm tauri icon`
-leftovers (`icon.ico`, `64x64.png`, `StoreLogo.png`, the Windows `Square*Logo.png` set) were
-removed.
+`icon.icns`; `src-tauri/tauri.windows.conf.json` swaps `icon.icns` for `icon.ico`.
+`app-icon.png` is the 1024 px master and `icon.png` the 512 px copy. The `pnpm tauri icon`
+leftovers (`64x64.png`, `StoreLogo.png`, the Windows `Square*Logo.png` set) were removed and
+are not used.

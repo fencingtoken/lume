@@ -12,7 +12,7 @@ pub(super) fn ws(files: &[(&str, &str)]) -> Ws {
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let root = crate::lang::go::test_support::temp_dir(&format!("types{n}"));
-    let root = root.canonicalize().unwrap();
+    let root = dunce::canonicalize(&root).unwrap();
     let mut has_mod = false;
     for (p, src) in files {
         has_mod |= *p == "go.mod";
@@ -51,10 +51,12 @@ impl Ws {
         match self.c.definition_at(&self.path(file), off) {
             Some(d) => {
                 let p = PathBuf::from(&d.path);
+                // Forward slashes, so expectations read the same on Windows.
                 let rel = p
                     .strip_prefix(&self.root)
                     .map(|r| r.to_string_lossy().to_string())
-                    .unwrap_or(d.path.clone());
+                    .unwrap_or(d.path.clone())
+                    .replace('\\', "/");
                 let text = fs::read_to_string(&p).unwrap();
                 let line = text[..d.span.start as usize].matches('\n').count() + 1;
                 format!(

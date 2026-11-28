@@ -112,7 +112,7 @@ fn link_points_to(link: &Path, target: &Path, script: &Path) -> bool {
     } else {
         link.parent().unwrap_or(Path::new("/")).join(target)
     };
-    match (std::fs::canonicalize(&resolved), std::fs::canonicalize(script)) {
+    match (dunce::canonicalize(&resolved), dunce::canonicalize(script)) {
         (Ok(a), Ok(b)) => a == b,
         _ => normalize(&resolved) == normalize(script),
     }
@@ -197,6 +197,17 @@ fn display(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
+#[cfg(unix)]
+fn symlink(original: &Path, link: &Path) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(original, link)
+}
+
+/// Never reached: run_command refuses before planning on non-macOS systems.
+#[cfg(not(unix))]
+fn symlink(_original: &Path, _link: &Path) -> std::io::Result<()> {
+    Err(std::io::Error::new(ErrorKind::Unsupported, "symbolic links need a Unix system"))
+}
+
 /// Create the link without privileges: write a temporary symlink beside it and
 /// rename it over the old one, so an existing link is replaced atomically.
 fn link_directly(script: &Path, link: &Path) -> std::io::Result<()> {
@@ -204,7 +215,7 @@ fn link_directly(script: &Path, link: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     let temp = dir.join(format!(".lume-link-{}", std::process::id()));
     let _ = std::fs::remove_file(&temp);
-    std::os::unix::fs::symlink(script, &temp)?;
+    symlink(script, &temp)?;
     if let Err(error) = std::fs::rename(&temp, link) {
         let _ = std::fs::remove_file(&temp);
         return Err(error);
@@ -300,8 +311,18 @@ pub(crate) fn is_installed(app: &tauri::AppHandle) -> bool {
 }
 
 async fn run_command(app: tauri::AppHandle, install: bool) -> Result<CliOutcome, String> {
-    let script = script_for(&app);
     let zh = super::menu::current_language() == "zh";
+    // The command is a POSIX script linked into /usr/local/bin; Windows has
+    // neither. The menu leaves the items out there; the command palette
+    // still lists them, so say why nothing happens.
+    if !cfg!(target_os = "macos") {
+        return Err(if zh {
+            "当前系统不支持安装 'lume' 命令，目前只有 macOS 版提供。".into()
+        } else {
+            "The 'lume' command is only available on macOS for now.".into()
+        });
+    }
+    let script = script_for(&app);
     let outcome = crate::blocking::run(move || {
         let Some(script) = script else {
             return Ok(CliOutcome::NotBundled);
@@ -330,7 +351,9 @@ pub(crate) async fn cli_uninstall(app: tauri::AppHandle) -> Result<CliOutcome, S
     run_command(app, false).await
 }
 
-#[cfg(test)]
+// The fixtures create symlinks and change directory permissions with Unix
+// modes under /tmp; the feature itself is macOS-only.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::cell::RefCell;

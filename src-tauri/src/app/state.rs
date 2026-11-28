@@ -80,7 +80,26 @@ fn process_alive(pid: u32) -> bool {
         // EPERM: it exists but belongs to someone else.
         std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ACCESS_DENIED, STILL_ACTIVE};
+        use windows_sys::Win32::System::Threading::{
+            GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        };
+        // SAFETY: the handle is checked and closed; only its exit code is read.
+        unsafe {
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if handle.is_null() {
+                // Access denied: it exists but belongs to someone else.
+                return GetLastError() == ERROR_ACCESS_DENIED;
+            }
+            let mut code = 0u32;
+            let queried = GetExitCodeProcess(handle, &mut code);
+            CloseHandle(handle);
+            queried == 0 || code == STILL_ACTIVE as u32
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = pid;
         true
@@ -202,7 +221,8 @@ mod tests {
         let path = temp_state("stale");
         let dir = path.parent().unwrap();
         let own = format!("state.json.{}.tmp", std::process::id());
-        // Above macOS's and Linux's default pid limits, so never running.
+        // Above macOS's and Linux's default pid limits, so never running; on
+        // Windows no such process exists either (pids are small multiples of 4).
         let dead = "state.json.999999999.tmp";
         for name in [own.as_str(), dead, "state.json.bak", "state.json.x.tmp"] {
             fs::write(dir.join(name), "{}").unwrap();

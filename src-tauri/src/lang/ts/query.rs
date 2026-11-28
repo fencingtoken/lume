@@ -95,7 +95,7 @@ fn wait_for_prime(ws: &Path) {
 /// parsed files are merged afterwards. False when it was already fresh or
 /// another prime is running.
 pub fn prime_sync(workspace: &str) -> bool {
-    let ws = std::fs::canonicalize(workspace).unwrap_or_else(|_| PathBuf::from(workspace));
+    let ws = dunce::canonicalize(workspace).unwrap_or_else(|_| PathBuf::from(workspace));
     {
         let mut guard = caches().lock().unwrap_or_else(|e| e.into_inner());
         let mut s = Session::new(&mut guard, ws.clone(), None);
@@ -127,7 +127,7 @@ pub fn prime_sync(workspace: &str) -> bool {
 
 /// Drop a closed workspace's global index.
 pub fn release_sync(workspace: &str) {
-    let ws = std::fs::canonicalize(workspace).unwrap_or_else(|_| PathBuf::from(workspace));
+    let ws = dunce::canonicalize(workspace).unwrap_or_else(|_| PathBuf::from(workspace));
     caches()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -171,8 +171,8 @@ pub fn with_session<R>(
     text: Option<String>,
     f: impl FnOnce(&mut Session, Arc<FileModel>, Arc<PathBuf>) -> R,
 ) -> Option<R> {
-    let real = std::fs::canonicalize(path).unwrap_or_else(|_| PathBuf::from(path));
-    let ws = std::fs::canonicalize(workspace).unwrap_or_else(|_| PathBuf::from(workspace));
+    let real = dunce::canonicalize(path).unwrap_or_else(|_| PathBuf::from(path));
+    let ws = dunce::canonicalize(workspace).unwrap_or_else(|_| PathBuf::from(workspace));
     wait_for_prime(&ws);
     let mut guard = caches().lock().unwrap_or_else(|e| e.into_inner());
     let caches = &mut *guard;
@@ -647,7 +647,7 @@ pub fn definition_sync(
     text: Option<String>,
     offset_utf16: u32,
 ) -> TsDefinition {
-    let ws = std::fs::canonicalize(workspace).unwrap_or_else(|_| PathBuf::from(workspace));
+    let ws = dunce::canonicalize(workspace).unwrap_or_else(|_| PathBuf::from(workspace));
     with_session(workspace, path, text, |s, m, p| {
         let byte = utf16_to_byte(&m.text, offset_utf16);
         let (hits, approximate) = targets(s, &m, &p, byte);
@@ -670,7 +670,7 @@ pub fn hover_sync(
     text: Option<String>,
     offset_utf16: u32,
 ) -> Option<TsHover> {
-    let ws = std::fs::canonicalize(workspace).unwrap_or_else(|_| PathBuf::from(workspace));
+    let ws = dunce::canonicalize(workspace).unwrap_or_else(|_| PathBuf::from(workspace));
     with_session(workspace, path, text, |s, m, p| {
         let byte = utf16_to_byte(&m.text, offset_utf16);
         let (hits, approximate) = targets(s, &m, &p, byte);

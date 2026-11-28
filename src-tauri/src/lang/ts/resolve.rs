@@ -153,7 +153,7 @@ fn with_suffix(p: &Path, suffix: &str) -> PathBuf {
 }
 
 fn realpath(p: PathBuf) -> PathBuf {
-    fs::canonicalize(&p).unwrap_or(p)
+    dunce::canonicalize(&p).unwrap_or(p)
 }
 
 /// A resolved module: a file, optionally an ambient module inside it.

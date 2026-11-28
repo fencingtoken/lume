@@ -11,6 +11,7 @@ import {
   selectMatches,
   setSearchQuery,
 } from "@codemirror/search";
+import { shortcut } from "@/lib/platform";
 
 /*
  * Lume's find / replace panel for CodeMirror (search({ createPanel })). A
@@ -117,16 +118,16 @@ class FindPanel implements Panel {
     searchBox.className = "lm-find__box";
     searchBox.append(this.search, count, this.caseButton, this.wordButton, this.regexpButton);
 
-    const prev = button("prev", phrase("previous") + " · ⇧↵", svg(ICON.up));
+    const prev = button("prev", phrase("previous") + " · " + shortcut("shift+enter"), svg(ICON.up));
     prev.addEventListener("click", () => findPrevious(view));
-    const next = button("next", phrase("next") + " · ↵", svg(ICON.down));
+    const next = button("next", phrase("next") + " · " + shortcut("enter"), svg(ICON.down));
     next.addEventListener("click", () => findNext(view));
-    const all = button("select", phrase("all") + " · ⌥↵", svg(ICON.all));
+    const all = button("select", phrase("all") + " · " + shortcut("alt+enter"), svg(ICON.all));
     all.addEventListener("click", () => selectMatches(view));
     const close = button("close", phrase("close") + " · Esc", svg(ICON.close));
     close.addEventListener("click", () => closeSearchPanel(view));
 
-    this.toggle = button("toggle-replace", phrase("Replace") + " · ⌥⌘F", svg(ICON.chevron), "lm-find__toggle");
+    this.toggle = button("toggle-replace", phrase("Replace") + " · " + shortcut("alt+mod+f"), svg(ICON.chevron), "lm-find__toggle");
     this.toggle.addEventListener("click", () => this.setExpanded(!this.expanded, true));
 
     const findRow = document.createElement("div");

@@ -2432,6 +2432,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "chardetng",
+ "dunce",
  "encoding_rs",
  "git2",
  "globset",
@@ -2454,6 +2455,7 @@ dependencies = [
  "tauri-plugin-os",
  "tauri-plugin-updater",
  "trash",
+ "windows-sys 0.61.2",
  "zip",
 ]
 

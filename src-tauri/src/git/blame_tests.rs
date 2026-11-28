@@ -652,7 +652,7 @@ fn a_newer_request_cancels_the_walk_at_the_next_commit() {
         .get_path(Path::new("a.txt"))
         .unwrap()
         .id();
-    let git_dir = fs::canonicalize(repo.path()).unwrap();
+    let git_dir = dunce::canonicalize(repo.path()).unwrap();
     let key = CacheKey {
         git_dir: git_dir.clone(),
         path: "a.txt".into(),
@@ -700,8 +700,8 @@ fn cache_hits_and_invalidation() {
     let repo = init_repo(&temp);
     write_file(&repo, "a.txt", "one\ntwo\n");
     let c1 = commit_all(&repo, "first").to_string();
-    let file = fs::canonicalize(temp.path().join("a.txt")).unwrap();
-    let git_dir = fs::canonicalize(repo.path()).unwrap();
+    let file = dunce::canonicalize(temp.path().join("a.txt")).unwrap();
+    let git_dir = dunce::canonicalize(repo.path()).unwrap();
 
     let first = blame(&temp, "a.txt", None, None);
     assert!(!from_cache());
@@ -817,7 +817,7 @@ fn history_blames_persist_on_disk() {
         .unwrap()
         .id();
     let key = CacheKey {
-        git_dir: fs::canonicalize(repo.path()).unwrap(),
+        git_dir: dunce::canonicalize(repo.path()).unwrap(),
         path: "a.txt".into(),
         commit: c2,
         blob,

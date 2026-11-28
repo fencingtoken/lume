@@ -5,7 +5,7 @@ import { FloatingFindCard, type FindQueryOptions } from "@/ui/FloatingFindCard";
 import { FIND_EVENT } from "@/features/viewer/shared/useViewerFindTrigger";
 import type { TerminalMatch } from "./terminalSearch";
 import { useT, type TFn } from "@/i18n";
-import { isTauri, nativeDialogTitle } from "@/lib/platform";
+import { isTauri, nativeDialogTitle, shortcut } from "@/lib/platform";
 import { compactHomePath, dirName } from "@/lib/path";
 import { useConfirm } from "@/ui/useConfirm";
 import { pickFolder } from "@/lib/ipc";
@@ -295,7 +295,7 @@ export const TerminalPanel = memo(function TerminalPanel({ visible = true }: { v
             iconSize={14}
             icon={Search}
             label={t("code.find")}
-            tip={t("code.find") + " · ⌘F"}
+            tip={t("code.find") + " · " + shortcut("mod+f")}
             active={findOpen}
             disabled={!active}
             onClick={openTerminalFind}

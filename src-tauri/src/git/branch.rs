@@ -2,7 +2,6 @@
 
 use git2::{build::CheckoutBuilder, BranchType, CheckoutNotificationType, Oid, Repository};
 use std::cell::RefCell;
-use std::fs;
 use std::path::Path;
 
 use super::repo::{has_tracked_changes, open_for_write, open_repo};
@@ -169,7 +168,7 @@ fn worktree_has_changes(repo: &Repository) -> Result<bool, String> {
 /// a branch out twice: a commit in one worktree would move the other's HEAD
 /// out from under its index and files.
 fn checked_out_elsewhere(repo: &Repository, full_name: &str) -> Option<String> {
-    let own_gitdir = fs::canonicalize(repo.path()).ok();
+    let own_gitdir = dunce::canonicalize(repo.path()).ok();
     // The main worktree owns the common dir; linked ones are listed there.
     let mut others: Vec<Repository> = Vec::new();
     if let Ok(main) = Repository::open(repo.commondir()) {
@@ -186,7 +185,7 @@ fn checked_out_elsewhere(repo: &Repository, full_name: &str) -> Option<String> {
         }
     }
     others.into_iter().find_map(|other| {
-        if other.is_bare() || fs::canonicalize(other.path()).ok() == own_gitdir {
+        if other.is_bare() || dunce::canonicalize(other.path()).ok() == own_gitdir {
             return None;
         }
         let head = other.find_reference("HEAD").ok()?;
@@ -678,7 +677,13 @@ mod tests {
         write_file(&repo, "a.txt", "main\n");
         commit_all(&repo, "base");
         {
-            let url = format!("file://{}", upstream_dir.display());
+            // file:///C:/… on Windows, file:///tmp/… elsewhere.
+            let path = upstream_dir.display().to_string().replace('\\', "/");
+            let url = if path.starts_with('/') {
+                format!("file://{path}")
+            } else {
+                format!("file:///{path}")
+            };
             let mut module = repo
                 .submodule(&url, Path::new("vendor/lib"), true)
                 .expect("add submodule");

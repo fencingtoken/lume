@@ -57,7 +57,7 @@ fn doc_dir(doc_path: &str) -> Result<PathBuf, String> {
     if raw.is_empty() {
         return Err("需要提供文档路径".into());
     }
-    let doc = fs::canonicalize(raw).map_err(|e| format!("无法访问该文档（{e}）"))?;
+    let doc = dunce::canonicalize(raw).map_err(|e| format!("无法访问该文档（{e}）"))?;
     if !doc.is_file() {
         return Err("文档路径不是文件".into());
     }
@@ -74,7 +74,7 @@ fn ensure_assets_dir(dir: &Path) -> Result<PathBuf, String> {
     match fs::symlink_metadata(&assets) {
         Ok(_) => {
             let canonical =
-                fs::canonicalize(&assets).map_err(|e| format!("无法访问 assets 文件夹（{e}）"))?;
+                dunce::canonicalize(&assets).map_err(|e| format!("无法访问 assets 文件夹（{e}）"))?;
             if !canonical.is_dir() {
                 return Err("assets 已存在且不是文件夹".into());
             }
@@ -201,7 +201,7 @@ pub(crate) fn import_asset(
         return Err("源路径必须是绝对路径".into());
     }
     let dir = doc_dir(doc_path)?;
-    let source = fs::canonicalize(&source_raw).map_err(|e| format!("无法访问该文件（{e}）"))?;
+    let source = dunce::canonicalize(&source_raw).map_err(|e| format!("无法访问该文件（{e}）"))?;
     if !source.is_file() {
         return Err("只能插入文件，不能插入文件夹".into());
     }
@@ -334,7 +334,7 @@ pub async fn md_asset_pick(
             return Ok(None);
         };
         let path = picked.into_path().map_err(|error| error.to_string())?;
-        if let Ok(canonical) = fs::canonicalize(&path) {
+        if let Ok(canonical) = dunce::canonicalize(&path) {
             session().picked.insert(canonical);
         }
         Ok(Some(path.to_string_lossy().into_owned()))
@@ -405,7 +405,7 @@ mod tests {
         // Granted by the pasteboard / drop check.
         let pasted = import_asset(&path_str(&doc), &path_str(&outside), true, |_: &Path| true).unwrap();
         assert_eq!(pasted.relative, "assets/photo.jpg");
-        session().picked.insert(fs::canonicalize(&outside).unwrap());
+        session().picked.insert(dunce::canonicalize(&outside).unwrap());
         assert_eq!(import_asset(&path_str(&doc), &path_str(&outside), false, none).unwrap_err(), NEEDS_COPY);
         let copied = import_asset(&path_str(&doc), &path_str(&outside), true, none).unwrap();
         assert_eq!(copied.relative, "assets/photo-2.jpg");

@@ -35,7 +35,7 @@ const COMPONENT: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'(')
     .remove(b')');
 
-fn scheme_host() -> &'static str {
+pub(super) fn scheme_host() -> &'static str {
     // Windows WebView2 maps custom schemes to http://<scheme>.localhost.
     if cfg!(windows) {
         "http://lume.localhost"
@@ -44,12 +44,20 @@ fn scheme_host() -> &'static str {
     }
 }
 
+/// URL path of an absolute file path. A Windows path ("C:\\dir\\a.png") goes
+/// after a slash like a POSIX one; the protocol handler drops it again.
 fn encode_path(path: &str) -> String {
-    path.replace('\\', "/")
+    let encoded = path
+        .replace('\\', "/")
         .split('/')
         .map(|segment| utf8_percent_encode(segment, COMPONENT).to_string())
         .collect::<Vec<_>>()
-        .join("/")
+        .join("/");
+    if encoded.starts_with('/') {
+        encoded
+    } else {
+        format!("/{encoded}")
+    }
 }
 
 /// Lower-case extension of `path` when it names an image type the diff shows.
@@ -151,7 +159,7 @@ pub(crate) fn read_image_blob(name: &str, query: Option<&str>) -> Result<ImageBl
     let workspace = percent_decode_str(workspace)
         .decode_utf8()
         .map_err(|_| BlobError::BadRequest("invalid workspace encoding"))?;
-    let canonical = std::fs::canonicalize(workspace.as_ref()).map_err(|_| BlobError::Forbidden)?;
+    let canonical = dunce::canonicalize(workspace.as_ref()).map_err(|_| BlobError::Forbidden)?;
     if crate::files::scope::require(&canonical).is_err() {
         return Err(BlobError::Forbidden);
     }
@@ -332,7 +340,7 @@ mod tests {
     fn oversized_and_non_image_sides_get_no_url() {
         let temp = TempDir::new();
         let repo = init_repo(&temp);
-        let workspace = temp.path().canonicalize().unwrap();
+        let workspace = dunce::canonicalize(&temp.path()).unwrap();
         let huge = repo
             .blob(&vec![1u8; MAX_DIFF_IMAGE_BYTES as usize + 1])
             .unwrap();

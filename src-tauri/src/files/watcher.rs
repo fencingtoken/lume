@@ -260,7 +260,7 @@ impl TrackedJob {
         let Ok(repo) = git2::Repository::discover(&self.root) else {
             return Some((None, tracked, None));
         };
-        let git_dir = std::fs::canonicalize(repo.path()).unwrap_or_else(|_| repo.path().to_path_buf());
+        let git_dir = dunce::canonicalize(repo.path()).unwrap_or_else(|_| repo.path().to_path_buf());
         let index_path = git_dir.join("index");
         let stamp = index_stamp(&index_path);
         // A worktree or submodule (.git is a file) or an enclosing repository
@@ -272,7 +272,7 @@ impl TrackedJob {
         let (Some(workdir), Ok(index)) = (repo.workdir(), repo.index()) else {
             return Some((stamp, tracked, outside));
         };
-        let workdir = std::fs::canonicalize(workdir).unwrap_or_else(|_| workdir.to_path_buf());
+        let workdir = dunce::canonicalize(workdir).unwrap_or_else(|_| workdir.to_path_buf());
         // The workspace can be a folder inside the repository.
         let Ok(prefix) = self.root.strip_prefix(&workdir) else {
             return Some((stamp, tracked, outside));
@@ -495,7 +495,7 @@ fn canonical_workspace(raw: &str) -> Result<PathBuf, String> {
     if trimmed.is_empty() {
         return Err("No workspace path was provided".into());
     }
-    let canonical = std::fs::canonicalize(trimmed)
+    let canonical = dunce::canonicalize(trimmed)
         .map_err(|error| format!("This folder can no longer be watched ({error})"))?;
     if !canonical.is_dir() {
         return Err("Only folders can be watched".into());
@@ -748,7 +748,7 @@ where
 {
     // FSEvents reports the *resolved* path, so strip against the canonical root
     // even if a caller passed a symlinked one (macOS `/var` → `/private/var`).
-    let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let root = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     let workspace = root.to_string_lossy().to_string();
     let root_for_events = root.clone();
     filter
@@ -840,7 +840,7 @@ pub fn fs_watch_configure(
     if trimmed.is_empty() {
         return Ok(());
     }
-    let root = std::fs::canonicalize(trimmed).unwrap_or_else(|_| PathBuf::from(trimmed));
+    let root = dunce::canonicalize(trimmed).unwrap_or_else(|_| PathBuf::from(trimmed));
     let mut settings = WatchSettings::new(&ignore, show_ignored);
     match open {
         Some(open) => settings = settings.with_open(&root, trimmed, open),
@@ -865,7 +865,7 @@ pub fn fs_watch_stop(state: State<'_, WatchState>, path: String) -> Result<(), S
     if trimmed.is_empty() {
         return Ok(());
     }
-    let root = std::fs::canonicalize(trimmed).unwrap_or_else(|_| PathBuf::from(trimmed));
+    let root = dunce::canonicalize(trimmed).unwrap_or_else(|_| PathBuf::from(trimmed));
     state.stop(&root);
     Ok(())
 }
@@ -1059,7 +1059,7 @@ mod tests {
 
     #[test]
     fn git_rules_follow_the_tree() {
-        let root = std::fs::canonicalize(unique_dir("git-rules")).unwrap();
+        let root = dunce::canonicalize(unique_dir("git-rules")).unwrap();
         std::fs::create_dir_all(root.join("pkg/gen")).unwrap();
         std::fs::create_dir_all(root.join(".git/info")).unwrap();
         std::fs::write(root.join(".gitignore"), "bin/\n*.log\n").unwrap();
@@ -1147,7 +1147,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn folder_only_rules_skip_symlinks_like_the_tree() {
-        let root = std::fs::canonicalize(unique_dir("symlink-rules")).unwrap();
+        let root = dunce::canonicalize(unique_dir("symlink-rules")).unwrap();
         std::fs::create_dir_all(root.join(".git")).unwrap();
         std::fs::create_dir_all(root.join("cache")).unwrap();
         std::fs::create_dir_all(root.join("target")).unwrap();
@@ -1168,7 +1168,7 @@ linked/
     #[test]
     fn workspace_rules_follow_git_inside_and_outside_a_repository() {
         // A folder inside a repository: the top's rules and exclude apply.
-        let repo = std::fs::canonicalize(unique_dir("outer-repo")).unwrap();
+        let repo = dunce::canonicalize(unique_dir("outer-repo")).unwrap();
         git2::Repository::init(&repo).unwrap();
         std::fs::create_dir_all(repo.join(".git/info")).unwrap();
         std::fs::write(repo.join(".gitignore"), "app/secret.txt\n*.log\n").unwrap();
@@ -1188,7 +1188,7 @@ linked/
         );
 
         // A folder outside any repository applies its own .gitignore files.
-        let plain = std::fs::canonicalize(unique_dir("plain-rules")).unwrap();
+        let plain = dunce::canonicalize(unique_dir("plain-rules")).unwrap();
         std::fs::write(plain.join(".gitignore"), "out.txt\n").unwrap();
         let mut filter = defaults(&plain);
         assert!(relative_event_path(&plain, &plain.join("out.txt"), &mut filter).is_none());
@@ -1202,7 +1202,7 @@ linked/
 
     #[test]
     fn tracked_files_report_even_when_a_rule_matches() {
-        let root = std::fs::canonicalize(unique_dir("tracked")).unwrap();
+        let root = dunce::canonicalize(unique_dir("tracked")).unwrap();
         let repo = git2::Repository::init(&root).unwrap();
         std::fs::create_dir_all(root.join("bin")).unwrap();
         std::fs::write(root.join("bin/tool.sh"), "echo").unwrap();
@@ -1240,7 +1240,7 @@ linked/
     #[test]
     fn tracked_set_rebuilds_when_the_index_is_outside_the_root() {
         // A workspace inside a repository: no event reports .git/index.
-        let top = std::fs::canonicalize(unique_dir("outside-index")).unwrap();
+        let top = dunce::canonicalize(unique_dir("outside-index")).unwrap();
         let repo = git2::Repository::init(&top).unwrap();
         let root = top.join("app");
         std::fs::create_dir_all(root.join("bin")).unwrap();
@@ -1347,7 +1347,7 @@ linked/
         let event = receiver
             .recv_timeout(Duration::from_secs(10))
             .expect("expected a debounced fs change event");
-        let canonical = std::fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
+        let canonical = dunce::canonicalize(&root).unwrap_or_else(|_| root.clone());
         assert_eq!(event.workspace, canonical.to_string_lossy().to_string());
         assert!(
             event.paths.iter().any(|path| path == "note.md"),
@@ -1398,7 +1398,7 @@ linked/
     fn configure_updates_a_running_watcher() {
         let root = unique_dir("configure");
         std::fs::create_dir_all(root.join("node_modules")).unwrap();
-        let canonical = std::fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
+        let canonical = dunce::canonicalize(&root).unwrap_or_else(|_| root.clone());
         let (sender, receiver) = mpsc::channel::<FsChangeEvent>();
         let filter = shared(defaults(&root));
         let watcher = watch_workspace(&root, filter.clone(), move |event| {

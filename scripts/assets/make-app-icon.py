@@ -4,9 +4,9 @@
 The mark is the product's name made literal: a warm crescent (lume = light)
 on a night-ink squircle. This script is the single source of truth for
 
-* the macOS app icon: src-tauri/icons/{app-icon,icon}.png, 32x32.png,
-  128x128.png, 128x128@2x.png, icon.icns (macOS only: no .ico or Windows
-  Store tiles);
+* the app icon: src-tauri/icons/{app-icon,icon}.png, 32x32.png,
+  128x128.png, 128x128@2x.png, icon.icns (macOS) and icon.ico (Windows
+  executable and NSIS installer; no Windows Store tiles);
 * the QA build icon (teal tile + amber "QA" badge): src-tauri/icons/qa/*;
 * the favicon: public/favicon.svg + public/favicon-32.png;
 * the in-app <Logo> path data (printed with --print-svg; paste into
@@ -30,6 +30,7 @@ Design rules (v2)
 
 Usage:  python3 scripts/assets/make-app-icon.py [--print-svg]
 Needs numpy + Pillow; iconutil (macOS) for .icns.
+The .ico is written by Pillow on any platform.
 """
 
 from __future__ import annotations
@@ -320,9 +321,11 @@ def full_bleed(img: Image.Image) -> Image.Image:
 
 # ── outputs ─────────────────────────────────────────────────────────────────
 ICONSET = [(16, 1), (16, 2), (32, 1), (32, 2), (128, 1), (128, 2), (256, 1), (256, 2), (512, 1), (512, 2)]
+# Windows icon sizes. No 24 px: spec_for draws the 28 px squircle up to 32 px.
+ICO_SIZES = [16, 32, 48, 64, 128, 256]
 
 
-def write_set(dest: Path, palette: dict, qa: bool) -> None:
+def write_set(dest: Path, palette: dict, qa: bool, ico: bool = False) -> None:
     dest.mkdir(parents=True, exist_ok=True)
     cache: dict[int, Image.Image] = {}
 
@@ -348,6 +351,16 @@ def write_set(dest: Path, palette: dict, qa: bool) -> None:
             subprocess.run(["iconutil", "-c", "icns", str(iconset), "-o", str(dest / "icon.icns")], check=True)
     else:
         print("iconutil not found: icon.icns not rebuilt (macOS only)")
+    if ico:
+        # Each size is its own master (the hand-tuned 16/32 px included);
+        # Pillow only uses append_images whose size matches an entry of sizes.
+        images = [get(px) for px in ICO_SIZES]
+        images[-1].save(
+            dest / "icon.ico",
+            format="ICO",
+            sizes=[(px, px) for px in ICO_SIZES],
+            append_images=images[:-1],
+        )
     print("wrote", dest.relative_to(ROOT))
 
 
@@ -356,7 +369,8 @@ def main() -> None:
         for k, v in svg_parts(24, 24, MARK).items():
             print(f"{k}: {v}")
         return
-    write_set(ICONS, RELEASE, qa=False)
+    # Only the release set gets an .ico: the QA build is macOS-only.
+    write_set(ICONS, RELEASE, qa=False, ico=True)
     write_set(ICONS / "qa", QA, qa=True)
     write_favicon()
     print("wrote public/favicon.svg, public/favicon-32.png")

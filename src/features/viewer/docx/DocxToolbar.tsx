@@ -2,6 +2,7 @@ import { ExternalLink, FileText, Maximize2, Minus, Plus, Search } from "lucide-r
 import { useT } from "@/i18n";
 import { IconButton } from "@/ui/IconButton";
 import { LineIcon } from "@/ui/icon";
+import { shortcut } from "@/lib/platform";
 
 interface DocxToolbarProps {
   title: string;
@@ -96,7 +97,7 @@ export function DocxToolbar({
               icon={Search}
               size="sm"
               label={t("code.find")}
-              tip={t("code.find") + " · ⌘F"}
+              tip={t("code.find") + " · " + shortcut("mod+f")}
               active={findOpen}
               onClick={onFind}
             />

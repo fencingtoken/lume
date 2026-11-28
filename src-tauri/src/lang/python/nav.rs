@@ -837,8 +837,8 @@ mod tests {
         .unwrap();
         assert!(!result.external);
         assert_eq!(
-            result.path.as_deref(),
-            Some(root.join("pkg/mod.py").to_string_lossy().as_ref())
+            result.path.as_deref().map(Path::new),
+            Some(root.join("pkg/mod.py").as_path())
         );
     }
 
@@ -860,8 +860,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            result.dir.as_deref(),
-            Some(root.join("app/models").to_string_lossy().as_ref())
+            result.dir.as_deref().map(Path::new),
+            Some(root.join("app/models").as_path())
         );
     }
 
@@ -904,8 +904,8 @@ mod tests {
         .unwrap();
         assert_eq!(result.path, None);
         assert_eq!(
-            result.dir.as_deref(),
-            Some(root.join("app").to_string_lossy().as_ref())
+            result.dir.as_deref().map(Path::new),
+            Some(root.join("app").as_path())
         );
         let _ = fs::remove_dir_all(&root);
     }
@@ -926,8 +926,8 @@ mod tests {
         .unwrap();
         assert!(result.external);
         assert_eq!(
-            result.dir.as_deref(),
-            Some(site.join("requests").to_string_lossy().as_ref())
+            result.dir.as_deref().map(Path::new),
+            Some(site.join("requests").as_path())
         );
         let _ = fs::remove_dir_all(&root);
     }
@@ -935,7 +935,7 @@ mod tests {
     #[test]
     fn interpreter_candidates_are_absolute_and_skip_the_macos_stub() {
         let root = temp_dir("candidates");
-        let python = root.join("python3");
+        let python = root.join(if cfg!(windows) { "python3.exe" } else { "python3" });
         fs::write(&python, "").unwrap();
         let path_var = std::env::join_paths([
             PathBuf::from("relative-bin"),

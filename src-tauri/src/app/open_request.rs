@@ -151,7 +151,7 @@ mod tests {
                 .unwrap_or(0)
         ));
         fs::create_dir_all(&dir).unwrap();
-        dir.canonicalize().unwrap()
+        dunce::canonicalize(&dir).unwrap()
     }
 
     #[test]
@@ -180,12 +180,18 @@ mod tests {
 
     #[test]
     fn only_file_urls_become_paths() {
+        // A file URL names a drive on Windows.
+        let (url, path) = if cfg!(windows) {
+            ("file:///C:/open%20with/a.md", "C:\\open with\\a.md")
+        } else {
+            ("file:///tmp/open%20with/a.md", "/tmp/open with/a.md")
+        };
         let urls = [
-            tauri::Url::parse("file:///tmp/open%20with/a.md").unwrap(),
+            tauri::Url::parse(url).unwrap(),
             tauri::Url::parse("https://example.com/a.md").unwrap(),
             tauri::Url::parse("lume://localhost/x").unwrap(),
         ];
-        assert_eq!(file_paths(&urls), vec![PathBuf::from("/tmp/open with/a.md")]);
+        assert_eq!(file_paths(&urls), vec![PathBuf::from(path)]);
     }
 
     #[test]

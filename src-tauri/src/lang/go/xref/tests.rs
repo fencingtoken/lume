@@ -21,7 +21,7 @@ pub(super) fn temp_dir(label: &str) -> PathBuf {
         .as_nanos();
     let dir = std::env::temp_dir().join(format!("lume-go-xref-{label}-{unique}"));
     fs::create_dir_all(&dir).unwrap();
-    fs::canonicalize(&dir).unwrap()
+    dunce::canonicalize(&dir).unwrap()
 }
 
 pub(super) fn put(root: &Path, rel: &str, text: &str) -> PathBuf {
@@ -288,12 +288,13 @@ fn request(root: &Path, file: &Path, text: Option<String>, needle: &str, nth: us
     }
 }
 
+/// Forward slashes, so expectations read the same on Windows.
 fn rel(root: &Path, path: &str) -> String {
     Path::new(path)
         .strip_prefix(root)
         .unwrap()
         .to_string_lossy()
-        .into_owned()
+        .replace('\\', "/")
 }
 
 #[test]
@@ -405,7 +406,8 @@ fn overlay_text_wins_and_is_dropped_when_another_file_is_queried() {
         super::references_sync(&state, "w", request(&root, &a, Some(edited), "Hello", 0)).unwrap();
     assert_eq!(
         refs.iter()
-            .filter(|r| r.location.path == a.to_string_lossy())
+            // As paths: a mixes separators on Windows ("…\\a/a.go").
+            .filter(|r| Path::new(&r.location.path) == a)
             .count(),
         4
     );

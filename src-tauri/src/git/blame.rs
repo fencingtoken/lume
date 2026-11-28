@@ -726,7 +726,7 @@ enum Disk {
 fn read_disk(workspace: &Path, absolute: &Path) -> Disk {
     let inside = absolute
         .parent()
-        .and_then(|parent| fs::canonicalize(parent).ok())
+        .and_then(|parent| dunce::canonicalize(parent).ok())
         .map(|parent| parent.starts_with(workspace))
         .unwrap_or(false);
     if !inside {
@@ -814,7 +814,7 @@ fn open(workspace_path: &str) -> Result<Opened, String> {
     };
     let workdir = canonical_workdir(&repo)?;
     let prefix = workspace_prefix(&workspace, &workdir);
-    let git_dir = fs::canonicalize(repo.path()).unwrap_or_else(|_| repo.path().to_path_buf());
+    let git_dir = dunce::canonicalize(repo.path()).unwrap_or_else(|_| repo.path().to_path_buf());
     Ok(Opened::Repo(Context {
         repo,
         workspace,
@@ -1129,7 +1129,7 @@ fn blame_worktree(
     let partial = lines.is_some();
     let result = ctx.finish(rel_path, None, &computed, &computed.hunks, partial);
     if !partial {
-        let file = fs::canonicalize(&absolute).ok();
+        let file = dunce::canonicalize(&absolute).ok();
         let used: std::collections::HashSet<Oid> = computed
             .hunks
             .iter()
