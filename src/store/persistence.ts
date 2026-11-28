@@ -76,6 +76,13 @@ export function sanitizeSettings(settings: AppSettings): AppSettings {
     explorerAutoReveal: flag(settings.explorerAutoReveal, DEFAULT_SETTINGS.explorerAutoReveal),
     reduceMotion: flag(settings.reduceMotion, DEFAULT_SETTINGS.reduceMotion),
     autoRefresh: flag(settings.autoRefresh, DEFAULT_SETTINGS.autoRefresh),
+    autoCheckUpdates: flag(settings.autoCheckUpdates, DEFAULT_SETTINGS.autoCheckUpdates),
+    skippedUpdateVersion:
+      typeof settings.skippedUpdateVersion === "string" ? settings.skippedUpdateVersion.slice(0, 64) : "",
+    lastUpdateCheckAt:
+      typeof settings.lastUpdateCheckAt === "number" && Number.isFinite(settings.lastUpdateCheckAt) && settings.lastUpdateCheckAt > 0
+        ? settings.lastUpdateCheckAt
+        : 0,
   };
 }
 

@@ -15,7 +15,7 @@
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
     "check:structure": "node scripts/check-boundaries.mjs && node scripts/check-motion.mjs",
-    "test:unit": "node --import ./scripts/unit-test-hooks.mjs --test \"src/**/*.test.ts\" \"tests/cli/**/*.test.mjs\" \"tests/go-eval/**/*.test.mjs\"",
+    "test:unit": "node --import ./scripts/unit-test-hooks.mjs --test \"src/**/*.test.ts\" \"tests/cli/**/*.test.mjs\" \"tests/go-eval/**/*.test.mjs\" \"tests/updater/**/*.test.mjs\"",
     "preview": "vite preview",
     "tauri": "tauri",
     "shots": "node scripts/dev/shots.mjs",

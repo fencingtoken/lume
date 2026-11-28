@@ -7,7 +7,7 @@ import { rootsOf, useAppStore } from "@/store/appStore";
 import { useT } from "@/i18n";
 import { languageLabelForPath, viewerKindForPath } from "@/lib/language";
 import { compactHomePath } from "@/lib/path";
-import { APP_VERSION } from "@/lib/defaults";
+import { UpdateStatusItem } from "@/features/update/UpdateStatusItem";
 import { copyText } from "@/lib/ipc";
 import { LineIcon } from "@/ui/icon";
 
@@ -145,7 +145,7 @@ export const StatusBar = memo(function StatusBar({
       </div>
       <div className="statusbar__right">
         {languageLabel ? <span className="statusbar__item">{languageLabel}</span> : null}
-        <span className="statusbar__item statusbar__muted">v{APP_VERSION}</span>
+        <UpdateStatusItem />
         <button
           type="button"
           className="statusbar__item statusbar__button"

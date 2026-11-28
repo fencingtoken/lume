@@ -20,6 +20,7 @@ const moduleLoaders = {
   sanitize: () => import("@/features/viewer/markdown/sanitize"),
   devHarness: () => import("@/features/viewer/markdown/live/devHarness"),
   nativeDrop: () => import("@/features/explorer/nativeDrop"),
+  updateStore: () => import("@/features/update/updateStore"),
   codemirrorView: () => import("@codemirror/view"),
 };
 

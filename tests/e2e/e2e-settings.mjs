@@ -56,7 +56,7 @@ await openApp(page, baseUrl + "/?scene=docs&theme=linen&lang=zh");
 await step("groups follow the agreed order and the read-only slogan is gone", async () => {
   await openSettings();
   const nav = await page.locator(".settings-nav__item").allInnerTexts();
-  assert(nav.join("|") === "外观|代码|阅读|编辑|终端|文件与搜索|关于", "nav=" + nav.join("|"));
+  assert(nav.join("|") === "外观|代码|阅读|编辑|终端|文件与搜索|隐私|关于", "nav=" + nav.join("|"));
   const labels = await page.locator('[data-settings-section="appearance"] .settings-row__label').allInnerTexts();
   assert(
     labels.join("|") === "主题|界面文字大小|界面缩放|语言|多行标签页|面板不透明度|减少动效",

@@ -45,6 +45,14 @@ import {
   mockGitLineBefore,
   type MockBlameContext,
 } from "./blame";
+import {
+  mockUpdateCancel,
+  mockUpdateCheck,
+  mockUpdateDownload,
+  mockUpdateInstall,
+  mockUpdateLocation,
+  mockUpdateRestart,
+} from "./updater";
 
 const ATLAS = "/Users/demo/atlas";
 const STORAGE_KEY = "lume.mock.state.v1";
@@ -1701,6 +1709,18 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
   if (command in GO_XREF_EMPTY) return goXrefMock(command, a) as T;
   if (command in JAVA_NAV_EMPTY) return javaNavMock(command, a) as T;
   switch (command) {
+    case "update_check":
+      return (await mockUpdateCheck()) as T;
+    case "update_download":
+      return (await mockUpdateDownload(a)) as T;
+    case "update_cancel":
+      return mockUpdateCancel() as T;
+    case "update_install":
+      return (await mockUpdateInstall()) as T;
+    case "update_restart":
+      return mockUpdateRestart() as T;
+    case "update_location":
+      return delay(mockUpdateLocation() as T);
     case "state_load": {
       // Honor the scene query for deterministic screenshots, but persist interactive reloads.
       const saved = readSavedState();

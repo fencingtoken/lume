@@ -807,6 +807,45 @@ export async function openExternal(url: string): Promise<void> {
   await openUrl(url);
 }
 
+/** A newer release announced by latest.json (src-tauri/src/app/updater.rs UpdateInfo). */
+export interface UpdateCheckResult {
+  version: string;
+  currentVersion: string;
+  date: string | null;
+  notes: string | null;
+}
+
+export interface UpdateProgress {
+  downloaded: number;
+  total: number | null;
+}
+
+export interface UpdateLocation {
+  writable: boolean;
+  /** "dmg", "translocated" or "readOnly" when not writable. */
+  reason: string | null;
+}
+
+/**
+ * In-app update commands. Errors are tagged strings (NETWORK:, SIGNATURE:,
+ * NOT_WRITABLE:, CANCELLED, STALE:, UPDATE:).
+ */
+export const updater = {
+  check: () => invoke<UpdateCheckResult | null>("update_check"),
+  download: async (version: string, onProgress: (progress: UpdateProgress) => void): Promise<void> => {
+    // The mock takes the callback itself; Tauri needs a Channel.
+    if (!isTauri) return invoke<void>("update_download", { version, onProgress });
+    const { Channel } = await import("@tauri-apps/api/core");
+    const channel = new Channel<UpdateProgress>();
+    channel.onmessage = onProgress;
+    return invoke<void>("update_download", { version, onProgress: channel });
+  },
+  cancel: () => invoke<void>("update_cancel"),
+  install: () => invoke<void>("update_install"),
+  restart: () => invoke<void>("update_restart"),
+  location: () => invoke<UpdateLocation>("update_location"),
+};
+
 export function fileUrl(absolutePath: string): string {
   const normalized = absolutePath.replace(/\\/g, "/");
   if (!isTauri) {

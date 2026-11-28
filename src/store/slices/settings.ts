@@ -18,9 +18,17 @@ export const createSettingsSlice: StateCreator<AppState, [], [], SettingsSlice> 
     schedulePersist();
   },
 
-  // Restores every setting except the interface language.
+  // Restores every setting except the interface language and the update
+  // bookkeeping (a skipped version and the last check time are not preferences).
   resetSettings() {
-    set((state) => ({ settings: { ...DEFAULT_SETTINGS, language: state.settings.language } }));
+    set((state) => ({
+      settings: {
+        ...DEFAULT_SETTINGS,
+        language: state.settings.language,
+        skippedUpdateVersion: state.settings.skippedUpdateVersion,
+        lastUpdateCheckAt: state.settings.lastUpdateCheckAt,
+      },
+    }));
     schedulePersist();
   },
 });
