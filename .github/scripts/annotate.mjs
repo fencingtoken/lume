@@ -164,5 +164,10 @@ child.on("close", (code, signal) => {
   for (const rest of Object.values(pending)) if (rest) lines.push(rest);
   const status = code ?? (signal ? 1 : 0);
   if (status !== 0) report(signal ? `signal ${signal}` : status);
+  else {
+    // Passing runs: surface cargo's totals ("test result: ok. 350 passed; ...").
+    const totals = lines.filter((line) => /^test result: /.test(line));
+    if (totals.length) process.stdout.write(`::notice title=${escapeProperty(command)} totals::${escapeData(totals.join("\n"))}\n`);
+  }
   process.exit(status);
 });
