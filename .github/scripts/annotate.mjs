@@ -27,11 +27,12 @@ const root = rootIndex >= 0 ? options[rootIndex + 1] : ".";
 const [command, ...args] = argv.slice(sep + 1);
 
 const TAIL_LINES = 80;
-// Per step: 5 located errors + 3 panic digests + failed tests + tail = 10,
-// GitHub's limit of error annotations per step.
-const TARGETED_LIMIT = 5;
-const DIGESTS = 3;
-const DIGEST_LINES = 60;
+// Per step: 3 located errors + 5 digests + failed tests + tail = 10, GitHub's
+// limit of error annotations per step. GitHub cuts a message at about 4 KB.
+const TARGETED_LIMIT = 3;
+const DIGESTS = 5;
+const MESSAGE_BYTES = 3900;
+const LINE_CHARS = 360;
 const lines = [];
 let pending = { stdout: "", stderr: "" };
 
@@ -57,6 +58,16 @@ function repoPath(file) {
     return path.posix.join(root, relative);
   }
   return path.posix.join(root, normalized);
+}
+
+// Drop what repeats in every line: runner temp folders, Rust's assertion
+// boilerplate, doubled escape backslashes.
+function shorten(text) {
+  return text
+    .replace(/[A-Za-z]:(\\\\|\\|\/)+Users(\\\\|\\|\/)+[^\\/]+(\\\\|\\|\/)+AppData(\\\\|\\|\/)+Local(\\\\|\\|\/)+Temp/gi, "$TMP")
+    .replace(/assertion `left == right` failed/g, "left!=right")
+    .replace(/\\\\/g, "\\")
+    .replace(/\s+\|\s+/g, " | ");
 }
 
 function annotate({ file, line, col, title, message }) {
@@ -109,17 +120,24 @@ function report(code) {
   // The rest, one line each, packed into a few digest annotations.
   const rest = targeted.slice(TARGETED_LIMIT).map((item) => {
     const where = item.file ? `${repoPath(item.file)}:${item.line}` : "";
-    const first = item.message.split("\n").slice(0, 3).join(" | ").slice(0, 400);
-    return `${item.title} @ ${where}: ${first}`;
+    const first = shorten(item.message.split("\n").slice(0, 4).join(" | "));
+    return `${item.title.replace(/^panic in /, "")} @ ${where}: ${first}`.slice(0, LINE_CHARS);
   });
-  for (let chunk = 0; chunk < DIGESTS && chunk * DIGEST_LINES < rest.length; chunk += 1) {
-    const part = rest.slice(chunk * DIGEST_LINES, (chunk + 1) * DIGEST_LINES);
-    annotate({ title: `more errors (${chunk * DIGEST_LINES + 1}-${chunk * DIGEST_LINES + part.length} of ${rest.length})`, message: part.join("\n") });
+  const chunks = [];
+  for (const line of rest) {
+    const last = chunks[chunks.length - 1];
+    if (last && last.join("\n").length + line.length + 1 <= MESSAGE_BYTES) last.push(line);
+    else chunks.push([line]);
+  }
+  let done = 0;
+  for (const part of chunks.slice(0, DIGESTS)) {
+    annotate({ title: `more errors (${done + 1}-${done + part.length} of ${rest.length})`, message: part.join("\n") });
+    done += part.length;
   }
   if (failedTests.length) {
     annotate({ title: `${failedTests.length} failed tests`, message: failedTests.join("\n") });
   }
-  const tail = lines.slice(-TAIL_LINES).join("\n");
+  const tail = lines.slice(-TAIL_LINES).join("\n").slice(-MESSAGE_BYTES);
   const shown = [command, ...args].join(" ");
   const label = shown.length > 60 ? `${shown.slice(0, 57)}...` : shown;
   annotate({ title: `exit ${code}: ${label} (last ${TAIL_LINES} lines)`, message: tail });
