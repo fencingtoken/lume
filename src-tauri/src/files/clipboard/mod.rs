@@ -1,5 +1,5 @@
-//! System clipboard (NSPasteboard) and Finder drag-and-drop import for the
-//! explorer tree.
+//! System file clipboard (NSPasteboard on macOS, CF_HDROP on Windows) and
+//! native drag-and-drop import for the explorer tree.
 //!
 //! Finder's Copy puts one `public.file-url` item per entry on the general
 //! pasteboard (plus the legacy NSFilenamesPboardType list, the file name as
@@ -11,12 +11,19 @@
 //! Finder drop (recorded from the native drag-drop event). Destinations must
 //! be inside an opened workspace, like every other file operation.
 //!
-//! The AppKit calls live in `macos.rs` and run on the main thread; the policy
-//! below (source resolution, grants, image writes) is plain Rust and tested
-//! on every platform.
+//! The platform calls live in `macos.rs` (AppKit, main thread) and
+//! `windows.rs` (Win32 user32 clipboard); both only move data in and out. The
+//! policy below (source resolution, grants, image writes) and the Windows
+//! binary formats (`windows_formats.rs`) are plain Rust tested on every
+//! platform.
 
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "windows")]
+mod windows;
+/// Windows clipboard payload formats; compiled everywhere so their unit tests
+/// run on macOS too (the CI Windows job runs them on Windows).
+mod windows_formats;
 
 use std::collections::HashSet;
 use std::fs;
@@ -83,6 +90,19 @@ pub(super) fn peek_types<S: AsRef<str>>(change_count: i64, types: &[S]) -> OsCli
         files,
         image: !files && (has(PNG) || has(TIFF)),
     }
+}
+
+/// Classify a clipboard by the formats it declares (Windows exposes no type
+/// list, only a set of registered formats).
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn classify_formats(change_count: i64, files: bool, image: bool) -> OsClipboardPeek {
+    OsClipboardPeek { change_count: Some(change_count), files, image: !files && image }
+}
+
+/// The app's UI language, so clipboard errors reach the toast localized.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn ui_is_chinese() -> bool {
+    crate::app::menu::current_language() == "zh"
 }
 
 fn drop_grants() -> &'static Mutex<HashSet<PathBuf>> {
@@ -346,7 +366,24 @@ fn read_sync(app: &tauri::AppHandle) -> Result<OsClipboard, String> {
     })
 }
 
-#[cfg(not(target_os = "macos"))]
+/// Windows: the sequence number, the CF_HDROP paths and the image flag. The
+/// peek also decides the image flag: Explorer puts a file icon next to files,
+/// so a declared DIB there is not separate content.
+#[cfg(target_os = "windows")]
+fn read_sync(_app: &tauri::AppHandle) -> Result<OsClipboard, String> {
+    let zh = ui_is_chinese();
+    let change_count = windows::change_count();
+    let paths = windows::file_paths().map_err(|error| error.text(zh))?;
+    let (_, files, image) = windows::peek();
+    Ok(OsClipboard {
+        change_count: Some(change_count),
+        files: describe_all(&paths),
+        image: !files && image,
+        text: None,
+    })
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn read_sync(_app: &tauri::AppHandle) -> Result<OsClipboard, String> {
     Ok(OsClipboard::default())
 }
@@ -373,19 +410,31 @@ fn peek_sync(app: &tauri::AppHandle) -> Result<OsClipboardPeek, String> {
     })
 }
 
-#[cfg(not(target_os = "macos"))]
+/// Windows: declared formats only; the peek never opens the clipboard, so it
+/// cannot block on another app that holds it open.
+#[cfg(target_os = "windows")]
+fn peek_sync(_app: &tauri::AppHandle) -> Result<OsClipboardPeek, String> {
+    let (change_count, files, image) = windows::peek();
+    Ok(classify_formats(change_count, files, image))
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn peek_sync(_app: &tauri::AppHandle) -> Result<OsClipboardPeek, String> {
     Ok(OsClipboardPeek::default())
 }
 
 fn allowed_sources(app: &tauri::AppHandle) -> Vec<PathBuf> {
-    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+    #[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(unused_mut))]
     let mut allowed = dropped();
     #[cfg(target_os = "macos")]
     if let Ok(paths) = with_pasteboard(app, |board| board.file_paths()) {
         allowed.extend(paths);
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    if let Ok(paths) = windows::file_paths() {
+        allowed.extend(paths);
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let _ = app;
     allowed
 }
@@ -460,7 +509,12 @@ pub async fn os_clipboard_save_image(
     crate::blocking::run(move || {
         #[cfg(target_os = "macos")]
         let png = with_pasteboard(&app, |board| board.image_png())?;
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "windows")]
+        let png = {
+            let _ = &app;
+            Some(windows::image_png().map_err(|error| error.text(ui_is_chinese()))?)
+        };
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         let png: Option<Vec<u8>> = {
             let _ = &app;
             None
@@ -482,7 +536,12 @@ pub async fn os_clipboard_write_files(
         let entries = workspace_entries(&paths)?;
         #[cfg(target_os = "macos")]
         return with_pasteboard(&app, move |board| board.write_file_urls(&entries))?.map(Some);
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "windows")]
+        {
+            let _ = &app;
+            return windows::write_file_urls(&entries).map(Some).map_err(|error| error.text(ui_is_chinese()));
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         {
             let _ = (&app, entries);
             Ok(None)
@@ -498,7 +557,12 @@ pub async fn os_clipboard_change_count(app: tauri::AppHandle) -> Result<Option<i
     crate::blocking::run(move || {
         #[cfg(target_os = "macos")]
         return with_pasteboard(&app, |board| board.change_count()).map(Some);
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "windows")]
+        {
+            let _ = &app;
+            return Ok(Some(windows::change_count()));
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         {
             let _ = &app;
             Ok(None)

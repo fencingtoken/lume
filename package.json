@@ -12,6 +12,7 @@
   "description": "Lume: read quietly, edit lightly. A code viewer, doc browser and light Git review for macOS.",
   "scripts": {
     "dev": "vite",
+    "build:cli": "node scripts/build-cli.mjs",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
     "check:structure": "node scripts/check-boundaries.mjs && node scripts/check-motion.mjs",

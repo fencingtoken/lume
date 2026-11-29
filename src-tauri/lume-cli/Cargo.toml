@@ -1,0 +1,23 @@
+[package]
+name = "lume-cli"
+version.workspace = true
+edition = "2021"
+rust-version = "1.77.2"
+license = "Apache-2.0"
+description = "The lume command: open files and folders in Lume"
+
+[lib]
+name = "lume_cli"
+path = "src/lib.rs"
+
+[[bin]]
+name = "lume-cli"
+path = "src/main.rs"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Globalization",
+  "Win32_System_Registry",
+  "Win32_UI_WindowsAndMessaging",
+] }

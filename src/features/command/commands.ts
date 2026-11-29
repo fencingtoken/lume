@@ -26,6 +26,12 @@ import {
   History,
   LocateFixed,
   CircleArrowUp,
+  LogOut,
+  Redo2,
+  Scan,
+  Undo2,
+  ZoomIn,
+  ZoomOut,
 } from "lucide-react";
 import { runBlameCommand } from "@/features/viewer/code/blame/controller";
 import type { TKey } from "@/i18n";
@@ -93,6 +99,91 @@ export async function runCliCommand(action: "install" | "uninstall"): Promise<vo
     store().setWorkspaceError(t("cli.failed", { message }));
   }
 }
+
+/** Send a native-menu command id through the renderer's shared handler. */
+function menuCommand(id: string): void {
+  window.dispatchEvent(new CustomEvent("lume:menu", { detail: id }));
+}
+
+/**
+ * Commands that exist only in the macOS menu bar. Windows draws its own title
+ * bar (no native menu bar), so the palette carries these entries; macOS keeps
+ * its palette unchanged.
+ */
+const MENU_FALLBACK_COMMANDS: CommandDef[] = [
+  {
+    id: "undo",
+    group: "view",
+    titleKey: "cmd.undo",
+    icon: Undo2,
+    shortcut: "mod+z",
+    keywords: "undo history revert",
+    run: () => menuCommand("undo"),
+  },
+  {
+    id: "redo",
+    group: "view",
+    titleKey: "cmd.redo",
+    icon: Redo2,
+    shortcut: "mod+shift+z",
+    keywords: "redo history",
+    run: () => menuCommand("redo"),
+  },
+  {
+    id: "find",
+    group: "view",
+    titleKey: "cmd.find",
+    icon: Search,
+    shortcut: "mod+f",
+    keywords: "find search in file",
+    run: () => menuCommand("find"),
+  },
+  {
+    id: "reopen-closed-tab",
+    group: "view",
+    titleKey: "cmd.reopenClosedTab",
+    icon: History,
+    shortcut: "mod+shift+t",
+    keywords: "reopen closed tab restore",
+    run: () => menuCommand("reopen-closed-tab"),
+  },
+  {
+    id: "zoom-in",
+    group: "view",
+    titleKey: "cmd.zoomIn",
+    icon: ZoomIn,
+    shortcut: "mod+=",
+    keywords: "zoom interface bigger",
+    run: () => menuCommand("zoom-in"),
+  },
+  {
+    id: "zoom-out",
+    group: "view",
+    titleKey: "cmd.zoomOut",
+    icon: ZoomOut,
+    shortcut: "mod+-",
+    keywords: "zoom interface smaller",
+    run: () => menuCommand("zoom-out"),
+  },
+  {
+    id: "zoom-reset",
+    group: "view",
+    titleKey: "cmd.zoomReset",
+    icon: Scan,
+    shortcut: "mod+0",
+    keywords: "zoom actual size reset",
+    run: () => menuCommand("zoom-reset"),
+  },
+  {
+    id: "quit",
+    group: "help",
+    titleKey: "cmd.quit",
+    icon: LogOut,
+    shortcut: "mod+q",
+    keywords: "quit exit close window",
+    run: () => menuCommand("quit"),
+  },
+];
 
 /**
  * Command palette "Check for updates": an offered update opens the status bar
@@ -411,6 +502,7 @@ export const COMMANDS: CommandDef[] = [
     shortcut: "mod+/",
     run: () => store().setShortcutsOpen(true),
   },
+  ...(isMac ? [] : MENU_FALLBACK_COMMANDS),
 ];
 
 export const COMMAND_GROUPS: { group: CommandGroup; labelKey: TKey }[] = [

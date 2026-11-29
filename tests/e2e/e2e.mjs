@@ -74,7 +74,7 @@ await step("language toggles to English", async () => {
 });
 
 await step("command palette opens settings and applies Paper theme", async () => {
-  await page.keyboard.press("Meta+k");
+  await page.keyboard.press("ControlOrMeta+k");
   await page.locator(".palette__input").waitFor({ timeout: 3000 });
   await page.locator(".palette__input").fill("settings");
   await quiet(page, { idleMs: 100 });
@@ -92,7 +92,7 @@ await step("command palette opens settings and applies Paper theme", async () =>
 await shot(page, { path: ".screenshots/e2e-paper-theme.png" });
 
 await step("quick open jumps to code file", async () => {
-  await page.keyboard.press("Meta+p");
+  await page.keyboard.press("ControlOrMeta+p");
   const input = page.locator(".quickopen input").first();
   await input.waitFor({ timeout: 4000 });
   await input.fill("main");
@@ -109,7 +109,7 @@ await step("quick open finds common repeated-letter names", async () => {
     ["readme", "README.md"],
     ["agent-demo", "agent-demo.mp4"],
   ]) {
-    await page.keyboard.press("Meta+p");
+    await page.keyboard.press("ControlOrMeta+p");
     const input = page.locator(".quickopen input").first();
     await input.waitFor({ timeout: 4000 });
     await input.fill(query);
@@ -125,7 +125,7 @@ await step("quick open finds common repeated-letter names", async () => {
 });
 
 await step("full text search returns grouped hits", async () => {
-  await page.keyboard.press("Meta+Shift+f");
+  await page.keyboard.press("ControlOrMeta+Shift+f");
   await page.locator(".search-input").waitFor({ timeout: 4000 });
   await page.locator(".search-input input").fill("Lume");
   await page.locator(".search-results").waitFor({ timeout: 8000 });
@@ -138,7 +138,7 @@ await step("full text search returns grouped hits", async () => {
 await shot(page, { path: ".screenshots/e2e-search.png" });
 
 await step("git changes list opens a diff tab", async () => {
-  await page.keyboard.press("Meta+k");
+  await page.keyboard.press("ControlOrMeta+k");
   await page.locator(".palette__input").fill("changes");
   await quiet(page, { idleMs: 100 });
   await page.keyboard.press("Enter");
@@ -176,7 +176,7 @@ await gotoApp(page, base + "/?scene=docs&theme=ink&lang=en");
 await quiet(page);
 
 await step("settings dialog receives focus and traps Tab", async () => {
-  await page.keyboard.press("Meta+,");
+  await page.keyboard.press("ControlOrMeta+,");
   await page.locator(".lm-modal").waitFor({ timeout: 4000 });
   // The dialog moves focus into itself after mounting.
   await until(async () => {
@@ -212,7 +212,7 @@ await step("ignore textarea accepts a typed comma-separated list", async () => {
   const value = await textarea.inputValue();
   if (value !== "alpha, beta,gamma") throw new Error("value=" + JSON.stringify(value));
   await page.keyboard.press("Escape");
-  await page.keyboard.press("Meta+,");
+  await page.keyboard.press("ControlOrMeta+,");
   await page.locator("#ignore-patterns").waitFor({ timeout: 3000 });
   const reopened = await page.locator("#ignore-patterns").inputValue();
   if (!reopened.includes("beta")) throw new Error("draft not committed: " + JSON.stringify(reopened));
@@ -223,7 +223,7 @@ await step("ignore textarea accepts a typed comma-separated list", async () => {
 });
 
 await step("shortcut labels are platform-correct", async () => {
-  await page.keyboard.press("Meta+/");
+  await page.keyboard.press("ControlOrMeta+/");
   await page.locator(".lm-modal").waitFor({ timeout: 3000 });
   const text = await page.locator(".shortcuts").innerText();
   if (text.includes("CTRL")) throw new Error("raw CTRL label present");

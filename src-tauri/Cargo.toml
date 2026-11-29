@@ -1,6 +1,13 @@
+[workspace]
+members = ["lume-cli"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+
 [package]
 name = "lume"
-version = "0.1.0"
+version.workspace = true
 description = "Lume - a quiet reading room for code and docs"
 authors = ["Lume"]
 license = "Apache-2.0"
@@ -20,6 +27,9 @@ tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-os = "2"
+# Second launches (Explorer associations, `lume <path>`) forward their
+# arguments to the running window instead of starting another app.
+tauri-plugin-single-instance = "2"
 tauri-plugin-updater = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -39,12 +49,21 @@ notify = "8"
 notify-debouncer-mini = "0.7"
 trash = "5"
 zip = { version = "9.8", default-features = false, features = ["deflate"] }
+# Windows clipboard images arrive as CF_DIB; saved as PNG like on macOS.
+png = "0.18"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_System_Threading",
+  "Win32_System_DataExchange",
+  "Win32_System_Memory",
+  "Win32_System_Ole",
+  "Win32_UI_Shell",
+] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

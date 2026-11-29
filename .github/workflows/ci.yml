@@ -16,13 +16,13 @@ concurrency:
 jobs:
   frontend:
     name: Frontend (types, structure, unit tests)
-    # Lume targets macOS only; the CLI unit tests shell out to macOS tools.
+    # macOS CI; the Windows job covers the Windows build and shell.
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: 24
           cache: pnpm
@@ -36,9 +36,9 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: 24
           cache: pnpm
@@ -46,18 +46,25 @@ jobs:
       # tauri::generate_context! embeds ../dist at compile time.
       - run: pnpm exec vite build
       # rust-toolchain.toml pins the toolchain; rustup installs it on first use.
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
       - name: cargo test
         working-directory: src-tauri
         run: cargo test --lib --locked
+      # The Windows `lume` command's pure logic (argument parsing, PATH
+      # editing) is platform independent and tested here as well.
+      - name: cargo test (lume command)
+        working-directory: src-tauri
+        run: cargo test -p lume-cli --locked
 
   windows:
-    # Windows is built and packaged here only; nobody has run it on a real
-    # Windows machine yet (README, docs/RELEASE.md). Raw job logs need a
-    # GitHub login, so annotate.mjs turns failures into public annotations.
-    name: Windows (cargo test, NSIS installer)
+    # Windows is built and packaged here only; no developer machine runs it
+    # (docs/RELEASE.md). Raw job logs need a GitHub login, so annotate.mjs
+    # turns failures into public annotations. Rendering is validated here too:
+    # the fast e2e suites run on a real Windows Chromium so platform wording,
+    # path separators and shortcut labels are exercised instead of assumed.
+    name: Windows (tests, e2e, NSIS installer)
     runs-on: windows-latest
     timeout-minutes: 60
     defaults:
@@ -66,22 +73,62 @@ jobs:
     steps:
       # Keep LF line endings: Rust tests compare fixture text byte for byte.
       - run: git config --global core.autocrlf false
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       # tauri::generate_context! embeds ../dist at compile time.
       - run: pnpm exec vite build
-      - uses: Swatinem/rust-cache@v2
+      # Restore the build cache first: on a partial match (this lockfile is
+      # new) rust-cache cleans the target directory, which would delete a
+      # binary built by an earlier step.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
+      # Bundle resources are copied while the app compiles, so stage the
+      # Windows `lume` command before anything compiles the app (it also gives
+      # the registry test below its binary).
+      - name: build lume command
+        run: node scripts/build-cli.mjs
+      - name: lume command was built and staged
+        run: ls -l src-tauri/target/release/lume-cli.exe src-tauri/bin/lume.exe
       - name: cargo test
         working-directory: src-tauri
         run: node ../.github/scripts/annotate.mjs --root src-tauri -- cargo test --lib --locked --message-format=short
-      # tauri.windows.conf.json selects the NSIS bundle and the .ico icon.
+      - name: cargo test (lume command)
+        working-directory: src-tauri
+        run: node ../.github/scripts/annotate.mjs --root src-tauri -- cargo test -p lume-cli --locked --message-format=short
+      - name: lume command smoke (path management)
+        shell: pwsh
+        # Annotate the failure so it is readable without GitHub login.
+        run: |
+          try {
+            ./.github/scripts/verify-lume-command.ps1
+          } catch {
+            Write-Host "::error::lume command verification failed: $($_ | Out-String)"
+            exit 1
+          }
+      # Real Windows rendering: the app is driven through the browser mock
+      # (LUME_E2E_TIER=fast), so user-agent dependent shell code runs for real.
+      # Playwright uses the runner's Google Chrome (no browser download).
+      - name: e2e (fast tier, Windows Chromium)
+        env:
+          LUME_E2E_TIER: fast
+        run: |
+          log="$RUNNER_TEMP/lume-e2e.log"
+          node tests/e2e/run-all.mjs --jobs 4 e2e-windows smoke md-images 2>&1 | tee "$log"
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            # Public annotations: the job log needs a GitHub login to read.
+            grep -E '^(FAIL|SUITE|page errors)' "$log" | tail -30 | while IFS= read -r line; do echo "::error::$line"; done || true
+            echo "::error::e2e exited $status"
+            exit "$status"
+          fi
+      # tauri.windows.conf.json selects the NSIS bundle, the .ico icon, the
+      # file associations and the installer hooks that put bin on PATH.
       - name: tauri build (NSIS)
         run: node .github/scripts/annotate.mjs --root src-tauri -- pnpm tauri build --ci
       - name: NSIS installer exists
@@ -94,7 +141,19 @@ jobs:
           fi
           ls -l "${installers[0]}"
           echo "::notice::NSIS installer: $(basename "${installers[0]}") ($(stat -c %s "${installers[0]}") bytes)"
-      - uses: actions/upload-artifact@v7
+      # Install silently into a temp folder, check the file associations and
+      # the PATH entry, smoke-test the installed command and uninstall.
+      - name: NSIS install / associations / PATH / uninstall
+        shell: pwsh
+        # Annotate the failure so it is readable without GitHub login.
+        run: |
+          try {
+            ./.github/scripts/verify-windows-installer.ps1
+          } catch {
+            Write-Host "::error::NSIS verification failed: $($_ | Out-String)"
+            exit 1
+          }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: lume-windows-nsis
           path: src-tauri/target/release/bundle/nsis/*-setup.exe

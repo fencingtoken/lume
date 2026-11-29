@@ -215,17 +215,34 @@ internal preview** and include the right-click / quarantine instructions.
 
 ## Windows
 
-**Status: the Windows build has only been compiled and packaged on CI. Nobody
-has installed or run it on a real Windows machine yet.** Treat every release
-installer as untested until someone does.
+**Status: the Windows build has only been compiled, unit-tested, packaged and
+UI-tested on CI. Nobody has installed or run it on a real Windows machine yet.**
+Treat every release installer as untested until someone does.
 
 What CI checks (`.github/workflows/ci.yml`, job `windows`, on pull requests and
 pushes to main):
 
-- `cargo test --lib --locked` on windows-latest;
+- `cargo test --lib --locked` and `cargo test -p lume-cli --locked` on
+  windows-latest (the clipboard payload formats, the launch-argument parser,
+  the `lume` command's argument parsing and PATH editing have unit tests);
+- the bundled `lume` command's smoke test against the real user registry
+  (`.github/scripts/verify-lume-command.ps1`): `--version`, `--help`, error
+  exit codes, and `--add-to-path` / `--path-status` / `--remove-from-path`
+  being idempotent;
+- the fast e2e suites on a real Windows Chromium (`LUME_E2E_TIER=fast`,
+  scripts `e2e-windows`, `smoke`, `md-images`): the custom title bar's window
+  controls, PC shortcut labels and the commands that only the macOS menu bar
+  used to expose;
 - `pnpm tauri build --ci` produces exactly one `*-setup.exe` under
   `src-tauri/target/release/bundle/nsis/` (uploaded as the
-  `lume-windows-nsis` artifact for 7 days).
+  `lume-windows-nsis` artifact for 7 days);
+- `.github/scripts/verify-windows-installer.ps1` installs that NSIS package
+  silently into a temp folder and checks the installed `Lume.exe` and
+  `bin\lume.exe`, the `.md/.txt/.rs/.json/.pdf/.png/.docx` associations in
+  `HKCU\Software\Classes`, the `PATH` entry, then runs the app and a second
+  `lume <path>` launch (the single-instance hand-off must leave one process),
+  and finally uninstalls and checks that files, associations and `PATH` are
+  gone again.
 
 Job logs need a GitHub login, so the steps run through
 `.github/scripts/annotate.mjs`, which turns compiler errors, test panics and
@@ -234,45 +251,67 @@ the output tail into check-run annotations that anyone can read:
 
 Tests that are Unix-only on purpose (`#[cfg(unix)]`, each with a comment):
 the PTY tests that drive `/bin/sh`, the tests that create symlinks (Windows
-needs Developer Mode or admin rights for them), and the `lume` command tests
-(Unix modes under `/tmp`). The ConPTY terminal with `cmd.exe` has no test.
+needs Developer Mode or admin rights for them), and the `/usr/local/bin/lume`
+install tests (Unix modes under `/tmp`). The ConPTY terminal with `cmd.exe`
+has no test. The clipboard round trip itself is best effort on CI: it passes
+when the runner session owns a clipboard and prints the reason it skipped
+otherwise.
 
 Configuration: `src-tauri/tauri.windows.conf.json` is merged over
 `tauri.conf.json` on Windows only. It selects the `nsis` bundle, swaps
-`icon.icns` for `icons/icon.ico` (made by `scripts/assets/make-app-icon.py`)
-and drops the macOS-only resources (`zh-Hans.lproj`, `bin/lume`) and the file
-associations. macOS builds read neither file.
+`icon.icns` for `icons/icon.ico`, turns off the native decorations (the
+renderer draws the title bar), lists the Windows file associations by
+extension, bundles the staged `lume` command (`scripts/build-cli.mjs`) and
+wires the NSIS installer hooks. macOS builds read neither file.
 
-What is missing or different on Windows:
+### What Windows does now
 
 | Feature | Windows |
 | --- | --- |
-| System file clipboard (paste files or a screenshot copied in File Explorer, copy files out to File Explorer) | Not implemented: the clipboard commands report "nothing on the system clipboard"; Lume's own copy/paste and drag-and-drop import still work |
-| `lume` shell command | Not offered: the menu has no items for it; the command palette entry says it is macOS-only |
-| File associations / "Open with" | Not registered; Lume does not read files passed on the command line yet |
-| Title bar | The standard Windows title bar and a menu bar under it (the overlay title bar is macOS-only) |
-| Menu | No Services, Hide, Bring All to Front or full-screen items; Back/Forward are Alt+Left/Right because Ctrl+- is Zoom Out |
+| System file clipboard | Copy files in File Explorer and paste them into the tree, copy files out of Lume and paste them in File Explorer (CF_HDROP + "copy" drop effect + the paths as text), and paste screenshots as PNG files (CF_DIB or a registered PNG format). Same scope/conflict checks as macOS. A clipboard that cannot be opened reports a localized toast and Lume's own copy/paste keeps working |
+| `lume` command | A small Rust binary (`src-tauri/lume-cli`) is installed on `PATH` by the NSIS installer (`bin\lume.exe`). `lume <path>` opens files/folders, `lume` brings the app forward, `--help`/`--version` work. The command palette's install/uninstall actions repair or remove the `PATH` entry |
+| File associations / "Open with" | Registered for ~90 extensions (text, source, Markdown, JSON, images, PDF, Office, ZIP, audio/video, notebooks). Double-click (and "Open with") passes the path as an argument; a running Lume opens it through the single-instance plugin. Windows 10/11 "default apps" may still ask once per extension |
+| Title bar | The renderer draws its own title bar (decorations off) with minimize / maximize-restore / close at the right, drag region, double-click maximize and a restore glyph for snapped/maximized windows; there is no native menu bar |
+| Menu | No native menu bar: every menu command is in the command palette (the palette also gains Undo, Redo, Find, Reopen Closed Tab, Zoom In/Out/Actual Size and Quit on Windows only) |
 | Wording | Shortcuts read Ctrl+…, Finder reads File Explorer (资源管理器), Trash reads Recycle Bin (回收站) |
 | Terminal | `%COMSPEC%` (cmd.exe) through ConPTY; untested |
 
-### Unsigned installer
+### Still different from macOS
 
-No code-signing certificate is configured, so Windows SmartScreen shows
-"Windows protected your PC" (“Windows 已保护你的电脑”) on first run. Click
-**More info** → **Run anyway** (“更多信息”→“仍要运行”). Check the download first:
-
-```powershell
-Get-FileHash .\Lume-<version>-x64-setup.exe -Algorithm SHA256
-# compare with the first field of Lume-<version>-x64-setup.exe.sha256
-```
-
-The installer needs the WebView2 runtime; Tauri's default NSIS setup
-downloads it when it is missing (needs a network connection).
+- Folder associations: Windows has no "public.folder" equivalent here, so
+  double-clicking a folder does not open Lume. Files are associated.
+- The window is undecorated, so window resizing by dragging edges and the
+  Windows snap layout depend on WebView2/tao chrome. Verified only by CI's
+  process checks, not by hand.
+- "About Lume" was a native-menu item; with no menu bar there is no About
+  dialog on Windows.
+- File associations cannot override an existing Windows 10/11 "default app"
+  choice (UserChoice hash); unassociated extensions work directly.
 
 ### Before calling Windows supported
 
-Install the CI artifact on a real Windows 10/11 machine and go through the
-install-form checklist in section 2 (open a folder, edit and save, Git
-status/diff/commit, terminal, PDF/Office/ZIP previews, external file changes,
-move to Recycle Bin, quit with unsaved changes), then update this section and
-the READMEs.
+Install the CI artifact on a real Windows 10/11 machine and check, in order:
+
+1. Installer: SmartScreen warning, install path, Start-menu shortcut,
+   `lume --version` in a new terminal (open a new terminal after installing:
+   the `PATH` change only reaches new shells), `PATH` contains
+   `<install>\bin`.
+2. Title bar: drag the window, double-click to maximize/restore, the restore
+   glyph while maximized and after snapping to a screen edge, minimize, close
+   (with and without unsaved edits), resize from each border, and the
+   `Alt+Space` system menu if Windows offers it.
+3. Clipboard: copy files in Explorer → paste into the tree (nested folder,
+   existing name, folder into itself, `.git` content refused); copy files in
+   Lume → paste in Explorer; copy a screenshot → paste into the Markdown
+   editor as a PNG; copy text in another app → the explorer paste stays
+   disabled.
+4. `lume` command: `lume .`, `lume "a file with spaces.md"`, several paths,
+   `lume -- -dashed.md`, an unknown option, a missing path, and a second
+   `lume <path>` while Lume runs (it must focus the running window and open
+   the file there).
+5. Associations: double-click `.md`, `.txt`, `.png`, `.pdf`; "Open with"
+   Lume; uninstall and check the associations and `PATH` entry are gone.
+6. Then go through the install-form checklist in section 2 (open a folder, edit
+   and save, Git status/diff/commit, terminal, PDF/Office/ZIP previews,
+   external file changes, move to Recycle Bin, quit with unsaved changes).
+7. Update this section and the READMEs.

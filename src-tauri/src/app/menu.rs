@@ -23,18 +23,35 @@ pub fn current_language() -> String {
         .unwrap_or_default()
 }
 
+/// Remember the UI language when there is no native menu to rebuild (Windows
+/// draws its own title bar and keeps its commands in the palette).
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub fn remember_language(lang: &str) {
+    if let Ok(mut current) = MENU_LANGUAGE.lock() {
+        *current = lang.to_string();
+    }
+}
+
 /// Rebuild the menu in its current language (after 'lume' install/uninstall).
 pub fn refresh(app: &AppHandle) {
-    let handle = app.clone();
-    let _ = app.run_on_main_thread(move || {
-        let lang = current_language();
-        let lang = if lang.is_empty() { "zh".to_string() } else { lang };
-        if let Ok(menu) = build(&handle, &lang) {
-            let _ = handle.set_menu(menu);
-            #[cfg(target_os = "macos")]
-            remove_system_edit_items();
-        }
-    });
+    #[cfg(target_os = "windows")]
+    {
+        let _ = app;
+        return;
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            let lang = current_language();
+            let lang = if lang.is_empty() { "zh".to_string() } else { lang };
+            if let Ok(menu) = build(&handle, &lang) {
+                let _ = handle.set_menu(menu);
+                #[cfg(target_os = "macos")]
+                remove_system_edit_items();
+            }
+        });
+    }
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -57,8 +74,11 @@ fn custom(
         .build(app)
 }
 
-/// Build the native menu in the app's current UI language: the macOS menu
-/// bar, or the window menu bar on Windows and Linux.
+/// Build the native menu in the app's current UI language.
+///
+/// macOS uses it as the application menu bar. Windows never calls it: the
+/// custom title bar replaced the menu bar, and the palette carries the same
+/// commands. Linux (not a supported target) still gets the window menu bar.
 ///
 /// Role-based items keep their native behaviour (copy/paste, hide, quit, …);
 /// only their titles are localized.
@@ -145,9 +165,9 @@ fn app_submenu(app: &AppHandle, lang: &str) -> tauri::Result<Submenu<Wry>> {
         .build()
 }
 
-/// Windows and Linux have no application menu, no Services/Hide items and no
-/// 'lume' shell command (cli_install.rs is macOS-only), so the menu bar starts
-/// with a plain "Lume" menu holding About and Quit.
+/// Linux has no application menu and no Services/Hide items, so its menu bar
+/// starts with a plain "Lume" menu holding About and Quit. (Windows does not
+/// use this menu at all; see `build`.)
 #[cfg(not(target_os = "macos"))]
 fn app_submenu(app: &AppHandle, lang: &str) -> tauri::Result<Submenu<Wry>> {
     let zh = lang == "zh";
