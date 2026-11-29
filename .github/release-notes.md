@@ -1,33 +1,35 @@
-Lume 0.2.1 is a polish release: a slimmer status bar and a narrower sidebar, plus a Windows fix list. Everything else is 0.2.1.
+Lume 0.2.2 tightens the shell: a shorter title bar, a shorter status bar whose text finally sits dead centre, a narrower icon rail, and the sidebar toggle removed from the title bar.
 
 ## Downloads
 
-- `Lume-0.2.1-arm64.dmg` — Apple silicon Macs (M1+), macOS 11+. Not signed or notarised: first launch needs right-click **Open**, or `xattr -dr com.apple.quarantine /Applications/Lume.app`.
-- `Lume-0.2.1-x64-setup.exe` — 64-bit Windows 10/11. Not code-signed: SmartScreen → **More info** → **Run anyway**.
+- `Lume-0.2.2-arm64.dmg` — Apple silicon Macs (M1+), macOS 11+. Unsigned: right-click **Open**, or `xattr -dr com.apple.quarantine /Applications/Lume.app`.
+- `Lume-0.2.2-x64-setup.exe` — 64-bit Windows 10/11. Unsigned: SmartScreen → **More info** → **Run anyway**.
 
-If you already run 0.2.1, the status bar shows a version button when this release is out — no download needed, update from inside the app.
+Already on 0.2.0/0.2.1? The status bar offers the update in the app.
 
 ## What changed
 
-- **Status bar is 22px** (was 26px) on every platform, with full-height items. Small text size 20px, large 24px.
-- **Sidebar starts at 272px** (was 300px); icons and row heights are unchanged. Drag the divider for anything between 220 and 460px. A width you set before is kept.
-- First real-machine pass on Windows: install, custom title bar, file clipboard, `lume` command and file associations all worked. Remaining Windows-only caveats are listed in `docs/RELEASE.md`.
+- Title bar 46 → 42px.
+- Status bar 22 → 18px, with a tight line box and 1px bottom padding: the glyphs are measured centred (equal gaps above and below). Small text 16px, large 20px.
+- The icon rail is 54px (was 62px); the 40px buttons keep their size.
+- The title bar no longer has a sidebar toggle — ⌘B / Ctrl+B and the command palette still toggle the sidebar. The outline toggle stays on the right.
 
 ---
 
 ## 中文
 
-Lume 0.2.1 只做细节打磨：状态栏变矮、侧栏变窄，外加 Windows 真机测试的结论。其余和 0.2.1 一致。
+0.2.2 只收紧界面：顶栏更矮、底栏更矮且文字真正居中了、左侧图标栏更窄、标题栏里的侧栏折叠按钮去掉。
 
 ## 下载
 
-- `Lume-0.2.1-arm64.dmg` —— Apple 芯片（M1 及以后）的 Mac，macOS 11 及以上。没有签名和公证，首次打开需右键 **打开**，或运行 `xattr -dr com.apple.quarantine /Applications/Lume.app`。
-- `Lume-0.2.1-x64-setup.exe` —— 64 位 Windows 10/11。没有代码签名，SmartScreen 提示时点 **更多信息** → **仍要运行**。
+- `Lume-0.2.2-arm64.dmg` —— Apple 芯片 Mac，macOS 11+。没有签名：右键 **打开**，或运行 `xattr -dr com.apple.quarantine /Applications/Lume.app`。
+- `Lume-0.2.2-x64-setup.exe` —— 64 位 Windows 10/11。没有签名：SmartScreen 里点 **更多信息** → **仍要运行**。
 
-已经装了 0.2.1 的话，新版本发布后状态栏会出现版本按钮，直接在应用内更新即可，不用重新下载。
+已经在 0.2.0 或 0.2.1 上，直接在应用里点更新即可。
 
 ## 本次改动
 
-- **状态栏高度 26px → 22px**，所有平台一致，项目占满整条高度；小字号模式 20px，大字号 24px。
-- **侧栏默认宽度 300px → 272px**，按钮和行高不变。拖分隔线可以在 220–460px 之间调，之前设过的宽度会保留。
-- Windows 第一次真机验证：安装、自绘标题栏、系统文件剪贴板、`lume` 命令、文件关联都能用。剩下的 Windows 注意事项写在 `docs/RELEASE.md`。
+- 顶栏 46 → 42px。
+- 底栏 22 → 18px，行高收紧并加 1px 底部内边距，实测文字上下留白相等；小字号 16px，大字号 20px。
+- 左侧图标栏 62 → 54px，40px 的按钮尺寸不变。
+- 标题栏去掉侧栏折叠按钮，⌘B / Ctrl+B 和命令面板仍可切换侧栏；右侧大纲按钮保留。
