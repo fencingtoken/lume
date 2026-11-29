@@ -508,6 +508,12 @@ await ptyStep("drawer restores with one live session", async () => {
   await ptyPage.waitForSelector(".terminal-root", { timeout: 8000 });
   await waitForSessionCount(1);
   await ptyPage.waitForSelector(".terminal-session .xterm", { timeout: 8000 });
+  // data-session-count is optimistic (TerminalPanel seeds the "terminal-1" tab
+  // before any PTY exists) and the xterm node is mounted before startSession()
+  // awaits document.fonts.ready plus one frame and only then calls
+  // terminal_create. Reading the call right after the node raced that create;
+  // wait for the IPC call itself, as the "New tab" step below already does.
+  await waitForCallCount("terminal_create", 1);
   const creates = await ptyCalls("terminal_create");
   if (creates.length !== 1) throw new Error("expected 1 terminal_create, got " + creates.length);
   const tabs = await ptyPage.locator(".terminal-tab").allInnerTexts();
