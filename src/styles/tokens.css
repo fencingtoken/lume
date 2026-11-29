@@ -26,7 +26,7 @@
 
   --titlebar-h: 46px;
   --statusbar-h: 22px;
-  --rail-w: 62px;
+  --rail-w: 54px;
   /* Cards on the shell: sidebar, main area, outline and terminal float on the
      shell colour with this gap between them instead of 1px seams. */
   --shell-gutter: 4px;
