@@ -55,7 +55,8 @@
   gap: 12px;
   height: var(--statusbar-h);
   flex: 0 0 auto;
-  padding: 0 8px;
+  /* Ink sits a hair low with a 1.5 line box gone; 1px bottom padding centres it. */
+  padding: 0 8px 1px;
   background: transparent;
   color: var(--text-3);
   font-size: var(--fs-11);
