@@ -5,7 +5,6 @@ import {
   Copy,
   Minus,
   Search,
-  PanelLeft,
   PanelRight,
   Square,
   X,
@@ -32,8 +31,6 @@ const SHOW_WINDOW_CONTROLS = !isMac;
 
 export const TitleBar = memo(function TitleBar() {
   const t = useT();
-  const sidebarOpen = useAppStore((state) => state.sidebarOpen);
-  const toggleSidebar = useAppStore((state) => state.toggleSidebar);
   const setQuickOpenOpen = useAppStore((state) => state.setQuickOpenOpen);
   const refreshWorkspace = useAppStore((state) => state.refreshWorkspace);
   const outlineOpen = useAppStore((state) => state.outlineOpen);
@@ -143,14 +140,8 @@ export const TitleBar = memo(function TitleBar() {
       onDoubleClick={handleTitleBarDoubleClick}
     >
       <div className="titlebar__left">
-        {/* Each panel toggle sits on the side of the panel it opens. */}
-        <IconButton
-          icon={PanelLeft}
-          label={t("sidebar.toggle")}
-          active={sidebarOpen}
-          data-panel-toggle="sidebar"
-          onClick={toggleSidebar}
-        />
+        {/* The outline toggle sits on its own side; the sidebar has no title
+            bar button (mod+b and the command palette still toggle it). */}
         <WorkspaceSwitcher />
         {activeWorkspace?.kind === "workspace" ? null : <BranchSwitcher />}
       </div>

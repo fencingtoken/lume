@@ -59,6 +59,9 @@
   background: transparent;
   color: var(--text-3);
   font-size: var(--fs-11);
+  /* Tight line box: at 11px in a 20px bar the inherited 1.5 line height left
+     more air above the glyphs than below. */
+  line-height: 1;
   -webkit-user-select: none;
   user-select: none;
   z-index: 20;

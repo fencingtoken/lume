@@ -24,8 +24,8 @@
   --fs-22: 22px;
   --tracking-label: 0.06em;
 
-  --titlebar-h: 46px;
-  --statusbar-h: 20px;
+  --titlebar-h: 42px;
+  --statusbar-h: 18px;
   --rail-w: 54px;
   /* Cards on the shell: sidebar, main area, outline and terminal float on the
      shell colour with this gap between them instead of 1px seams. */
@@ -266,7 +266,7 @@
   --fs-15: 14px;
   --fs-17: 16px;
   --fs-22: 20px;
-  --statusbar-h: 18px;
+  --statusbar-h: 16px;
   --tree-row-h: 28px;
   --tabbar-h: 36px;
   --tab-h: 26px;
@@ -285,7 +285,7 @@
   --fs-15: 16px;
   --fs-17: 18px;
   --fs-22: 24px;
-  --statusbar-h: 22px;
+  --statusbar-h: 20px;
   --tree-row-h: 32px;
   --tabbar-h: 40px;
   --tab-h: 30px;

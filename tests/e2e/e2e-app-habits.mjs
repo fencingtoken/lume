@@ -652,11 +652,12 @@ await suite("shell-chrome", async () => {
       return stacks ? { back: stacks.back.length, forward: stacks.forward.length } : { back: 0, forward: 0 };
     }, ATLAS);
 
-  await step("panel toggles sit on their panel's side; theme and settings are not repeated", async () => {
+  await step("the outline toggle sits on its side; the sidebar keeps only mod+b", async () => {
     await reset(page);
-    const sidebar = await page.locator('.titlebar [data-panel-toggle="sidebar"]').boundingBox();
+    if ((await page.locator('.titlebar [data-panel-toggle="sidebar"]').count()) !== 0) {
+      throw new Error("title bar still has a sidebar toggle");
+    }
     const outline = await page.locator('.titlebar [data-panel-toggle="outline"]').boundingBox();
-    if (!sidebar || sidebar.x > 400) throw new Error("sidebar toggle not at the left: " + JSON.stringify(sidebar));
     if (!outline || outline.x < 1000) throw new Error("outline toggle not at the right: " + JSON.stringify(outline));
     const labels = await page.evaluate(() => [...document.querySelectorAll(".titlebar button")].map((b) => b.getAttribute("aria-label")));
     for (const gone of ["Settings", "Switch theme"]) {
@@ -665,11 +666,11 @@ await suite("shell-chrome", async () => {
     if ((await page.locator('.activity-rail button[aria-label="Toggle outline"]').count()) !== 0) {
       throw new Error("outline toggle still in the rail");
     }
-    // Same shortcuts as before.
+    // The shortcut still toggles the sidebar.
     const before = await appStore(page, "return s.sidebarOpen");
-    await page.locator('.titlebar [data-panel-toggle="sidebar"]').click();
+    await page.keyboard.press("ControlOrMeta+b");
     await until(async () => {
-      if ((await appStore(page, "return s.sidebarOpen")) === before) throw new Error("sidebar toggle did nothing");
+      if ((await appStore(page, "return s.sidebarOpen")) === before) throw new Error("mod+b did not toggle the sidebar");
     });
   });
 
@@ -718,9 +719,9 @@ await suite("shell-chrome", async () => {
       if (text !== ATLAS + "/" + README) throw new Error("clipboard=" + JSON.stringify(text));
       if ((await page.locator('.statusbar__path[data-copied="true"]').count()) !== 1) throw new Error("no copy feedback");
     });
-    // The bar is 20px tall, so its items are full height.
+    // The bar is 18px tall, so its items are full height.
     const hit = await page.locator(".statusbar__path").boundingBox();
-    if (!hit || hit.height < 18) throw new Error("status bar hit area " + JSON.stringify(hit));
+    if (!hit || hit.height < 16) throw new Error("status bar hit area " + JSON.stringify(hit));
     await appStore(page, "s.setWelcomeOpen(true)");
     await page.locator(".welcome-screen").waitFor();
     await until(async () => {
