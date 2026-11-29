@@ -43,7 +43,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   docWidth: "narrow",
   docTableWrap: true,
   showOutline: true,
-  sidebarWidth: 300,
+  sidebarWidth: 272,
   outlineWidth: 248,
   ignorePatterns: DEFAULT_IGNORE_PATTERNS,
   showIgnored: false,

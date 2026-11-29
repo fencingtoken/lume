@@ -28,7 +28,7 @@ export function useShellChrome({
   language,
   hydrated,
 }: ShellChromeOptions) {
-  const [sidebarWidth, setSidebarWidth] = useState(288);
+  const [sidebarWidth, setSidebarWidth] = useState(272);
   // After the width transition finishes, remove the closed rail from layout
   // entirely so no child can leave a blank column behind.
   const [sidebarHidden, setSidebarHidden] = useState(false);
