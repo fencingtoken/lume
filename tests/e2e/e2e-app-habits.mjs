@@ -718,9 +718,9 @@ await suite("shell-chrome", async () => {
       if (text !== ATLAS + "/" + README) throw new Error("clipboard=" + JSON.stringify(text));
       if ((await page.locator('.statusbar__path[data-copied="true"]').count()) !== 1) throw new Error("no copy feedback");
     });
-    // The bar is 22px tall (VS Code sized), so its items are full height.
+    // The bar is 20px tall, so its items are full height.
     const hit = await page.locator(".statusbar__path").boundingBox();
-    if (!hit || hit.height < 20) throw new Error("status bar hit area " + JSON.stringify(hit));
+    if (!hit || hit.height < 18) throw new Error("status bar hit area " + JSON.stringify(hit));
     await appStore(page, "s.setWelcomeOpen(true)");
     await page.locator(".welcome-screen").waitFor();
     await until(async () => {
