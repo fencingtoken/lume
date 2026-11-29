@@ -73,6 +73,7 @@ import {
 } from "./treeRefresh";
 import type { FileOpParent, FileOpTarget } from "../file-ops/useFileOps";
 import { LineIcon } from "@/ui/icon";
+import { OverlayScrollbar } from "@/ui/OverlayScrollbar";
 import { ACTION_ICON } from "@/ui/actionIcons";
 
 const EMPTY_PATHS: string[] = [];
@@ -569,6 +570,7 @@ export function ExplorerTree({
   // rows are placed from their index and motion is derived from index changes.
   const reducedMotion = useReducedMotion();
   const containerRef = useRef<HTMLDivElement>(null);
+  const treeHostRef = useRef<HTMLDivElement>(null);
   const spacerRef = useRef<HTMLDivElement>(null);
   const generation = useRef(0);
   const copiedTimer = useRef<number | null>(null);
@@ -1671,7 +1673,7 @@ export function ExplorerTree({
 
   // The focused row is the tab stop; the tree itself only while none is.
   return (
-    <div className="explorer-tree-host">
+    <div className="explorer-tree-host" ref={treeHostRef}>
       <div
         ref={containerRef}
         className={"explorer-tree" + (keyboardFocus ? " is-keyboard" : "")}
@@ -1719,6 +1721,7 @@ export function ExplorerTree({
           {motion.leaving.map((item) => renderTreeRow(item.row, -1, item.y, true))}
         </div>
       </div>
+      <OverlayScrollbar target={containerRef} host={treeHostRef} />
       {copied ? (
         <div className="explorer-toast" role="status">
           <LineIcon icon={Check} size={12} />

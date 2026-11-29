@@ -19,6 +19,15 @@
   outline: none;
   /* The tree anchors scrolling itself (rows are positioned from data). */
   overflow-anchor: none;
+  /* No reserved scrollbar column: rows and their highlight reach the card's
+     right edge, like the editor's overlay scrollbar. Wheel, trackpad, keys and
+     drag-select all still scroll. */
+  scrollbar-width: none;
+}
+
+.explorer-tree::-webkit-scrollbar {
+  width: 0;
+  height: 0;
 }
 
 [data-tree-scroller] {
@@ -36,7 +45,7 @@
   position: absolute;
   top: 0;
   left: 3px;
-  right: 6px;
+  right: 0;
   margin: 0;
 }
 
@@ -49,7 +58,7 @@
   align-items: center;
   gap: 7px;
   height: var(--tree-row-h);
-  margin: 0 6px 0 3px;
+  margin: 0 0 0 3px;
   padding: 0 8px 0 10px;
   border-radius: var(--radius-sm);
   color: var(--text-2);

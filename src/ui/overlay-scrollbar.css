@@ -1,0 +1,32 @@
+/* Overlay scrollbar: drawn above the content, no column reserved. The host is
+   the scroller's positioned parent. */
+.lm-scrollbar {
+  position: absolute;
+  top: 0;
+  right: 2px;
+  bottom: 0;
+  width: 8px;
+  opacity: 0;
+  transition: opacity var(--motion-fast) var(--motion-ease-standard);
+  pointer-events: none;
+  z-index: 4;
+}
+
+.lm-scrollbar[data-visible="true"] {
+  opacity: 1;
+}
+
+.lm-scrollbar__thumb {
+  width: 8px;
+  border-radius: 999px;
+  background: var(--scrollbar);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+  pointer-events: none;
+  will-change: transform;
+}
+
+.lm-scrollbar__thumb:hover {
+  background: var(--scrollbar-hover);
+  background-clip: padding-box;
+}

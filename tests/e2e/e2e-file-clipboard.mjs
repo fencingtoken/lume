@@ -97,10 +97,22 @@ async function openContextMenu(rel) {
 async function openBackgroundMenu() {
   const box = await tree().boundingBox();
   if (!box) throw new Error("tree is not visible");
-  // clientWidth excludes a classic scrollbar (WebKit draws an 8 px one; a
-  // right-click on it fires no contextmenu), so aim just inside the content.
-  const width = await tree().evaluate((element) => element.clientWidth);
-  await tree().click({ button: "right", position: { x: width - 3, y: 220 } });
+  // Rows span the full width now (the tree has an overlay scrollbar), so the
+  // background menu comes from the empty strip under the last row: scroll to
+  // the end first, then right-click inside that strip.
+  const point = await tree().evaluate((element) => {
+    element.scrollTop = element.scrollHeight;
+    const rect = element.getBoundingClientRect();
+    for (let dy = 4; dy < 24; dy += 2) {
+      const x = 24;
+      const y = rect.height - dy;
+      const hit = document.elementFromPoint(rect.left + x, rect.top + y);
+      if (hit && element.contains(hit) && !hit.closest(".explorer-row")) return { x, y };
+    }
+    return null;
+  });
+  if (!point) throw new Error("tree has no empty strip to right-click");
+  await tree().click({ button: "right", position: point });
   await menu().waitFor();
 }
 
