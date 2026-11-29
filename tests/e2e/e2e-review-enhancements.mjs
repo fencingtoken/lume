@@ -153,25 +153,8 @@ await harness.suite("review-enhancements", async () => {
     await pop.waitFor({ state: "hidden", timeout: 4000 });
   });
 
-  await step("Diff view supports Cmd+F, Image Diff modes, Story Diff stream, and ReviewBar stays compact", async () => {
+  await step("Diff view supports Cmd+F, Image Diff modes and the Story Diff stream", async () => {
     await appStore(page, 's.setSidebarView("git")');
-    const reviewBar = page.locator("[data-review-bar]").first();
-    await reviewBar.waitFor({ state: "visible", timeout: 6000 });
-    // The progress track is a 3px line under the one text row, not a second
-    // row of chrome: the bar stays one control row tall.
-    const layout = await reviewBar.evaluate((element) => {
-      const meter = element.querySelector('[role="progressbar"]');
-      const row = element.querySelector(".git-review-bar__row");
-      return {
-        meters: element.querySelectorAll('[role="progressbar"]').length,
-        meterHeight: meter ? meter.getBoundingClientRect().height : null,
-        extra: element.getBoundingClientRect().height - row.getBoundingClientRect().height,
-      };
-    });
-    assert(layout.meters === 1, "expected one progress track: " + layout.meters);
-    assert(layout.meterHeight !== null && layout.meterHeight <= 4, "progress track too tall: " + layout.meterHeight);
-    assert(layout.extra <= 18, "review bar grew past one row: " + JSON.stringify(layout));
-
     // Open text diff and press Cmd+F
     await page.locator('.git-tree__file[data-rel-path="README.md"]').first().click();
     const diffEditor = page.locator(".diff-surface .cm-editor").first();

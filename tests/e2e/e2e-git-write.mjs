@@ -869,16 +869,10 @@ await step("zh folder discard confirms and applies to descendants", async () => 
 // ---------------------------------------------------------------------------
 
 const anyRow = (rel) => page.locator('.git-tree__file[data-rel-path="' + rel + '"]').first();
-const reviewBar = () => page.locator("[data-review-bar]").first();
-const barNumber = async (name) => Number(await reviewBar().getAttribute(name));
 
-await step("review: the row checkbox marks a file viewed and the bar counts it", async () => {
+await step("review: the row checkbox marks a file viewed", async () => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await open("diff", "ink", "en");
-  await waitVisible(reviewBar());
-  const clear = reviewBar().locator('[data-action="review-clear"]');
-  if ((await clear.count()) > 0) await clear.click();
-  await until(async () => assert((await barNumber("data-viewed")) === 0, "viewed count did not reset"));
   const row = anyRow("README.md");
   await row.hover();
   // 24 x 24 hit area around the 16px checkbox (its ::before): clicks 3px
@@ -898,18 +892,7 @@ await step("review: the row checkbox marks a file viewed and the bar counts it",
   await row.locator('[data-action="toggle-viewed"]').click();
   await until(async () => {
     assert((await row.getAttribute("data-viewed")) === "true", "README.md row is not marked viewed");
-    assert((await barNumber("data-viewed")) === 1, "bar did not count the viewed file");
   });
-  const text = (await reviewBar().innerText()).replace(/\s+/g, " ");
-  assert(/Viewed 1\/\d+/.test(text), "bar text: " + text);
-  // A named "Continue review" action (next unviewed file) and a progress track.
-  const next = reviewBar().locator('[data-action="review-next"]');
-  assert((await next.innerText()).trim() === "Continue review", "continue button text: " + (await next.innerText()));
-  assert((await next.getAttribute("title")).includes("⌥]"), "continue tooltip lacks the shortcut");
-  assert((await next.getAttribute("aria-label")).startsWith("Continue review"), "continue label must start with its text");
-  const meter = reviewBar().locator('[role="progressbar"]');
-  assert((await meter.getAttribute("aria-valuenow")) === "1", "progress value");
-  assert((await meter.getAttribute("aria-valuemax")) === String(await barNumber("data-total")), "progress max");
 });
 
 await step("review: Mark viewed, open next walks to the next unviewed diff", async () => {
@@ -922,7 +905,6 @@ await step("review: Mark viewed, open next walks to the next unviewed diff", asy
   await button.click();
   await until(async () => {
     assert((await anyRow("src/app/session.ts").getAttribute("data-viewed")) === "true", "session.ts not marked");
-    assert((await barNumber("data-viewed")) === 2, "viewed count is not 2");
     const name = (await page.locator(".diff-head__name").first().innerText()).trim();
     assert(name !== "session.ts", "the next diff did not open");
   });
@@ -938,15 +920,13 @@ await step("review: a viewed file edited again turns into changed since viewed",
   await until(async () => {
     assert((await row.getAttribute("data-review-stale")) === "true", "README.md is not flagged as changed");
     assert((await row.getAttribute("data-viewed")) === null, "README.md is still viewed");
-    assert((await barNumber("data-viewed")) === 1, "viewed count did not drop");
   }, { timeout: 8000 });
-  await reviewBar().locator("[data-review-stale-count]").waitFor({ timeout: 4000 });
 });
 
 await step("review: viewed marks survive a reload", async () => {
   await persisted(page);
   await reloadApp(page);
-  await waitVisible(reviewBar());
+  await waitVisible(anyRow("src/app/session.ts"));
   await until(async () => {
     assert((await anyRow("src/app/session.ts").getAttribute("data-viewed")) === "true", "mark lost on reload");
   }, { timeout: 8000 });
@@ -960,7 +940,6 @@ await step("review: Option-] past the last unviewed file finishes and focuses th
       for (const entry of entries) await useAppStore.getState().markReviewed(rootId, entry.relPath);
     }
   }, storeImport);
-  await until(async () => assert((await reviewBar().getAttribute("data-done")) === "true", "bar is not done"));
   await anyRow("README.md").click();
   await page.locator(".diff-root").first().waitFor({ timeout: 6000 });
   await page.locator(".git-panel").click({ position: { x: 4, y: 4 } });
@@ -971,10 +950,11 @@ await step("review: Option-] past the last unviewed file finishes and focuses th
   }, { timeout: 6000 });
 });
 
-await step("review: Clear viewed resets the count", async () => {
-  await reviewBar().locator('[data-action="review-clear"]').click();
+await step("review: Clear viewed marks from the palette", async () => {
+  await page.keyboard.press("Meta+k");
+  await page.locator(".palette input").first().fill("clear viewed");
+  await page.keyboard.press("Enter");
   await until(async () => {
-    assert((await barNumber("data-viewed")) === 0, "clear did not reset");
     assert((await page.locator('.git-tree__file[data-viewed="true"]').count()) === 0, "rows still viewed");
   });
   await page.setViewportSize({ width: 980, height: 620 });

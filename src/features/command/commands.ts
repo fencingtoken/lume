@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ArrowRight,
   Columns2,
+  Eraser,
   FileSearch,
   Search,
   Files,
@@ -298,6 +299,17 @@ export const COMMANDS: CommandDef[] = [
     shortcut: "mod+alt+a",
     keywords: "git blame annotate author history line 标注 作者 注解",
     run: () => store().toggleBlame(),
+  },
+  {
+    id: "review-clear",
+    group: "view",
+    titleKey: "cmd.clearReviewMarks",
+    icon: Eraser,
+    keywords: "git review viewed clear reset marks 已看 清除 审阅",
+    run: () => {
+      const state = store();
+      for (const root of Object.keys(state.reviewMarks)) state.clearReviewed(root);
+    },
   },
   {
     id: "git-blame-open-commit",

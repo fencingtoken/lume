@@ -51,7 +51,6 @@ import { useChangesView } from "./changesView";
 import { cachedGitTree } from "./gitTreeReuse";
 import { CommitRefs } from "./CommitRefs";
 import { CommitComposer, type CommitRootOption } from "./CommitComposer";
-import { ReviewBar } from "./reviewBar";
 import { DiscardDialog, type DiscardRequest } from "./DiscardDialog";
 import type { GitTreeFile } from "./gitTree";
 import "./git.css";
@@ -859,7 +858,6 @@ export function GitPanel() {
     const groups = groupStatuses(statuses);
     return (
       <>
-        <ReviewBar rootPath={rootPath} statuses={statuses} onWriteCommit={focusCommitBox} />
         {renderSection("staged", groups.staged, rootPath)}
         {renderSection("changes", groups.changed, rootPath)}
         {renderSection("untracked", groups.untracked, rootPath)}

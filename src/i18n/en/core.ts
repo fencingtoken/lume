@@ -183,6 +183,7 @@ export const en = {
   "cmd.openFolder": "Open folder…",
   "cmd.openSettings": "Open settings",
   "cmd.shortcuts": "Keyboard shortcuts",
+  "cmd.clearReviewMarks": "Clear viewed marks",
   "cmd.toggleSidebar": "Toggle sidebar",
   "cmd.toggleOutline": "Toggle outline",
   "cmd.files": "Show files",

@@ -183,6 +183,7 @@ export const zh: Record<keyof typeof en, string> = {
   "cmd.openFolder": "打开文件夹…",
   "cmd.openSettings": "打开设置",
   "cmd.shortcuts": "键盘快捷键",
+  "cmd.clearReviewMarks": "清除已看标记",
   "cmd.toggleSidebar": "切换侧边栏",
   "cmd.toggleOutline": "切换文档大纲",
   "cmd.files": "显示文件",
