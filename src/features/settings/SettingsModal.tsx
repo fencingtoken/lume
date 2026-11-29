@@ -922,7 +922,11 @@ export const SettingsModal = memo(function SettingsModal() {
   const visibleIds = matchingSections.map((section) => section.id).join(",");
   const hasQuery = tokens.length > 0;
 
+  // Clicking a section wins over the scroll spy until the user scrolls again:
+  // short sections at the bottom (privacy → about) would otherwise steal it.
+  const pinnedRef = useRef<SectionId | null>(null);
   const goToSection = (id: SectionId) => {
+    pinnedRef.current = id;
     setActive(id);
     const container = scrollNode;
     const node = container?.querySelector<HTMLElement>('[data-settings-section="' + id + '"]');
@@ -994,15 +998,25 @@ export const SettingsModal = memo(function SettingsModal() {
           }
         }
       }
+      if (pinnedRef.current !== null) return;
       setActive((previous) => (previous === next ? previous : next));
     };
     const onScroll = () => {
       if (frame === 0) frame = window.requestAnimationFrame(update);
     };
+    const releasePin = () => {
+      pinnedRef.current = null;
+    };
     container.addEventListener("scroll", onScroll, { passive: true });
+    container.addEventListener("wheel", releasePin, { passive: true });
+    container.addEventListener("touchstart", releasePin, { passive: true });
+    container.addEventListener("keydown", releasePin);
     update();
     return () => {
       container.removeEventListener("scroll", onScroll);
+      container.removeEventListener("wheel", releasePin);
+      container.removeEventListener("touchstart", releasePin);
+      container.removeEventListener("keydown", releasePin);
       if (frame !== 0) window.cancelAnimationFrame(frame);
     };
   }, [open, visibleIds, scrollNode]);
