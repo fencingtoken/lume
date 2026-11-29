@@ -166,7 +166,8 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  height: 24px;
+  /* Full-height items: the bar itself is 22px, VS Code status-bar sized. */
+  height: var(--statusbar-h);
   padding: 0 6px;
   color: var(--text-2);
   white-space: nowrap;
@@ -177,7 +178,7 @@
 .statusbar__item::before {
   content: "";
   position: absolute;
-  inset: 3px 0;
+  inset: 2px 0;
   z-index: -1;
   border-radius: 4px;
   background: transparent;

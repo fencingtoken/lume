@@ -300,7 +300,7 @@ async function expectSize(expected) {
 }
 
 await step("Standard is the default and sets no attribute", async () => {
-  await expectSize({ attr: null, fs13: "13px", fs11: "11px", treeRowH: "30px", row: 30, statusbar: 26, tab: 28, cached: null });
+  await expectSize({ attr: null, fs13: "13px", fs11: "11px", treeRowH: "30px", row: 30, statusbar: 22, tab: 28, cached: null });
 });
 
 await step("Large rescales tokens and fixed rows; the tree keeps its scroll anchor", async () => {
@@ -308,7 +308,7 @@ await step("Large rescales tokens and fixed rows; the tree keeps its scroll anch
   await until(async () => assert((await topRow())?.top <= 0, "tree did not scroll"));
   const before = await topRow();
   await choose("Large");
-  await expectSize({ attr: "large", fs13: "14px", fs11: "12px", treeRowH: "32px", row: 32, statusbar: 28, tab: 30, cached: "large" });
+  await expectSize({ attr: "large", fs13: "14px", fs11: "12px", treeRowH: "32px", row: 32, statusbar: 24, tab: 30, cached: "large" });
   const after = await until(async () => {
     const value = await topRow();
     assert(value?.rel === before.rel, "top row moved: " + JSON.stringify(before) + " -> " + JSON.stringify(value));
@@ -319,7 +319,7 @@ await step("Large rescales tokens and fixed rows; the tree keeps its scroll anch
 
 await step("Small rescales down and single-line rows do not clip", async () => {
   await choose("Small");
-  await expectSize({ attr: "small", fs13: "12px", fs11: "10px", treeRowH: "28px", row: 28, statusbar: 24, tab: 26, cached: "small" });
+  await expectSize({ attr: "small", fs13: "12px", fs11: "10px", treeRowH: "28px", row: 28, statusbar: 20, tab: 26, cached: "small" });
   const clipped = await page.evaluate(() =>
     Array.from(document.querySelectorAll(".explorer-tree [data-rel], .tabbar__tab, .statusbar"))
       .filter((el) => el.scrollHeight > el.clientHeight + 1)
@@ -339,7 +339,7 @@ await step("the size persists and applies before the first render", async () => 
 
 await step("back to Standard removes the attribute and the cache", async () => {
   await choose("Standard");
-  await expectSize({ attr: null, fs13: "13px", treeRowH: "30px", row: 30, statusbar: 26, tab: 28, cached: null });
+  await expectSize({ attr: null, fs13: "13px", treeRowH: "30px", row: 30, statusbar: 22, tab: 28, cached: null });
 });
 
 await context.close();
