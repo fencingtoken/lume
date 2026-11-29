@@ -228,15 +228,15 @@ const browser = await getBrowser();
     report.viewport[name] = metrics;
     if (shotsEnabled) await page.screenshot({ path: outDir + "/" + name + ".png" });
     // Type scale and shell metrics from tokens.css: --tree-row-h 30px, --fs-13
-    // row labels, --fs-11 header, --rail-w 54px with 40px buttons.
+    // row labels, --fs-11 header, --rail-w 44px with 32px buttons.
     check(
       name + ": tree rows 30px / 13px / 18px icons",
       metrics.rowHeight === 30 && metrics.rowFont === "13px" && metrics.iconSize === 18 && metrics.iconComputed === "18px",
       JSON.stringify(metrics),
     );
     check(
-      name + ": rail 54px / 20px glyph / 40px hit / 11px header",
-      metrics.railWidth === 54 && metrics.railGlyph === 20 && metrics.railButton === 40 && metrics.headerFont === "11px",
+      name + ": rail 44px / 20px glyph / 32px hit / 11px header",
+      metrics.railWidth === 44 && metrics.railGlyph === 20 && metrics.railButton === 32 && metrics.headerFont === "11px",
       "rail=" + metrics.railWidth + " button=" + metrics.railButton + " header=" + metrics.headerFont,
     );
     check(name + ": shell does not scroll sideways", metrics.scrollLeft === 0 && metrics.titlebarX === 0, "scrollLeft=" + metrics.scrollLeft);

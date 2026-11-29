@@ -21,7 +21,7 @@
   flex: 1 1 auto;
   min-height: 0;
   position: relative;
-  padding: 0 var(--shell-gutter) var(--shell-gutter) 0;
+  padding: 0 var(--shell-gutter) 0 0;
 }
 
 .activity-rail {
@@ -66,9 +66,9 @@
 }
 
 .activity-rail__item .lm-icon-btn {
-  width: 40px;
-  height: 40px;
-  border-radius: 12px;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
 }
 
 .activity-rail__item .lm-icon-btn.is-active {
@@ -83,12 +83,15 @@
   opacity: 0.4;
 }
 
+/* Unread-style marker in the button's top-right corner. The 20px glyph is
+   centred in the 32px button, so the corner is empty and the shell-coloured
+   ring keeps the dot from touching it. */
 .activity-rail__dot {
   position: absolute;
-  top: 7px;
-  right: 7px;
-  width: 5px;
-  height: 5px;
+  top: 0;
+  right: 0;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
   background: var(--accent);
   box-shadow: 0 0 0 2px var(--shell-bg);

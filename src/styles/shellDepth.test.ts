@@ -335,7 +335,11 @@ for (const theme of THEMES) {
       assert.doesNotMatch(body, /border-(top|bottom|right):/, name + " should not draw a seam");
       assert.match(body, /background:\s*transparent/, name + " should sit on the shell");
     }
-    assert.match(SHELL.layout, /\.app-body\s*\{[^}]*padding:\s*0 var\(--shell-gutter\) var\(--shell-gutter\) 0/);
+    // The bottom edge is the status bar, not another card: no gutter below the
+    // cards (or below the terminal drawer), so the status bar's 18px strip is
+    // the whole distance between the last card and the window edge.
+    assert.match(SHELL.layout, /\.app-body\s*\{[^}]*padding:\s*0 var\(--shell-gutter\) 0 0/);
+    assert.match(SHELL.statusbar, /\.app-terminal\s*\{[^}]*padding:\s*0 var\(--shell-gutter\) 0 0/);
     for (const [name, pattern] of [
       ["sidebar", /\.app-sidebar\s*\{[^}]*border:\s*1px solid var\(--shell-divider\)[^}]*border-radius:\s*var\(--card-radius\)/],
       ["main", /\.app-main\s*\{[^}]*border:\s*1px solid var\(--shell-divider\)[^}]*border-radius:\s*var\(--card-radius\)/],
