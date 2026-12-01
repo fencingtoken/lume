@@ -732,7 +732,10 @@ await step("audio stays usable at 980x620 without overflow, transport in view", 
     // reports ready; wait until the compact flag matches the measured width.
     await smallPage.waitForFunction(() => {
       const root = document.querySelector(".media-audio");
-      return Boolean(root) && (root.getAttribute("data-compact") === "true") === (root.clientWidth < 620);
+      if (!root) return false;
+      // Same rule as AudioPlayer: the padding box minus the regular padding.
+      const width = root.clientWidth - 2 * Math.min(32, Math.max(16, window.innerWidth * 0.024));
+      return (root.getAttribute("data-compact") === "true") === (width < 620);
     }, null, { timeout: 3000 });
     const layout = await smallPage.evaluate(() => {
       const rect = (selector) => document.querySelector(selector)?.getBoundingClientRect();

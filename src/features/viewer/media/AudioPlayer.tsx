@@ -49,7 +49,7 @@ export function AudioPlayer({ src, name, path, tags, durationSeconds, metadataRe
   }, []);
 
   // The stage can be narrow in a wide window (split view, both sidebars open),
-  // so the arrangement follows the pane, not a media query: compact below 560px,
+  // so the arrangement follows the pane, not a media query: compact below 620px,
   // a centred column when the pane is taller than wide enough for a row.
   const rootRef = useRef<HTMLDivElement | null>(null);
   const [compact, setCompact] = useState(false);
@@ -58,17 +58,20 @@ export function AudioPlayer({ src, name, path, tags, durationSeconds, metadataRe
     const root = rootRef.current;
     if (!root) return;
     // Measure before the first paint so a narrow pane never flashes the wide
-    // layout for a frame.
-    const apply = (width = root.clientWidth, height = root.clientHeight) => {
+    // layout for a frame. Compact mode has its own, smaller padding, so the
+    // content box would flip the mode back (and forth): decide on the padding
+    // box minus the regular padding (media.css: clamp(16px, 2.4vw, 32px)),
+    // which does not depend on the mode.
+    const apply = () => {
+      const pad = 2 * Math.min(32, Math.max(16, window.innerWidth * 0.024));
+      const width = root.clientWidth - pad;
+      const height = root.clientHeight - pad;
       setCompact(width < 620);
       setLayout(width >= 920 || (width >= 720 && height < 600) ? "row" : "stack");
     };
     apply();
     if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver((entries) => {
-      const box = entries[0]?.contentRect;
-      apply(box?.width, box?.height);
-    });
+    const observer = new ResizeObserver(() => apply());
     observer.observe(root);
     return () => observer.disconnect();
   }, []);

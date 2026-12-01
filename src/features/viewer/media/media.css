@@ -604,6 +604,7 @@
   height: 100%;
   min-width: 0;
   min-height: 0;
+  /* AudioPlayer mirrors this padding when it picks the layout. */
   padding: clamp(16px, 2.4vw, 32px);
   outline: none;
   container-type: size;
