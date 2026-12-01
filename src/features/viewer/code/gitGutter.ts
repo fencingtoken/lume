@@ -1,6 +1,7 @@
 import { RangeSet, StateEffect, StateField, type EditorState, type Extension, type Range, type Text } from "@codemirror/state";
 import { EditorView, GutterMarker, gutter } from "@codemirror/view";
 import type { LineHunk } from "./changeDiff";
+import { runClasses, runEdges } from "./gutterRuns";
 import "./gitGutter.css";
 
 export type GitGutterKind = "added" | "modified" | "deleted";
@@ -18,20 +19,30 @@ export interface GitGutterPayload {
 export const setGitGutterHunks = StateEffect.define<GitGutterPayload>();
 
 class GitLineMarker extends GutterMarker {
-  constructor(readonly kind: GitGutterKind) {
+  constructor(
+    readonly kind: GitGutterKind,
+    readonly up: boolean,
+    readonly down: boolean,
+  ) {
     super();
-    this.elementClass = "cm-git-mark cm-git-mark--" + kind;
+    this.elementClass = "cm-git-mark cm-git-mark--" + kind + runClasses(up, down);
   }
   eq(other: GutterMarker): boolean {
-    return other instanceof GitLineMarker && other.kind === this.kind;
+    return other instanceof GitLineMarker && other.kind === this.kind && other.up === this.up && other.down === this.down;
   }
 }
 
-const MARKERS: Record<GitGutterKind, GitLineMarker> = {
-  added: new GitLineMarker("added"),
-  modified: new GitLineMarker("modified"),
-  deleted: new GitLineMarker("deleted"),
-};
+/** One shared marker per kind and run position. */
+const MARKERS = new Map<string, GitLineMarker>();
+function markerFor(kind: GitGutterKind, up: boolean, down: boolean): GitLineMarker {
+  const key = kind + (up ? "^" : "") + (down ? "v" : "");
+  let marker = MARKERS.get(key);
+  if (!marker) {
+    marker = new GitLineMarker(kind, up, down);
+    MARKERS.set(key, marker);
+  }
+  return marker;
+}
 
 interface GitGutterState {
   markers: RangeSet<GutterMarker>;
@@ -79,8 +90,12 @@ function buildMarkerSet(state: EditorState, hunks: readonly GitGutterHunk[]): Ra
   }
   const ranges: Range<GutterMarker>[] = [];
   const sorted = Array.from(byLine.entries()).sort((a, b) => a[0] - b[0]);
+  // Consecutive lines of one kind draw one bar (the deleted marker is a
+  // wedge, not a bar).
+  const edges = runEdges(byLine, (kind) => kind !== "deleted");
   for (const [lineNo, kind] of sorted) {
-    ranges.push(MARKERS[kind].range(state.doc.line(lineNo).from));
+    const edge = edges.get(lineNo)!;
+    ranges.push(markerFor(kind, edge.up, edge.down).range(state.doc.line(lineNo).from));
   }
   return RangeSet.of(ranges, true);
 }

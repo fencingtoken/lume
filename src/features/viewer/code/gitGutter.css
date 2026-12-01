@@ -22,6 +22,17 @@
   width: 3px;
 }
 
+/* A run of changed lines is one bar: no rounded ends where lines join. */
+.cm-git-mark.is-join-up::before {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
+.cm-git-mark.is-join-down::before {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
 .cm-git-mark--added::before {
   background: var(--git-added);
 }

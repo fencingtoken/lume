@@ -55,6 +55,17 @@
   opacity: 0.75;
 }
 
+/* A run of changed lines is one bar: no rounded ends where lines join. */
+.cm-change-mark.is-join-up::before {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
+.cm-change-mark.is-join-down::before {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
 .cm-change-mark--deleted::before {
   top: -3px;
   bottom: auto;

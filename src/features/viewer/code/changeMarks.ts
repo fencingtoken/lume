@@ -12,6 +12,7 @@ import {
 } from "@codemirror/view";
 import { MOTION, prefersReducedMotion, waitForAnimations } from "@/lib/motion";
 import type { LineHunk } from "./changeDiff";
+import { runClasses, runEdges } from "./gutterRuns";
 import "./changeMarks.css";
 
 /**
@@ -46,20 +47,30 @@ export const clearChangeWash = StateEffect.define<number>();
 export const clearChangeMarks = StateEffect.define<null>();
 
 class ChangeGutterMarker extends GutterMarker {
-  constructor(readonly kind: ChangeKind) {
+  constructor(
+    readonly kind: ChangeKind,
+    readonly up: boolean,
+    readonly down: boolean,
+  ) {
     super();
-    this.elementClass = "cm-change-mark cm-change-mark--" + kind;
+    this.elementClass = "cm-change-mark cm-change-mark--" + kind + runClasses(up, down);
   }
   eq(other: GutterMarker): boolean {
-    return other instanceof ChangeGutterMarker && other.kind === this.kind;
+    return other instanceof ChangeGutterMarker && other.kind === this.kind && other.up === this.up && other.down === this.down;
   }
 }
 
-const MARKERS: Record<ChangeKind, ChangeGutterMarker> = {
-  added: new ChangeGutterMarker("added"),
-  modified: new ChangeGutterMarker("modified"),
-  deleted: new ChangeGutterMarker("deleted"),
-};
+/** One shared marker per kind and run position. */
+const MARKERS = new Map<string, ChangeGutterMarker>();
+function markerFor(kind: ChangeKind, up: boolean, down: boolean): ChangeGutterMarker {
+  const key = kind + (up ? "^" : "") + (down ? "v" : "");
+  let marker = MARKERS.get(key);
+  if (!marker) {
+    marker = new ChangeGutterMarker(kind, up, down);
+    MARKERS.set(key, marker);
+  }
+  return marker;
+}
 
 const EMPTY: ChangeMarksValue = { gutter: RangeSet.empty, ranges: [], wash: [], washId: 0 };
 
@@ -83,11 +94,18 @@ function rangesFor(state: EditorState, hunks: LineHunk[]): ChangeRange[] {
 }
 
 function gutterFor(state: EditorState, ranges: ChangeRange[]): RangeSet<GutterMarker> {
-  const marks: Range<GutterMarker>[] = [];
+  const byLine = new Map<number, ChangeKind>();
   for (const range of ranges) {
     const first = state.doc.lineAt(range.from).number;
     const last = state.doc.lineAt(range.to).number;
-    for (let n = first; n <= last; n += 1) marks.push(MARKERS[range.kind].range(state.doc.line(n).from));
+    for (let n = first; n <= last; n += 1) byLine.set(n, range.kind);
+  }
+  // Consecutive lines of one kind draw one bar (deleted is a wedge).
+  const edges = runEdges(byLine, (kind) => kind !== "deleted");
+  const marks: Range<GutterMarker>[] = [];
+  for (const [n, kind] of [...byLine].sort((a, b) => a[0] - b[0])) {
+    const edge = edges.get(n)!;
+    marks.push(markerFor(kind, edge.up, edge.down).range(state.doc.line(n).from));
   }
   return RangeSet.of(marks, true);
 }
