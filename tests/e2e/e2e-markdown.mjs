@@ -1049,4 +1049,140 @@ console.log(results.length - failed.length + "/" + results.length + " passed");
 if (failed.length || errors.length) harness.markFailed();
 });
 
+// ---------------------------------------------------------------------------
+// Table layout: a wrapping table is re-laid out for its shortest height
+// (src/features/viewer/markdown/tableFitDom.ts) instead of the browser heuristic,
+// and the fit is repeated when the pane changes width.
+// ---------------------------------------------------------------------------
+await harness.suite("md-table-fit", async () => {
+const { appStore, baseUrl: base, getBrowser, gotoApp, quiet, until } = harness;
+const TABLE_DOC = "/Users/demo/atlas/README.md";
+const TABLE = [
+  "# 记忆分层",
+  "",
+  "| 层 | 内容 | 可变性 | 谁能重建 |",
+  "| --- | --- | --- | --- |",
+  "| 内容层 | Episode 原文、工具原始输出、时间与上下文快照 | 只追加，不可变 | 不能重建，只能备份 |",
+  "| 索引层 | 每条记忆的槽位集（Engram）、向量、全文倒排 | 可覆盖，可换代 | 能从内容层完整重建 |",
+  "| 关联层 | 链接权重 W（原子粒度）、Link 与 Distinction（对象粒度） | 持续更新、可衰减 | W 可重建；Link 带学习结果，只能部分重建 |",
+  "| 知识层 | Claim、Concept、Procedure、Page | 追加版本、关闭有效期，不覆盖 | 可从内容层重算，但用户确认过的不可重建 |",
+  "",
+].join("\n");
+const results = [];
+const errors = [];
+
+async function step(name, fn) {
+  try {
+    await fn();
+    results.push({ name, ok: true });
+    console.log("PASS " + name);
+  } catch (error) {
+    results.push({ name, ok: false, error: String(error).split("\n")[0] });
+    console.log("FAIL " + name + " :: " + String(error).split("\n")[0]);
+  }
+}
+
+function assert(condition, message) {
+  if (!condition) throw new Error(message);
+}
+
+const browser = await getBrowser();
+const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+const page = await context.newPage();
+page.on("pageerror", (error) => errors.push(String(error)));
+
+// The mock filesystem only serves what it ships; saved edits replace the text.
+await page.addInitScript(
+  ([path, content]) => {
+    sessionStorage.setItem("lume.mock.edits.v1", JSON.stringify({ [path]: { content, mtime: Date.now() } }));
+  },
+  [TABLE_DOC, TABLE],
+);
+await gotoApp(page, base + "/?scene=docs&theme=paper&lang=zh");
+await quiet(page);
+await appStore(page, "s.updateSettings({ docTableWrap: true }); return s.openFile(a)", TABLE_DOC);
+await page.locator(".md-content .md-table").first().waitFor({ timeout: 15000 });
+
+const measure = () =>
+  page.evaluate(() => {
+    const table = document.querySelector(".md-content .md-table");
+    const wrap = table.parentElement;
+    return {
+      layout: table.style.tableLayout,
+      cols: [...table.querySelectorAll("colgroup col")].map((col) => Math.round(parseFloat(col.style.width))),
+      width: Math.round(table.getBoundingClientRect().width),
+      available: Math.round(wrap.clientWidth),
+      height: Math.round(table.getBoundingClientRect().height),
+      overflow: [...table.querySelectorAll("th, td")].filter((cell) => cell.scrollWidth > cell.clientWidth + 1).length,
+    };
+  });
+
+/** Height the browser picks on its own: drop the fit, measure, fit again. */
+const autoHeight = () =>
+  page.evaluate(async () => {
+    const content = document.querySelector(".md-content");
+    const table = content.querySelector(".md-table");
+    table.querySelector("colgroup")?.remove();
+    table.style.tableLayout = "";
+    table.style.width = "";
+    const height = Math.round(table.getBoundingClientRect().height);
+    const { fitTables } = await window.__lumeE2e.module("tableFit");
+    fitTables(content);
+    return height;
+  });
+
+await step("a wrapping table is re-laid out shorter than the browser heuristic", async () => {
+  // The planned columns may sum to a little less than the table: a shorter
+  // document can drop the page scrollbar and widen the pane, and the table
+  // (width: 100%) spreads the extra. They must never sum to more.
+  const fitted = await until(async () => {
+    const now = await measure();
+    assert(now.layout === "fixed", "table was not fixed-layout: " + JSON.stringify(now));
+    assert(now.cols.length === 4, "expected four column widths: " + JSON.stringify(now.cols));
+    const sum = now.cols.reduce((a, b) => a + b, 0);
+    assert(sum <= now.width + 1 && sum >= now.width - 16, "columns do not fit the table: " + JSON.stringify(now));
+    assert(now.width <= now.available + 1, "table wider than its wrap: " + JSON.stringify(now));
+    return now;
+  }, { timeout: 6000 });
+  assert(fitted.overflow === 0, "a cell overflows its column: " + JSON.stringify(fitted));
+  const auto = await autoHeight();
+  assert(fitted.height < auto, "fitted " + fitted.height + " is not shorter than auto " + auto);
+});
+
+await step("the table follows the pane when it changes width", async () => {
+  const before = await measure();
+  await page.setViewportSize({ width: 980, height: 800 });
+  const after = await until(async () => {
+    const now = await measure();
+    assert(now.width !== before.width, "table width did not follow the pane");
+    assert(now.width <= now.available + 1, "table still wider than its pane: " + JSON.stringify(now));
+    return now;
+  }, { timeout: 8000 });
+  assert(after.overflow === 0, "a cell overflows after the resize: " + JSON.stringify(after));
+  // Either a fresh fit for the new width, or the browser layout when the pane
+  // is too narrow for the fit to be any better.
+  if (after.cols.length > 0) {
+    const sum = after.cols.reduce((a, b) => a + b, 0);
+    assert(sum <= after.width + 1 && sum >= after.width - 16, "re-fitted columns do not fit the table: " + JSON.stringify(after));
+  }
+});
+
+await step("turning wrapping off restores the browser layout", async () => {
+  await appStore(page, "s.updateSettings({ docTableWrap: false })");
+  await until(async () => {
+    const state = await page.evaluate(() => {
+      const table = document.querySelector(".md-content .md-table");
+      return { layout: table.style.tableLayout, group: table.querySelector("colgroup") !== null };
+    });
+    assert(state.layout === "" && !state.group, "fit survived the wrap toggle: " + JSON.stringify(state));
+  }, { timeout: 6000 });
+});
+
+await browser.close();
+const failedHere = results.filter((result) => !result.ok);
+if (errors.length) console.log("page errors:\n  " + errors.join("\n  "));
+console.log(results.length - failedHere.length + "/" + results.length + " passed");
+if (failedHere.length || errors.length) harness.markFailed();
+});
+
 harness.finish();

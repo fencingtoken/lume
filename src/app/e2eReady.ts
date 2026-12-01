@@ -17,6 +17,7 @@ const moduleLoaders = {
   ipc: () => import("@/lib/ipc"),
   mock: () => import("@/mock"),
   markdown: () => import("@/features/viewer/markdown/markdown"),
+  tableFit: () => import("@/features/viewer/markdown/tableFitDom"),
   sanitize: () => import("@/features/viewer/markdown/sanitize"),
   devHarness: () => import("@/features/viewer/markdown/live/devHarness"),
   nativeDrop: () => import("@/features/explorer/nativeDrop"),
