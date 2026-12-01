@@ -28,6 +28,8 @@ const FORWARD_KEYS = isMac ? "⌃⇧-" : "Alt+→";
 
 /** macOS keeps its native traffic lights; Windows draws the buttons here. */
 const SHOW_WINDOW_CONTROLS = !isMac;
+/** Presses closer together than this make a double-click. */
+const DOUBLE_CLICK_MS = 500;
 
 export const TitleBar = memo(function TitleBar() {
   const t = useT();
@@ -71,16 +73,27 @@ export const TitleBar = memo(function TitleBar() {
     };
   }, []);
 
+  // Element, not HTMLElement: a click on a button's icon lands on its <svg>
+  // (an SVGElement), which then looked like empty title bar, so a quick
+  // double-click on the outline toggle zoomed the window.
   const isInteractive = (target: EventTarget | null): boolean =>
-    target instanceof HTMLElement &&
+    target instanceof Element &&
     Boolean(target.closest('button, a, input, textarea, select, [role="button"], [data-no-drag]'));
+  // After a press on a control, the next press is not a title bar double-click
+  // even when it lands beside the control (a fast second click on a toggle, a
+  // button that moved): only two presses on empty title bar count.
+  const lastControlPressRef = useRef(0);
 
   // Start the native drag only after the pointer actually moves. Calling
   // startDragging on mousedown used to swallow the titlebar double-click that
   // macOS uses for Zoom/Minimize. Windows uses Tauri's data-tauri-drag-region
   // instead (drag plus double-click maximize, injected by Tauri).
   const beginWindowDrag = (event: ReactMouseEvent<HTMLElement>) => {
-    if (!isMac || !isTauri || event.button !== 0 || isInteractive(event.target)) return;
+    if (isInteractive(event.target)) {
+      lastControlPressRef.current = Date.now();
+      return;
+    }
+    if (!isMac || !isTauri || event.button !== 0) return;
     if (event.detail >= 2) {
       handleTitleBarDoubleClick(event);
       return;
@@ -112,10 +125,11 @@ export const TitleBar = memo(function TitleBar() {
 
   const handleTitleBarDoubleClick = (event: ReactMouseEvent<HTMLElement>) => {
     if (!isMac || !isTauri || isInteractive(event.target)) return;
-    event.preventDefault();
     const now = Date.now();
+    if (now - lastControlPressRef.current < DOUBLE_CLICK_MS) return;
+    event.preventDefault();
     // mousedown detail=2 and dblclick can both arrive; run the action once.
-    if (now - lastDoubleClickRef.current < 500) return;
+    if (now - lastDoubleClickRef.current < DOUBLE_CLICK_MS) return;
     lastDoubleClickRef.current = now;
     void import("@tauri-apps/api/core")
       .then(({ invoke }) => invoke("macos_titlebar_double_click"))
