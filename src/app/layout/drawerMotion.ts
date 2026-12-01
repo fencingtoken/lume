@@ -6,13 +6,17 @@ import { EASE, EXIT_FALLBACK_SLACK, MOTION } from "@/lib/motion";
  * Drawer motion for the terminal (bottom) and the outline (right edge), see
  * docs/MOTION.md. Transform only; no per-frame layout or paint of the frame.
  *
- * Layout changes once per toggle and never waits for the visual:
- * - open: the drawer takes its final size at once (xterm/outline fit once), but
- *   a negative margin lets it overlay the viewer while it slides in from the
- *   edge it belongs to; when the slide lands the margin goes and the viewer
- *   shrinks under the now-opaque drawer (one layout, hidden).
- * - close: the viewer takes the space back at once (one layout, under the
- *   drawer), and the drawer slides out over it.
+ * Layout changes once per toggle and never per frame. Where that one layout
+ * happens depends on the drawer's surface (`placement`):
+ * - "overlay" (an opaque drawer, the terminal): on open the drawer takes its
+ *   final size at once but a negative margin lets it overlay the viewer while
+ *   it slides in; when it lands the margin goes and the viewer shrinks under
+ *   it, hidden. On close the viewer takes the space back at once, under the
+ *   drawer, which slides out over it.
+ * - "inset" (a translucent drawer, the outline): it must never cover the
+ *   viewer, whose text would show through. On open the viewer shrinks at once
+ *   and the drawer slides into the space it left; on close the drawer slides
+ *   out of its space and the viewer takes it back when it is gone.
  * The drawer is a fixed-size frame (overflow: hidden, never moves) holding a
  * layer that translates; the frame clips it at the edge, so the drawer reads
  * as coming out from behind the status bar / window edge, and each frame is a
@@ -21,6 +25,14 @@ import { EASE, EXIT_FALLBACK_SLACK, MOTION } from "@/lib/motion";
  * animation's `finish` with a timeout fallback; reduced motion is instant.
  */
 export type DrawerAxis = "y" | "x";
+/** How the drawer meets the viewer while it moves; see the header comment. */
+export type DrawerPlacement = "overlay" | "inset";
+
+export interface DrawerMotionOptions {
+  placement: DrawerPlacement;
+  /** Slide in when the hook mounts already open (the terminal mounts on first open). */
+  animateOnMount?: boolean;
+}
 
 // Enter at --motion-base on the emphasized curve; exit faster at --motion-fast.
 const ENTER_MS = MOTION.base;
@@ -48,8 +60,7 @@ export function useDrawerMotion(
   layerRef: RefObject<HTMLElement | null>,
   open: boolean,
   axis: DrawerAxis,
-  /** Slide in when the hook mounts already open (the terminal mounts on first open). */
-  animateOnMount = false,
+  { placement, animateOnMount = false }: DrawerMotionOptions,
 ): boolean {
   const reducedNow = useReducedMotion();
   const reducedRef = useRef(reducedNow);
@@ -94,12 +105,15 @@ export function useDrawerMotion(
     }
     const from = animation.current ? progressOf(layer, axis) : open ? 1 : 0;
     animation.current?.cancel();
-    const size = axis === "y" ? el.offsetHeight : el.offsetWidth;
-    // Take no space while moving; see the header comment. While it overlays
-    // the shell it must not catch input meant for what is underneath (the rail
-    // toggle that started it, the viewer).
-    el.style[margin] = -size + "px";
-    el.style.pointerEvents = "none";
+    if (placement === "overlay") {
+      // Take no space while moving; see the header comment. While it overlays
+      // the viewer it must not catch input meant for what is underneath (the
+      // rail toggle that started it, the viewer).
+      const size = axis === "y" ? el.offsetHeight : el.offsetWidth;
+      el.style[margin] = -size + "px";
+      el.style.pointerEvents = "none";
+    }
+    // "inset" keeps its space throughout: nothing to change on the frame.
     const to = open ? 0 : 1;
     const distance = Math.abs(to - from);
     const duration = Math.max(40, Math.round((open ? ENTER_MS : EXIT_MS) * distance));

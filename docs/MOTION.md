@@ -281,19 +281,26 @@ Files: [drawerMotion.ts](../src/app/layout/drawerMotion.ts),
 
 Neither drawer animates height or width. Each is a fixed-size frame
 (`overflow: hidden`, never moves) holding a layer that translates, so every
-frame is a compositor-only transform:
+frame is a compositor-only transform. Each toggle costs one layout; where it
+happens depends on the drawer's surface:
 
-- **Open:** the frame takes its final size at once (xterm/outline fit once) but
-  gets a negative margin, so it overlays the viewer while its layer slides in
-  from the status bar / window edge (`--motion-base` 180ms, emphasized). When
-  it lands the margin goes: one layout, hidden under the opaque drawer.
-- **Close:** the viewer takes the space back at once (one layout, under the
-  drawer) and the layer slides out (`--motion-fast` 120ms, exit curve). The
-  terminal frame is then `display: none` (PTYs survive); the outline unmounts.
+- **Terminal (overlay, opaque `--code-bg`).** Open: the frame takes its final
+  size at once (xterm fits once) but gets a negative margin, so it overlays the
+  viewer while its layer slides up from the status bar (`--motion-base` 180ms,
+  emphasized); when it lands the margin goes and the viewer shrinks under the
+  opaque drawer, hidden. Close: the viewer takes the space back at once, under
+  the drawer, which slides out (`--motion-fast` 120ms, exit curve); the frame
+  is then `display: none` (PTYs survive).
+- **Outline (inset, translucent `--panel-bg`).** It never passes over the
+  document card, whose text would show through the material. Open: the frame
+  takes its space at once (the document shrinks, the outline fits once) and the
+  layer slides in from the window edge over the shell. Close: the layer slides
+  out of its space, then the outline unmounts and the document takes the space
+  back. Same durations and curves as the terminal.
 - Toggling mid-flight reverses from the on-screen position, with the duration
   scaled to the remaining distance. The exit ends on the animation's
-  `finish` with a timeout fallback. While it moves the frame has
-  `pointer-events: none`, so the rail toggle under it still takes a click.
+  `finish` with a timeout fallback. While the terminal overlays the viewer its
+  frame has `pointer-events: none`, so whatever is under it still takes a click.
 - Reduced motion: no animation, no margin, hidden in the same commit.
 
 Measured (1440×900, Chromium headless, 6 runs each, before → after): layouts per

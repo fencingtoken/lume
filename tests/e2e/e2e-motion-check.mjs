@@ -647,7 +647,8 @@ const browser = await getBrowser();
   check("settings close: unmounted after the exit finishes", (await page.locator(".lm-modal-layer").count()) === 0, "");
 
   // 2i. Outline panel - fixed-width frame, the layer slides in from the window
-  // edge (transform only); unmounted after the exit.
+  // edge (transform only); unmounted after the exit. Inset, not overlay: its
+  // panel is translucent, so the layer never passes over the document card.
   const outlineButton = page.locator('.titlebar [data-panel-toggle="outline"]');
   const outlineProbe = (target) =>
     target.evaluate(() => {
@@ -655,7 +656,9 @@ const browser = await getBrowser();
       const layer = document.querySelector(".app-outline__layer");
       const width = outline ? Math.round(outline.getBoundingClientRect().width) : 0;
       const tx = layer ? new DOMMatrixReadOnly(getComputedStyle(layer).transform).m41 : 0;
-      return { exists: Boolean(outline), closing: outline ? outline.classList.contains("is-closing") : false, width, slide: width ? Math.round((tx / width) * 100) / 100 : null };
+      const mainRight = Math.round(document.querySelector(".app-main").getBoundingClientRect().right);
+      const layerLeft = layer ? Math.round(layer.getBoundingClientRect().left) : null;
+      return { exists: Boolean(outline), closing: outline ? outline.classList.contains("is-closing") : false, width, slide: width ? Math.round((tx / width) * 100) / 100 : null, clear: layerLeft === null || layerLeft >= mainRight };
     });
   const outlineCloseFrames = await captureFrozen(page, "outline-close", {
     trigger: () => outlineButton.click(),
@@ -665,6 +668,7 @@ const browser = await getBrowser();
   });
   const outlineClose = outlineCloseFrames.map((frame) => frame.data);
   check("outline close: layer slides out at full width, then unmounts", outlineClose[0].width > 100 && outlineClose[1].width === outlineClose[0].width && outlineClose[1].slide > outlineClose[0].slide && outlineClose[3].exists === false, JSON.stringify(outlineClose));
+  check("outline close: never covers the document card", outlineClose.every((frame) => frame.clear), JSON.stringify(outlineClose));
   const outlineOpenFrames = await captureFrozen(page, "outline-open", {
     trigger: () => outlineButton.click(),
     selectors: [".app-outline__layer"],
@@ -672,6 +676,7 @@ const browser = await getBrowser();
   });
   const outlineOpen = outlineOpenFrames.map((frame) => frame.data);
   check("outline open: full width at once, layer slides in from the edge", outlineOpen[0].width > 100 && outlineOpen[0].slide > 0.9 && outlineOpen[2].slide < outlineOpen[0].slide && outlineOpen[3].slide === 0, JSON.stringify(outlineOpen));
+  check("outline open: never covers the document card", outlineOpen.every((frame) => frame.clear), JSON.stringify(outlineOpen));
 
   // 2j. Theme crossfade class is applied to chrome, then removed.
   // A class observer records when the crossfade class comes and goes, so the

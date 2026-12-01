@@ -24,7 +24,7 @@ export function TerminalDrawer({
   const t = useT();
   const sectionRef = useRef<HTMLElement | null>(null);
   const layerRef = useRef<HTMLDivElement | null>(null);
-  const shown = useDrawerMotion(sectionRef, layerRef, terminalOpen, "y", true);
+  const shown = useDrawerMotion(sectionRef, layerRef, terminalOpen, "y", { placement: "overlay", animateOnMount: true });
   const closing = shown && !terminalOpen;
   return (
     <>
