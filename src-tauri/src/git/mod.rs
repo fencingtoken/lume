@@ -65,11 +65,12 @@ pub use types::{
     GitCommitRef, GitCommitResult, GitDiff, GitInfo, GitStatusEntry,
 };
 pub use write::{
-    __cmd__git_commit, __cmd__git_discard, __cmd__git_stage, __cmd__git_unstage,
-    __tauri_command_name_git_commit, __tauri_command_name_git_discard,
-    __tauri_command_name_git_stage, __tauri_command_name_git_unstage,
+    __cmd__git_amend, __cmd__git_commit, __cmd__git_discard, __cmd__git_stage, __cmd__git_unstage,
+    __tauri_command_name_git_amend, __tauri_command_name_git_commit,
+    __tauri_command_name_git_discard, __tauri_command_name_git_stage,
+    __tauri_command_name_git_unstage,
 };
-pub use write::{git_commit, git_discard, git_stage, git_unstage};
+pub use write::{git_amend, git_commit, git_discard, git_stage, git_unstage};
 pub use write::{__cmd__git_apply_hunk, __tauri_command_name_git_apply_hunk, git_apply_hunk};
 
 // Synchronous command bodies. The unit tests in sibling modules exercise them

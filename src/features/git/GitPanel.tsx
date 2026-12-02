@@ -30,7 +30,7 @@ import {
   Undo2,
   UserRound,
 } from "lucide-react";
-import type { GitCommit, GitStatusEntry } from "@/types";
+import type { GitCommit, GitCommitResult, GitStatusEntry } from "@/types";
 import { GIT_WORKTREE_REV } from "@/types";
 import { useLanguage, useT, type TKey } from "@/i18n";
 import { rootsOf, useAppStore } from "@/store/appStore";
@@ -44,7 +44,8 @@ import { Spinner } from "@/ui/Spinner";
 import { TextField } from "@/ui/TextField";
 import { Menu, type MenuEntry } from "@/ui/Menu";
 import { buildCommitPatch, commitAuthorTime, commitMessageText, shortCommitHash } from "./commitActions";
-import { gitErrorText } from "./gitErrors";
+import { gitErrorCode, gitErrorText } from "./gitErrors";
+import { AmendDialog } from "./AmendDialog";
 import { useGitCopy } from "./useGitCopy";
 import { ChangesSection, type GitRowAction, type GitSectionId } from "./ChangesTree";
 import { useChangesView } from "./changesView";
@@ -193,6 +194,7 @@ export function GitPanel() {
   const unstageGit = useAppStore((state) => state.unstageGit);
   const discardGit = useAppStore((state) => state.discardGit);
   const commitGit = useAppStore((state) => state.commitGit);
+  const amendGit = useAppStore((state) => state.amendGit);
   const reviewMarks = useAppStore((state) => state.reviewMarks);
   const reviewStale = useAppStore((state) => state.reviewStale);
   const toggleReviewed = useAppStore((state) => state.toggleReviewed);
@@ -209,6 +211,11 @@ export function GitPanel() {
   const [commitRootPath, setCommitRootPath] = useState<string | null>(null);
   const [discardRequest, setDiscardRequest] = useState<DiscardRequest | null>(null);
   const [discardError, setDiscardError] = useState<string | null>(null);
+  // Amend: the next commit replaces HEAD. The message is prefilled from HEAD
+  // the first time it is armed, so a reword does not start from a blank box.
+  const [amend, setAmend] = useState(false);
+  const [amendHeadMessage, setAmendHeadMessage] = useState<string | null>(null);
+  const [amendConfirm, setAmendConfirm] = useState(false);
 
   const gitRoots = useMemo(() => roots.filter((root) => root.isGit), [roots]);
   const primaryGitRoot = gitRoots[0] ?? null;
@@ -498,24 +505,101 @@ export function GitPanel() {
     setDiscardError(null);
   };
 
+  // Whether there is a commit to replace: for a group, the active root's HEAD.
+  const amendHeadId = activeCommitRoot
+    ? isMulti
+      ? rootGitInfo[activeCommitRoot.id]?.head ?? null
+      : info?.head ?? null
+    : null;
+  const amendable = Boolean(amendHeadId);
+
+  /**
+   * Arming amend loads HEAD's message so the box starts from what the commit
+   * says (git commit --amend does the same). Disarming clears it again when the
+   * box still holds exactly that text.
+   */
+  const changeAmend = useStableHandler((next: boolean) => {
+    if (!next) {
+      setAmend(false);
+      if (amendHeadMessage !== null && commitMessage.trim() === amendHeadMessage.trim()) {
+        setCommitMessage("");
+      }
+      setAmendHeadMessage(null);
+      return;
+    }
+    const root = activeCommitRoot;
+    if (!root) return;
+    setAmend(true);
+    if (amendHeadMessage !== null) return;
+    void api
+      .gitLog(root.path, null, 1)
+      .then((list) => {
+        const head = list[0];
+        if (!head) return;
+        const text = head.body ? head.summary + "\n\n" + head.body : head.summary;
+        setAmendHeadMessage(text);
+        setCommitMessage((current) => (current.trim() ? current : text));
+      })
+      .catch(() => {
+        // The box stays empty and the message is typed: nothing to report.
+      });
+  });
+  /** What both commit paths do once the write went through. */
+  const finishCommit = (result: GitCommitResult, amending: boolean) => {
+    setCommitMessage("");
+    setAmend(false);
+    setAmendHeadMessage(null);
+    setHistoryNonce((value) => value + 1);
+    show(t(amending ? "git.amendSuccess" : "git.commitSuccess", { short: result.shortId }), "ok");
+  };
+
   const commit = useStableHandler(() => {
     const root = activeCommitRoot;
     const message = commitMessage.trim();
-    if (!root || !message || stagedCount === 0 || writeBusy) return;
+    if (!root || !message || writeBusy) return;
+    // An amend may only reword the commit, so a staged change is optional.
+    if (!amend && stagedCount === 0) return;
+    const amending = amend;
     void runWrite(
       async () => {
-        const result = await commitGit(message, {
-          workspaceId: workspace?.id,
-          rootPath: root.path,
-        });
-        setCommitMessage("");
-        setHistoryNonce((value) => value + 1);
-        show(t("git.commitSuccess", { short: result.shortId }), "ok");
+        let result: GitCommitResult;
+        try {
+          result = amending
+            ? await amendGit(message, false, { workspaceId: workspace?.id, rootPath: root.path })
+            : await commitGit(message, { workspaceId: workspace?.id, rootPath: root.path });
+        } catch (error) {
+          // The guard comes from git: the commit is already on the remote, so
+          // ask before rewriting it instead of failing quietly.
+          if (amending && gitErrorCode(error) === "GIT_AMEND_PUBLISHED") {
+            setAmendConfirm(true);
+            return;
+          }
+          throw error;
+        }
+        finishCommit(result, amending);
       },
       undefined,
       true,
     );
   });
+
+  const confirmAmend = () => {
+    const root = activeCommitRoot;
+    const message = commitMessage.trim();
+    if (!root || !message) return;
+    setAmendConfirm(false);
+    void runWrite(
+      async () => {
+        const result = await amendGit(message, true, {
+          workspaceId: workspace?.id,
+          rootPath: root.path,
+        });
+        finishCommit(result, true);
+      },
+      undefined,
+      true,
+    );
+  };
 
   const toggleDir = useCallback((key: string) => {
     setExpandedDirs((current) => ({ ...current, [key]: !(current[key] ?? true) }));
@@ -1276,6 +1360,9 @@ export function GitPanel() {
           message={commitMessage}
           onMessageChange={changeCommitMessage}
           stagedCount={stagedCount}
+          amend={amend}
+          onAmendChange={changeAmend}
+          amendable={amendable}
           busy={writeBusy}
           error={writeError}
           onCommit={commit}
@@ -1312,6 +1399,11 @@ export function GitPanel() {
         error={discardError}
         onCancel={cancelDiscard}
         onConfirm={() => void confirmDiscard()}
+      />      <AmendDialog
+        open={amendConfirm}
+        busy={writeBusy}
+        onCancel={() => setAmendConfirm(false)}
+        onConfirm={confirmAmend}
       />
       {toast ? (
         <div

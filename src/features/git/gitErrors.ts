@@ -26,6 +26,8 @@ const CODE_KEYS: Record<string, TKey> = {
   GIT_HUNK: "git.hunk.failed",
   GIT_HUNK_STALE: "git.hunk.stale",
   GIT_HOOK: "git.err.hook",
+  GIT_AMEND: "git.err.amend",
+  GIT_AMEND_PUBLISHED: "git.err.amendPublished",
 };
 
 /**

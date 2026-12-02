@@ -592,6 +592,9 @@ export const api = {
   /** Commit the staged index and return the new HEAD commit. */
   gitCommit: (workspacePath: string, message: string) =>
     invoke<GitCommitResult>("git_commit", { workspacePath, message }),
+  /** Replace HEAD with a new commit (git commit --amend). */
+  gitAmend: (workspacePath: string, message: string, allowPublished: boolean) =>
+    invoke<GitCommitResult>("git_amend", { workspacePath, message, allowPublished }),
   /**
    * Branches for the title-bar switcher (current first, capped). Local refs are
    * always loaded; remote rows are opt-in so opening the popover stays cheap in

@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import clsx from "clsx";
-import { Check, ChevronDown, ChevronUp, CircleAlert, GitCommitHorizontal } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, CircleAlert, GitCommitHorizontal, Pencil } from "lucide-react";
 import { useT } from "@/i18n";
 import { Button } from "@/ui/Button";
 import { Spinner } from "@/ui/Spinner";
@@ -16,6 +16,11 @@ interface CommitComposerProps {
   message: string;
   onMessageChange: (value: string) => void;
   stagedCount: number;
+  /** The next commit replaces HEAD instead of adding one. */
+  amend: boolean;
+  onAmendChange: (value: boolean) => void;
+  /** False when the repository has no commit to amend. */
+  amendable: boolean;
   busy: boolean;
   error: string | null;
   onCommit: () => void;
@@ -55,6 +60,9 @@ export const CommitComposer = memo(function CommitComposer({
   message,
   onMessageChange,
   stagedCount,
+  amend,
+  onAmendChange,
+  amendable,
   busy,
   error,
   onCommit,
@@ -78,14 +86,18 @@ export const CommitComposer = memo(function CommitComposer({
     writeCollapsePref(next);
     setCollapsed(next);
   };
-  const canCommit = message.trim().length > 0 && stagedCount > 0 && !busy;
+  // An amend may replace only the message, so it does not need a staged change;
+  // a plain commit always does.
+  const canCommit =
+    message.trim().length > 0 && (amend || stagedCount > 0) && !busy;
   const multiRoot = (roots?.length ?? 0) > 1;
 
   const hint = useMemo(() => {
-    if (stagedCount === 0) return t("git.commitNoStaged");
     if (message.trim().length === 0) return t("git.commitEmpty");
+    if (amend) return stagedCount > 0 ? t("git.amendHint") : t("git.amendHintReword");
+    if (stagedCount === 0) return t("git.commitNoStaged");
     return t("git.commitShortcut");
-  }, [stagedCount, message, t]);
+  }, [amend, stagedCount, message, t]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key !== "Enter" || (!event.metaKey && !event.ctrlKey)) return;
@@ -95,7 +107,7 @@ export const CommitComposer = memo(function CommitComposer({
 
   return (
     <div
-      className={clsx("git-commit-box", collapsed && "is-collapsed")}
+      className={clsx("git-commit-box", collapsed && "is-collapsed", amend && "is-amend")}
       data-commit-box
       data-commit-collapsed={collapsed ? "true" : "false"}
     >
@@ -105,6 +117,11 @@ export const CommitComposer = memo(function CommitComposer({
           <LineIcon icon={GitCommitHorizontal} size={14} aria-hidden="true" />
           {t("git.commitTitle")}
         </span>
+        {amend ? (
+          <span className="git-commit-box__amend-chip" data-amend-chip>
+            {t("git.amend")}
+          </span>
+        ) : null}
         <span
           className={clsx("git-commit-box__count", stagedCount > 0 && "has-staged")}
           data-staged-count={stagedCount}
@@ -168,6 +185,19 @@ export const CommitComposer = memo(function CommitComposer({
       <div className="git-commit-box__foot">
         <span className="git-commit-box__hint">{hint}</span>
         <Button
+          variant="ghost"
+          size="sm"
+          className="git-commit-box__amend"
+          data-action="amend"
+          aria-pressed={amend}
+          title={t("git.amend")}
+          disabled={!amendable || busy}
+          onClick={() => onAmendChange(!amend)}
+        >
+          <LineIcon icon={Pencil} size={12} aria-hidden="true" />
+          {t("git.amend")}
+        </Button>
+        <Button
           variant="primary"
           size="sm"
           className="git-commit-box__button"
@@ -176,7 +206,7 @@ export const CommitComposer = memo(function CommitComposer({
           onClick={onCommit}
         >
           {busy ? <Spinner size={12} /> : null}
-          {t("git.commit")}
+          {amend ? t("git.amendCommit") : t("git.commit")}
         </Button>
       </div>
       )}

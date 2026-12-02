@@ -32,6 +32,8 @@ const E_NOTHING_STAGED: &str = "GIT_NOTHING_STAGED";
 const E_IDENTITY: &str = "GIT_IDENTITY";
 const E_COMMIT: &str = "GIT_COMMIT";
 const E_HOOK: &str = "GIT_HOOK";
+const E_AMEND: &str = "GIT_AMEND";
+const E_AMEND_PUBLISHED: &str = "GIT_AMEND_PUBLISHED";
 const E_REPO: &str = "GIT_REPO";
 const E_HUNK: &str = "GIT_HUNK";
 const E_HUNK_STALE: &str = "GIT_HUNK_STALE";
@@ -463,6 +465,19 @@ pub(crate) fn git_discard_with(
 /// Files `git commit` removes once the commit that concludes a merge,
 /// cherry-pick or revert exists. Rebase and bisect state is left untouched,
 /// which is why git2's cleanup_state (it removes those too) is not used.
+/// Points HEAD at an existing commit: the branch it is on, or HEAD itself when
+/// detached. repo.commit(Some("HEAD"), …) refuses this for a commit that does
+/// not have the current tip as its first parent, which an amend always does.
+fn move_head(repo: &Repository, oid: git2::Oid) -> Result<(), git2::Error> {
+    let head = repo.find_reference("HEAD")?;
+    let symbolic = head.symbolic_target().map(str::to_string);
+    drop(head);
+    match symbolic {
+        Some(target) => repo.reference(&target, oid, true, "commit: amend")?,
+        None => repo.reference("HEAD", oid, true, "commit: amend")?,
+    };
+    Ok(())
+}
 fn concluded_state_files(state: RepositoryState) -> &'static [&'static str] {
     match state {
         RepositoryState::Merge => &["MERGE_HEAD", "MERGE_MODE", "MERGE_MSG", "AUTO_MERGE"],
@@ -482,9 +497,72 @@ pub async fn git_commit(
     crate::blocking::run(move || git_commit_sync(workspace_path, message)).await
 }
 
+/// Replace the tip of the current branch (`git commit --amend`).
+///
+/// `allow_published` is the renderer's answer to "this commit is already on the
+/// remote branch": without it an amend is refused, because rewriting a pushed
+/// commit rewrites history someone else may already have.
+#[tauri::command]
+pub async fn git_amend(
+    workspace_path: String,
+    message: String,
+    allow_published: bool,
+) -> Result<GitCommitResult, String> {
+    crate::blocking::run(move || git_amend_sync(workspace_path, message, allow_published)).await
+}
+
 pub(crate) fn git_commit_sync(
     workspace_path: String,
     message: String,
+) -> Result<GitCommitResult, String> {
+    finish_commit(workspace_path, message, None)
+}
+
+pub(crate) fn git_amend_sync(
+    workspace_path: String,
+    message: String,
+    allow_published: bool,
+) -> Result<GitCommitResult, String> {
+    finish_commit(workspace_path, message, Some(allow_published))
+}
+
+/// True when HEAD is already reachable from its upstream branch, so rewriting
+/// it would rewrite published history. A detached HEAD has no upstream and
+/// nothing to compare against.
+fn upstream_contains_head(repo: &Repository, head: git2::Oid) -> bool {
+    let Ok(head_ref) = repo.head() else {
+        return false;
+    };
+    // A detached HEAD is not a branch and has nothing to be published to.
+    if !head_ref.is_branch() {
+        return false;
+    }
+    let branch = git2::Branch::wrap(head_ref);
+    // Without a configured upstream (or without the remote it names) there is
+    // nothing to compare against, and git status would show no upstream either.
+    let Ok(upstream) = branch.upstream() else {
+        return false;
+    };
+    match upstream.get().target() {
+        // Zero commits between the remote tip and HEAD means the remote already
+        // has it (ahead/behind compares both directions, equality included).
+        Some(tip) => repo
+            .graph_ahead_behind(tip, head)
+            .map(|(missing_on_head, _)| missing_on_head == 0)
+            .unwrap_or(false),
+        None => false,
+    }
+}
+
+/// One commit path for both "commit what is staged" and "amend the tip".
+///
+/// `amend` carries the caller's consent: `None` commits, `Some(false)` amends
+/// but refuses a commit that is already on the remote, `Some(true)` amends
+/// regardless.
+fn finish_commit(
+    workspace_path: String,
+    message: String,
+    amend: Option<bool>,
 ) -> Result<GitCommitResult, String> {
     let (mut repo, _workspace, _prefix) = open_repo(&workspace_path)?;
     let message = message.trim();
@@ -495,9 +573,18 @@ pub(crate) fn git_commit_sync(
         return Err(coded(E_MESSAGE_LONG, "The commit message is too long"));
     }
 
+    let state = repo.state();
+    // git refuses to amend in the middle of a merge: the merge commit has not
+    // been written yet, so there is nothing to replace.
+    if amend.is_some() && state == RepositoryState::Merge {
+        return Err(coded(
+            E_AMEND,
+            "Finish the merge before amending the commit",
+        ));
+    }
+
     // The commit that concludes a merge must also record the merged heads;
     // committing on HEAD alone silently dropped them and left the merge open.
-    let state = repo.state();
     let mut merge_heads: Vec<git2::Oid> = Vec::new();
     if state == RepositoryState::Merge {
         repo.mergehead_foreach(|oid| {
@@ -511,7 +598,10 @@ pub(crate) fn git_commit_sync(
         .index()
         .map_err(|e| coded(E_INDEX, format!("Cannot open the git index ({e})")))?;
     if index.has_conflicts() {
-        return Err(coded(E_CONFLICTS, "Resolve the merge conflicts before committing"));
+        return Err(coded(
+            E_CONFLICTS,
+            "Resolve the merge conflicts before committing",
+        ));
     }
     index
         .write()
@@ -528,16 +618,48 @@ pub(crate) fn git_commit_sync(
         .ok()
         .and_then(|reference| reference.target())
         .and_then(|oid| repo.find_commit(oid).ok());
-    match &parent {
-        Some(parent) => {
-            // A merge may legitimately keep HEAD's tree (for example "ours").
-            if merge_heads.is_empty() && parent.tree_id() == tree_id {
-                return Err(coded(E_NOTHING_STAGED, "There are no staged changes to commit"));
+    // The commit being replaced, when this is an amend.
+    let replaced = match amend {
+        None => None,
+        Some(allow_published) => {
+            let head = repo
+                .head()
+                .and_then(|reference| reference.peel_to_commit())
+                .map_err(|_| coded(E_AMEND, "There is no commit to amend"))?;
+            if !allow_published && upstream_contains_head(&repo, head.id()) {
+                return Err(coded(
+                    E_AMEND_PUBLISHED,
+                    "This commit is already on the remote branch",
+                ));
+            }
+            Some(head)
+        }
+    };
+
+    match (&parent, &replaced) {
+        (_, Some(head)) => {
+            // An amend that changes neither the tree nor the message would only
+            // move the hash; refuse it instead of rewriting the commit for
+            // nothing.
+            if head.tree_id() == tree_id && head.message().map(str::trim) == Some(message) {
+                return Err(coded(E_AMEND, "There is nothing to amend"));
             }
         }
-        None => {
+        (Some(parent), None) => {
+            // A merge may legitimately keep HEAD's tree (for example "ours").
+            if merge_heads.is_empty() && parent.tree_id() == tree_id {
+                return Err(coded(
+                    E_NOTHING_STAGED,
+                    "There are no staged changes to commit",
+                ));
+            }
+        }
+        (None, None) => {
             if index.is_empty() {
-                return Err(coded(E_NOTHING_STAGED, "There are no staged changes to commit"));
+                return Err(coded(
+                    E_NOTHING_STAGED,
+                    "There are no staged changes to commit",
+                ));
             }
         }
     }
@@ -545,7 +667,7 @@ pub(crate) fn git_commit_sync(
     // Prefer the repository/global user identity; never invent an author.
     // Resolved before either commit path so a missing identity is reported the
     // same way whether libgit2 or the git binary writes the commit.
-    let author = repo
+    let identity = repo
         .signature()
         .map_err(|_| coded(E_IDENTITY, "Set git user.name and user.email before committing"))?;
 
@@ -561,9 +683,11 @@ pub(crate) fn git_commit_sync(
             // and the refs, and a second handle on the same files is pointless.
             drop(tree);
             drop(parent);
+            drop(replaced);
             drop(index);
             drop(repo);
-            hooks::run_commit(git, &workdir, message).map_err(|detail| coded(E_HOOK, detail))?;
+            hooks::run_commit(git, &workdir, message, amend.is_some())
+                .map_err(|detail| coded(E_HOOK, detail))?;
             let (repo, _workspace, _prefix) = open_repo(&workspace_path)?;
             let commit = repo
                 .head()
@@ -578,8 +702,17 @@ pub(crate) fn git_commit_sync(
         }
     }
 
-    let committer = repo.signature().unwrap_or_else(|_| author.clone());
-    let mut parent_commits: Vec<git2::Commit> = parent.into_iter().collect();
+    // An amend keeps the original author (identity and date) and takes the
+    // committer from the current config, exactly like git commit --amend.
+    let (author, committer) = match &replaced {
+        Some(head) => (head.author(), identity),
+        None => (identity.clone(), identity),
+    };
+    let mut parent_commits: Vec<git2::Commit> = match &replaced {
+        // The amended commit is dropped; its parents (both of a merge) are kept.
+        Some(head) => head.parents().collect(),
+        None => parent.into_iter().collect(),
+    };
     for oid in &merge_heads {
         let merged = repo
             .find_commit(*oid)
@@ -587,9 +720,20 @@ pub(crate) fn git_commit_sync(
         parent_commits.push(merged);
     }
     let parents: Vec<&git2::Commit> = parent_commits.iter().collect();
-    let oid = repo
-        .commit(Some("HEAD"), &author, &committer, message, &tree, &parents)
-        .map_err(|e| coded(E_COMMIT, format!("Cannot create the commit ({e})")))?;
+    let oid = if replaced.is_some() {
+        // libgit2 refuses to move HEAD onto a commit whose first parent is not
+        // the current tip: that guard exists for lost updates, and an amend
+        // replaces the tip by design. The commit is created on its own and the
+        // branch is moved after it, which is all that guard protects.
+        let oid = repo
+            .commit(None, &author, &committer, message, &tree, &parents)
+            .map_err(|e| coded(E_COMMIT, format!("Cannot create the commit ({e})")))?;
+        move_head(&repo, oid).map_err(|e| coded(E_COMMIT, format!("Cannot replace the commit ({e})")))?;
+        oid
+    } else {
+        repo.commit(Some("HEAD"), &author, &committer, message, &tree, &parents)
+            .map_err(|e| coded(E_COMMIT, format!("Cannot create the commit ({e})")))?
+    };
     for name in concluded_state_files(state) {
         // Missing files are fine; the operation is over either way.
         let _ = fs::remove_file(repo.path().join(name));
@@ -791,8 +935,8 @@ mod tests {
     // The command wrappers above only forward to the blocking pool; the tests
     // exercise the synchronous implementations directly.
     use super::{
-        git_commit_sync as git_commit, git_discard_with, git_stage_sync as git_stage,
-        git_unstage_sync as git_unstage,
+        git_amend_sync as git_amend, git_commit_sync as git_commit, git_discard_with,
+        git_stage_sync as git_stage, git_unstage_sync as git_unstage,
     };
 
     /// Same discard as the command, but fixtures are removed instead of being
@@ -1274,6 +1418,127 @@ mod tests {
         assert_eq!(result.summary, "refactor: renamed by the hook");
         let log = git_log_sync(temp.display(), None, None).expect("log");
         assert_eq!(log[0].summary, "refactor: renamed by the hook");
+    }
+
+    #[test]
+    fn amend_replaces_the_tip_and_keeps_its_parents() {
+        let temp = TempDir::new();
+        let repo = init_repo(&temp);
+        write_file(&repo, "a.txt", "a\n");
+        stage(&repo, "a.txt");
+        let first = stage_commit(&repo, "first");
+        write_file(&repo, "b.txt", "b\n");
+        stage(&repo, "b.txt");
+        let tip = stage_commit(&repo, "second");
+
+        write_file(&repo, "b.txt", "changed\n");
+        stage(&repo, "b.txt");
+        let amended = git_amend(temp.display(), "second, reworded".into(), false).expect("amend");
+        assert_ne!(amended.id, tip.to_string());
+        assert_eq!(amended.summary, "second, reworded");
+
+        let log = git_log_sync(temp.display(), None, None).expect("log");
+        assert_eq!(log[0].id, amended.id);
+        assert_eq!(log[1].id, first.to_string(), "the parent was rewritten away");
+        let repo = Repository::open(temp.path()).expect("reopen");
+        let head = repo.head().expect("head").peel_to_commit().expect("commit");
+        let parents: Vec<_> = head.parent_ids().collect();
+        assert_eq!(parents, vec![first], "amend must keep the original parent");
+    }
+
+    #[test]
+    fn amend_keeps_the_author_and_takes_a_new_committer() {
+        let temp = TempDir::new();
+        let repo = init_repo(&temp);
+        write_file(&repo, "a.txt", "a\n");
+        stage(&repo, "a.txt");
+        let original = stage_commit(&repo, "first").to_string();
+
+        write_file(&repo, "a.txt", "b\n");
+        stage(&repo, "a.txt");
+        git_amend(temp.display(), "first, reworded".into(), false).expect("amend");
+
+        let repo = Repository::open(temp.path()).expect("reopen");
+        let before = repo.find_commit(git2::Oid::from_str(&original).expect("oid")).expect("old");
+        let after = repo.head().expect("head").peel_to_commit().expect("commit");
+        assert_eq!(after.author().when(), before.author().when());
+        assert_eq!(after.author().name(), before.author().name());
+        assert_ne!(after.committer().when(), before.committer().when());
+    }
+
+    #[test]
+    fn amend_needs_a_commit_and_something_to_change() {
+        let temp = TempDir::new();
+        let repo = init_repo(&temp);
+        write_file(&repo, "a.txt", "a\n");
+        stage(&repo, "a.txt");
+
+        let unborn = git_amend(temp.display(), "first".into(), false).err().expect("unborn");
+        assert!(unborn.starts_with("GIT_AMEND:"), "{unborn}");
+
+        stage_commit(&repo, "first");
+        // Same tree, same message: only the hash would move.
+        let unchanged = git_amend(temp.display(), "first".into(), false)
+            .err()
+            .expect("nothing to amend");
+        assert!(unchanged.starts_with("GIT_AMEND:"), "{unchanged}");
+
+        // Rewording alone is the point of an amend and must go through.
+        let reworded = git_amend(temp.display(), "first, reworded".into(), false).expect("reword");
+        assert_eq!(reworded.summary, "first, reworded");
+    }
+
+    #[test]
+    fn amend_refuses_a_published_commit_until_allowed() {
+        let temp = TempDir::new();
+        let repo = init_repo(&temp);
+        write_file(&repo, "a.txt", "a\n");
+        stage(&repo, "a.txt");
+        let tip = stage_commit(&repo, "first");
+        // A real remote plus a tracking branch whose tip is HEAD: the commit is
+        // on the remote, so rewriting it would rewrite published history.
+        repo.remote("origin", "https://example.invalid/lume.git")
+            .expect("remote");
+        {
+            let mut config = repo.config().expect("config");
+            config.set_str("branch.main.remote", "origin").expect("remote");
+            config.set_str("branch.main.merge", "refs/heads/main").expect("merge");
+        }
+        repo.reference("refs/remotes/origin/main", tip, true, "test")
+            .expect("remote ref");
+
+        write_file(&repo, "a.txt", "b\n");
+        stage(&repo, "a.txt");
+        let refused = git_amend(temp.display(), "first, reworded".into(), false)
+            .err()
+            .expect("published");
+        assert!(refused.starts_with("GIT_AMEND_PUBLISHED:"), "{refused}");
+        let allowed = git_amend(temp.display(), "first, reworded".into(), true).expect("amend");
+        assert_eq!(allowed.summary, "first, reworded");
+    }
+
+    #[test]
+    fn amend_runs_the_hooks_through_the_git_binary() {
+        let Some(_) = hook_git_binary() else { return };
+        let temp = TempDir::new();
+        let repo = init_repo(&temp);
+        write_file(&repo, "a.txt", "a\n");
+        stage(&repo, "a.txt");
+        stage_commit(&repo, "first");
+
+        write_file(&repo, "a.txt", "b\n");
+        stage(&repo, "a.txt");
+        install_hook(
+            &repo,
+            "commit-msg",
+            "#!/bin/sh\nprintf 'refactor: renamed by the hook\\n' > \"$1\"\n",
+        );
+        drop(repo);
+
+        let result = git_amend(temp.display(), "feat: original".into(), false).expect("amend");
+        assert_eq!(result.summary, "refactor: renamed by the hook");
+        let log = git_log_sync(temp.display(), None, None).expect("log");
+        assert_eq!(log.len(), 1, "the amend added a commit instead of replacing it");
     }
 
     #[test]

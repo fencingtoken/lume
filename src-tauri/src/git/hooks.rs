@@ -148,7 +148,12 @@ fn is_usable_git(path: &Path) -> bool {
 /// Nothing of the message goes through a shell or through stdin: hooks inherit
 /// stdin from the terminal git was started by, and a hook that reads it must
 /// not swallow the message.
-pub(crate) fn run_commit(git: &Path, workdir: &Path, message: &str) -> Result<(), String> {
+pub(crate) fn run_commit(
+    git: &Path,
+    workdir: &Path,
+    message: &str,
+    amend: bool,
+) -> Result<(), String> {
     let file = temp_path("message");
     let written = (|| -> std::io::Result<()> {
         let mut handle = File::create(&file)?;
@@ -160,10 +165,11 @@ pub(crate) fn run_commit(git: &Path, workdir: &Path, message: &str) -> Result<()
         return Err(format!("Cannot prepare the commit message ({error})"));
     }
     let mut command = Command::new(git);
+    command.arg("-C").arg(workdir).arg("commit");
+    if amend {
+        command.arg("--amend");
+    }
     command
-        .arg("-C")
-        .arg(workdir)
-        .arg("commit")
         .arg("--file")
         .arg(&file)
         // A hook that calls git itself (husky and lefthook shims do) needs the

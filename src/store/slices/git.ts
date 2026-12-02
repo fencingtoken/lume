@@ -30,6 +30,15 @@ export interface GitSlice {
   discardGit: (paths: string[], includeUntracked: boolean, options?: GitWriteOptions) => Promise<void>;
   /** Commit the staged index and refresh status + history. */
   commitGit: (message: string, options?: GitWriteOptions) => Promise<GitCommitResult>;
+  /**
+   * Replace HEAD with a new commit (git commit --amend). A commit that is
+   * already on the remote branch is refused unless allowPublished.
+   */
+  amendGit: (
+    message: string,
+    allowPublished: boolean,
+    options?: GitWriteOptions,
+  ) => Promise<GitCommitResult>;
 }
 
 export const createGitSlice: StateCreator<AppState, [], [], GitSlice> = (set, get) => ({
@@ -171,6 +180,15 @@ export const createGitSlice: StateCreator<AppState, [], [], GitSlice> = (set, ge
     await get().refreshGit(target.workspace.id);
     // Only the index / HEAD moved: tell git views (diffs, history) without
     // re-listing the file tree, search or quick open (nothing changed on disk).
+    set((state) => ({ gitMetadataVersion: state.gitMetadataVersion + 1 }));
+    return result;
+  },
+
+  async amendGit(message, allowPublished, options) {
+    const target = gitWriteTarget(get(), options);
+    if (!target) throw new Error("No workspace is open");
+    const result = await api.gitAmend(target.rootPath, message, allowPublished);
+    await get().refreshGit(target.workspace.id);
     set((state) => ({ gitMetadataVersion: state.gitMetadataVersion + 1 }));
     return result;
   },

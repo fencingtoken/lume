@@ -514,6 +514,31 @@
   font-size: var(--fs-11);
 }
 
+/* Amend: a toggle that arms the next commit to replace HEAD instead of adding
+   one. The chip in the head keeps that state visible while the message is
+   written, because the toggle itself scrolls out of view with the box. */
+.git-commit-box__amend {
+  flex: none;
+  gap: 4px;
+  color: var(--text-2);
+}
+
+.git-commit-box__amend[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.git-commit-box__amend-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  border-radius: var(--radius-xs);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: var(--fs-10);
+  font-weight: 600;
+}
+
 .git-commit-box__button {
   margin-left: auto;
   gap: 5px;

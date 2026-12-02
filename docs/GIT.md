@@ -84,15 +84,38 @@ selector when a group contains more than one repository.
 - Errors are `CODE: English detail` strings with a stable code: GIT_PATH,
   GIT_TOO_MANY, GIT_STATUS, GIT_INDEX, GIT_MISSING, GIT_DISCARD, GIT_TRASH,
   GIT_MESSAGE_EMPTY, GIT_MESSAGE_LONG, GIT_CONFLICTS, GIT_NOTHING_STAGED,
-  GIT_IDENTITY, GIT_COMMIT, GIT_HOOK and GIT_REPO. src/features/git/gitErrors.ts maps each
+  GIT_IDENTITY, GIT_COMMIT, GIT_HOOK, GIT_AMEND, GIT_AMEND_PUBLISHED and GIT_REPO. src/features/git/gitErrors.ts maps each
   code to localized copy (`git.err.*`); an uncoded error keeps its detail
   behind "Git action failed". A commit failure shows once, inline in the
   composer; every other failure shows once, as a toast. A failed discard keeps
   its dialog open with the error inside. No partial write is reported as success.
 
-There is no push, pull, merge, rebase, amend, tag or history rewrite. Branch
-checkout is the one ref-moving command, and it refuses a dirty worktree instead
-of forcing over local changes.
+There is no push, pull, merge, rebase, tag or history rewrite. Branch checkout
+is the one ref-moving command that writes no commit, and it refuses a dirty
+worktree instead of forcing over local changes.
+
+## Amend
+
+Amend folds what is staged into the last commit instead of adding a new one:
+the commit at the tip is rewritten with the same parents and author, so its
+hash changes but nothing is lost. The composer has an Amend toggle; arming it
+fills the box with HEAD's message, so a reword starts from the text that is
+already there.
+
+- The new commit keeps the original author (identity and date) and takes the
+  committer from the config now, as `git commit --amend` does. Its parents are
+  the old commit's parents; for a merge that means both are kept.
+- A staged change is optional: rewording alone is the point of an amend. An
+  amend that changes neither the tree nor the message is refused (`GIT_AMEND`),
+  because it would only move the hash.
+- Nothing to amend (an unborn branch) is refused (`GIT_AMEND`), and so is an
+  amend in the middle of a merge, where there is no commit to replace yet.
+- A commit that is already on its upstream branch is refused
+  (`GIT_AMEND_PUBLISHED`) unless the renderer passes `allowPublished`. The panel
+  shows a confirmation and retries with it: rewriting published history is fine
+  for the person doing it and disruptive for everyone else.
+- The hook path is `git commit --amend` (hooks.rs), so a commit-msg hook sees
+  the amended message exactly as it would in the terminal.
 
 ## Commit hooks
 
@@ -154,9 +177,10 @@ opening the diff.
 
 ## Commit behaviour
 
-- Commit is disabled while the message is empty, while nothing is staged, during
-  another write, or before the repo has a valid signature. Cmd+Enter /
-  Ctrl+Enter in the message box commits.
+- Commit is disabled while the message is empty, while nothing is staged (or,
+  when amending, while nothing would change), during another write, or before
+  the repo has a valid signature. Cmd+Enter / Ctrl+Enter in the message box
+  commits.
 - On success the message clears, status refreshes (sections, counts, branch dirty
   state and history) and a toast shows Committed <short hash>.
 - Commits go to the current branch (HEAD). Detached HEAD commits are allowed by

@@ -2103,6 +2103,32 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
       }
       return delay({ id, shortId, summary } as unknown as T);
     }
+    case "git_amend": {
+      // Replaces the tip instead of adding a commit: parents, author and time
+      // stay, which is what git commit --amend does to the commit object.
+      const workspacePath = String(a.workspacePath ?? ATLAS);
+      const message = String(a.message ?? "").trim();
+      if (!message) throw new Error("GIT_MESSAGE_EMPTY: A commit message is required");
+      const head = mockCommits[0];
+      if (!head) throw new Error("GIT_AMEND: There is no commit to amend");
+      const list = mockStatusList(workspacePath);
+      const staged = list.filter((entry) => entry.staged);
+      const lines = message.split("\n");
+      const summary = lines[0];
+      const body = lines.slice(1).join("\n").trim();
+      if (staged.length === 0 && summary === head.summary && body === (head.body ?? "").trim()) {
+        throw new Error("GIT_AMEND: There is nothing to amend");
+      }
+      const id = mockCommitId();
+      const shortId = id.slice(0, 7);
+      mockCommits[0] = { ...head, id, shortId, summary, body };
+      mockHeads[gitRootKey(workspacePath)] = id;
+      for (const entry of staged) {
+        const index = list.indexOf(entry);
+        if (index >= 0) list.splice(index, 1);
+      }
+      return delay({ id, shortId, summary } as unknown as T);
+    }
     case "git_branches": {
       const workspacePath = String(a.workspacePath ?? ATLAS);
       const workspace = workspaceForPath(workspacePath);

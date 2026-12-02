@@ -134,6 +134,19 @@ async function historyFirstSummary() {
   return (await page.locator(".git-commit__summary").first().innerText()).trim();
 }
 
+/** Every summary in the History tab, newest first; returns to Changes. */
+async function historySummaries() {
+  await page.locator(".git-tabs .lm-segmented__item").nth(1).click();
+  await page.locator(".git-commit").first().waitFor({ timeout: 8000 });
+  await quiet(page, { idleMs: 150 });
+  const summaries = (await page.locator(".git-commit__summary").allInnerTexts()).map((text) =>
+    text.trim(),
+  );
+  await page.locator(".git-tabs .lm-segmented__item").first().click();
+  await quiet(page, { idleMs: 150 });
+  return summaries;
+}
+
 async function setView(mode) {
   await page.locator('.git-view-btn[data-view="' + mode + '"]').click();
   await frames(page);
@@ -616,6 +629,74 @@ await step("Cmd+Enter commits the staged index", async () => {
   assert(summary === "feat: final pass", "Cmd+Enter commit not in history: " + summary);
   await page.locator(".git-tabs .lm-segmented__item").first().click();
   await quiet(page, { idleMs: 150 });
+});
+
+
+await step("amend arms from HEAD, fills the message and replaces the tip", async () => {
+  await expandCommitBox();
+  // HEAD is the commit Cmd+Enter just made.
+  const before = await historySummaries();
+  assert(before[0] === "feat: final pass", "HEAD is not the last commit: " + before[0]);
+
+  const amendButton = page.locator('[data-action="amend"]');
+  assert((await amendButton.getAttribute("aria-pressed")) === "false", "amend starts armed");
+  await amendButton.click();
+  await until(async () =>
+    assert((await amendButton.getAttribute("aria-pressed")) === "true", "amend did not arm"),
+  );
+  // The box fills with HEAD's message, and the armed state stays visible while
+  // the message is rewritten.
+  const input = page.locator(".git-commit-box__input");
+  await until(async () =>
+    assert((await input.inputValue()) === "feat: final pass", "no HEAD message: " + (await input.inputValue())),
+  );
+  assert((await page.locator("[data-amend-chip]").count()) === 1, "no amend chip");
+  const label = await page.locator('[data-action="commit"]').innerText();
+  assert(label.includes("Amend commit"), "commit button was not relabelled: " + label);
+  // Rewording alone is the point of an amend, so nothing has to be staged.
+  await input.fill("refactor: reworded tip");
+  await frames(page);
+  await page.locator('[data-action="commit"]').click();
+  // The previous step's "Committed" toast may still be on screen, so wait for
+  // this one instead of reading whatever toast is visible.
+  await until(
+    async () => {
+      const text = await page
+        .locator(".git-toast")
+        .first()
+        .innerText()
+        .catch(() => "");
+      assert(text.trim().startsWith("Amended "), "unexpected amend toast: " + text);
+    },
+    { timeout: 8000 },
+  );
+  await until(async () =>
+    assert((await amendButton.getAttribute("aria-pressed")) === "false", "amend stayed armed"),
+  );
+  assert((await input.inputValue()) === "", "message not cleared after amend");
+
+  const after = await historySummaries();
+  assert(after.length === before.length, "the amend added a commit instead of replacing one");
+  assert(after[0] === "refactor: reworded tip", "history did not show the amended message: " + after[0]);
+});
+
+await step("disarming amend brings the plain commit box back", async () => {
+  await expandCommitBox();
+  const amendButton = page.locator('[data-action="amend"]');
+  await amendButton.click();
+  await until(async () =>
+    assert((await amendButton.getAttribute("aria-pressed")) === "true", "amend did not arm"),
+  );
+  const input = page.locator(".git-commit-box__input");
+  await until(async () =>
+    assert((await input.inputValue()).length > 0, "HEAD message did not fill the box"),
+  );
+  await amendButton.click();
+  await until(async () =>
+    assert((await amendButton.getAttribute("aria-pressed")) === "false", "amend did not disarm"),
+  );
+  assert((await input.inputValue()) === "", "HEAD message was left behind after disarming");
+  assert((await page.locator("[data-amend-chip]").count()) === 0, "amend chip stayed");
 });
 
 // ---------------------------------------------------------------------------

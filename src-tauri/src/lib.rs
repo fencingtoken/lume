@@ -304,6 +304,7 @@ pub fn run() {
             git::git_unstage,
             git::git_discard,
             git::git_commit,
+            git::git_amend,
             git::git_branches,
             git::git_checkout,
             git::git_blame,
