@@ -15,6 +15,7 @@ mod hooks;
 mod range;
 mod repo;
 mod status;
+mod sync;
 mod types;
 mod write;
 
@@ -62,8 +63,9 @@ pub use status::{
 };
 pub use types::{
     GitBranch, GitBranches, GitCheckoutResult, GitCommit, GitCommitDetail, GitCommitFile,
-    GitCommitRef, GitCommitResult, GitDiff, GitInfo, GitStatusEntry,
+    GitCommitRef, GitCommitResult, GitDiff, GitInfo, GitStatusEntry, GitSyncResult,
 };
+pub use sync::{__cmd__git_sync, __tauri_command_name_git_sync, git_sync};
 pub use write::{
     __cmd__git_amend, __cmd__git_commit, __cmd__git_discard, __cmd__git_stage, __cmd__git_unstage,
     __tauri_command_name_git_amend, __tauri_command_name_git_commit,
@@ -132,9 +134,13 @@ pub(super) mod test_support {
     }
 
     pub(super) fn init_repo(temp: &TempDir) -> Repository {
+        init_repo_at(temp.path())
+    }
+
+    pub(super) fn init_repo_at(path: &Path) -> Repository {
         let mut options = RepositoryInitOptions::new();
         options.initial_head("main");
-        let repo = Repository::init_opts(temp.path(), &mut options).expect("init repo");
+        let repo = Repository::init_opts(path, &mut options).expect("init repo");
         // Deterministic identity for the commit tests; never depend on the host
         // machine's global git config.
         {
@@ -179,6 +185,26 @@ pub(super) mod test_support {
             .peel_to_commit()
             .expect("commit")
             .id()
+    }
+
+    /// Points `origin` at a bare repository and pushes the current branch, so
+    /// the fixture has a real upstream (branch.<name>.remote/merge included).
+    pub(super) fn wire_origin(repo: &Repository, remote: &Path, branch: &str) {
+        repo.remote("origin", &remote.to_string_lossy())
+            .expect("origin remote");
+        {
+            let mut config = repo.config().expect("repo config");
+            config
+                .set_str(&format!("branch.{branch}.remote"), "origin")
+                .expect("branch remote");
+            config
+                .set_str(&format!("branch.{branch}.merge"), &format!("refs/heads/{branch}"))
+                .expect("branch merge");
+        }
+        let mut origin = repo.find_remote("origin").expect("find origin");
+        origin
+            .push(&[&format!("+refs/heads/{branch}:refs/heads/{branch}")], None)
+            .expect("push to the bare remote");
     }
 
     pub(super) fn signature_at(seconds: i64) -> Signature<'static> {

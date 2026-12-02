@@ -575,6 +575,27 @@ await step("deleting an untracked folder applies to its descendants", async () =
 // 5. Commit composer
 // ---------------------------------------------------------------------------
 
+await step("the changes toolbar syncs the branch and reports the result", async () => {
+  const button = page.locator('[data-action="sync"]');
+  assert((await button.count()) === 1, "the changes toolbar has no sync button");
+  assert(!(await button.isDisabled()), "sync is disabled on a branch with an upstream");
+  const title = await button.getAttribute("title");
+  assert(title.includes("origin/"), "sync title does not name the upstream: " + title);
+  await button.click();
+  await until(
+    async () => {
+      const text = await page
+        .locator(".git-toast")
+        .first()
+        .innerText()
+        .catch(() => "");
+      assert(text.trim().startsWith("Already up to date"), "unexpected sync toast: " + text);
+    },
+    { timeout: 8000 },
+  );
+  assert((await button.getAttribute("aria-busy")) === "false", "sync stayed busy");
+});
+
 await step("commit button stays disabled without a message or staged changes", async () => {
   await expandCommitBox();
   const button = page.locator('[data-action="commit"]');

@@ -146,3 +146,20 @@ pub struct GitCommitResult {
     pub short_id: String,
     pub summary: String,
 }
+
+/// What a fetch and fast-forward did to the current branch.
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct GitSyncResult {
+    pub branch: String,
+    /// The upstream branch as `origin/main`, without the ref prefix.
+    pub upstream: String,
+    /// True when HEAD moved: the branch was behind and is now at the upstream.
+    pub updated: bool,
+    /// Commits the local branch has that the upstream does not.
+    pub ahead: u32,
+    /// Commits the upstream had that the local branch did not.
+    pub behind: u32,
+    pub head: String,
+    pub short_id: String,
+}

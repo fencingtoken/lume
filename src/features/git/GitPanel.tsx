@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ChevronRight,
   CircleAlert,
+  CloudDownload,
   ChevronsDown,
   ChevronsUp,
   Circle,
@@ -195,6 +196,7 @@ export function GitPanel() {
   const discardGit = useAppStore((state) => state.discardGit);
   const commitGit = useAppStore((state) => state.commitGit);
   const amendGit = useAppStore((state) => state.amendGit);
+  const syncGit = useAppStore((state) => state.syncGit);
   const reviewMarks = useAppStore((state) => state.reviewMarks);
   const reviewStale = useAppStore((state) => state.reviewStale);
   const toggleReviewed = useAppStore((state) => state.toggleReviewed);
@@ -216,6 +218,9 @@ export function GitPanel() {
   const [amend, setAmend] = useState(false);
   const [amendHeadMessage, setAmendHeadMessage] = useState<string | null>(null);
   const [amendConfirm, setAmendConfirm] = useState(false);
+  // Fetch + fast-forward for the commit root; the button carries the behind
+  // count so a stale branch is visible without opening the panel footer.
+  const [syncBusy, setSyncBusy] = useState(false);
 
   const gitRoots = useMemo(() => roots.filter((root) => root.isGit), [roots]);
   const primaryGitRoot = gitRoots[0] ?? null;
@@ -504,6 +509,30 @@ export function GitPanel() {
     setDiscardRequest(null);
     setDiscardError(null);
   };
+
+  // The branch pill and footer summarise the workspace root; the sync button
+  // follows the commit root, which is the repository a commit would go to.
+  const syncRoot = activeCommitRoot;
+  const syncInfo = syncRoot ? (isMulti ? rootGitInfo[syncRoot.id] ?? null : info) : null;
+  const syncable = Boolean(syncRoot && syncInfo && syncInfo.upstream);
+
+  /** Fetch the upstream branch and fast-forward onto it, then refresh. */
+  const sync = useStableHandler(() => {
+    const root = syncRoot;
+    if (!root || syncBusy) return;
+    setSyncBusy(true);
+    void syncGit({ workspaceId: workspace?.id, rootPath: root.path })
+      .then((result) => {
+        setHistoryNonce((value) => value + 1);
+        if (result.updated) {
+          show(t("git.syncUpdated", { short: result.shortId, upstream: result.upstream }), "ok");
+        } else {
+          show(t("git.syncCurrent", { upstream: result.upstream }), "ok");
+        }
+      })
+      .catch((error: unknown) => show(gitErrorText(error, t), "error"))
+      .finally(() => setSyncBusy(false));
+  });
 
   // Whether there is a commit to replace: for a group, the active root's HEAD.
   const amendHeadId = activeCommitRoot
@@ -1350,6 +1379,32 @@ export function GitPanel() {
               <LineIcon icon={ScrollText} size={14} aria-hidden="true" />
             </button>
           ) : null}
+          <button
+            type="button"
+            className="git-action git-action--sync"
+            data-action="sync"
+            aria-label={t("git.sync")}
+            aria-busy={syncBusy ? "true" : "false"}
+            title={
+              syncInfo?.upstream
+                ? t("git.syncTitle", { upstream: syncInfo.upstream })
+                : t("git.syncNoUpstream")
+            }
+            disabled={!syncable || syncBusy}
+            onClick={sync}
+          >
+            {syncBusy ? (
+              <Spinner size={12} />
+            ) : (
+              <LineIcon icon={CloudDownload} size={14} aria-hidden="true" />
+            )}
+            <span>{t("git.sync")}</span>
+            {syncInfo && syncInfo.behind > 0 ? (
+              <span className="git-action__count" data-behind={syncInfo.behind}>
+                {syncInfo.behind}
+              </span>
+            ) : null}
+          </button>
         </div>
       ) : null}
 

@@ -7,6 +7,24 @@
   padding: 0 12px 8px;
 }
 
+/* Sync sits at the right end of the toolbar: it acts on the branch, while the
+   buttons to its left act on the selection. */
+.git-action--sync {
+  margin-left: auto;
+  gap: 5px;
+}
+
+.git-action__count {
+  min-width: 14px;
+  padding: 0 3px;
+  border-radius: var(--radius-xs);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: var(--fs-10);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
 .git-action {
   display: inline-flex;
   align-items: center;

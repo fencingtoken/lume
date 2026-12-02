@@ -28,6 +28,11 @@ const CODE_KEYS: Record<string, TKey> = {
   GIT_HOOK: "git.err.hook",
   GIT_AMEND: "git.err.amend",
   GIT_AMEND_PUBLISHED: "git.err.amendPublished",
+  GIT_SYNC: "git.err.sync",
+  GIT_SYNC_AUTH: "git.err.syncAuth",
+  GIT_SYNC_NO_UPSTREAM: "git.err.syncNoUpstream",
+  GIT_SYNC_DIVERGED: "git.err.syncDiverged",
+  GIT_SYNC_DIRTY: "git.err.syncDirty",
 };
 
 /**

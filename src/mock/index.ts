@@ -2103,6 +2103,26 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
       }
       return delay({ id, shortId, summary } as unknown as T);
     }
+    case "git_sync": {
+      // The mock has no network: the remote refs are already as fresh as they
+      // get, so a sync reports the branch as up to date.
+      const workspacePath = String(a.workspacePath ?? ATLAS);
+      const workspace = workspaceForPath(workspacePath);
+      if (!workspace?.isGit) throw new Error("GIT_SYNC: This folder is not a git repository");
+      const root = gitRootKey(workspacePath);
+      const branch = mockCurrentBranch(root);
+      const headCommit = mockHeadCommit(root);
+      const current = mockSortedBranches(root).find((entry) => entry.isCurrent);
+      return delay({
+        branch,
+        upstream: current?.upstream ?? "origin/" + branch,
+        updated: false,
+        ahead: current?.ahead ?? 0,
+        behind: 0,
+        head: headCommit.id,
+        shortId: headCommit.shortId,
+      } as unknown as T);
+    }
     case "git_amend": {
       // Replaces the tip instead of adding a commit: parents, author and time
       // stay, which is what git commit --amend does to the commit object.

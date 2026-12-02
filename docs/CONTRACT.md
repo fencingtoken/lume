@@ -270,7 +270,9 @@ export function QuickOpen(): JSX.Element;               // portal overlay, visib
   `core.hooksPath` or `$GIT_DIR/hooks`) commits through the git binary instead (`git commit --file <temp>`, no shell), so
   those hooks behave exactly as in the terminal; no hooks, or no git installed, keeps the libgit2 path. `git_amend` replaces
   the tip the same way (original author and parents kept; `allowPublished` is the caller's consent for a commit already on its
-  upstream branch, and it is refused as `GIT_AMEND_PUBLISHED` without it). Never touch
+  upstream branch, and it is refused as `GIT_AMEND_PUBLISHED` without it).
+  `git_sync` fetches the tracked remote (ssh agent / https credential helper) and fast-forwards only: a diverged branch, tracked
+  changes or untracked files in the way are refused (`GIT_SYNC_DIVERGED`, `GIT_SYNC_DIRTY`) instead of merged or forced. Never touch
   `.git` internals, never delete directories, never push, never rewrite history without the caller's explicit consent. Worktree paths are relative to the
   workspace; use `Repository::discover`. Handle deleted files, renames, binary blobs (UTF-8 lossy is fine). Cap log/diff sizes;
   return `Result<_, String>` with user-safe messages and cover every write path in `#[cfg(test)]` temp-repo tests.

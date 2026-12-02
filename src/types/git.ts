@@ -113,6 +113,21 @@ export interface GitCommit {
 }
 
 /** Result of git_commit: the new HEAD commit and its first message line. */
+/** What a fetch and fast-forward did to the current branch (git_sync). */
+export interface GitSyncResult {
+  branch: string;
+  /** The upstream branch as origin/main, without the ref prefix. */
+  upstream: string;
+  /** True when HEAD moved: the branch was behind and is now at the upstream. */
+  updated: boolean;
+  /** Commits the local branch has that the upstream does not. */
+  ahead: number;
+  /** Commits the upstream had that the local branch did not. */
+  behind: number;
+  head: string;
+  shortId: string;
+}
+
 export interface GitCommitResult {
   id: string;
   shortId: string;

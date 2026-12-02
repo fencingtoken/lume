@@ -1,5 +1,5 @@
 import type { StateCreator } from "zustand";
-import type { GitCommitResult, GitInfo, GitStatusEntry } from "@/types";
+import type { GitCommitResult, GitInfo, GitStatusEntry, GitSyncResult } from "@/types";
 import { api } from "@/lib/ipc";
 import { stableGitInfo } from "@/store/storeHelpers";
 import { refreshedRootStatuses } from "@/store/gitEntries";
@@ -39,6 +39,11 @@ export interface GitSlice {
     allowPublished: boolean,
     options?: GitWriteOptions,
   ) => Promise<GitCommitResult>;
+  /**
+   * Fetch the upstream branch and fast-forward onto it. Refuses to move when
+   * the branch diverged or the worktree has tracked changes.
+   */
+  syncGit: (options?: GitWriteOptions) => Promise<GitSyncResult>;
 }
 
 export const createGitSlice: StateCreator<AppState, [], [], GitSlice> = (set, get) => ({
@@ -180,6 +185,18 @@ export const createGitSlice: StateCreator<AppState, [], [], GitSlice> = (set, ge
     await get().refreshGit(target.workspace.id);
     // Only the index / HEAD moved: tell git views (diffs, history) without
     // re-listing the file tree, search or quick open (nothing changed on disk).
+    set((state) => ({ gitMetadataVersion: state.gitMetadataVersion + 1 }));
+    return result;
+  },
+
+  async syncGit(options) {
+    const target = gitWriteTarget(get(), options);
+    if (!target) throw new Error("No workspace is open");
+    const result = await api.gitSync(target.rootPath);
+    await get().refreshGit(target.workspace.id);
+    // A fast-forward rewrites files on disk, so the tree and open viewers have
+    // to catch up as well as the git views.
+    bumpRefreshToken(set);
     set((state) => ({ gitMetadataVersion: state.gitMetadataVersion + 1 }));
     return result;
   },

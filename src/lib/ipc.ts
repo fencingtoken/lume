@@ -13,6 +13,7 @@ import type {
   GitRangeDiff,
   GitRangeMode,
   GitCommitResult,
+  GitSyncResult,
   GitDiff,
   GitHunk,
   GitHunkOp,
@@ -592,6 +593,9 @@ export const api = {
   /** Commit the staged index and return the new HEAD commit. */
   gitCommit: (workspacePath: string, message: string) =>
     invoke<GitCommitResult>("git_commit", { workspacePath, message }),
+  /** Fetch the upstream branch and fast-forward onto it when possible. */
+  gitSync: (workspacePath: string) =>
+    invoke<GitSyncResult>("git_sync", { workspacePath }),
   /** Replace HEAD with a new commit (git commit --amend). */
   gitAmend: (workspacePath: string, message: string, allowPublished: boolean) =>
     invoke<GitCommitResult>("git_amend", { workspacePath, message, allowPublished }),

@@ -84,15 +84,42 @@ selector when a group contains more than one repository.
 - Errors are `CODE: English detail` strings with a stable code: GIT_PATH,
   GIT_TOO_MANY, GIT_STATUS, GIT_INDEX, GIT_MISSING, GIT_DISCARD, GIT_TRASH,
   GIT_MESSAGE_EMPTY, GIT_MESSAGE_LONG, GIT_CONFLICTS, GIT_NOTHING_STAGED,
-  GIT_IDENTITY, GIT_COMMIT, GIT_HOOK, GIT_AMEND, GIT_AMEND_PUBLISHED and GIT_REPO. src/features/git/gitErrors.ts maps each
+  GIT_IDENTITY, GIT_COMMIT, GIT_HOOK, GIT_AMEND, GIT_AMEND_PUBLISHED, GIT_SYNC,
+  GIT_SYNC_AUTH, GIT_SYNC_NO_UPSTREAM, GIT_SYNC_DIVERGED, GIT_SYNC_DIRTY and GIT_REPO. src/features/git/gitErrors.ts maps each
   code to localized copy (`git.err.*`); an uncoded error keeps its detail
   behind "Git action failed". A commit failure shows once, inline in the
   composer; every other failure shows once, as a toast. A failed discard keeps
   its dialog open with the error inside. No partial write is reported as success.
 
-There is no push, pull, merge, rebase, tag or history rewrite. Branch checkout
-is the one ref-moving command that writes no commit, and it refuses a dirty
-worktree instead of forcing over local changes.
+There is no push, merge, rebase, tag or history rewrite. Two commands move refs
+without writing a commit: branch checkout and [sync](#sync), and both refuse a
+dirty worktree instead of forcing over local changes.
+
+## Sync
+
+The Changes toolbar has a **Sync** button: it fetches the branch's remote and
+fast-forwards onto it — the safe half of `git pull`. Everything that needs a
+decision is refused rather than guessed, with a code the panel explains:
+
+- No upstream (`GIT_SYNC_NO_UPSTREAM`): the branch tracks nothing, so there is
+  nothing to fetch for it. The button is disabled with that hint.
+- Network or authentication failure (`GIT_SYNC`, `GIT_SYNC_AUTH`): the fetch
+  runs on libgit2, so ssh goes through the agent and https through the
+  configured credential helper (the macOS keychain entry the terminal already
+  stored). When neither finds a credential the panel says to run `git fetch`
+  in the terminal once, instead of echoing git's own message.
+- Diverged (`GIT_SYNC_DIVERGED`): the branch has commits the upstream does not
+  *and* the upstream has commits the branch does not. Merging and rebasing stay
+  in the terminal.
+- Tracked changes (`GIT_SYNC_DIRTY`) or untracked files in the way: refuse, so
+  nothing is overwritten. The fast-forward does its checkout while the branch
+  still points at the old commit and moves the branch afterwards, exactly like
+  the branch switcher (docs/GIT.md, checkout safety).
+
+A successful fetch with nothing to move reports "Already up to date"; when the
+branch moves the panel reports the new short hash. The fetch runs no hooks, and
+every branch of that remote is refreshed, so the branch list and the ahead /
+behind counts are current afterwards.
 
 ## Amend
 
