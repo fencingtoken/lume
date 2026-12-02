@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useAppStore } from "@/store/appStore";
-import { trackPointerDrag } from "@/app/pointerDrag";
+import { trackPointerDrag } from "@/lib/pointerDrag";
 import type { AppSettings } from "@/types";
 
 // Resize handles write the live size straight to these elements (see

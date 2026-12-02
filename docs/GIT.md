@@ -186,6 +186,20 @@ opening the diff.
 - Commits go to the current branch (HEAD). Detached HEAD commits are allowed by
   git and are not moved to a branch by Lume.
 
+## Commit detail layout
+
+The commit (and range comparison) view is a file list on the left and the diff
+on the right, separated by a draggable divider — the same 5 px band and hairline
+as the viewer split, with the accent line on hover, focus and during the drag.
+
+- The width is remembered in `lume.git.commitSide` (localStorage) and shared by
+  both views. 304 px by default, clamped to 220–560 px and always leaving 320 px
+  for the diff.
+- Pointer moves write the width straight to the pane (pointerDrag in `src/lib`),
+  so a drag re-renders nothing; the state and storage update on release.
+- Keyboard: the divider is a `separator` — Left/Right move it 16 px, and a
+  double-click restores the default.
+
 ## History decorations
 
 History remains read-only, but each row now carries its Git decorations:

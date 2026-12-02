@@ -84,13 +84,58 @@
   min-height: 0;
 }
 
+/* The divider is the splitter's hairline, so the pane itself carries no
+   border; CommitBody.tsx writes the width from localStorage. */
 .commit-side {
   display: flex;
   flex-direction: column;
-  flex: 0 0 304px;
+  flex: none;
+  width: 304px;
+  min-width: 0;
   min-height: 0;
-  border-right: 1px solid var(--border);
   background: var(--bg-elev);
+}
+
+/* Same 5px band and quiet hairline as the viewer split, so the two dividers
+   read as one control. */
+.commit-splitter {
+  position: relative;
+  flex: 0 0 5px;
+  width: 5px;
+  margin: 0 -2px;
+  z-index: 2;
+  cursor: col-resize;
+  background: transparent;
+  touch-action: none;
+  outline: none;
+}
+
+.commit-splitter::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  width: 1px;
+  background: var(--hairline);
+  transition: background var(--motion-fast) var(--motion-ease-standard);
+}
+
+.commit-splitter:hover::after,
+.commit-splitter:focus-visible::after,
+.commit-splitter.is-dragging::after {
+  background: rgb(var(--accent-rgb) / 0.6);
+}
+
+.commit-splitter:focus-visible {
+  box-shadow: inset 0 0 0 1px rgb(var(--accent-rgb) / 0.32);
+  border-radius: 2px;
+}
+
+.commit-body[data-commit-resizing="true"] {
+  cursor: col-resize;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 .commit-meta {

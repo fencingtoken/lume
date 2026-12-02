@@ -133,6 +133,7 @@ export const zh: Record<keyof typeof en, string> = {
   "git.amend": "修订",
   "git.amendCommit": "修订提交",
   "git.amendHint": "并入上一次提交",
+  "git.commitSideResize": "拖动调整文件列表宽度 · 双击恢复默认",
   "git.amendHintReword": "只改上一次提交的信息",
   "git.amendSuccess": "已修订 {short}",
   "git.amendPublishedTitle": "这次提交已经推送",

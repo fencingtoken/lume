@@ -1,6 +1,6 @@
 /**
- * Window-level pointer tracking for the shell's resize handles (sidebar,
- * terminal drawer, split divider).
+ * Window-level pointer tracking for the resize handles (sidebar, terminal
+ * drawer, split divider, commit view file list).
  *
  * Moves are coalesced to one callback per animation frame, and callers write
  * the live size straight to the DOM, so a drag never re-renders the React tree

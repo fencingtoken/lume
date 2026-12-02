@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { clampSplitRatio } from "@/store/appStore";
-import { trackPointerDrag } from "@/app/pointerDrag";
+import { trackPointerDrag } from "@/lib/pointerDrag";
 
 /** Formats shared by the rendered split attributes and the live drag writes. */
 export const splitPercent = (ratio: number) => (ratio * 100).toFixed(2) + "%";

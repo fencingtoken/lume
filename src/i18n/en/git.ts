@@ -131,6 +131,7 @@ export const en = {
   "git.amend": "Amend",
   "git.amendCommit": "Amend commit",
   "git.amendHint": "Joins the last commit",
+  "git.commitSideResize": "Drag to resize the file list · double-click to reset",
   "git.amendHintReword": "Rewords the last commit",
   "git.amendSuccess": "Amended {short}",
   "git.amendPublishedTitle": "This commit is already pushed",

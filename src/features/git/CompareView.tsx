@@ -20,6 +20,7 @@ import { Spinner } from "@/ui/Spinner";
 import { LineIcon } from "@/ui/icon";
 import { CommitFilesSection } from "./CommitView";
 import { ChangesetDiffPane } from "./ChangesetDiffPane";
+import { CommitBody } from "./CommitBody";
 import type { DiffSideLabels } from "./DiffSurface";
 import { StoryDiffList, type StoryFileItem } from "./StoryDiffList";
 import { gitErrorText } from "./gitErrors";
@@ -322,11 +323,9 @@ export function CompareView({ tab }: ViewerProps) {
           loadDiff={loadRangeStoryDiff}
         />
       ) : (
-        <div className="commit-body">
-          <aside className="commit-side">
-            <CommitFilesSection files={range.files} selected={selected} onSelect={setSelected} />
-          </aside>
-
+        <CommitBody
+          side={<CommitFilesSection files={range.files} selected={selected} onSelect={setSelected} />}
+        >
           <ChangesetDiffPane
             file={selectedFile}
             diff={diff}
@@ -338,7 +337,7 @@ export function CompareView({ tab }: ViewerProps) {
             sideLabels={sideLabels}
             markRangeDiff
           />
-        </div>
+        </CommitBody>
       )}
     </div>
   );

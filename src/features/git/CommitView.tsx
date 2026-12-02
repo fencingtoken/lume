@@ -25,6 +25,7 @@ import { IconButton } from "@/ui/IconButton";
 import { Segmented } from "@/ui/Segmented";
 import { Spinner } from "@/ui/Spinner";
 import { ChangesetDiffPane } from "./ChangesetDiffPane";
+import { CommitBody } from "./CommitBody";
 import { StoryDiffList, type StoryFileItem } from "./StoryDiffList";
 import { buildCommitPatch, commitMessageText } from "./commitActions";
 import { CommitRefs } from "./CommitRefs";
@@ -306,42 +307,44 @@ export function CommitView({ tab, workspace }: ViewerProps) {
           loadDiff={loadCommitStoryDiff}
         />
       ) : (
-      <div className="commit-body">
-        <aside className="commit-side">
-          <section className="commit-meta" aria-label={t("git.commitView.summary")}>
-            <div className="commit-meta__row">
-              <span className="commit-avatar" aria-hidden="true">
-                {initial}
-              </span>
-              <span className="commit-meta__identity">
-                <span className="commit-meta__author">{commit.author}</span>
-                <span className="commit-meta__email">{commit.email}</span>
-              </span>
-            </div>
-            <div className="commit-meta__row commit-meta__row--muted">
-              <LineIcon icon={Calendar} size={14} aria-hidden="true" />
-              <span title={new Date(normalizeTime(commit.time)).toISOString()}>
-                {formatDateTime(normalizeTime(commit.time), language)}
-              </span>
-              <span className="commit-meta__relative">{formatTime(normalizeTime(commit.time), language)}</span>
-            </div>
-            <div className="commit-meta__row commit-meta__row--muted">
-              <LineIcon icon={GitCommitHorizontal} size={14} aria-hidden="true" />
-              <span className="commit-meta__parents">
-                {commit.parents.length ? commit.parents.map((parent) => parent.slice(0, 7)).join(" · ") : "—"}
-              </span>
-            </div>
-            <div className="commit-meta__hash">
-              <LineIcon icon={Hash} size={14} aria-hidden="true" />
-              <code className="commit-meta__sha" title={commit.id}>
-                {commit.id}
-              </code>
-            </div>
-          </section>
+      <CommitBody
+        side={
+          <>
+            <section className="commit-meta" aria-label={t("git.commitView.summary")}>
+              <div className="commit-meta__row">
+                <span className="commit-avatar" aria-hidden="true">
+                  {initial}
+                </span>
+                <span className="commit-meta__identity">
+                  <span className="commit-meta__author">{commit.author}</span>
+                  <span className="commit-meta__email">{commit.email}</span>
+                </span>
+              </div>
+              <div className="commit-meta__row commit-meta__row--muted">
+                <LineIcon icon={Calendar} size={14} aria-hidden="true" />
+                <span title={new Date(normalizeTime(commit.time)).toISOString()}>
+                  {formatDateTime(normalizeTime(commit.time), language)}
+                </span>
+                <span className="commit-meta__relative">{formatTime(normalizeTime(commit.time), language)}</span>
+              </div>
+              <div className="commit-meta__row commit-meta__row--muted">
+                <LineIcon icon={GitCommitHorizontal} size={14} aria-hidden="true" />
+                <span className="commit-meta__parents">
+                  {commit.parents.length ? commit.parents.map((parent) => parent.slice(0, 7)).join(" · ") : "—"}
+                </span>
+              </div>
+              <div className="commit-meta__hash">
+                <LineIcon icon={Hash} size={14} aria-hidden="true" />
+                <code className="commit-meta__sha" title={commit.id}>
+                  {commit.id}
+                </code>
+              </div>
+            </section>
 
-          <CommitFilesSection files={detail.files} selected={selected} onSelect={setSelected} />
-        </aside>
-
+            <CommitFilesSection files={detail.files} selected={selected} onSelect={setSelected} />
+          </>
+        }
+      >
         <ChangesetDiffPane
           file={selectedFile}
           diff={diff}
@@ -360,7 +363,7 @@ export function CommitView({ tab, workspace }: ViewerProps) {
           }}
           autoFocusFirstChunk
         />
-      </div>
+      </CommitBody>
       )}
 
       {toast ? (

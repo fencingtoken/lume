@@ -233,6 +233,31 @@ await step("history rows stay clickable and the commit detail repeats the refs",
   );
   await shot("e2e-git-refs-detail-ink");
 });
+await step("the commit file list resizes from its divider and remembers it", async () => {
+  const side = page.locator(".commit-side").first();
+  const splitter = page.locator(".commit-splitter").first();
+  assert((await splitter.count()) === 1, "the commit view has no divider");
+  assert((await splitter.getAttribute("role")) === "separator", "divider is not a separator");
+  const before = Math.round((await side.boundingBox()).width);
+  await splitter.focus();
+  await page.keyboard.press("ArrowRight");
+  await until(async () => {
+    const width = Math.round((await side.boundingBox()).width);
+    assert(width === before + 16, "one nudge moved the divider to " + width + " (was " + before + ")");
+  });
+  const stored = await page.evaluate(() => window.localStorage.getItem("lume.git.commitSide"));
+  assert(stored === String(before + 16), "width was not remembered: " + stored);
+  // Double-click restores the default width.
+  await splitter.dblclick();
+  await until(async () => {
+    const width = Math.round((await side.boundingBox()).width);
+    assert(width === 304, "double-click did not restore the default: " + width);
+  });
+  // The diff pane keeps its own space: the divider never crosses the body.
+  const body = await page.locator(".commit-body").first().boundingBox();
+  const after = await side.boundingBox();
+  assert(after.width + 320 <= body.width + 1, "the file list squeezed the diff too far");
+});
 
 // ---------------------------------------------------------------------------
 // 2. Mock commit flow: the new HEAD is local-only and marked
