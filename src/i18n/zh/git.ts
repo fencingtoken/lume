@@ -164,6 +164,7 @@ export const zh: Record<keyof typeof en, string> = {
   "git.err.messageLong": "提交信息太长了。",
   "git.err.conflicts": "还有冲突没解决。把冲突文件标记为已解决后再提交。",
   "git.err.identity": "还没设置 Git 用户名和邮箱，设置后再提交。",
+  "git.err.hook": "Git 钩子拦住了这次提交",
   "git.err.commit": "提交没有成功，请刷新后再试。",
   "git.err.repo": "打不开这个 Git 仓库。",
   "git.err.rev": "找不到这个分支或提交。",

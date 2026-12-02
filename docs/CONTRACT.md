@@ -265,7 +265,10 @@ export function QuickOpen(): JSX.Element;               // portal overlay, visib
   the working tree and index: `git_stage` (add_path / remove_path, folder prefixes), `git_unstage`
   (`reset_default(Some(HEAD), …)`, unborn-HEAD removes index entries), `git_discard` (`checkout_index` + force for tracked
   worktree changes, file-by-file deletion of untracked files only when `includeUntracked`), `git_commit` (non-empty message,
-  staged tree must differ from HEAD, repo/global signature, `repo.commit(Some("HEAD"), …)`, refreshed index). Never touch
+  staged tree must differ from HEAD, repo/global signature, `repo.commit(Some("HEAD"), …)`, refreshed index). A repository
+  whose commit hooks exist (pre-commit, prepare-commit-msg, commit-msg, post-commit, pre-merge-commit, under
+  `core.hooksPath` or `$GIT_DIR/hooks`) commits through the git binary instead (`git commit --file <temp>`, no shell), so
+  those hooks behave exactly as in the terminal; no hooks, or no git installed, keeps the libgit2 path. Never touch
   `.git` internals, never delete directories, never push/checkout/branch/rewrite history. Worktree paths are relative to the
   workspace; use `Repository::discover`. Handle deleted files, renames, binary blobs (UTF-8 lossy is fine). Cap log/diff sizes;
   return `Result<_, String>` with user-safe messages and cover every write path in `#[cfg(test)]` temp-repo tests.

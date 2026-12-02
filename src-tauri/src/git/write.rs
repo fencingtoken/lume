@@ -12,6 +12,7 @@ use super::repo::{
     repo_path, short_oid, status_entry_path, status_options,
 };
 use super::diff::{collect_hunks, hunk_support, side_diff, HunkSide, RawHunk};
+use super::hooks;
 use super::GitCommitResult;
 
 /// Stable error codes. Every write error is "CODE: detail"; the renderer maps
@@ -30,6 +31,7 @@ const E_CONFLICTS: &str = "GIT_CONFLICTS";
 const E_NOTHING_STAGED: &str = "GIT_NOTHING_STAGED";
 const E_IDENTITY: &str = "GIT_IDENTITY";
 const E_COMMIT: &str = "GIT_COMMIT";
+const E_HOOK: &str = "GIT_HOOK";
 const E_REPO: &str = "GIT_REPO";
 const E_HUNK: &str = "GIT_HUNK";
 const E_HUNK_STALE: &str = "GIT_HUNK_STALE";
@@ -541,9 +543,41 @@ pub(crate) fn git_commit_sync(
     }
 
     // Prefer the repository/global user identity; never invent an author.
+    // Resolved before either commit path so a missing identity is reported the
+    // same way whether libgit2 or the git binary writes the commit.
     let author = repo
         .signature()
         .map_err(|_| coded(E_IDENTITY, "Set git user.name and user.email before committing"))?;
+
+    // A repository with commit hooks (pre-commit, commit-msg, …) is committed
+    // through the git binary, because libgit2 runs none of them: a commit made
+    // here must go through the same lint and message checks as one made in the
+    // terminal. Repositories without hooks keep the in-process path, so Lume
+    // still needs no git installed (hooks.rs).
+    if hooks::commit_hooks_present(&repo) {
+        if let (Some(git), Some(workdir)) = (hooks::git_binary(), repo.workdir()) {
+            let workdir = workdir.to_path_buf();
+            // Release the repository first: git is about to rewrite the index
+            // and the refs, and a second handle on the same files is pointless.
+            drop(tree);
+            drop(parent);
+            drop(index);
+            drop(repo);
+            hooks::run_commit(git, &workdir, message).map_err(|detail| coded(E_HOOK, detail))?;
+            let (repo, _workspace, _prefix) = open_repo(&workspace_path)?;
+            let commit = repo
+                .head()
+                .and_then(|head| head.peel_to_commit())
+                .map_err(|e| coded(E_COMMIT, format!("Cannot read the new commit ({e})")))?;
+            let summary = commit.summary().filter(|summary| !summary.is_empty());
+            return Ok(GitCommitResult {
+                id: commit.id().to_string(),
+                short_id: short_oid(commit.id()),
+                summary: summary.unwrap_or(message).to_string(),
+            });
+        }
+    }
+
     let committer = repo.signature().unwrap_or_else(|_| author.clone());
     let mut parent_commits: Vec<git2::Commit> = parent.into_iter().collect();
     for oid in &merge_heads {
@@ -1149,6 +1183,97 @@ mod tests {
             .is_empty());
         let log = git_log_sync(temp.display(), None, None).expect("log");
         assert_eq!(log[0].id, result.id);
+    }
+
+    /// A commit hook is the one thing libgit2 cannot do, so a repository that
+    /// has one commits through the git binary. These tests need that binary;
+    /// the ones that cannot find it are skipped rather than failed.
+    fn hook_git_binary() -> Option<&'static Path> {
+        super::super::hooks::git_binary()
+    }
+
+    #[test]
+    fn a_refusing_pre_commit_hook_blocks_the_commit() {
+        let Some(_) = hook_git_binary() else { return };
+        let temp = TempDir::new();
+        let repo = init_repo(&temp);
+        write_file(&repo, "a.txt", "a\n");
+        stage(&repo, "a.txt");
+        stage_commit(&repo, "initial");
+        let before = head_id(&repo);
+
+        write_file(&repo, "a.txt", "b\n");
+        stage(&repo, "a.txt");
+        install_hook(
+            &repo,
+            "pre-commit",
+            "#!/bin/sh\necho 'lint-staged: a.txt is not formatted' >&2\nexit 1\n",
+        );
+        drop(repo);
+
+        let error = match git_commit(temp.display(), "update a.txt".into()) {
+            Ok(result) => panic!("the refusing hook let a commit through: {}", result.id),
+            Err(error) => error,
+        };
+        assert!(error.starts_with("GIT_HOOK:"), "{error}");
+        assert!(error.contains("not formatted"), "{error}");
+        let repo = Repository::open(temp.path()).expect("reopen");
+        assert_eq!(head_id(&repo), before, "HEAD moved despite the refusing hook");
+    }
+
+    #[test]
+    fn a_passing_hook_runs_and_the_commit_lands() {
+        let Some(_) = hook_git_binary() else { return };
+        let temp = TempDir::new();
+        let repo = init_repo(&temp);
+        write_file(&repo, "a.txt", "a\n");
+        stage(&repo, "a.txt");
+        stage_commit(&repo, "initial");
+
+        write_file(&repo, "a.txt", "b\n");
+        stage(&repo, "a.txt");
+        let marker = temp.path().join("hook-ran");
+        // The hook calls git itself, the way a husky or lefthook shim does: the
+        // child PATH must carry a git binary, not just the one used to commit.
+        install_hook(
+            &repo,
+            "pre-commit",
+            &format!(
+                "#!/bin/sh\nset -e\ngit rev-parse --git-dir > /dev/null\nprintf ran > '{}'\n",
+                marker.display()
+            ),
+        );
+        drop(repo);
+
+        let result = git_commit(temp.display(), "update a.txt".into()).expect("commit");
+        assert_eq!(result.summary, "update a.txt");
+        assert!(marker.is_file(), "the pre-commit hook did not run");
+        let log = git_log_sync(temp.display(), None, None).expect("log");
+        assert_eq!(log[0].id, result.id);
+    }
+
+    #[test]
+    fn a_commit_msg_hook_rewrites_the_message() {
+        let Some(_) = hook_git_binary() else { return };
+        let temp = TempDir::new();
+        let repo = init_repo(&temp);
+        write_file(&repo, "a.txt", "a\n");
+        stage(&repo, "a.txt");
+        stage_commit(&repo, "initial");
+
+        write_file(&repo, "a.txt", "b\n");
+        stage(&repo, "a.txt");
+        install_hook(
+            &repo,
+            "commit-msg",
+            "#!/bin/sh\nprintf 'refactor: renamed by the hook\\n' > \"$1\"\n",
+        );
+        drop(repo);
+
+        let result = git_commit(temp.display(), "feat: original".into()).expect("commit");
+        assert_eq!(result.summary, "refactor: renamed by the hook");
+        let log = git_log_sync(temp.display(), None, None).expect("log");
+        assert_eq!(log[0].summary, "refactor: renamed by the hook");
     }
 
     #[test]

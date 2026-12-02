@@ -79,11 +79,12 @@ selector when a group contains more than one repository.
   index in an unborn repo). The author/committer come from repo.signature()
   (repo or global git config); Lume never invents an identity. repo.commit
   updates HEAD, then the index stat cache is refreshed and the new
-  { id, shortId, summary } is returned.
+  { id, shortId, summary } is returned. A repository with commit hooks is the
+  exception: it commits through the git binary (see [Commit hooks](#commit-hooks)).
 - Errors are `CODE: English detail` strings with a stable code: GIT_PATH,
   GIT_TOO_MANY, GIT_STATUS, GIT_INDEX, GIT_MISSING, GIT_DISCARD, GIT_TRASH,
   GIT_MESSAGE_EMPTY, GIT_MESSAGE_LONG, GIT_CONFLICTS, GIT_NOTHING_STAGED,
-  GIT_IDENTITY, GIT_COMMIT and GIT_REPO. src/features/git/gitErrors.ts maps each
+  GIT_IDENTITY, GIT_COMMIT, GIT_HOOK and GIT_REPO. src/features/git/gitErrors.ts maps each
   code to localized copy (`git.err.*`); an uncoded error keeps its detail
   behind "Git action failed". A commit failure shows once, inline in the
   composer; every other failure shows once, as a toast. A failed discard keeps
@@ -92,6 +93,39 @@ selector when a group contains more than one repository.
 There is no push, pull, merge, rebase, amend, tag or history rewrite. Branch
 checkout is the one ref-moving command, and it refuses a dirty worktree instead
 of forcing over local changes.
+
+## Commit hooks
+
+git runs hooks as subprocesses of the git binary and libgit2 runs none at all,
+so a repository with commit hooks commits through the git binary — the same one
+the terminal uses. Without that, a commit made here would skip lint-staged,
+commitlint and prepare-commit-msg, and the same change would behave differently
+depending on where it was committed from.
+
+- Detection reads `core.hooksPath` (a relative value resolves against the
+  worktree), then `$GIT_DIR/hooks`, and counts only executable files among the
+  five names a commit runs: pre-commit, pre-merge-commit, prepare-commit-msg,
+  commit-msg, post-commit. A hook unrelated to committing (pre-push,
+  post-checkout) does not change the path.
+- The binary is looked up on PATH and then in the usual install locations
+  (/opt/homebrew/bin, /usr/local/bin, /usr/bin, the Command Line Tools copy; on
+  Windows `%LOCALAPPDATA%\Programs\Git` and `%ProgramFiles%\Git`), because a
+  bundle opened from Finder or Explorer inherits the launcher's minimal PATH.
+- The message is written to a temporary file and handed over with
+  `git commit --file`, never through a shell and never through stdin: hooks
+  inherit stdin and one that reads it must not swallow the message.
+- Hooks see the PATH of the user's login shell, with the resolved git directory
+  in front, so a husky or lefthook shim that calls git or node also works from a
+  Finder launch. `GIT_DIR` and its siblings are removed: the repository is the
+  one named by `-C`.
+- Exit 0 commits. Anything else returns `GIT_HOOK: <hook output>` and the
+  composer shows the hook's own words (the lint error, the commitlint rule);
+  HEAD does not move. A hook that never returns is killed after ten minutes.
+- The commit is read back from the repository afterwards, so the message and
+  hash reported are the ones the hooks produced, not the ones that were typed.
+- Repositories without commit hooks keep the libgit2 path, and Lume still needs
+  no git installed for them. A repository that has hooks on a machine without a
+  git binary falls back to libgit2 too: there is nothing to run them with.
 
 ## Discard semantics
 

@@ -11,6 +11,7 @@ mod branch;
 pub(crate) mod contract;
 mod diff;
 mod history;
+mod hooks;
 mod range;
 mod repo;
 mod status;
@@ -143,8 +144,40 @@ pub(super) mod test_support {
             config
                 .set_str("user.email", "test@example.com")
                 .expect("user email");
+            // A global commit.gpgsign would make every fixture's commit ask for
+            // a key, and the hook tests now really run the git binary.
+            config
+                .set_bool("commit.gpgsign", false)
+                .expect("disable signing");
         }
         repo
+    }
+
+    /// Installs an executable hook in the fixture repository and pins
+    /// `core.hooksPath` to that directory, so a machine-wide hooks directory
+    /// cannot decide what the fixture has.
+    pub(super) fn install_hook(repo: &Repository, name: &str, body: &str) -> PathBuf {
+        let dir = repo.path().join("hooks");
+        fs::create_dir_all(&dir).expect("hooks dir");
+        let path = dir.join(name);
+        fs::write(&path, body).expect("write hook");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("chmod hook");
+        }
+        repo.config()
+            .and_then(|mut config| config.set_str("core.hooksPath", &dir.to_string_lossy()))
+            .expect("core.hooksPath");
+        path
+    }
+
+    pub(super) fn head_id(repo: &Repository) -> Oid {
+        repo.head()
+            .expect("HEAD")
+            .peel_to_commit()
+            .expect("commit")
+            .id()
     }
 
     pub(super) fn signature_at(seconds: i64) -> Signature<'static> {

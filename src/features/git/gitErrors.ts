@@ -25,7 +25,14 @@ const CODE_KEYS: Record<string, TKey> = {
   GIT_RANGE: "git.err.range",
   GIT_HUNK: "git.hunk.failed",
   GIT_HUNK_STALE: "git.hunk.stale",
+  GIT_HOOK: "git.err.hook",
 };
+
+/**
+ * Codes whose detail is the message: a refusing hook prints why (the lint
+ * error, the commitlint rule), and that text is the only useful part.
+ */
+const DETAIL_CODES = new Set(["GIT_HOOK"]);
 
 function rawMessage(error: unknown): string {
   if (error instanceof Error) return error.message;
@@ -42,6 +49,7 @@ export function gitErrorCode(error: unknown): string | null {
 export function gitErrorText(error: unknown, t: (key: TKey) => string): string {
   const code = gitErrorCode(error);
   const key = code ? CODE_KEYS[code] : undefined;
-  if (key) return t(key);
-  return t("git.writeError") + " · " + rawMessage(error).replace(/^GIT_[A-Z_]+:\s*/, "");
+  const detail = rawMessage(error).replace(/^GIT_[A-Z_]+:\s*/, "");
+  if (key) return code && DETAIL_CODES.has(code) && detail ? t(key) + " · " + detail : t(key);
+  return t("git.writeError") + " · " + detail;
 }

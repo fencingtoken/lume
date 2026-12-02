@@ -162,6 +162,7 @@ export const en = {
   "git.err.messageLong": "The commit message is too long.",
   "git.err.conflicts": "Some conflicts are not resolved yet. Mark the conflicted files as resolved, then commit.",
   "git.err.identity": "Set your git user name and email before committing.",
+  "git.err.hook": "A Git hook refused the commit",
   "git.err.commit": "The commit did not go through. Refresh and try again.",
   "git.err.repo": "Could not open this git repository.",
   "git.err.rev": "This branch or commit could not be found.",
