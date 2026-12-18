@@ -1,6 +1,6 @@
 import type { AppSettings } from "@/types";
 
-export const APP_VERSION = "0.2.5";
+export const APP_VERSION = "0.2.6";
 
 export const DEFAULT_IGNORE_PATTERNS = [
   ".git",
