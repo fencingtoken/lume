@@ -230,7 +230,7 @@ pub async fn git_checkout(
     workspace_path: String,
     branch_name: String,
 ) -> Result<GitCheckoutResult, String> {
-    crate::blocking::run(move || git_checkout_sync(workspace_path, branch_name)).await
+    super::run_write(move || git_checkout_sync(workspace_path, branch_name)).await
 }
 
 pub(crate) fn git_checkout_sync(

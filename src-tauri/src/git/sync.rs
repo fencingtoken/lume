@@ -64,29 +64,16 @@ pub(crate) fn git_sync_sync(workspace_path: String) -> Result<GitSyncResult, Str
     let mut remote = repo
         .find_remote(&remote_name)
         .map_err(|e| coded(E_SYNC, format!("Cannot open the remote \"{remote_name}\" ({e})")))?;
+    // Read the config through the repository so the helper lookup sees the
+    // repo-local credential.helper / credential.<url>.helper a terminal would
+    // use, not only the global and system files Config::open_default() reads.
+    // repo.config() still includes both of those levels beneath the local one.
+    let config = repo
+        .config()
+        .map_err(|e| coded(E_SYNC, format!("Cannot read the git config ({e})")))?;
     let mut callbacks = RemoteCallbacks::new();
     callbacks.credentials(|url, username, allowed| {
-        // ssh: the agent is the one the terminal would use.
-        if allowed.contains(CredentialType::SSH_KEY) {
-            if let Some(user) = username {
-                return Cred::ssh_key_from_agent(user);
-            }
-        }
-        // https: hand over to the configured credential helper, which is where
-        // macOS keeps the keychain entry the terminal already stored.
-        if allowed.contains(CredentialType::USER_PASS_PLAINTEXT) {
-            if let Some(user) = username {
-                if let Ok(config) = Config::open_default() {
-                    return Cred::credential_helper(&config, url, Some(user));
-                }
-            }
-        }
-        if allowed.contains(CredentialType::USERNAME) {
-            if let Some(user) = username {
-                return Cred::username(user);
-            }
-        }
-        Cred::default()
+        credentials_for(&config, url, username, allowed)
     });
     let mut fetch_options = FetchOptions::new();
     fetch_options.remote_callbacks(callbacks);
@@ -103,6 +90,12 @@ pub(crate) fn git_sync_sync(workspace_path: String) -> Result<GitSyncResult, Str
         return Err(coded(E_SYNC, detail));
     }
 
+    // Everything past the fetch reads and moves HEAD, the branch ref, the
+    // index and the working tree. Take the repository write lock so a commit,
+    // discard or branch switch in another window cannot interleave with the
+    // fast-forward. The fetch itself stays outside the lock: it changes only
+    // remote-tracking refs and may wait on the network for minutes.
+    let _guard = super::write_guard();
     let upstream_oid = repo
         .refname_to_id(&upstream_name)
         .map_err(|e| coded(E_SYNC, format!("Cannot read \"{upstream_name}\" ({e})")))?;
@@ -147,6 +140,39 @@ pub(crate) fn git_sync_sync(workspace_path: String) -> Result<GitSyncResult, Str
         head: new_head.to_string(),
         short_id: short_oid(new_head),
     })
+}
+
+/// Pick the credential for one authentication attempt, the way the git CLI
+/// would for a terminal fetch.
+///
+/// Kept separate from the callback so tests can call it directly: libgit2 only
+/// runs the callback against a real server.
+fn credentials_for(
+    config: &Config,
+    url: &str,
+    username: Option<&str>,
+    allowed: CredentialType,
+) -> Result<Cred, git2::Error> {
+    // ssh: the agent is the one the terminal would use.
+    if allowed.contains(CredentialType::SSH_KEY) {
+        if let Some(user) = username {
+            return Cred::ssh_key_from_agent(user);
+        }
+    }
+    // https: hand over to the configured credential helper, which is where
+    // macOS keeps the keychain entry the terminal already stored. A plain
+    // https://host/owner/repo.git URL has no user@, so libgit2 passes
+    // username=None here; the helper still needs to be asked, and it resolves
+    // the username itself from the URL config or the stored credential.
+    if allowed.contains(CredentialType::USER_PASS_PLAINTEXT) {
+        return Cred::credential_helper(config, url, username);
+    }
+    if allowed.contains(CredentialType::USERNAME) {
+        if let Some(user) = username {
+            return Cred::username(user);
+        }
+    }
+    Cred::default()
 }
 
 /// Move the current branch onto the upstream tip and check its tree out.
@@ -312,6 +338,60 @@ mod tests {
         std::fs::write(work.join("a.txt"), "edited\n").expect("edit");
         let error = sync(&work).err().expect("dirty");
         assert!(error.starts_with("GIT_SYNC_DIRTY:"), "{error}");
+    }
+
+    /// A plain https://host/owner/repo.git URL has no user@, so libgit2 passes
+    /// username=None to the credentials callback. The helper must still be
+    /// consulted then, and must see repo-local configuration (a terminal can
+    /// have set credential.helper there), which Config::open_default misses.
+    #[test]
+    fn credentials_use_the_repository_helper_without_a_username() {
+        let temp = TempDir::new();
+        let repo = init_repo(&temp);
+        // A self-contained helper: no keychain, no network, and it answers the
+        // username itself because the URL carries none.
+        repo.config()
+            .and_then(|mut config| {
+                config.set_str(
+                    "credential.helper",
+                    "!f() { echo username=helper-user; echo password=helper-secret; }; f",
+                )
+            })
+            .expect("credential.helper");
+        let config = repo.config().expect("repo config");
+        assert_eq!(
+            config.get_string("credential.helper").expect("repo-local helper"),
+            "!f() { echo username=helper-user; echo password=helper-secret; }; f",
+            "the repository config must expose its own credential.helper"
+        );
+        let url = "https://git.example.invalid/owner/repo.git";
+
+        // USER_PASS_PLAINTEXT with username=None is what libgit2 asks for on a
+        // plain https remote; it must yield a helper-backed credential.
+        let cred = credentials_for(
+            &config,
+            url,
+            None,
+            CredentialType::USER_PASS_PLAINTEXT,
+        )
+        .expect("credential helper should answer for a username-less https URL");
+        assert_eq!(
+            cred.credtype(),
+            CredentialType::USER_PASS_PLAINTEXT.bits() as u32
+        );
+
+        // The SSH path is unchanged: it still asks the agent for the user. An
+        // agent may be absent here, so only assert the credential's type when
+        // one answered; either way the https helper must not be used for ssh.
+        let ssh = credentials_for(
+            &config,
+            "git@example.invalid:owner/repo.git",
+            Some("git"),
+            CredentialType::SSH_KEY,
+        );
+        if let Ok(cred) = ssh {
+            assert_eq!(cred.credtype(), CredentialType::SSH_KEY.bits() as u32);
+        }
     }
 
     #[test]

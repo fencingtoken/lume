@@ -68,7 +68,11 @@ fn hooks_dir(repo: &Repository) -> PathBuf {
                 base.join(path)
             }
         }
-        None => repo.path().join("hooks"),
+        // git reads hooks from $GIT_COMMON_DIR/hooks, not the per-worktree
+        // gitdir: in a linked worktree repo.path() is <main>/.git/worktrees/<name>
+        // and has no hooks. For a main repository (and a bare one) commondir()
+        // is the same as path().
+        None => repo.commondir().join("hooks"),
     }
 }
 
@@ -426,6 +430,62 @@ mod tests {
             .and_then(|mut config| config.set_str("core.hooksPath", ".githooks"))
             .expect("core.hooksPath");
         assert!(commit_hooks_present(&repo));
+    }
+
+    /// A linked worktree's gitdir is <main>/.git/worktrees/<name>, which has no
+    /// hooks directory; git runs the hooks of the shared common dir. Detection
+    /// has to look there too, or a commit in a worktree silently skips hooks.
+    #[test]
+    fn a_linked_worktree_uses_the_main_repository_hooks() {
+        let Some(git) = git_binary() else { return };
+        let temp = TempDir::new();
+        let main = temp.path().join("main");
+        let linked = temp.path().join("linked");
+        let repo = init_repo_at(&main);
+        write_file(&repo, "a.txt", "a\n");
+        stage(&repo, "a.txt");
+        stage_commit(&repo, "initial");
+
+        // Without hooks in the main repository, the worktree has none either.
+        let output = Command::new(git)
+            .arg("-C")
+            .arg(&main)
+            .args(["worktree", "add", "-b", "wt-branch"])
+            .arg(&linked)
+            .output()
+            .expect("git worktree add");
+        assert!(
+            output.status.success(),
+            "git worktree add failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let worktree = Repository::open(&linked).expect("open linked worktree");
+        assert_ne!(worktree.path(), repo.commondir(), "fixture is not a linked worktree");
+        assert!(!commit_hooks_present(&worktree));
+        drop(worktree);
+
+        // Install the hook where git reads it for both the main checkout and the
+        // worktree: <main>/.git/hooks/pre-commit.
+        let hooks = repo.commondir().join("hooks");
+        fs::create_dir_all(&hooks).expect("hooks dir");
+        let hook = hooks.join("pre-commit");
+        fs::write(&hook, "#!/bin/sh\nexit 0\n").expect("write hook");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).expect("chmod");
+        }
+
+        let worktree = Repository::open(&linked).expect("reopen linked worktree");
+        assert_eq!(hooks_dir(&worktree), hooks);
+        assert!(
+            commit_hooks_present(&worktree),
+            "hooks in the shared common dir were not detected in the linked worktree"
+        );
+        // The main checkout keeps resolving to the same directory as before.
+        let main_repo = Repository::open(&main).expect("reopen main");
+        assert_eq!(hooks_dir(&main_repo), hooks);
+        assert!(commit_hooks_present(&main_repo));
     }
 
     /// git skips a hook file it cannot execute; so must the detection, or every

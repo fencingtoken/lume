@@ -177,7 +177,7 @@ fn workdir_has_file(workdir: &Path, repo_rel: &str) -> bool {
 
 #[tauri::command]
 pub async fn git_stage(workspace_path: String, paths: Vec<String>) -> Result<usize, String> {
-    crate::blocking::run(move || git_stage_sync(workspace_path, paths)).await
+    super::run_write(move || git_stage_sync(workspace_path, paths)).await
 }
 
 pub(crate) fn git_stage_sync(workspace_path: String, paths: Vec<String>) -> Result<usize, String> {
@@ -257,7 +257,7 @@ pub(crate) fn git_stage_sync(workspace_path: String, paths: Vec<String>) -> Resu
 
 #[tauri::command]
 pub async fn git_unstage(workspace_path: String, paths: Vec<String>) -> Result<usize, String> {
-    crate::blocking::run(move || git_unstage_sync(workspace_path, paths)).await
+    super::run_write(move || git_unstage_sync(workspace_path, paths)).await
 }
 
 pub(crate) fn git_unstage_sync(
@@ -364,7 +364,7 @@ pub async fn git_discard(
     paths: Vec<String>,
     include_untracked: bool,
 ) -> Result<usize, String> {
-    crate::blocking::run(move || git_discard_sync(workspace_path, paths, include_untracked)).await
+    super::run_write(move || git_discard_sync(workspace_path, paths, include_untracked)).await
 }
 
 /// Untracked files have no copy anywhere else, so they go to the system
@@ -494,7 +494,7 @@ pub async fn git_commit(
     workspace_path: String,
     message: String,
 ) -> Result<GitCommitResult, String> {
-    crate::blocking::run(move || git_commit_sync(workspace_path, message)).await
+    super::run_write(move || git_commit_sync(workspace_path, message)).await
 }
 
 /// Replace the tip of the current branch (`git commit --amend`).
@@ -508,7 +508,7 @@ pub async fn git_amend(
     message: String,
     allow_published: bool,
 ) -> Result<GitCommitResult, String> {
-    crate::blocking::run(move || git_amend_sync(workspace_path, message, allow_published)).await
+    super::run_write(move || git_amend_sync(workspace_path, message, allow_published)).await
 }
 
 pub(crate) fn git_commit_sync(
@@ -544,11 +544,14 @@ fn upstream_contains_head(repo: &Repository, head: git2::Oid) -> bool {
         return false;
     };
     match upstream.get().target() {
-        // Zero commits between the remote tip and HEAD means the remote already
-        // has it (ahead/behind compares both directions, equality included).
+        // graph_ahead_behind(head, tip) is (commits in HEAD not in tip, commits
+        // in tip not in HEAD). Zero commits HEAD has that the remote lacks means
+        // the remote already has HEAD (equal tips included). The reverse order
+        // asked whether the remote had commits HEAD lacked, which is true for a
+        // normal unpushed commit on top of the pushed tip.
         Some(tip) => repo
-            .graph_ahead_behind(tip, head)
-            .map(|(missing_on_head, _)| missing_on_head == 0)
+            .graph_ahead_behind(head, tip)
+            .map(|(unpublished, _)| unpublished == 0)
             .unwrap_or(false),
         None => false,
     }
@@ -857,7 +860,7 @@ pub async fn git_apply_hunk(
     header: String,
     body: String,
 ) -> Result<(), String> {
-    crate::blocking::run(move || {
+    super::run_write(move || {
         git_apply_hunk_sync(workspace_path, rel_path, side, op, header, body)
     })
     .await
@@ -1515,6 +1518,78 @@ mod tests {
         assert!(refused.starts_with("GIT_AMEND_PUBLISHED:"), "{refused}");
         let allowed = git_amend(temp.display(), "first, reworded".into(), true).expect("amend");
         assert_eq!(allowed.summary, "first, reworded");
+    }
+
+    /// A local commit on top of the pushed tip has not been published yet:
+    /// the upstream lacks it, so amending it must not ask for confirmation.
+    /// graph_ahead_behind(tip, head) used to answer this backwards and refused.
+    #[test]
+    fn amend_allows_an_unpushed_commit_ahead_of_the_upstream() {
+        let temp = TempDir::new();
+        let repo = init_repo(&temp);
+        write_file(&repo, "a.txt", "a\n");
+        stage(&repo, "a.txt");
+        let pushed = stage_commit(&repo, "first");
+        repo.remote("origin", "https://example.invalid/lume.git")
+            .expect("remote");
+        {
+            let mut config = repo.config().expect("config");
+            config.set_str("branch.main.remote", "origin").expect("remote");
+            config.set_str("branch.main.merge", "refs/heads/main").expect("merge");
+        }
+        // The upstream tip is the first commit; HEAD then moves one commit ahead.
+        repo.reference("refs/remotes/origin/main", pushed, true, "test")
+            .expect("remote ref");
+        write_file(&repo, "b.txt", "b\n");
+        stage(&repo, "b.txt");
+        let local = stage_commit(&repo, "second");
+        assert_ne!(local, pushed);
+
+        write_file(&repo, "b.txt", "b edited\n");
+        stage(&repo, "b.txt");
+        let amended = git_amend(temp.display(), "second, reworded".into(), false)
+            .expect("an unpushed commit must be amendable without confirmation");
+        assert_eq!(amended.summary, "second, reworded");
+        assert_ne!(amended.id, local.to_string());
+        let log = git_log_sync(temp.display(), None, None).expect("log");
+        assert_eq!(log.len(), 2);
+        assert_eq!(log[1].id, pushed.to_string());
+    }
+
+    /// HEAD behind its upstream is still reachable from the remote (a pushed
+    /// commit, with the remote merely ahead): rewriting it rewrites published
+    /// history, so the refusal applies there too.
+    #[test]
+    fn amend_refuses_a_commit_the_upstream_is_ahead_of() {
+        let temp = TempDir::new();
+        let repo = init_repo(&temp);
+        write_file(&repo, "a.txt", "a\n");
+        stage(&repo, "a.txt");
+        let published = stage_commit(&repo, "first");
+        repo.remote("origin", "https://example.invalid/lume.git")
+            .expect("remote");
+        {
+            let mut config = repo.config().expect("config");
+            config.set_str("branch.main.remote", "origin").expect("remote");
+            config.set_str("branch.main.merge", "refs/heads/main").expect("merge");
+        }
+        // Upstream has one commit HEAD does not: HEAD is an ancestor of the tip.
+        write_file(&repo, "remote.txt", "remote\n");
+        stage(&repo, "remote.txt");
+        let remote_tip = stage_commit(&repo, "remote only");
+        repo.reference("refs/remotes/origin/main", remote_tip, true, "test")
+            .expect("remote ref");
+        // Move HEAD back to the published commit while keeping its object.
+        let published_commit = repo.find_commit(published).expect("published");
+        repo.reset(published_commit.as_object(), git2::ResetType::Hard, None)
+            .expect("reset to published");
+
+        write_file(&repo, "a.txt", "b\n");
+        stage(&repo, "a.txt");
+        let refused = git_amend(temp.display(), "first, reworded".into(), false)
+            .err()
+            .expect("a commit the remote already has must be refused");
+        assert!(refused.starts_with("GIT_AMEND_PUBLISHED:"), "{refused}");
     }
 
     #[test]
