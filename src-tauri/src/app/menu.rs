@@ -16,6 +16,38 @@ fn text(lang: &str, zh: &str, en: &str) -> String {
 /// menu with it after an install or uninstall changes their label.
 static MENU_LANGUAGE: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 
+/// Every custom (non-role) menu item id the builders below create. "quit" is
+/// handled natively in lib.rs::on_menu_event; all the others must be forwarded
+/// to the renderer, or clicking the item (or its accelerator) does nothing.
+/// tests::every_custom_menu_item_is_handled checks this list against
+/// crate::MENU_EMIT_IDS; add a new id here when adding a custom item.
+#[cfg_attr(not(test), allow(dead_code))]
+const CUSTOM_MENU_IDS: &[&str] = &[
+    "open-file",
+    "open-workspace-file",
+    "open-folder",
+    "open-folder-as-workspace",
+    "refresh",
+    "save",
+    "save-all",
+    "reopen-closed-tab",
+    "toggle-sidebar",
+    "toggle-outline",
+    "toggle-terminal",
+    "go-back",
+    "go-forward",
+    "shortcuts",
+    "undo",
+    "redo",
+    "find",
+    "zoom-in",
+    "zoom-out",
+    "zoom-reset",
+    "cli-install",
+    "cli-uninstall",
+    "quit",
+];
+
 pub fn current_language() -> String {
     MENU_LANGUAGE
         .lock()
@@ -577,7 +609,31 @@ fn prune_edit_submenu(menu: &objc2_app_kit::NSMenu) {
 
 #[cfg(test)]
 mod tests {
-    use super::{cli_install_label, reroute_terminate};
+    use super::{cli_install_label, reroute_terminate, CUSTOM_MENU_IDS};
+
+    /// A custom menu item that on_menu_event does not emit (or quit) is a dead
+    /// item: its click and accelerator are silently dropped. This guards the
+    /// allowlist against drifting away from the menu builders.
+    #[test]
+    fn every_custom_menu_item_is_handled() {
+        for id in CUSTOM_MENU_IDS {
+            if *id == "quit" {
+                continue;
+            }
+            assert!(
+                crate::MENU_EMIT_IDS.contains(id),
+                "menu item {id:?} is built but not emitted by on_menu_event"
+            );
+        }
+        // The allowlist must not carry ids the menu no longer builds either:
+        // those would be stale entries nobody can trigger.
+        for id in crate::MENU_EMIT_IDS {
+            assert!(
+                CUSTOM_MENU_IDS.contains(id),
+                "MENU_EMIT_IDS lists {id:?}, which no custom menu item builds"
+            );
+        }
+    }
 
     #[test]
     fn cli_install_label_says_when_the_command_is_installed() {

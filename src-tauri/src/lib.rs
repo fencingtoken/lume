@@ -11,6 +11,37 @@ mod workspace;
 use serde::Serialize;
 use tauri::{Emitter, Manager};
 
+/// Menu item ids that are forwarded to the renderer as a "lume://menu" event.
+///
+/// "quit" is handled natively in on_menu_event instead: it runs the window
+/// close flow, not a renderer command. Keep this list in step with the custom
+/// items app::menu builds; app::menu::tests checks every id is either here or
+/// "quit", because a missing entry silently drops the item's click/accelerator.
+pub(crate) const MENU_EMIT_IDS: &[&str] = &[
+    "open-file",
+    "open-workspace-file",
+    "open-folder",
+    "open-folder-as-workspace",
+    "refresh",
+    "save",
+    "save-all",
+    "reopen-closed-tab",
+    "toggle-sidebar",
+    "toggle-outline",
+    "toggle-terminal",
+    "go-back",
+    "go-forward",
+    "shortcuts",
+    "undo",
+    "redo",
+    "find",
+    "zoom-in",
+    "zoom-out",
+    "zoom-reset",
+    "cli-install",
+    "cli-uninstall",
+];
+
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 struct AppInfo {
@@ -133,27 +164,7 @@ pub fn run() {
                 app::menu::request_quit(app);
                 return;
             }
-            if matches!(
-                id,
-                "open-file"
-                    | "open-workspace-file"
-                    | "open-folder"
-                    | "open-folder-as-workspace"
-                    | "refresh"
-                    | "save"
-                    | "save-all"
-                    | "toggle-sidebar"
-                    | "toggle-outline"
-                    | "shortcuts"
-                    | "undo"
-                    | "redo"
-                    | "find"
-                    | "zoom-in"
-                    | "zoom-out"
-                    | "zoom-reset"
-                    | "cli-install"
-                    | "cli-uninstall"
-            ) {
+            if MENU_EMIT_IDS.contains(&id) {
                 let _ = app.emit("lume://menu", id);
             }
         })
