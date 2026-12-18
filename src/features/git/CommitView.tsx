@@ -304,6 +304,7 @@ export function CommitView({ tab, workspace }: ViewerProps) {
           items={storyItems}
           mode={mode}
           workspaceId={workspace.id}
+          revision={commitId + ":" + reload}
           loadDiff={loadCommitStoryDiff}
         />
       ) : (

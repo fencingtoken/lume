@@ -1,6 +1,11 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { buildWorkspaceSymbolRegex, parseWorkspaceSymbolHit } from "./workspaceSymbols";
+import {
+  buildWorkspaceSymbolRegex,
+  currentSymbolRows,
+  parseWorkspaceSymbolHit,
+  type WorkspaceSymbolEntry,
+} from "./workspaceSymbols";
 
 describe("workspaceSymbols", () => {
   it("parses TypeScript, Rust, Go, Python declarations and Markdown headings", () => {
@@ -41,5 +46,18 @@ describe("workspaceSymbols", () => {
     );
     assert.equal(mdEntry?.name, "Range Diff Comparison");
     assert.equal(mdEntry?.kindLabel, "H2");
+  });
+
+  it("commits #symbol rows only for the query they were searched for", () => {
+    const row = { name: "oldSymbol" } as WorkspaceSymbolEntry;
+    const rows = { query: "foo", entries: [row] };
+    // Same query (surrounding spaces ignored): the rows are committable.
+    assert.deepEqual(currentSymbolRows(rows, "foo"), [row]);
+    assert.deepEqual(currentSymbolRows(rows, " foo "), [row]);
+    // The user typed #bar and pressed Enter while its scan is still running:
+    // the #foo rows must not be opened.
+    assert.deepEqual(currentSymbolRows(rows, "bar"), []);
+    // A cleared query commits nothing either.
+    assert.deepEqual(currentSymbolRows(rows, ""), []);
   });
 });

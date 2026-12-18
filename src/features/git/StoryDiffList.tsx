@@ -43,6 +43,8 @@ interface StoryCardProps {
   scrollerRoot: HTMLElement | null;
   forceCollapsed: boolean | null;
   forceEpoch: number;
+  /** Changes whenever the revision/mode behind a card's diff changes. */
+  revision: string;
   loadDiff: (item: StoryFileItem) => Promise<GitDiff>;
   onToggleViewed?: (item: StoryFileItem) => void;
   onOpenSingleDiff?: (item: StoryFileItem) => void;
@@ -120,6 +122,7 @@ const StoryCard = memo(function StoryCard({
   scrollerRoot,
   forceCollapsed,
   forceEpoch,
+  revision,
   loadDiff,
   onToggleViewed,
   onOpenSingleDiff,
@@ -141,7 +144,12 @@ const StoryCard = memo(function StoryCard({
   parkedRef.current = parked;
   const modeRef = useRef(mode);
   modeRef.current = mode;
-  const [diff, setDiff] = useState<GitDiff | null>(null);
+  // The loaded diff remembers the revision it was read for. A new range mode
+  // or refreshed revision therefore reads as "not loaded yet" without a frame
+  // of the previous diff under the new header, and the load effect below runs
+  // again for the new revision.
+  const [loaded, setLoaded] = useState<{ revision: string; diff: GitDiff } | null>(null);
+  const diff = loaded && loaded.revision === revision ? loaded.diff : null;
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [largeAutoFolded, setLargeAutoFolded] = useState(false);
@@ -260,10 +268,12 @@ const StoryCard = memo(function StoryCard({
     let cancelled = false;
     setLoading(true);
     setError(null);
+    setLargeAutoFolded(false);
+    const requested = revision;
     loadDiff(item)
       .then((loaded) => {
         if (cancelled) return;
-        setDiff(loaded);
+        setLoaded({ revision: requested, diff: loaded });
         if (!loaded.binary) {
           const totalLines =
             loaded.original.split("\n").length + loaded.modified.split("\n").length;
@@ -281,7 +291,7 @@ const StoryCard = memo(function StoryCard({
     return () => {
       cancelled = true;
     };
-  }, [live, collapsed, diff, item, loadDiff, forceEpoch]);
+  }, [live, collapsed, diff, item, loadDiff, forceEpoch, revision]);
 
   const stats =
     diff && !diff.binary
@@ -442,6 +452,8 @@ export interface StoryDiffListProps {
   workspaceId: string;
   forceCollapsed?: boolean | null;
   forceEpoch?: number;
+  /** Changes whenever the revision/mode behind the cards' diffs changes. */
+  revision?: string;
   loadDiff: (item: StoryFileItem) => Promise<GitDiff>;
   onToggleViewed?: (item: StoryFileItem) => void;
   onOpenSingleDiff?: (item: StoryFileItem) => void;
@@ -453,6 +465,7 @@ export function StoryDiffList({
   workspaceId,
   forceCollapsed = null,
   forceEpoch = 0,
+  revision = "",
   loadDiff,
   onToggleViewed,
   onOpenSingleDiff,
@@ -471,6 +484,7 @@ export function StoryDiffList({
           scrollerRoot={scroller}
           forceCollapsed={forceCollapsed}
           forceEpoch={forceEpoch}
+          revision={revision}
           loadDiff={loadDiff}
           onToggleViewed={onToggleViewed}
           onOpenSingleDiff={onOpenSingleDiff}

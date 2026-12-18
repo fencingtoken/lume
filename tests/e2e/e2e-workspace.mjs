@@ -878,6 +878,44 @@ await step("git changes renders one section per root with its branch", async () 
   await shot(page, { path: ".screenshots/multiroot-git-ink.png" });
 });
 
+// Amend belongs to one repository's HEAD. Arming it for one root and then
+// switching the commit root must drop the session: otherwise the next click
+// rewrites the other root's tip with the first root's message.
+await step("switching the commit root disarms amend instead of amending another root", async () => {
+  const amendButton = page.locator('[data-action="amend"]');
+  const input = page.locator(".git-commit-box__input");
+  await amendButton.click();
+  await until(async () => {
+    if ((await amendButton.getAttribute("aria-pressed")) !== "true") throw new Error("amend did not arm");
+    if ((await input.inputValue()).length === 0) throw new Error("HEAD message did not fill the box");
+  });
+  const firstRoot = await page.locator(".git-root-chip.is-active").getAttribute("data-root-path");
+  const other = firstRoot === "/Users/demo/atlas" ? "/Users/demo/research" : "/Users/demo/atlas";
+  await page.locator('.git-root-chip[data-root-path="' + other + '"]').click();
+  await until(async () => {
+    const active = await page.locator(".git-root-chip.is-active").getAttribute("data-root-path");
+    if (active !== other) throw new Error("commit root did not switch: " + active);
+    if ((await amendButton.getAttribute("aria-pressed")) !== "false") throw new Error("amend stayed armed across roots");
+    if ((await input.inputValue()) !== "") throw new Error("the previous root's message stayed in the box");
+    if ((await page.locator("[data-amend-chip]").count()) !== 0) throw new Error("amend chip stayed across roots");
+  });
+  // Switching back and arming again reads the newly selected root's HEAD.
+  await page.locator('.git-root-chip[data-root-path="' + firstRoot + '"]').click();
+  await until(async () => {
+    const active = await page.locator(".git-root-chip.is-active").getAttribute("data-root-path");
+    if (active !== firstRoot) throw new Error("commit root did not switch back: " + active);
+  });
+  await amendButton.click();
+  await until(async () => {
+    if ((await amendButton.getAttribute("aria-pressed")) !== "true") throw new Error("amend did not re-arm");
+    if ((await input.inputValue()).length === 0) throw new Error("HEAD message did not refill");
+  });
+  await amendButton.click();
+  await until(async () => {
+    if ((await amendButton.getAttribute("aria-pressed")) !== "false") throw new Error("amend did not disarm");
+  });
+});
+
 await step("git history can be scoped to a chosen root", async () => {
   await page.locator(".git-tabs button", { hasText: "历史" }).click();
   await page.locator(".git-root-chip").first().waitFor({ timeout: 6000 });

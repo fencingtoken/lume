@@ -46,6 +46,9 @@ export function CompareView({ tab }: ViewerProps) {
   // The tab opens in its saved mode; switching here does not re-key the tab.
   const [rangeMode, setRangeMode] = useState<GitRangeMode>(target?.mode ?? "mergeBase");
   const [range, setRange] = useState<GitRangeDiff | null>(null);
+  // Bumped whenever a range fetch lands, so story cards re-read their diffs
+  // after a mode switch or a refresh instead of keeping the first one.
+  const [rangeVersion, setRangeVersion] = useState(0);
   const [loading, setLoading] = useState(true);
   const [problem, setProblem] = useState<RangeProblem | null>(null);
   const [reload, setReload] = useState(0);
@@ -67,7 +70,10 @@ export function CompareView({ tab }: ViewerProps) {
     api
       .gitDiffRange(rootPath, base, head, rangeMode)
       .then((next) => {
-        if (!cancelled) setRange(next);
+        if (!cancelled) {
+          setRange(next);
+          setRangeVersion((value) => value + 1);
+        }
       })
       .catch((reason: unknown) => {
         if (cancelled) return;
@@ -320,6 +326,10 @@ export function CompareView({ tab }: ViewerProps) {
           items={storyItems}
           mode={mode}
           workspaceId={tab.workspaceId}
+          // Only the landed range bumps this: a mode switch that is still
+          // loading keeps the cards on the old diffs until the new range and
+          // its files arrive, then reloads each card once with the new mode.
+          revision={String(rangeVersion)}
           loadDiff={loadRangeStoryDiff}
         />
       ) : (

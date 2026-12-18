@@ -1,9 +1,9 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronsDownUp, ChevronsUpDown, Columns2, FileDiff, Rows2, ScrollText } from "lucide-react";
 import type { ViewerProps } from "@/types";
 import { useT } from "@/i18n";
 import { api } from "@/lib/ipc";
-import { compactHomePath } from "@/lib/path";
+import { compactHomePath, normalizeSlashes } from "@/lib/path";
 import { rootsOf, useAppStore } from "@/store/appStore";
 import { reviewFiles } from "@/store/slices/review";
 import { EmptyState } from "@/ui/EmptyState";
@@ -25,6 +25,12 @@ export function WorktreeStoryViewer({ tab, workspace }: ViewerProps) {
   );
   const rootStatuses = useAppStore((state) => (root ? state.rootGitStatus[root.id] : undefined));
   const wsStatuses = useAppStore((state) => state.gitStatus[workspace.id]);
+  // Bumped by stage/discard/commit/hunk writes and by .git changes; the
+  // working-tree story cards must re-read their diffs when it moves, not only
+  // when the status list changes.
+  const gitMetadataVersion = useAppStore((state) => state.gitMetadataVersion);
+  const fsRevision = useAppStore((state) => state.fsRevision[workspace.id] ?? 0);
+  const fsChangedPaths = useAppStore((state) => state.fsChangedPaths[workspace.id]);
   const reviewMarks = useAppStore((state) => state.reviewMarks[rootPath]);
   const toggleReviewed = useAppStore((state) => state.toggleReviewed);
   const openDiff = useAppStore((state) => state.openDiff);
@@ -49,6 +55,29 @@ export function WorktreeStoryViewer({ tab, workspace }: ViewerProps) {
       })),
     [ordered, rootPath, reviewMarks],
   );
+
+  // File writes elsewhere in the workspace (build output, another editor) must
+  // not reload every visible card. Only a batch that names one of the files in
+  // this story (or a folder above it) bumps the cards' revision.
+  const [fsEpoch, setFsEpoch] = useState(0);
+  const seenFsRevision = useRef(fsRevision);
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+  useEffect(() => {
+    if (seenFsRevision.current === fsRevision) return;
+    seenFsRevision.current = fsRevision;
+    const changed = (fsChangedPaths ?? []).map((path) => normalizeSlashes(path));
+    if (changed.length === 0) return;
+    const touchesStory = itemsRef.current.some((item) =>
+      changed.some(
+        (path) =>
+          path === item.relPath ||
+          path.endsWith("/" + item.relPath) ||
+          item.relPath.startsWith(path + "/"),
+      ),
+    );
+    if (touchesStory) setFsEpoch((value) => value + 1);
+  }, [fsRevision, fsChangedPaths]);
 
   const loadDiff = useCallback(
     (item: StoryFileItem) => api.gitWorktreeDiff(rootPath, item.relPath),
@@ -119,6 +148,7 @@ export function WorktreeStoryViewer({ tab, workspace }: ViewerProps) {
           items={items}
           mode={mode}
           workspaceId={workspace.id}
+          revision={rootPath + ":" + gitMetadataVersion + ":" + fsEpoch}
           forceCollapsed={forceState.collapsed}
           forceEpoch={forceState.epoch}
           loadDiff={loadDiff}

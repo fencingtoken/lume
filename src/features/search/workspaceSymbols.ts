@@ -84,3 +84,11 @@ export function parseWorkspaceSymbolHit(
     score,
   };
 }
+
+/** The rows a `#symbol` Enter may commit: only those searched for this query. */
+export function currentSymbolRows(
+  rows: { query: string; entries: WorkspaceSymbolEntry[] },
+  query: string,
+): WorkspaceSymbolEntry[] {
+  return rows.query === query.trim() ? rows.entries : [];
+}

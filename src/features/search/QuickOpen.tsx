@@ -20,7 +20,12 @@ import { prefetchFile } from "@/lib/filePrefetch";
 import { codeCursorOf, recordJumpOrigin } from "@/features/navigation/navigation";
 import { scrollToHeading, useOutlineStore } from "@/features/viewer/markdown/outlineStore";
 import { parseQuickQuery, symbolScore } from "./quickOpenQuery";
-import { buildWorkspaceSymbolRegex, parseWorkspaceSymbolHit, type WorkspaceSymbolEntry } from "./workspaceSymbols";
+import {
+  buildWorkspaceSymbolRegex,
+  currentSymbolRows,
+  parseWorkspaceSymbolHit,
+  type WorkspaceSymbolEntry,
+} from "./workspaceSymbols";
 import { createSearchChannel } from "./searchChannel";
 import { Button } from "@/ui/Button";
 import { EmptyState } from "@/ui/EmptyState";
@@ -409,7 +414,14 @@ export function QuickOpen() {
   const workspaceSymbolMode = parsed.kind === "workspaceSymbol";
   const locationMode = parsed.kind === "line" || parsed.kind === "symbol";
 
-  const [wsSymbols, setWsSymbols] = useState<WorkspaceSymbolEntry[]>([]);
+  // Rows carry the query they were searched for. A new query clears them
+  // immediately and a late answer for an older query is never shown or
+  // committed: pressing Enter while the new scan is in flight used to open a
+  // symbol from the previous list.
+  const [wsSymbols, setWsSymbols] = useState<{ query: string; entries: WorkspaceSymbolEntry[] }>({
+    query: "",
+    entries: [],
+  });
   const [wsSymbolsLoading, setWsSymbolsLoading] = useState(false);
   // Each #query stops the workspace scans of the previous one in Rust instead
   // of letting every keystroke's scan run to the end (see searchChannel).
@@ -418,17 +430,18 @@ export function QuickOpen() {
 
   useEffect(() => {
     if (!open || parsed.kind !== "workspaceSymbol" || !workspace) {
-      setWsSymbols([]);
+      setWsSymbols({ query: "", entries: [] });
       setWsSymbolsLoading(false);
       return;
     }
     const q = parsed.query.trim();
     if (!q) {
-      setWsSymbols([]);
+      setWsSymbols({ query: "", entries: [] });
       setWsSymbolsLoading(false);
       return;
     }
     let cancelled = false;
+    setWsSymbols({ query: q, entries: [] });
     setWsSymbolsLoading(true);
     const timer = window.setTimeout(() => {
       const pattern = buildWorkspaceSymbolRegex(q);
@@ -465,7 +478,7 @@ export function QuickOpen() {
           }
         }
         entries.sort((a, b) => b.score - a.score || a.relPath.localeCompare(b.relPath) || a.line - b.line);
-        setWsSymbols(entries.slice(0, MAX_SYMBOL_RESULTS));
+        setWsSymbols({ query: q, entries: entries.slice(0, MAX_SYMBOL_RESULTS) });
         setWsSymbolsLoading(false);
       });
     }, 90);
@@ -564,7 +577,8 @@ export function QuickOpen() {
     });
   }, [sections]);
 
-  const itemCount = workspaceSymbolMode ? wsSymbols.length : locationMode ? locations.length : flat.length;
+  const wsEntries = wsSymbols.entries;
+  const itemCount = workspaceSymbolMode ? wsEntries.length : locationMode ? locations.length : flat.length;
   useEffect(() => {
     if (itemCount === 0) {
       if (activeIndex !== 0) setActiveIndex(0);
@@ -584,7 +598,7 @@ export function QuickOpen() {
   const highlightRef = useSlidingHighlight(
     listRef,
     open && itemCount > 0 ? '[data-quick-index="' + activeIndex + '"]' : null,
-    workspaceSymbolMode ? wsSymbols : locationMode ? locations : flat,
+    workspaceSymbolMode ? wsEntries : locationMode ? locations : flat,
   );
 
   // Preview the highlighted entry: a file is read ahead so Enter opens it
@@ -695,7 +709,10 @@ export function QuickOpen() {
   /** Enter or Tab on the current list; true when the key was used. */
   const commit = (key: "Enter" | "Tab"): boolean => {
     if (workspaceSymbolMode) {
-      const entry = wsSymbols[activeIndex] ?? wsSymbols[0];
+      // Only rows searched for this exact query are committable; the new
+      // query's scan may still be running.
+      const current = currentSymbolRows(wsSymbols, parsed.query);
+      const entry = current[activeIndex] ?? current[0];
       if (!entry) return false;
       openWorkspaceSymbol(entry, key === "Tab");
       return true;
@@ -754,16 +771,16 @@ export function QuickOpen() {
     const hasQuery = parsed.kind === "workspaceSymbol" && parsed.query.length > 0;
     body = !hasQuery ? (
       <EmptyState compact icon={Hash} title={t("search.quickWorkspaceSymbolHint")} />
-    ) : wsSymbolsLoading && wsSymbols.length === 0 ? (
+    ) : wsSymbolsLoading && wsEntries.length === 0 ? (
       <div className="quickopen-status" role="status" aria-live="polite">
         <Spinner size={15} />
         <span>{t("search.searching")}</span>
       </div>
-    ) : wsSymbols.length === 0 ? (
+    ) : wsEntries.length === 0 ? (
       <EmptyState compact icon={Hash} title={t("search.quickWorkspaceNoSymbols")} />
     ) : (
       <section className="quickopen-section">
-        {wsSymbols.map((entry, index) => (
+        {wsEntries.map((entry, index) => (
           <button
             key={entry.key}
             id={"quickopen-option-" + index}

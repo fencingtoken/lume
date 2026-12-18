@@ -221,6 +221,29 @@ export function GitPanel() {
   // Fetch + fast-forward for the commit root; the button carries the behind
   // count so a stale branch is visible without opening the panel footer.
   const [syncBusy, setSyncBusy] = useState(false);
+  // The single write guard: state disables the buttons, the ref closes the gap
+  // between a click and the next render, so sync can never overlap a
+  // commit/stage/discard (or the other way round) when both are clicked fast.
+  const writeLockRef = useRef(false);
+  const beginWrite = () => {
+    if (writeLockRef.current) return false;
+    writeLockRef.current = true;
+    setWriteBusy(true);
+    return true;
+  };
+  const endWrite = () => {
+    writeLockRef.current = false;
+    setWriteBusy(false);
+  };
+  // An amend session belongs to one repository's HEAD: arming loads that
+  // HEAD's message, and switching root/workspace must drop the session instead
+  // of rewriting another repository's tip with the old message.
+  const amendRootRef = useRef<string | null>(null);
+  const amendLoadRef = useRef(0);
+  const amendActiveRef = useRef(amend);
+  amendActiveRef.current = amend;
+  const amendHeadMessageRef = useRef(amendHeadMessage);
+  amendHeadMessageRef.current = amendHeadMessage;
 
   const gitRoots = useMemo(() => roots.filter((root) => root.isGit), [roots]);
   const primaryGitRoot = gitRoots[0] ?? null;
@@ -410,8 +433,7 @@ export function GitPanel() {
     success?: string,
     inlineError = false,
   ) => {
-    if (writeBusy) return;
-    setWriteBusy(true);
+    if (!beginWrite()) return;
     if (inlineError) setWriteError(null);
     try {
       await task();
@@ -421,7 +443,7 @@ export function GitPanel() {
       if (inlineError) setWriteError(message);
       else show(message, "error");
     } finally {
-      setWriteBusy(false);
+      endWrite();
     }
   };
 
@@ -483,13 +505,12 @@ export function GitPanel() {
   /** The dialog stays open until the discard succeeds; a failure shows inside it. */
   const confirmDiscard = async () => {
     const request = discardRequest;
-    if (!request || writeBusy) return;
+    if (!request || !beginWrite()) return;
     const includeUntracked = request.untrackedCount > 0;
     const success =
       includeUntracked && request.trackedCount === 0
         ? countMessage("git.deleteSuccessOne", "git.deleteSuccess", request.untrackedCount)
         : countMessage("git.discardSuccessOne", "git.discardSuccess", request.paths.length);
-    setWriteBusy(true);
     setDiscardError(null);
     try {
       await discardGit(request.paths, includeUntracked, {
@@ -501,7 +522,7 @@ export function GitPanel() {
     } catch (error: unknown) {
       setDiscardError(gitErrorText(error, t));
     } finally {
-      setWriteBusy(false);
+      endWrite();
     }
   };
 
@@ -519,7 +540,9 @@ export function GitPanel() {
   /** Fetch the upstream branch and fast-forward onto it, then refresh. */
   const sync = useStableHandler(() => {
     const root = syncRoot;
-    if (!root || syncBusy) return;
+    // Sync moves the branch and checks files out, so it takes the same lock as
+    // every other git write instead of running beside a commit or a discard.
+    if (!root || !beginWrite()) return;
     setSyncBusy(true);
     void syncGit({ workspaceId: workspace?.id, rootPath: root.path })
       .then((result) => {
@@ -531,7 +554,10 @@ export function GitPanel() {
         }
       })
       .catch((error: unknown) => show(gitErrorText(error, t), "error"))
-      .finally(() => setSyncBusy(false));
+      .finally(() => {
+        setSyncBusy(false);
+        endWrite();
+      });
   });
 
   // Whether there is a commit to replace: for a group, the active root's HEAD.
@@ -542,6 +568,22 @@ export function GitPanel() {
     : null;
   const amendable = Boolean(amendHeadId);
 
+  // A different repository (or workspace) starts a fresh commit box as far as
+  // amend is concerned: the loaded HEAD message and any pending confirmation
+  // describe the old tip. Normal commit messages are left as typed.
+  const commitRootKey = (workspace?.id ?? "") + "\u0000" + (activeCommitRoot?.path ?? "");
+  const commitRootKeyRef = useRef(commitRootKey);
+  useEffect(() => {
+    if (commitRootKeyRef.current === commitRootKey) return;
+    commitRootKeyRef.current = commitRootKey;
+    amendLoadRef.current += 1;
+    amendRootRef.current = null;
+    setAmend(false);
+    setAmendHeadMessage(null);
+    setAmendConfirm(false);
+    if (amendActiveRef.current || amendHeadMessageRef.current !== null) setCommitMessage("");
+  }, [commitRootKey]);
+
   /**
    * Arming amend loads HEAD's message so the box starts from what the commit
    * says (git commit --amend does the same). Disarming clears it again when the
@@ -549,6 +591,8 @@ export function GitPanel() {
    */
   const changeAmend = useStableHandler((next: boolean) => {
     if (!next) {
+      amendLoadRef.current += 1;
+      amendRootRef.current = null;
       setAmend(false);
       if (amendHeadMessage !== null && commitMessage.trim() === amendHeadMessage.trim()) {
         setCommitMessage("");
@@ -558,11 +602,17 @@ export function GitPanel() {
     }
     const root = activeCommitRoot;
     if (!root) return;
+    amendRootRef.current = root.path;
     setAmend(true);
     if (amendHeadMessage !== null) return;
+    const request = amendLoadRef.current + 1;
+    amendLoadRef.current = request;
     void api
       .gitLog(root.path, null, 1)
       .then((list) => {
+        // Disarmed, switched to another root, or superseded meanwhile: the
+        // message belongs to a HEAD this box no longer amends.
+        if (amendLoadRef.current !== request || amendRootRef.current !== root.path) return;
         const head = list[0];
         if (!head) return;
         const text = head.body ? head.summary + "\n\n" + head.body : head.summary;
@@ -575,6 +625,8 @@ export function GitPanel() {
   });
   /** What both commit paths do once the write went through. */
   const finishCommit = (result: GitCommitResult, amending: boolean) => {
+    amendLoadRef.current += 1;
+    amendRootRef.current = null;
     setCommitMessage("");
     setAmend(false);
     setAmendHeadMessage(null);
@@ -1390,7 +1442,7 @@ export function GitPanel() {
                 ? t("git.syncTitle", { upstream: syncInfo.upstream })
                 : t("git.syncNoUpstream")
             }
-            disabled={!syncable || syncBusy}
+            disabled={!syncable || writeBusy}
             onClick={sync}
           >
             {syncBusy ? (
