@@ -13,7 +13,7 @@ import { Spinner } from "@/ui/Spinner";
 import { useBinaryFile } from "../shared/useBinaryFile";
 import { XlsxGrid } from "./XlsxGrid";
 import { XlsxSheetBar } from "./XlsxSheetBar";
-import { useWorkbook } from "./useWorkbook";
+import { PARSE_ROW_LIMIT, useWorkbook } from "./useWorkbook";
 import "../shared/office.css";
 import "./xlsx.css";
 import { LineIcon } from "@/ui/icon";
@@ -41,13 +41,16 @@ export function XlsxViewer({ tab }: ViewerProps) {
   const sheets = state.kind === "ready" ? state.sheets : [];
   const ready = state.kind === "ready" && sheets.length > 0;
   const activeSheet = ready ? sheets[clamp(activeIndex, 0, sheets.length - 1)] : null;
+  // A parse-limited sheet with no cells in the parsed window has a message
+  // state instead of a grid; search follows what is actually rendered.
+  const hasGrid = Boolean(activeSheet && !activeSheet.isEmpty && activeSheet.renderedRows > 0);
   const domFind = useDomFind({
     contentRef: gridWrapRef,
     scrollerRef: stageRef,
     revision: activeSheet,
-    enabled: Boolean(activeSheet && !activeSheet.isEmpty),
+    enabled: hasGrid,
   });
-  useViewerFindTrigger(rootRef, domFind.openFind, Boolean(activeSheet && !activeSheet.isEmpty));
+  useViewerFindTrigger(rootRef, domFind.openFind, hasGrid);
   const fileSize = file.status === "ready" ? file.size : null;
   const largeFile = fileSize !== null && fileSize > LARGE_FILE_BYTES;
 
@@ -79,6 +82,7 @@ export function XlsxViewer({ tab }: ViewerProps) {
     : null;
 
   let body = null;
+  const sheetTruncated = Boolean(hasGrid && activeSheet && (activeSheet.truncatedRows || activeSheet.truncatedCols));
   if (errorMessage) {
     body = (
       <div className="office-state" role="alert">
@@ -114,6 +118,26 @@ export function XlsxViewer({ tab }: ViewerProps) {
         </div>
         <div className="office-state__title">{t("office.xlsx.empty")}</div>
       </div>
+    ) : !hasGrid ? (
+      <div className="office-state" role="status">
+        <div className="office-state__icon" aria-hidden="true">
+          <LineIcon icon={Table2} size={20} />
+        </div>
+        <div className="office-state__title">{t("office.xlsx.limitTitle")}</div>
+        <div className="office-state__detail">
+          {t("office.xlsx.limitDesc", {
+            rows: activeSheet.rows,
+            cols: activeSheet.cols,
+            limit: PARSE_ROW_LIMIT,
+          })}
+        </div>
+        <div className="office-state__actions">
+          <Button size="sm" variant="ghost" onClick={openDefaultApp}>
+            <LineIcon icon={ExternalLink} size={14} />
+            {t("office.xlsx.openExternal")}
+          </Button>
+        </div>
+      </div>
     ) : (
       <div ref={gridWrapRef} className="xlsx-grid-wrap">
         <XlsxGrid sheet={activeSheet} />
@@ -132,7 +156,7 @@ export function XlsxViewer({ tab }: ViewerProps) {
           {meta ? <span className="office-toolbar__meta">{meta}</span> : null}
         </div>
         <div className="office-toolbar__spacer" />
-        {activeSheet && !activeSheet.isEmpty ? (
+        {hasGrid ? (
           <IconButton
             icon={Search}
             size="sm"
@@ -171,7 +195,7 @@ export function XlsxViewer({ tab }: ViewerProps) {
         <XlsxSheetBar sheets={sheets} activeIndex={activeIndex} fileSize={fileSize} onSelect={selectSheet} />
       ) : null}
 
-      {ready && (largeFile || activeSheet?.truncatedRows || activeSheet?.truncatedCols) ? (
+      {ready && (largeFile || sheetTruncated) ? (
         <div className="xlsx-notices">
           {largeFile && fileSize !== null ? (
             <div className="xlsx-notice" role="status">
@@ -180,10 +204,18 @@ export function XlsxViewer({ tab }: ViewerProps) {
               <span className="xlsx-notice__detail">{t("office.xlsx.largeDesc", { size: (fileSize / (1024 * 1024)).toFixed(1) + " MB" })}</span>
             </div>
           ) : null}
-          {activeSheet?.truncatedRows || activeSheet?.truncatedCols ? (
+          {sheetTruncated && activeSheet ? (
             <div className="xlsx-notice" role="status">
               <LineIcon icon={Table2} size={14} aria-hidden="true" />
-              <span>{t("office.xlsx.truncated", { n: activeSheet.renderedRows })}</span>
+              <span>
+                {activeSheet.parseLimited
+                  ? t("office.xlsx.parseLimited", {
+                      limit: PARSE_ROW_LIMIT,
+                      shown: activeSheet.renderedRows,
+                      total: activeSheet.rows,
+                    })
+                  : t("office.xlsx.truncated", { n: activeSheet.renderedRows })}
+              </span>
               {activeSheet.truncatedCols ? (
                 <span className="xlsx-notice__detail">
                   {activeSheet.renderedCols} / {activeSheet.cols}

@@ -5,7 +5,7 @@ import type { CellObject, WorkBook, WorkSheet } from "xlsx";
 export const MAX_RENDER_ROWS = 400;
 export const MAX_RENDER_COLS = 60;
 /** Bound the parser so a runaway sheet cannot exhaust memory. */
-const PARSE_ROW_LIMIT = 2000;
+export const PARSE_ROW_LIMIT = 2000;
 /** Stop trimming blank edges after this many cell probes. */
 const SCAN_BUDGET = 400_000;
 const DEFAULT_COL_WIDTH = 132;
@@ -36,6 +36,12 @@ export interface SheetModel {
   renderedCols: number;
   truncatedRows: boolean;
   truncatedCols: boolean;
+  /**
+   * True when `!fullref` extends past the parsed `!ref` (rows past the parser
+   * cap were not read). `rows`/`cols` still describe the full range; only the
+   * parsed cells are rendered.
+   */
+  parseLimited: boolean;
   /** Absolute 0-based position of the first rendered row/column. */
   startRow: number;
   startCol: number;
@@ -144,6 +150,7 @@ function emptySheet(name: string, index: number): SheetModel {
     renderedCols: 0,
     truncatedRows: false,
     truncatedCols: false,
+    parseLimited: false,
     startRow: 0,
     startCol: 0,
     colWidths: [],
@@ -152,24 +159,43 @@ function emptySheet(name: string, index: number): SheetModel {
   };
 }
 
-function buildSheet(name: string, index: number, sheet: WorkSheet | undefined, xlsx: XlsxModule): SheetModel {
-  if (!sheet || !sheet["!ref"]) return emptySheet(name, index);
-  let range;
+type SheetRange = ReturnType<XlsxModule["utils"]["decode_range"]>;
+
+function decodeSheetRange(xlsx: XlsxModule, ref: string | undefined): SheetRange | null {
+  if (!ref) return null;
   try {
-    range = xlsx.utils.decode_range(sheet["!ref"]);
+    return xlsx.utils.decode_range(ref);
   } catch {
-    return emptySheet(name, index);
+    return null;
   }
+}
+
+export function buildSheet(
+  name: string,
+  index: number,
+  sheet: WorkSheet | undefined,
+  xlsx: XlsxModule,
+): SheetModel {
+  if (!sheet) return emptySheet(name, index);
+  // SheetJS caps parsing at PARSE_ROW_LIMIT rows and shrinks !ref to what it
+  // actually read, keeping the workbook's real range in !fullref. Without
+  // !fullref a long sheet looks shorter than it is, and one whose data starts
+  // past the cap looks empty.
+  const fullRange = decodeSheetRange(xlsx, sheet["!fullref"] ?? sheet["!ref"]);
+  if (!fullRange) return emptySheet(name, index);
+  const parsedRange = decodeSheetRange(xlsx, sheet["!ref"]) ?? fullRange;
+  const parseLimited = fullRange.e.r > parsedRange.e.r;
 
   // Trim blank edges so sheets with stray formatting do not render empty bands.
+  // Only parsed cells can be probed: rows past the parse cap have no cells.
   let top = Number.POSITIVE_INFINITY;
   let bottom = -1;
   let left = Number.POSITIVE_INFINITY;
   let right = -1;
   let budget = SCAN_BUDGET;
   let exhausted = false;
-  for (let row = range.s.r; row <= range.e.r && !exhausted; row += 1) {
-    for (let column = range.s.c; column <= range.e.c; column += 1) {
+  for (let row = parsedRange.s.r; row <= parsedRange.e.r && !exhausted; row += 1) {
+    for (let column = parsedRange.s.c; column <= parsedRange.e.c; column += 1) {
       budget -= 1;
       if (budget < 0) {
         exhausted = true;
@@ -183,26 +209,40 @@ function buildSheet(name: string, index: number, sheet: WorkSheet | undefined, x
     }
   }
   if (exhausted) {
-    top = range.s.r;
-    bottom = range.e.r;
-    left = range.s.c;
-    right = range.e.c;
+    top = parsedRange.s.r;
+    bottom = parsedRange.e.r;
+    left = parsedRange.s.c;
+    right = parsedRange.e.c;
   }
-  if (bottom < 0 || right < 0) return emptySheet(name, index);
+  const hasParsedContent = bottom >= 0 && right >= 0;
+  // A truncated parse can legitimately leave !ref as "A1" with no cells: the
+  // declared range still proves the sheet is not empty.
+  if (!hasParsedContent && !parseLimited) return emptySheet(name, index);
 
-  const rows = bottom - top + 1;
-  const cols = right - left + 1;
-  const renderedRows = Math.min(rows, MAX_RENDER_ROWS);
-  const renderedCols = Math.min(cols, MAX_RENDER_COLS);
+  // Report the whole sheet: parsed content bounds where known, and the declared
+  // full range for rows/columns the parser never read.
+  const startRow = hasParsedContent ? top : fullRange.s.r;
+  const startCol = hasParsedContent ? left : fullRange.s.c;
+  const endRow = parseLimited ? fullRange.e.r : bottom;
+  const endCol = parseLimited ? Math.max(hasParsedContent ? right : fullRange.s.c, fullRange.e.c) : right;
+  const rows = endRow - startRow + 1;
+  const cols = endCol - startCol + 1;
+
+  // Only parsed cells are available to render. Capping the grid at the parsed
+  // span keeps unparsed rows from showing up as phantom blank rows.
+  const parsedRows = hasParsedContent ? bottom - startRow + 1 : 0;
+  const parsedCols = hasParsedContent ? right - startCol + 1 : 0;
+  const renderedRows = Math.min(parsedRows, MAX_RENDER_ROWS);
+  const renderedCols = Math.min(parsedCols, MAX_RENDER_COLS);
   const colWidths: number[] = [];
   for (let column = 0; column < renderedCols; column += 1) {
-    colWidths.push(columnWidth(sheet, left + column));
+    colWidths.push(columnWidth(sheet, startCol + column));
   }
   const cells: SheetCell[][] = [];
   for (let row = 0; row < renderedRows; row += 1) {
     const line: SheetCell[] = [];
     for (let column = 0; column < renderedCols; column += 1) {
-      line.push(toCell(cellAt(sheet, top + row, left + column, xlsx)));
+      line.push(toCell(cellAt(sheet, startRow + row, startCol + column, xlsx)));
     }
     cells.push(line);
   }
@@ -216,11 +256,12 @@ function buildSheet(name: string, index: number, sheet: WorkSheet | undefined, x
     renderedCols,
     truncatedRows: rows > renderedRows,
     truncatedCols: cols > renderedCols,
-    startRow: top,
-    startCol: left,
+    startRow,
+    startCol,
     colWidths,
     cells,
     isEmpty: false,
+    parseLimited,
   };
 }
 

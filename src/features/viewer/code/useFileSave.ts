@@ -12,6 +12,59 @@ export function errorMessage(error: unknown): string {
   return "Unknown error";
 }
 
+function normalizeEol(text: string): string {
+  return text.replace(/\r\n?/g, "\n");
+}
+
+/**
+ * Whether the editor still holds exactly the text that was just written.
+ *
+ * `currentText` is read from the live editor after the write resolves. When the
+ * viewer unmounted mid-save (a tab switch), there is no editor to ask: its
+ * pending text was flushed into the store draft on unmount, so a draft that
+ * differs from what was written means the user kept typing. Line endings are
+ * ignored for that comparison because drafts keep the editor's LF text while
+ * the write used the file's original EOL style.
+ */
+export function savedTextIsCurrent(
+  savedText: string,
+  currentText: string | null,
+  draft: string | undefined,
+): boolean {
+  if (currentText !== null) return currentText === savedText;
+  if (draft === undefined) return true;
+  return normalizeEol(draft) === normalizeEol(savedText);
+}
+
+export interface SaveResultStore {
+  drafts: Record<string, string>;
+  markTabSaved: (tabId: string, mtime: number) => void;
+  clearTabDraft: (tabId: string) => void;
+  setTabSavedMtime: (tabId: string, mtime: number) => void;
+}
+
+/**
+ * Apply a successful write to the tab store. When the editor moved on while
+ * the write was in flight, keep the tab dirty with its newer draft and only
+ * advance the save baseline so the next save starts from this mtime instead
+ * of conflicting with Lume's own write.
+ */
+export function applySaveResult(
+  store: SaveResultStore,
+  tabId: string,
+  mtime: number,
+  savedText: string,
+  currentText: string | null,
+  draft: string | undefined,
+): void {
+  if (savedTextIsCurrent(savedText, currentText, draft)) {
+    store.markTabSaved(tabId, mtime);
+    store.clearTabDraft(tabId);
+  } else {
+    store.setTabSavedMtime(tabId, mtime);
+  }
+}
+
 interface FileSaveOptions {
   tab: Tab;
   path: string;
@@ -88,8 +141,14 @@ export function useFileSave({ tab, path, initialMtime, getText, onReload }: File
         const result = await api.writeFile(path, text, overwrite ? undefined : savedMtimeRef.current);
         savedMtimeRef.current = result.mtime;
         const store = useAppStore.getState();
-        store.markTabSaved(tabIdRef.current, result.mtime);
-        store.clearTabDraft(tabIdRef.current);
+        applySaveResult(
+          store,
+          tabIdRef.current,
+          result.mtime,
+          text,
+          getTextRef.current(),
+          store.drafts[tabIdRef.current],
+        );
         flashSaved();
       } catch (cause) {
         const message = errorMessage(cause);

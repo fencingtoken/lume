@@ -24,6 +24,14 @@ export interface EditorSlice {
   /** Clear the dirty flag and remember the mtime of the saved version. */
   markTabSaved: (tabId: string, mtime: number) => void;
   /**
+   * Remember the mtime of a completed save without touching the dirty flag or
+   * drafts. Used when the editor changed while the write was in flight: disk
+   * holds the saved version, but newer edits are still unsaved, so the tab must
+   * stay dirty with its draft. The save supersedes any external-change warning
+   * for the version it overwrote.
+   */
+  setTabSavedMtime: (tabId: string, mtime: number) => void;
+  /**
    * Remember the mtime of the version an editor loaded, without touching the
    * dirty flag. It is the baseline for optimistic saves and rides along with a
    * persisted draft so a restart can still detect an external change.
@@ -76,6 +84,21 @@ export const createEditorSlice: StateCreator<AppState, [], [], EditorSlice> = (s
       drafts: withoutDrafts(state.drafts, [tabId]),
     }));
     // The saved text must disappear from the recovery payload immediately.
+    schedulePersist(DRAFT_FLUSH_DELAY);
+  },
+
+  setTabSavedMtime(tabId, mtime) {
+    if (!Number.isFinite(mtime)) return;
+    const tab = get().tabs.find((item) => item.id === tabId);
+    if (!tab) return;
+    if (tab.savedMtime === mtime && !tab.externalChange) return;
+    set((state) => ({
+      tabs: state.tabs.map((item) =>
+        item.id === tabId ? { ...item, savedMtime: mtime, externalChange: false } : item,
+      ),
+    }));
+    // A persisted draft carries savedMtime as its save baseline; move it along
+    // so a restart does not mistake Lume's own write for an external change.
     schedulePersist(DRAFT_FLUSH_DELAY);
   },
 
