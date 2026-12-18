@@ -98,9 +98,12 @@ function cellTextChs(view: EditorView, texts: string[]): { widths: number[]; ch:
     widths.push(span.getBoundingClientRect().width);
   }
   span.textContent = "0";
-  const ch = span.getBoundingClientRect().width || 1;
+  // A cached layer that is currently hidden (display: none) measures 0 for
+  // everything. Return the raw width: a zero ch means "not measurable now"
+  // and the caller defers the layout until the layer is visible again.
+  const ch = span.getBoundingClientRect().width;
   probe.remove();
-  return { widths: widths.map((width) => width / ch), ch };
+  return { widths: ch > 0 ? widths.map((width) => width / ch) : widths, ch };
 }
 
 /**
@@ -131,6 +134,10 @@ function layoutFor(view: EditorView, data: BlameData, labels: BlameLabels): Blam
     labels.unsaved,
     ...prefixes,
   ]);
+  // Hidden (display: none) layer: nothing can be measured, so the layout is
+  // deferred rather than written as zeros (that collapsed the gutter to a
+  // sliver until the next reload).
+  if (ch <= 0) return { dateCh: 0, authorCh: 0, widthCh: 0 };
   const dateCh = widths.slice(0, dates.length).reduce((max, width) => Math.max(max, width), 0);
   const p80Ch = weightedQuantile(
     authors.map(([, covered], index) => ({ cols: widths[dates.length + index], lines: covered })),
@@ -185,6 +192,24 @@ class BlameController {
     view.dom.addEventListener("mouseleave", this.onLeave);
     view.dom.addEventListener("mousedown", this.onDown, true);
     view.dom.addEventListener("focusin", this.onFocus);
+    // A cached viewer layer is hidden with display: none while another tab is
+    // shown. Its annotations still load, and their column can only be measured
+    // once the layer has a width again: flush the deferred layout the moment it
+    // comes back (the callback only changes the editor's content, so observing
+    // the editor cannot loop on itself).
+    if (typeof ResizeObserver !== "undefined") {
+      this.resizeObserver = new ResizeObserver(() => {
+        if (!this.pendingHidden || this.flushFrame || view.dom.clientWidth <= 0) return;
+        // Flush in an animation frame rather than inside the observer callback:
+        // the layout changes the editor's content, which must not feed back into
+        // the same observation ("ResizeObserver loop completed").
+        this.flushFrame = window.requestAnimationFrame(() => {
+          this.flushFrame = 0;
+          this.flushHidden();
+        });
+      });
+      this.resizeObserver.observe(view.dom);
+    }
     window.addEventListener("keydown", this.onKey, true);
     window.addEventListener("lume:blame-command", this.onCommand);
     if (lastActive === null) lastActive = this;
@@ -203,6 +228,11 @@ class BlameController {
   destroy() {
     this.sequence += 1;
     this.unsubscribe();
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
+    if (this.flushFrame) window.cancelAnimationFrame(this.flushFrame);
+    this.flushFrame = 0;
+    this.pendingHidden = null;
     if (this.startFrame) window.cancelAnimationFrame(this.startFrame);
     window.clearTimeout(this.restTimer);
     window.clearTimeout(this.hideTimer);
@@ -219,6 +249,18 @@ class BlameController {
   lineHeight = 0;
 
   maxWidth = 0;
+
+  /**
+   * A finished answer whose column layout could not be measured because the
+   * layer was hidden (display: none): nothing there has a width. It is laid
+   * out when the layer becomes visible again, never written as zeros.
+   */
+  pendingHidden: { data: BlameData; map: LineMap; labels: BlameLabels } | null = null;
+
+  resizeObserver: ResizeObserver | null = null;
+
+  /** Pending animation frame that flushes pendingHidden (0 when none). */
+  flushFrame = 0;
 
   /**
    * One code line's height (cell text sits on the first visual line of a
@@ -270,6 +312,7 @@ class BlameController {
       else {
         this.sequence += 1;
         this.pending = null;
+        this.pendingHidden = null;
         this.host.onStatus?.({ phase: "off" });
       }
       return;
@@ -362,7 +405,22 @@ class BlameController {
       });
       return;
     }
+    this.commitLayout(data, map, labels);
+  }
+
+  /**
+   * Writes the measured column layout and the data it belongs to. Returns
+   * false when the layer has no layout to measure (hidden): the answer is kept
+   * and flushed by flushHidden() once the layer is visible.
+   */
+  commitLayout(data: BlameData, map: LineMap, labels: BlameLabels): boolean {
+    const view = this.view;
     const layout = layoutFor(view, data, labels);
+    if (layout.widthCh <= 0) {
+      this.pendingHidden = { data, map, labels };
+      return false;
+    }
+    this.pendingHidden = null;
     view.dom.style.setProperty("--blame-date-w", layout.dateCh + "ch");
     view.dom.style.setProperty("--blame-author-w", layout.authorCh + "ch");
     view.dispatch({
@@ -373,10 +431,21 @@ class BlameController {
       ],
     });
     this.syncLineHeight();
+    return true;
+  }
+
+  /** The layer is visible again: lay out the answer that arrived while hidden. */
+  flushHidden(): void {
+    const pending = this.pendingHidden;
+    if (!pending) return;
+    // Keep the answer until a layout is actually written; a resize that still
+    // reports zero width must not drop it.
+    this.commitLayout(pending.data, pending.map, pending.labels);
   }
 
   unavailable(state: GitBlameState | "error") {
     this.pending = null;
+    this.pendingHidden = null;
     this.view.dispatch({ effects: [setBlameData.of({ data: null, map: null }), setBlameLoading.of(false)] });
     this.host.onStatus?.({ phase: "unavailable", state });
   }

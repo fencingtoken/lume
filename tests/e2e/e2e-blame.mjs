@@ -466,6 +466,64 @@ await suite("blame", async () => {
     await page.setViewportSize({ width: 1280, height: 820 });
   });
 
+  await step("annotations for a hidden cached tab are measured when it is shown again", async () => {
+    // Regression: a cached viewer layer that is display:none still loads its
+    // blame fetch. Measuring the cell font in a hidden layer returned 0, so the
+    // column layout was written as zeros and the gutter collapsed to a sliver
+    // (6ch spacer, 0ch date/author) the first time the reader switched to it.
+    await appStore(page, "s.setBlameOpen(false)");
+    await until(async () => assert((await cellsOf(page)) === null, "gutter still shown"));
+    await openFile(page, BUTTON);
+    await waitEditor(page);
+    await openFile(page, TOKENS);
+    await waitEditor(page);
+    await frames(page, 3);
+    // BUTTON is now the hidden cached layer; turn annotations on while it is
+    // hidden so its answer arrives with no layout to measure.
+    await appStore(page, "s.setBlameOpen(true)");
+    await waitCells(page);
+    await openFile(page, BUTTON);
+    await waitCells(page);
+    const widths = await page.evaluate(() => {
+      const layer = [...document.querySelectorAll(".viewer-cache__layer")].find(
+        (el) => el.dataset.visible === "true",
+      );
+      const editor = layer.querySelector(".cm-editor");
+      const gutter = layer.querySelector(".cm-blame-gutter");
+      const cell = layer.querySelector(".cm-blame-cell");
+      const date = layer.querySelector(".cm-blame-date");
+      return {
+        gutter: Math.round(gutter.getBoundingClientRect().width),
+        cell: Math.round(cell.getBoundingClientRect().width),
+        date: Math.round(date.getBoundingClientRect().width),
+        spacer: layer.querySelector(".cm-blame-spacer")?.style.width,
+        dateVar: editor.style.getPropertyValue("--blame-date-w"),
+        authorVar: editor.style.getPropertyValue("--blame-author-w"),
+        text: cell.textContent,
+      };
+    });
+    assert(widths.gutter > 100, "blame gutter collapsed after being shown again: " + JSON.stringify(widths));
+    assert(widths.gutter >= widths.cell - 1, "gutter narrower than its cell: " + JSON.stringify(widths));
+    assert(widths.date > 10, "date column collapsed: " + JSON.stringify(widths));
+    assert(widths.dateVar !== "0ch" && widths.authorVar !== "0ch", "column variables were written as zero: " + JSON.stringify(widths));
+    // The tab going the other way (TOKENS was visible while BUTTON loaded) is
+    // the same path, and its columns come from its own content.
+    await openFile(page, TOKENS);
+    await waitCells(page);
+    const other = await page.evaluate(() => {
+      const layer = [...document.querySelectorAll(".viewer-cache__layer")].find(
+        (el) => el.dataset.visible === "true",
+      );
+      const gutter = layer.querySelector(".cm-blame-gutter");
+      const date = layer.querySelector(".cm-blame-date");
+      return {
+        gutter: Math.round(gutter.getBoundingClientRect().width),
+        date: Math.round(date.getBoundingClientRect().width),
+      };
+    });
+    assert(other.gutter > 100 && other.date > 10, "second tab's annotations collapsed: " + JSON.stringify(other));
+  });
+
   await step("20k-line file: scrolling with annotations keeps the frame rate", async () => {
     const lines = Array.from({ length: 20000 }, (_, i) => "fn line_" + (i + 1) + "() -> u32 { " + (i + 1) + " }");
     const text = lines.join("\n");
