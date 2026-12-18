@@ -95,7 +95,7 @@ api.deleteToTrash(path): void                              // fs_delete_to_trash
 api.fileIndex(workspacePath, ignore, limit?): string[]
 api.searchText(options: SearchOptions): SearchResult
 api.gitInfo(path): GitInfo | null
-api.gitStatus(workspacePath, ignore): GitStatusEntry[]
+api.gitStatus(workspacePath): GitStatusEntry[]                  // exactly what git status lists; ignore patterns are explorer/search only
 api.gitLog(workspacePath, relPath | null, limit?): GitCommit[]
 api.gitCommitDetail(workspacePath, commitId): GitCommitDetail
 api.gitWorktreeDiff(workspacePath, relPath): GitDiff

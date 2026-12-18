@@ -59,7 +59,6 @@ export const createGitSlice: StateCreator<AppState, [], [], GitSlice> = (set, ge
     if (!targetId) return;
     const workspace = get().workspaces.find((item) => item.id === targetId);
     if (!workspace) return;
-    const ignore = [...get().settings.ignorePatterns, ...workspace.ignore];
     // A multi-root workspace refreshes every root; a folder refreshes its one
     // root. Results are kept per root so the Changes pane can render sections,
     // and merged per workspace for counts / the branch chip.
@@ -72,7 +71,10 @@ export const createGitSlice: StateCreator<AppState, [], [], GitSlice> = (set, ge
         try {
           // One command: separate git_info / git_status calls walked the
           // working tree twice per refresh.
-          const snapshot = await api.gitStatusAndInfo(root.path, ignore);
+          // No ignore patterns here: the panel lists exactly what git status
+          // lists (.gitignore still applies), so tracked files under build/
+          // or dist/ are never hidden.
+          const snapshot = await api.gitStatusAndInfo(root.path);
           return { root, info: snapshot?.info ?? null, status: snapshot?.status ?? [] };
         } catch {
           return { root, info: null as GitInfo | null, status: [] as GitStatusEntry[] };

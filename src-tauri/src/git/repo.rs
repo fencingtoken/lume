@@ -5,7 +5,6 @@
 //! blob helpers used by more than one sibling module.
 
 use git2::{Delta, Oid, Repository, Status, StatusOptions};
-use globset::{Glob, GlobSet, GlobSetBuilder};
 use std::path::{Path, PathBuf};
 
 /// Hard cap for one side of a text diff (1.5 MiB). Larger blobs are truncated.
@@ -164,39 +163,8 @@ pub(super) fn clean_relative_path(raw: &str) -> Result<String, String> {
 }
 
 // ---------------------------------------------------------------------------
-// Status, ignore and byte helpers
+// Status and byte helpers
 // ---------------------------------------------------------------------------
-
-pub(super) fn build_globs(patterns: &[String]) -> GlobSet {
-    let mut builder = GlobSetBuilder::new();
-    for pattern in patterns {
-        let p = pattern.trim();
-        if p.is_empty() {
-            continue;
-        }
-        let candidates: [String; 2] = if p.contains('*') || p.contains('?') {
-            [p.to_string(), p.to_string()]
-        } else {
-            [format!("**/{p}"), format!("**/{p}/**")]
-        };
-        for candidate in candidates {
-            if let Ok(glob) = Glob::new(&candidate) {
-                builder.add(glob);
-            }
-        }
-    }
-    builder
-        .build()
-        .unwrap_or_else(|_| GlobSetBuilder::new().build().unwrap())
-}
-
-/// Match the user's ignore patterns against the workspace-relative path only.
-/// A bare pattern such as "build" expands to `**/build/**`; matched against the
-/// absolute path it also hit ancestors, hiding every entry of a workspace that
-/// lives under a folder with such a name (~/build/app).
-pub(super) fn is_ignored(globs: &GlobSet, rel: &str) -> bool {
-    !globs.is_empty() && globs.is_match(rel)
-}
 
 pub(super) fn status_options() -> StatusOptions {
     let mut options = StatusOptions::new();
@@ -468,7 +436,7 @@ mod tests {
             fs::write(&path, "binary name\n").unwrap();
         }
 
-        let entries = git_status_sync(temp.display(), Vec::new()).expect("status");
+        let entries = git_status_sync(temp.display()).expect("status");
         assert!(entries.iter().all(|entry| entry.status != "conflicted"));
         assert!(git_info_sync(temp.display()).expect("info").is_some());
     }

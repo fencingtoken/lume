@@ -514,11 +514,12 @@ export const api = {
   /** Drop a closed workspace's Java index. */
   javaRelease: (workspacePath: string) => invoke<null>("java_release", { workspacePath }),
   gitInfo: (workspacePath: string) => invoke<GitInfo | null>("git_info", { workspacePath }),
-  gitStatus: (workspacePath: string, ignore: string[]) =>
-    invoke<GitStatusEntry[]>("git_status", { workspacePath, ignore }),
+  /** What `git status` lists (the workspace ignore patterns are explorer-only). */
+  gitStatus: (workspacePath: string) =>
+    invoke<GitStatusEntry[]>("git_status", { workspacePath }),
   /** git_info + git_status from one repository open and one status walk; null outside a repository. */
-  gitStatusAndInfo: (workspacePath: string, ignore: string[]) =>
-    invoke<GitSnapshot | null>("git_status_and_info", { workspacePath, ignore }),
+  gitStatusAndInfo: (workspacePath: string) =>
+    invoke<GitSnapshot | null>("git_status_and_info", { workspacePath }),
   /** HEAD text of one file and the HEAD id it was read from (live gutter baseline). */
   gitHeadText: (workspacePath: string, relPath: string) =>
     invoke<GitHeadText>("git_head_text", { workspacePath, relPath }),

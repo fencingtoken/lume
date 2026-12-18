@@ -6,9 +6,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::repo::{
-    abs_path, build_globs, canonical_workdir, clean_relative_path, has_changes, index_status,
-    is_binary_bytes, is_ignored, open_repo, path_string, read_commit_blob, repo_path, short_oid,
-    status_entry_path, status_options, text_side, workspace_prefix, workspace_rel, worktree_status,
+    abs_path, canonical_workdir, clean_relative_path, has_changes, index_status, is_binary_bytes,
+    open_repo, path_string, read_commit_blob, repo_path, short_oid, status_entry_path,
+    status_options, text_side, workspace_prefix, workspace_rel, worktree_status,
 };
 use super::{GitInfo, GitStatusEntry};
 
@@ -142,20 +142,14 @@ fn read_info(repo: &Repository, dirty: bool) -> Result<GitInfo, String> {
 }
 
 #[tauri::command]
-pub async fn git_status(
-    workspace_path: String,
-    ignore: Vec<String>,
-) -> Result<Vec<GitStatusEntry>, String> {
-    crate::blocking::run(move || git_status_sync(workspace_path, ignore)).await
+pub async fn git_status(workspace_path: String) -> Result<Vec<GitStatusEntry>, String> {
+    crate::blocking::run(move || git_status_sync(workspace_path)).await
 }
 
-pub(crate) fn git_status_sync(
-    workspace_path: String,
-    ignore: Vec<String>,
-) -> Result<Vec<GitStatusEntry>, String> {
+pub(crate) fn git_status_sync(workspace_path: String) -> Result<Vec<GitStatusEntry>, String> {
     let (repo, workspace) = open_repo(&workspace_path)?;
     let statuses = full_statuses(&repo)?;
-    status_entries(&repo, &workspace, &ignore, &statuses)
+    status_entries(&repo, &workspace, &statuses)
 }
 
 fn full_statuses(repo: &Repository) -> Result<Statuses<'_>, String> {
@@ -164,16 +158,19 @@ fn full_statuses(repo: &Repository) -> Result<Statuses<'_>, String> {
 }
 
 /// The Changes rows of one status walk: scoped to the workspace folder,
-/// filtered by the ignore patterns, capped and sorted.
+/// capped and sorted.
+///
+/// Exactly what `git status` reports: the workspace ignore patterns are for
+/// the explorer and search, not here. Git already leaves .gitignore alone, and
+/// a tracked file is never ignored by git, so filtering by those patterns hid
+/// tracked changes under folders such as build/ that the command line showed.
 fn status_entries(
     repo: &Repository,
     workspace: &Path,
-    ignore: &[String],
     statuses: &Statuses<'_>,
 ) -> Result<Vec<GitStatusEntry>, String> {
     let workdir = canonical_workdir(repo)?;
     let prefix = workspace_prefix(workspace, &workdir);
-    let globs = build_globs(ignore);
 
     let mut entries: Vec<GitStatusEntry> = Vec::new();
     // One per row of `entries`, in the same order (None: no counts).
@@ -194,9 +191,6 @@ fn status_entries(
             Some(rel) => rel,
             None => continue,
         };
-        if is_ignored(&globs, &rel_path) {
-            continue;
-        }
         let path = path_string(&abs_path(workspace, &rel_path));
         let status = entry.status();
 
@@ -357,27 +351,24 @@ pub struct GitSnapshot {
 #[tauri::command]
 pub async fn git_status_and_info(
     workspace_path: String,
-    ignore: Vec<String>,
 ) -> Result<Option<GitSnapshot>, String> {
-    crate::blocking::run(move || git_status_and_info_sync(workspace_path, ignore)).await
+    crate::blocking::run(move || git_status_and_info_sync(workspace_path)).await
 }
 
-pub(crate) fn git_status_and_info_sync(
-    workspace_path: String,
-    ignore: Vec<String>,
-) -> Result<Option<GitSnapshot>, String> {
+pub(crate) fn git_status_and_info_sync(workspace_path: String) -> Result<Option<GitSnapshot>, String> {
     let (repo, workspace) = match open_repo(&workspace_path) {
         Ok(value) => value,
         Err(_) => return Ok(None),
     };
     let statuses = full_statuses(&repo)?;
     // Repository-wide, like has_changes: the raw walk is not scoped to the
-    // workspace folder nor filtered by the ignore patterns, and differs from
-    // has_changes only in expanding untracked folders and pairing renames,
-    // neither of which changes whether it is empty.
+    // workspace folder and differs from has_changes only in expanding untracked
+    // folders and pairing renames, neither of which changes whether it is
+    // empty. Both now read the same unfiltered walk, so `dirty` and the rows
+    // always agree.
     let dirty = !statuses.is_empty();
     let info = read_info(&repo, dirty)?;
-    let status = status_entries(&repo, &workspace, &ignore, &statuses)?;
+    let status = status_entries(&repo, &workspace, &statuses)?;
     Ok(Some(GitSnapshot { info, status }))
 }
 
@@ -520,11 +511,13 @@ mod tests {
     }
 
     #[test]
-    fn status_maps_changes_staged_untracked_and_ignored() {
+    fn status_maps_changes_staged_and_untracked() {
         let temp = TempDir::new();
         let repo = init_repo(&temp);
+        write_file(&repo, ".gitignore", "*.log\n");
         write_file(&repo, "tracked.txt", "one\n");
         write_file(&repo, "deleted.txt", "bye\n");
+        stage(&repo, ".gitignore");
         stage(&repo, "tracked.txt");
         stage(&repo, "deleted.txt");
         stage_commit(&repo, "initial");
@@ -536,7 +529,7 @@ mod tests {
         stage(&repo, "staged.txt");
         write_file(&repo, "ignored.log", "noise\n");
 
-        let entries = git_status_sync(temp.display(), vec!["*.log".into()]).expect("status");
+        let entries = git_status_sync(temp.display()).expect("status");
         let find = |rel: &str| {
             entries
                 .iter()
@@ -557,6 +550,7 @@ mod tests {
         assert!(!find("fresh.txt").staged);
         assert_eq!(find("staged.txt").status, "added");
         assert!(find("staged.txt").staged);
+        // .gitignore still hides what git hides; nothing else is filtered.
         assert!(entries.iter().all(|entry| entry.rel_path != "ignored.log"));
         assert!(find("tracked.txt").path.ends_with("tracked.txt"));
     }
@@ -575,7 +569,7 @@ mod tests {
 
         let nested = temp.path().join("nested");
         let entries =
-            git_status_sync(nested.to_string_lossy().to_string(), Vec::new()).expect("status");
+            git_status_sync(nested.to_string_lossy().to_string()).expect("status");
         let rels: Vec<&str> = entries
             .iter()
             .map(|entry| entry.rel_path.as_str())
@@ -611,7 +605,7 @@ mod tests {
         index.write().unwrap();
         fs::rename(workdir.join("c.txt"), workdir.join("d.txt")).unwrap();
 
-        let entries = git_status_sync(temp.display(), Vec::new()).expect("status");
+        let entries = git_status_sync(temp.display()).expect("status");
         let rows: Vec<(&str, &str, bool)> = entries
             .iter()
             .map(|entry| (entry.rel_path.as_str(), entry.status.as_str(), entry.staged))
@@ -669,7 +663,7 @@ mod tests {
 
         let nested = temp.path().join("nested");
         let entries =
-            git_status_sync(nested.to_string_lossy().to_string(), Vec::new()).expect("status");
+            git_status_sync(nested.to_string_lossy().to_string()).expect("status");
         let counts = |rel: &str, staged: bool| {
             let entry = entries
                 .iter()
@@ -692,30 +686,61 @@ mod tests {
         for index in 0..=LINE_STATS_MAX_ENTRIES {
             write_file(&repo, &format!("f{index}.txt"), "line\n");
         }
-        let entries = git_status_sync(temp.display(), Vec::new()).expect("status");
+        let entries = git_status_sync(temp.display()).expect("status");
         assert_eq!(entries.len(), LINE_STATS_MAX_ENTRIES + 1);
         assert!(entries
             .iter()
             .all(|entry| entry.additions.is_none() && entry.deletions.is_none()));
     }
 
+    /// The Changes panel lists what `git status` lists. A tracked file is
+    /// never ignored by git, so a modified file under a folder whose name is a
+    /// workspace ignore pattern (build/ is one of the defaults) has to show up.
     #[test]
-    fn ignore_patterns_only_match_inside_the_workspace() {
+    fn tracked_changes_under_an_ignored_folder_are_reported() {
         let temp = TempDir::new();
-        // The workspace itself lives under a folder named like a pattern.
-        let root = temp.path().join("build").join("app");
-        fs::create_dir_all(&root).unwrap();
-        let repo = git2::Repository::init(&root).expect("init");
-        write_file(&repo, "src/main.rs", "fn main() {}\n");
-        write_file(&repo, "build/out.txt", "artifact\n");
+        let repo = init_repo(&temp);
+        write_file(&repo, "build/app.txt", "artifact\n");
+        write_file(&repo, "dist/out.txt", "bundle\n");
+        stage(&repo, "build/app.txt");
+        stage(&repo, "dist/out.txt");
+        stage_commit(&repo, "track the build output");
 
-        let entries = git_status_sync(root.to_string_lossy().to_string(), vec!["build".into()])
-            .expect("status");
-        let rels: Vec<&str> = entries
+        write_file(&repo, "build/app.txt", "changed\n");
+        write_file(&repo, "dist/out.txt", "staged\n");
+        stage(&repo, "dist/out.txt");
+
+        let entries = git_status_sync(temp.display()).expect("status");
+        let find = |rel: &str| entries.iter().find(|entry| entry.rel_path == rel);
+        let build = find("build/app.txt").expect("tracked change under build/ was hidden");
+        assert_eq!(build.status, "modified");
+        assert!(!build.staged);
+        let dist = find("dist/out.txt").expect("staged change under dist/ was hidden");
+        assert_eq!(dist.status, "modified");
+        assert!(dist.staged);
+    }
+
+    /// Untracked output is reported too when git reports it: it is not
+    /// .gitignore'd, so the command line lists it and the panel must agree.
+    #[test]
+    fn untracked_output_in_an_ignored_folder_follows_git() {
+        let temp = TempDir::new();
+        let repo = init_repo(&temp);
+        write_file(&repo, "src/main.rs", "fn main() {}\n");
+        stage(&repo, "src/main.rs");
+        stage_commit(&repo, "initial");
+
+        write_file(&repo, "build/out.txt", "artifact\n");
+        let entries = git_status_sync(temp.display()).expect("status");
+        assert!(entries
             .iter()
-            .map(|entry| entry.rel_path.as_str())
-            .collect();
-        assert_eq!(rels, vec!["src/main.rs"]);
+            .any(|entry| entry.rel_path == "build/out.txt" && entry.status == "untracked"));
+
+        // Once the repository ignores the folder, git stops listing it and so
+        // does the panel.
+        write_file(&repo, ".gitignore", "build/\n");
+        let entries = git_status_sync(temp.display()).expect("status");
+        assert!(entries.iter().all(|entry| entry.rel_path != "build/out.txt"));
     }
 
     #[test]
@@ -749,15 +774,14 @@ mod tests {
     }
 
     /// The combined answer must be exactly what the two commands report.
-    fn assert_snapshot_matches(workspace: &str, ignore: &[&str]) -> GitSnapshot {
-        let ignore: Vec<String> = ignore.iter().map(|item| item.to_string()).collect();
-        let snapshot = git_status_and_info_sync(workspace.to_string(), ignore.clone())
+    fn assert_snapshot_matches(workspace: &str) -> GitSnapshot {
+        let snapshot = git_status_and_info_sync(workspace.to_string())
             .expect("snapshot")
             .expect("repository snapshot");
         let info = git_info_sync(workspace.to_string())
             .expect("info")
             .expect("repo");
-        let status = git_status_sync(workspace.to_string(), ignore).expect("status");
+        let status = git_status_sync(workspace.to_string()).expect("status");
         assert_eq!(json(&snapshot.info), json(&info));
         assert_eq!(json(&snapshot.status), json(&status));
         snapshot
@@ -769,14 +793,14 @@ mod tests {
         let repo = init_repo(&temp);
         let root = temp.display();
         // Unborn HEAD with nothing in it.
-        assert!(!assert_snapshot_matches(&root, &[]).info.dirty);
+        assert!(!assert_snapshot_matches(&root).info.dirty);
 
         write_file(&repo, ".gitignore", "target/\n");
         write_file(&repo, "a.txt", "one\n");
         write_file(&repo, "nested/b.txt", "two\n");
         commit_all(&repo, "initial");
         write_file(&repo, "target/out.bin", "ignored by git\n");
-        let clean = assert_snapshot_matches(&root, &[]);
+        let clean = assert_snapshot_matches(&root);
         assert!(!clean.info.dirty, "git-ignored output keeps the tree clean");
         assert!(clean.status.is_empty());
 
@@ -784,20 +808,14 @@ mod tests {
         write_file(&repo, "new/deep/file.txt", "untracked folder\n");
         write_file(&repo, "staged.txt", "staged\n");
         stage(&repo, "staged.txt");
-        let dirty = assert_snapshot_matches(&root, &[]);
+        let dirty = assert_snapshot_matches(&root);
         assert!(dirty.info.dirty);
         assert_eq!(dirty.status.len(), 3);
-
-        // Rows hidden by the workspace ignore patterns still make the
-        // repository dirty, as in git_info.
-        let hidden = assert_snapshot_matches(&root, &["*.txt"]);
-        assert!(hidden.info.dirty);
-        assert!(hidden.status.is_empty());
 
         // A nested workspace lists only its rows but reports the repository.
         write_file(&repo, "nested/b.txt", "two changed\n");
         let nested = temp.path().join("nested").to_string_lossy().to_string();
-        let scoped = assert_snapshot_matches(&nested, &[]);
+        let scoped = assert_snapshot_matches(&nested);
         let rels: Vec<&str> = scoped
             .status
             .iter()
@@ -809,7 +827,7 @@ mod tests {
     #[test]
     fn snapshot_is_none_outside_a_repository() {
         let temp = TempDir::new();
-        assert!(git_status_and_info_sync(temp.display(), Vec::new())
+        assert!(git_status_and_info_sync(temp.display())
             .expect("no error")
             .is_none());
     }
@@ -862,7 +880,7 @@ mod tests {
     fn friendly_errors_for_missing_repository_and_commit() {
         let temp = TempDir::new();
         assert!(git_info_sync(temp.display()).expect("no panic").is_none());
-        assert!(git_status_sync(temp.display(), Vec::new()).is_err());
+        assert!(git_status_sync(temp.display()).is_err());
 
         let repo = init_repo(&temp);
         let _ = repo;

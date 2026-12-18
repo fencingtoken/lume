@@ -16,6 +16,13 @@ The Changes tab groups the worktree status into four sections:
 | **Untracked** | files that are not in the index | Stage, Move to Trash (file or folder) |
 | **Conflicts** | conflicted entries | Mark as resolved (stages the file; file or folder) |
 
+The sections list **exactly what `git status` lists**, `.gitignore` included and
+nothing else filtered: the workspace ignore patterns (defaults include
+`build`, `dist`, `target`, `node_modules`) belong to the explorer and search. A
+tracked file is never ignored by git, so a modified file under `build/` is a
+change the command line shows and the panel must show it too; untracked output
+there is listed when git lists it and hidden once `.gitignore` covers it.
+
 The Conflicts section carries a one-line hint: fix the conflict in your editor,
 then Mark as resolved. Staging a conflicted path is what `git add` does: git2's
 `add_path` / `remove_path` drop the conflict stages (moved to REUC), so the
