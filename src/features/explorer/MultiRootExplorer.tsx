@@ -180,7 +180,7 @@ export function MultiRootExplorer({ workspace }: MultiRootExplorerProps) {
   const remove = useCallback(() => {
     void (async () => {
       if (!(await confirm(t("explorer.workspaceRemoveConfirm")))) return;
-      removeWorkspace(workspace.id);
+      await removeWorkspace(workspace.id);
     })();
   }, [confirm, removeWorkspace, t, workspace.id]);
 

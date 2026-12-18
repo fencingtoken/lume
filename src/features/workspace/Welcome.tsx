@@ -78,7 +78,7 @@ export function Welcome() {
     (workspace: Workspace) => {
       void (async () => {
         if (!(await confirm(t("explorer.workspaceRemoveConfirm")))) return;
-        removeWorkspace(workspace.id);
+        await removeWorkspace(workspace.id);
       })();
     },
     [confirm, removeWorkspace, t],

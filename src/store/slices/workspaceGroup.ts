@@ -12,7 +12,7 @@ import { nativeDialogTitle } from "@/lib/platform";
 import { baseName } from "@/lib/path";
 import type { AppState } from "@/store/appState";
 import { DRAFT_FLUSH_DELAY, schedulePersist, withoutDrafts } from "@/store/persistence";
-import { pruneCompareSelection } from "@/store/tabHelpers";
+import { confirmDiscardTabs, pruneCompareSelection } from "@/store/tabHelpers";
 import type { WorkspaceCreateDraft, WorkspaceCreateFolder } from "@/store/types";
 import {
   bumpWorkspaceRevision,
@@ -383,6 +383,11 @@ export const createWorkspaceGroupSlice: StateCreator<AppState, [], [], Workspace
       });
       return;
     }
+    // Removing a root closes the tabs that live under it. Ask about dirty
+    // ones before writing the spec, so declining leaves file and state as-is.
+    const closing = closeTabsUnderRoots(state, workspaceId, [root.path]);
+    const closingTabs = state.tabs.filter((tab) => closing.closedIds.has(tab.id));
+    if (!(await confirmDiscardTabs(closingTabs))) return;
     const remainingRoots = roots.filter((item) => item.id !== root.id);
     try {
       await updateWorkspaceSpec(
@@ -502,6 +507,13 @@ export const createWorkspaceGroupSlice: StateCreator<AppState, [], [], Workspace
       const kept = new Set(roots.map((root) => pathKey(root.path)));
       const stale = rootsOf(before).filter((root) => !kept.has(pathKey(root.path)));
       if (stale.length > 0) {
+        // Reloading closes the tabs of folders dropped from the spec. Ask
+        // before releasing scopes or mutating state when one is dirty.
+        const stalePaths = stale.map((root) => root.path);
+        const currentState = get();
+        const closing = closeTabsUnderRoots(currentState, workspaceId, stalePaths);
+        const closingTabs = currentState.tabs.filter((tab) => closing.closedIds.has(tab.id));
+        if (!(await confirmDiscardTabs(closingTabs))) return;
         releaseWorkspaceScopes(get().workspaces, stale.map((root) => root.path), workspaceId);
       }
       set((current) => {

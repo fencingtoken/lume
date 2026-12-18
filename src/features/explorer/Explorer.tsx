@@ -167,7 +167,7 @@ export function Explorer() {
     (target: Workspace) => {
       void (async () => {
         if (!(await confirm(t("explorer.workspaceRemoveConfirm")))) return;
-        removeWorkspace(target.id);
+        await removeWorkspace(target.id);
       })();
     },
     [confirm, removeWorkspace, t],

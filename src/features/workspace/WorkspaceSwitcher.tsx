@@ -161,7 +161,7 @@ export function WorkspaceSwitcher({ compact }: WorkspaceSwitcherProps) {
       void (async () => {
         if (!(await confirm(t("explorer.workspaceRemoveConfirm")))) return;
         close();
-        removeWorkspace(workspace.id);
+        await removeWorkspace(workspace.id);
       })();
     },
     [close, confirm, removeWorkspace, t],

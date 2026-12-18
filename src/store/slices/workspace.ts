@@ -5,6 +5,7 @@ import { nativeDialogTitle } from "@/lib/platform";
 import { dirName } from "@/lib/path";
 import type { AppState } from "@/store/appState";
 import { DRAFT_FLUSH_DELAY, schedulePersist, withoutDrafts } from "@/store/persistence";
+import { confirmDiscardTabs } from "@/store/tabHelpers";
 import {
   errorMessage,
   expandedStateKey,
@@ -32,7 +33,8 @@ export interface WorkspaceSlice {
   /** ⌘⌥O: parse a .code-workspace file and open ONE multi-root workspace group. */
   openWorkspaceFileInteractive: () => Promise<void>;
   dismissNotice: () => void;
-  removeWorkspace: (id: string) => void;
+  /** Close a workspace: its dirty tabs are confirmed first, like closing a tab. */
+  removeWorkspace: (id: string) => Promise<void>;
   selectWorkspace: (id: string) => void;
   getActiveWorkspace: () => Workspace | null;
   setWorkspaceError: (message: string | null) => void;
@@ -72,10 +74,12 @@ export const createWorkspaceSlice: StateCreator<AppState, [], [], WorkspaceSlice
       const workspace: Workspace = makeFolderWorkspace(info);
       set((state) => ({
         workspaces: [...state.workspaces, workspace],
-        activeWorkspaceId: workspace.id,
         welcomeOpen: false,
         workspaceError: null,
       }));
+      // selectWorkspace sets the active workspace together with its active
+      // tab. Presetting activeWorkspaceId here made it early-return and left
+      // activeTabId pointing at the previous workspace's tab.
       get().selectWorkspace(workspace.id);
       schedulePersist();
 
@@ -98,7 +102,6 @@ export const createWorkspaceSlice: StateCreator<AppState, [], [], WorkspaceSlice
         }
       })();
 
-      if (workspace.isGit) void get().refreshGit(workspace.id);
       return workspace;
     } catch (error) {
       // A failed "open folder" must never replace the whole app with a boot screen.
@@ -200,7 +203,11 @@ export const createWorkspaceSlice: StateCreator<AppState, [], [], WorkspaceSlice
     set({ notice: null });
   },
 
-  removeWorkspace(id) {
+  async removeWorkspace(id) {
+    // Removing a workspace closes all of its tabs and drops their drafts,
+    // so ask before touching anything when one of them has unsaved edits.
+    const closingTabs = get().tabs.filter((tab) => tab.workspaceId === id);
+    if (!(await confirmDiscardTabs(closingTabs))) return;
     const current = get();
     const workspace = current.workspaces.find((item) => item.id === id);
     if (workspace) {
