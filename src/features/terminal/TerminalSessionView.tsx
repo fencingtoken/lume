@@ -7,7 +7,7 @@ import type { TerminalInfo } from "@/types";
 import { useT } from "@/i18n";
 import { rootsOf, useAppStore } from "@/store/appStore";
 import { extractTerminalFileLinks, isPathInsideRoots, resolveTerminalPath, stringIndexToCellColumn } from "./terminalLinks";
-import { revealTerminalMatch, searchTerminalBuffer } from "./terminalSearch";
+import { revealTerminalMatch, searchTerminalBuffer, selectTerminalMatch } from "./terminalSearch";
 import { installTerminalClickGuard } from "./terminalClickGuard";
 import { api, openExternal } from "@/lib/ipc";
 import { isTauri, platform } from "@/lib/platform";
@@ -67,6 +67,19 @@ export function TerminalSessionView({
   const visibleRef = useRef(visible);
   const mountedRef = useRef(true);
   const generationRef = useRef(0);
+  // Listeners that care when the xterm buffer changes (terminal find).
+  const bufferListenersRef = useRef(new Set<() => void>());
+
+  const notifyBufferChange = useCallback(() => {
+    for (const listener of bufferListenersRef.current) listener();
+  }, []);
+
+  const subscribeBufferChange = useCallback((listener: () => void) => {
+    bufferListenersRef.current.add(listener);
+    return () => {
+      bufferListenersRef.current.delete(listener);
+    };
+  }, []);
 
   const fontSize = useAppStore((state) => state.settings.terminalFontSize);
   const [status, setStatus] = useState<TerminalStatus>("loading");
@@ -102,7 +115,10 @@ export function TerminalSessionView({
     setStatus("loading");
     setExitCode(null);
     setError(null);
-    if (options?.reset) term.reset();
+    if (options?.reset) {
+      term.reset();
+      notifyBufferChange();
+    }
 
     try {
       // JetBrains Mono must be measured before the first fit.
@@ -334,10 +350,21 @@ export function TerminalSessionView({
         disposables.push({ dispose: installTerminalClickGuard(window, host) });
 
         // macOS: Lume global shortcuts and native copy/paste win over xterm.
+        // ⌘A is the exception: xterm's select-all is the only meta shortcut
+        // it implements, and handing every meta chord to the browser made
+        // ⌘A do nothing in the terminal.
         if (platform === "macos") {
           terminal.attachCustomKeyEventHandler((event) => {
-            if (event.metaKey && !event.altKey && !event.ctrlKey) return false;
-            return true;
+            if (!event.metaKey || event.altKey || event.ctrlKey) return true;
+            if (
+              event.type === "keydown" &&
+              !event.shiftKey &&
+              (event.code === "KeyA" || event.key.toLowerCase() === "a")
+            ) {
+              event.preventDefault();
+              terminal.selectAll();
+            }
+            return false;
           });
         }
 
@@ -345,6 +372,10 @@ export function TerminalSessionView({
         fit = fitAddon;
         termRef.current = terminal;
         fitRef.current = fitAddon;
+        // Output, reflow, a clear or a reset can replace or move the rows a
+        // find match points at; let the panel recompute its matches.
+        disposables.push(terminal.onWriteParsed(notifyBufferChange));
+        disposables.push(terminal.onResize(notifyBufferChange));
 
         disposables.push(
           terminal.onData((data) => {
@@ -435,7 +466,20 @@ export function TerminalSessionView({
       restart: () => {
         void startSession({ reset: true });
       },
-      clear: () => termRef.current?.clear(),
+      clear: () => {
+        const term = termRef.current;
+        if (!term) return;
+        // clear() empties the buffer but leaves xterm's selection model
+        // pointing at the old text; getSelection() would still return it and
+        // seed the find card with text that is no longer on screen.
+        term.clear();
+        term.clearSelection();
+        notifyBufferChange();
+        // Clearing is a toolbar action; return the keyboard to the shell so
+        // the next keystrokes are input instead of a second Clear click
+        // (WebKit leaves focus on <body> when a button is clicked).
+        term.focus();
+      },
       focus: () => termRef.current?.focus(),
       selection: () => termRef.current?.getSelection() ?? "",
       search: (query, options) =>
@@ -445,7 +489,11 @@ export function TerminalSessionView({
       revealMatch: (match) => {
         if (termRef.current) revealTerminalMatch(termRef.current, match);
       },
+      selectMatch: (match) => {
+        if (termRef.current) selectTerminalMatch(termRef.current, match);
+      },
       clearSelection: () => termRef.current?.clearSelection(),
+      onBufferChange: subscribeBufferChange,
       foreground: async () => {
         const id = sessionRef.current;
         if (!id) return { busy: false, name: null };
@@ -454,7 +502,7 @@ export function TerminalSessionView({
       },
     });
     return () => registerHandle(sessionKey, null);
-  }, [sessionKey, registerHandle, startSession]);
+  }, [sessionKey, registerHandle, startSession, subscribeBufferChange]);
 
   // Terminal font size setting: re-measure the cell grid and tell the PTY.
   // Hidden sessions refit when they become visible (effect below).

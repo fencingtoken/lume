@@ -19,7 +19,8 @@ Multiple terminals can run at once. Each session is an independent shell process
 
 - The drawer header is a tab strip: one tab per session, with its own status dot and a
   close button. **Terminal N** labels are stable for the app run; a small **+** button
-  creates a new shell in the current workspace directory. Arrow keys move between tabs.
+  creates a new shell in the current workspace directory. Arrow keys move between tabs
+  while the tab strip has focus.
   In a multi-root workspace **+** opens a folder menu anchored under the button (also when
   pressed from the keyboard). The header shows the active cwd with the home folder as `~`.
 - Every tab keeps its own xterm.js instance **mounted**. Inactive tabs are
@@ -37,6 +38,14 @@ Multiple terminals can run at once. Each session is an independent shell process
   process group and therefore always read as idle.
 - `Esc` is not intercepted: it goes to the shell. The drawer is hidden with `⌘J`, the rail
   button, the header chevron, or the command palette.
+- **Find and copy**: `⌘F` (or the search button in the toolbar) opens the floating find card
+  for the active tab. The card follows the buffer: new output, Clear, a restart and a
+  reflow recompute the count while keeping the current match; a query with no matches (or
+  an invalid regexp) drops the old highlight, and Clear forgets the selection with the
+  buffer. Enter / `⇧Enter` (or `⌘G`) step, `Esc` closes and returns focus to the shell.
+  `⌘A` selects the whole buffer and `⌘C` copies the selection.
+- **Tab overflow**: the tab strip scrolls horizontally once it overflows; the active tab
+  (new tab, click, arrow keys) is scrolled into view.
 
 | Action | Shell processes |
 | --- | --- |
@@ -179,18 +188,21 @@ A writable shell is a deliberate product decision, not an IPC leak:
 - No splits, no reordering tabs, no renaming tabs; titles are "Terminal 1…N".
 - The header has one shell/cwd meta line for the active tab; each tab can live in a
   different workspace cwd if you create it after switching workspaces.
-- Scrollback has no export/search UI; use the shell itself.
+- Scrollback has no export; find works on what is in the 5000-line buffer.
+- Find searches each buffer row on its own, so a query that spans a soft-wrapped line is
+  not found; a match inside one row (including on a continuation row) is.
 - ANSI colors follow Lume's `--syn-*` tokens, not the user's own terminal theme.
 - macOS is the tested platform. Windows compilation is handled (`%COMSPEC%`, ConPTY via
   portable-pty) but has not been smoke-tested.
-- Shells are spawned without login-shell semantics (`zsh` without `-l`); shell rc files
-  still load for interactive zsh/bash in the normal way.
+- Only macOS starts `$SHELL` as a login shell (`-zsh`, matching Terminal.app); other
+  platforms start the resolved shell directly. Interactive shells still load their normal
+  rc files.
 
 ## Verification
 
 ```bash
 pnpm typecheck
-cd src-tauri && cargo test          # 3 PTY tests: echo/exit, input+resize, independent sessions
+cd src-tauri && cargo test terminal::tests  # PTY, foreground, output-pump and input tests
 cd src-tauri && cargo check --all-targets
 node tests/e2e/e2e-terminal.mjs       # browser mock + mocked-Tauri PTY suites
 node scripts/dev/shots.mjs docs-ink-zh  # regression shot for the docs scene
@@ -206,7 +218,10 @@ node scripts/dev/shots.mjs docs-ink-zh  # regression shot for the docs scene
    scrollback preserved across tabs, hide keeps both shells and output written while hidden
    flushes on reopen, per-tab close kills only that PTY, empty state + recreate, viewport
    resize → `terminal_resize`, exit banner + restart, a 1 px jitter click while output
-   scrolls selects nothing while a real drag and double-click still select.
+   scrolls selects nothing while a real drag and double-click still select, terminal find
+   follows new output / drops stale matches and highlights on Clear, Clear forgets its
+   old selection, `⌘A` selects the whole buffer, and the active tab stays visible when
+   the strip overflows.
 
 Screenshots: `.screenshots/terminal-ink.png`, `.screenshots/terminal-paper.png` (drawer
 chrome) and `.screenshots/terminal-tabs-ink.png` (two live sessions/tabs).
@@ -219,22 +234,30 @@ Run against the packaged/debug app (`pnpm tauri dev` or the built `Lume.app`):
    workspace directory. The header shows a "Terminal 1" tab plus `zsh` and the cwd.
 2. Type `echo hello` + Enter, then `pwd`; both behave normally and `pwd` matches the
    workspace.
-3. Click **+**: a second tab "Terminal 2" appears with its own prompt. Run `sleep 30` in
+3. Press `⌘F` (or the toolbar search button), search for a word in the output: the first
+   match is highlighted and the count shows `1/N`; Enter / `⇧Enter` step and scroll.
+   Run another command that prints the word while the card is open: the count updates.
+   Clear: the card says no matches and no old highlight remains. Esc closes the card.
+4. Select a word with the mouse, press `⌘A`: the whole scrollback is highlighted and
+   `⌘C` copies it. Plain click clears the selection.
+5. Click **+**: a second tab "Terminal 2" appears with its own prompt. Run `sleep 30` in
    one tab, switch back and forth: both keep running and scrollback is preserved.
-4. Hide the drawer with the chevron (or `⌘J`), wait, reopen with `⌘J`: both tabs are
+6. Hide the drawer with the chevron (or `⌘J`), wait, reopen with `⌘J`: both tabs are
    still there, the shells still running, output produced while hidden is visible.
-5. Close "Terminal 2" with its tab x while `sleep 30` runs in it: a confirmation names
+7. Close "Terminal 2" with its tab x while `sleep 30` runs in it: a confirmation names
    `sleep`; Cancel keeps it. Close again and confirm: only that shell exits; "Terminal 1"
    (idle prompt) closes later without asking. Confirm with `pgrep -fl 'zsh|bash'` that only
    the remaining shell exists.
-6. Close the last tab: the empty state appears; **New terminal** starts a fresh shell in
+8. Close the last tab: the empty state appears; **New terminal** starts a fresh shell in
    the current workspace.
-7. Drag the drawer's top edge: the prompt reflows; `stty size` reports the new rows/cols.
+9. Drag the drawer's top edge: the prompt reflows; `stty size` reports the new rows/cols.
    Resizing while another tab is active must not disturb it.
-8. Type `exit` in a tab: the exit banner shows "Process exited · Exit code 0"; Restart
-   respawns a shell in that tab.
-9. Switch theme (Paper/Ink): every terminal's background, text and ANSI colors follow
-   without restarting shells.
-10. Run `seq 1 20000` and click in the terminal while it prints: no text gets selected.
+10. Open 10+ terminal tabs: the strip scrolls and the new active tab stays visible; click
+    the first tab, it scrolls back into view.
+11. Type `exit` in a tab: the exit banner shows "Process exited · Exit code 0"; Restart
+    respawns a shell in that tab.
+12. Switch theme (Paper/Ink): every terminal's background, text and ANSI colors follow
+    without restarting shells.
+13. Run `seq 1 20000` and click in the terminal while it prints: no text gets selected.
     Dragging across lines, double-clicking a word and triple-clicking a line still select.
-11. Quit the app: no orphaned shell process remains.
+14. Quit the app: no orphaned shell process remains.

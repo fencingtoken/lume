@@ -25,6 +25,11 @@ interface PanelState {
   activeKey: string | null;
 }
 
+// While terminal find is open, its matches are refreshed at most this often
+// when output, a clear, a reset or a reflow changes the buffer. Throttled
+// (not debounced) so the count also follows a steady stream of output.
+const FIND_REFRESH_MS = 150;
+
 function createSessionMeta(key: string, ordinal: number, cwd: string | null): TerminalSessionMeta {
   return {
     key,
@@ -213,6 +218,10 @@ export const TerminalPanel = memo(function TerminalPanel({ visible = true }: { v
   const [findCapped, setFindCapped] = useState(false);
   const [findInvalid, setFindInvalid] = useState(false);
   const [findIndex, setFindIndex] = useState(0);
+  const [findVersion, setFindVersion] = useState(0);
+  // Search inputs that produced the current matches; a buffer refresh keeps
+  // the same key while a query/options/tab change starts a fresh search.
+  const searchKeyRef = useRef("");
 
   const openTerminalFind = useCallback(() => {
     const sel = activeHandle()?.selection().trim() ?? "";
@@ -242,8 +251,36 @@ export const TerminalPanel = memo(function TerminalPanel({ visible = true }: { v
     return () => window.removeEventListener(FIND_EVENT, handler);
   }, [visible, openTerminalFind]);
 
+  // An open find card belongs to a terminal; closing the last tab must not
+  // leave a "No matches" card floating over the empty state.
+  useEffect(() => {
+    if (findOpen && !panel.activeKey) setFindOpen(false);
+  }, [findOpen, panel.activeKey]);
+
+  // Re-search when the buffer changes under an open find card: new output,
+  // a clear, a restart (reset) and a reflow all move or replace the rows the
+  // matches point at. Run at most once per FIND_REFRESH_MS.
+  useEffect(() => {
+    if (!findOpen || !panel.activeKey) return;
+    const handle = activeHandle();
+    if (!handle) return;
+    let timer: number | undefined;
+    const unsubscribe = handle.onBufferChange(() => {
+      if (timer !== undefined) return;
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        setFindVersion((value) => value + 1);
+      }, FIND_REFRESH_MS);
+    });
+    return () => {
+      if (timer !== undefined) window.clearTimeout(timer);
+      unsubscribe();
+    };
+  }, [findOpen, panel.activeKey, activeHandle, panel.sessions.length]);
+
   useEffect(() => {
     if (!findOpen || !panel.activeKey) {
+      searchKeyRef.current = "";
       setFindMatches([]);
       setFindCapped(false);
       setFindInvalid(false);
@@ -251,19 +288,36 @@ export const TerminalPanel = memo(function TerminalPanel({ visible = true }: { v
     }
     const handle = activeHandle();
     if (!handle || !findQuery) {
+      searchKeyRef.current = "";
       setFindMatches([]);
       setFindCapped(false);
       setFindInvalid(false);
       handle?.clearSelection();
       return;
     }
+    const searchKey = panel.activeKey + "\u0000" + findQuery + "\u0000" + JSON.stringify(findOptions);
+    const freshQuery = searchKeyRef.current !== searchKey;
+    searchKeyRef.current = searchKey;
     const res = handle.search(findQuery, findOptions);
     setFindMatches(res.matches);
     setFindCapped(res.capped);
     setFindInvalid(res.invalid);
-    setFindIndex(0);
-    if (res.matches[0]) handle.revealMatch(res.matches[0]);
-  }, [findOpen, findQuery, findOptions, panel.activeKey, activeHandle]);
+    if (freshQuery) {
+      setFindIndex(0);
+      // No matches (or an invalid regexp) must drop the old highlight too;
+      // otherwise the previous match stays selected under "No matches".
+      if (res.matches[0]) handle.revealMatch(res.matches[0]);
+      else handle.clearSelection();
+      return;
+    }
+    // Same query, changed buffer: keep the current match where it still
+    // exists and highlight it without scrolling — output may be streaming
+    // and the reader is not necessarily looking at the match.
+    const nextIndex = Math.max(0, Math.min(findIndex, res.matches.length - 1));
+    setFindIndex(nextIndex);
+    if (res.invalid || res.matches.length === 0) handle.clearSelection();
+    else if (res.matches[nextIndex]) handle.selectMatch(res.matches[nextIndex]);
+  }, [findOpen, findQuery, findOptions, panel.activeKey, activeHandle, findVersion]);
 
   const stepTerminalFind = useCallback(
     (delta: 1 | -1) => {
@@ -275,6 +329,19 @@ export const TerminalPanel = memo(function TerminalPanel({ visible = true }: { v
     },
     [findMatches, findIndex, activeHandle],
   );
+
+  // The tab strip scrolls once it overflows, and the strip has no visible
+  // scrollbar: keep the active tab in view when a new tab is added or another
+  // one is selected (click or arrow keys), or it can land off-screen.
+  useEffect(() => {
+    const strip = rootRef.current?.querySelector<HTMLElement>(".terminal-tabs");
+    const tab = strip?.querySelector<HTMLElement>(".terminal-tab.is-active");
+    if (!strip || !tab) return;
+    const view = strip.getBoundingClientRect();
+    const current = tab.getBoundingClientRect();
+    if (current.left < view.left) strip.scrollLeft -= view.left - current.left;
+    else if (current.right > view.right) strip.scrollLeft += current.right - view.right;
+  }, [panel.activeKey, panel.sessions.length]);
 
   if (!isTauri) {
     return (
@@ -290,16 +357,6 @@ export const TerminalPanel = memo(function TerminalPanel({ visible = true }: { v
             <span>{t("terminal.title")}</span>
           </div>
           <div className="terminal-toolbar__actions">
-          <IconButton
-            size="sm"
-            iconSize={14}
-            icon={Search}
-            label={t("code.find")}
-            tip={t("code.find") + " · " + shortcut("mod+f")}
-            active={findOpen}
-            disabled={!active}
-            onClick={openTerminalFind}
-          />
             <IconButton
               size="sm"
               iconSize={14}
@@ -395,6 +452,16 @@ export const TerminalPanel = memo(function TerminalPanel({ visible = true }: { v
           ) : null}
         </div>
         <div className="terminal-toolbar__actions">
+          <IconButton
+            size="sm"
+            iconSize={14}
+            icon={Search}
+            label={t("code.find")}
+            tip={t("code.find") + " · " + shortcut("mod+f")}
+            active={findOpen}
+            disabled={!active}
+            onClick={openTerminalFind}
+          />
           <IconButton
             size="sm"
             iconSize={14}

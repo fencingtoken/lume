@@ -91,7 +91,10 @@ export function stringIndexToCellColumn(
     const chars = cell.getChars();
     strCursor += chars.length || 1;
   }
-  return Math.min(bufferLine.length, targetIndex) + 1;
+  // The loop ran through every cell: targetIndex is the end of the row's
+  // text (or beyond it). The cell column after the row is cells + 1 — using
+  // the string length here undercounts rows that contain wide characters.
+  return bufferLine.length + 1;
 }
 
 /** Normalize `rawPath` against `cwd` into a clean POSIX absolute path. */

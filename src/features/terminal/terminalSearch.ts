@@ -44,8 +44,12 @@ export function searchTerminalBuffer(
   return { matches, capped, invalid: false };
 }
 
-export function revealTerminalMatch(term: XTerm, match: TerminalMatch): void {
+export function selectTerminalMatch(term: XTerm, match: TerminalMatch): void {
   term.select(match.col, match.row, match.length);
+}
+
+export function revealTerminalMatch(term: XTerm, match: TerminalMatch): void {
+  selectTerminalMatch(term, match);
   const buffer = term.buffer.active;
   const targetViewportY = Math.max(0, match.row - Math.floor(term.rows / 2));
   const delta = targetViewportY - buffer.viewportY;

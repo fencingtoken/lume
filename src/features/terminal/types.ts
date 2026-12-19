@@ -23,7 +23,11 @@ export interface TerminalSessionHandle {
   selection: () => string;
   search: (query: string, options: FindMatcherOptions) => { matches: TerminalMatch[]; capped: boolean; invalid: boolean };
   revealMatch: (match: TerminalMatch) => void;
+  /** Highlight a match without scrolling; used when the buffer changed under an open find. */
+  selectMatch: (match: TerminalMatch) => void;
   clearSelection: () => void;
+  /** Notifies after the buffer changed (output parsed, clear, reset, resize). Returns an unsubscribe. */
+  onBufferChange: (listener: () => void) => () => void;
   /** What owns the PTY right now; idle when the shell has ended or is at its prompt. */
   foreground: () => Promise<TerminalForeground>;
 }

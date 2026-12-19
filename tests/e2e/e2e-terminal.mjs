@@ -803,6 +803,178 @@ await ptyStep("a click with 1px jitter while output scrolls selects no text", as
   if (word !== "output") throw new Error("double-click word selection broke: " + JSON.stringify(word));
 });
 
+await ptyStep("terminal find follows new output and drops stale matches on Clear", async () => {
+  const sessions = await ptySessions();
+  const id = sessions[sessions.length - 1].id;
+  const emit = (text) =>
+    ptyPage.evaluate(([sessionId, data]) => window.__lumeTerminalMock.emitOutput(sessionId, data), [id, text]);
+  const count = () => ptyPage.locator(".cm-search-count").innerText();
+  const selectedRows = () =>
+    ptyPage.evaluate(
+      () =>
+        Array.from(document.querySelectorAll(".terminal-session.is-active .xterm-selection > div")).filter(
+          (node) => node.getBoundingClientRect().height > 0,
+        ).length,
+    );
+  await emit("search alpha here\r\nsearch beta here\r\n");
+  await waitForActiveOutput("search beta here");
+  await frames(ptyPage);
+  // The real (PTY) toolbar exposes Find, not only Cmd+F.
+  const findButton = ptyPage.locator('.terminal-root button[aria-label="Find"]');
+  if ((await findButton.count()) !== 1) throw new Error("terminal toolbar has no Find button");
+  await findButton.click();
+  await ptyPage.waitForSelector(".lm-find__input", { timeout: 3000 });
+  await ptyPage.locator(".lm-find__input").fill("search");
+  await until(async () => {
+    const text = await count();
+    if (text !== "1/2") throw new Error("find count did not settle to 1/2: " + text);
+    if ((await selectedRows()) === 0) throw new Error("first match is not highlighted");
+  });
+  await ptyPage.keyboard.press("Enter");
+  await until(async () => {
+    const text = await count();
+    if (text !== "2/2") throw new Error("Enter did not step to the second match: " + text);
+  });
+  // New output arrives while the card is open: count and current match follow it.
+  await emit("search gamma here\r\n");
+  await until(
+    async () => {
+      const text = await count();
+      if (text !== "2/3") throw new Error("find did not follow new output: " + text);
+      if ((await selectedRows()) === 0) throw new Error("current match lost its highlight on new output");
+    },
+    { timeout: 4000 },
+  );
+  // Clear drops the buffer: matches, count and highlight must go with it.
+  await ptyPage.locator('.terminal-root button[aria-label="Clear"]').click();
+  await until(
+    async () => {
+      const text = await count();
+      if (text !== "No matches") throw new Error("find kept stale matches after Clear: " + text);
+      if ((await selectedRows()) !== 0) throw new Error("old match highlight survived Clear");
+    },
+    { timeout: 4000 },
+  );
+  await ptyPage.locator(".lm-find__input").fill("");
+  await frames(ptyPage);
+  await ptyPage.locator('.lm-find__btn[aria-label="Close"]').click();
+  await ptyPage.waitForSelector(".lm-find__input", { state: "detached", timeout: 2000 });
+});
+
+await ptyStep("Clear forgets the old selection before find seeds from it", async () => {
+  const sessions = await ptySessions();
+  const id = sessions[sessions.length - 1].id;
+  await ptyPage.evaluate(([sessionId, data]) => window.__lumeTerminalMock.emitOutput(sessionId, data), [
+    id,
+    "copy me now\r\nsecond row\r\n",
+  ]);
+  await waitForActiveOutput("copy me now");
+  await frames(ptyPage);
+  const row = await ptyPage.evaluate(() => {
+    const div = Array.from(document.querySelectorAll(".terminal-session.is-active .xterm-rows > div")).find((node) =>
+      (node.textContent || "").includes("copy me now"),
+    );
+    if (!div) return null;
+    const rect = div.getBoundingClientRect();
+    return { left: rect.left, y: rect.top + rect.height / 2 };
+  });
+  if (!row) throw new Error("row to select not found");
+  await ptyPage.mouse.move(row.left + 2, row.y);
+  await ptyPage.mouse.down();
+  await ptyPage.mouse.move(row.left + 70, row.y, { steps: 5 });
+  await ptyPage.mouse.up();
+  await frames(ptyPage);
+  // Clear while a single-line selection exists. The toolbar action must hand
+  // keyboard focus back to the shell (WebKit leaves it on <body> otherwise).
+  await ptyPage.locator('.terminal-root button[aria-label="Clear"]').click();
+  await frames(ptyPage);
+  await until(async () => {
+    const focused = await ptyPage.evaluate(() => document.activeElement?.className || document.activeElement?.tagName || "");
+    if (!focused.includes("xterm-helper-textarea")) throw new Error("Clear left keyboard focus outside the terminal: " + focused);
+  });
+  // Meta+F is pressed with the terminal focused and must not seed from the
+  // selection that Clear just dropped.
+  await ptyPage.keyboard.press("Meta+f");
+  await ptyPage.waitForSelector(".lm-find__input", { timeout: 3000 });
+  const seeded = await ptyPage.locator(".lm-find__input").inputValue();
+  if (seeded !== "") throw new Error("find was seeded from a selection cleared with the buffer: " + JSON.stringify(seeded));
+  await ptyPage.keyboard.press("Escape");
+  await ptyPage.waitForSelector(".lm-find__input", { state: "detached", timeout: 2000 });
+});
+
+await ptyStep("Meta+A selects the whole terminal buffer", async () => {
+  const sessions = await ptySessions();
+  const id = sessions[sessions.length - 1].id;
+  let text = "";
+  for (let i = 1; i <= 30; i += 1) text += "select all row " + i + "\r\n";
+  await ptyPage.evaluate(([sessionId, data]) => window.__lumeTerminalMock.emitOutput(sessionId, data), [id, text]);
+  await waitForActiveOutput("select all row 30");
+  await frames(ptyPage);
+  await ptyPage.evaluate(() => {
+    window.__lumeTerminalCopied = null;
+    document.addEventListener("copy", (event) => {
+      window.__lumeTerminalCopied = event.clipboardData ? event.clipboardData.getData("text/plain") : null;
+    });
+  });
+  // Focus the terminal on a text row, then Cmd+A.
+  await ptyPage.locator(".terminal-session.is-active .terminal-host").click({ position: { x: 300, y: 100 } });
+  await ptyPage.keyboard.press("Meta+a");
+  await frames(ptyPage);
+  const selected = await ptyPage.locator(".terminal-session.is-active .xterm-selection > div").count();
+  if (selected === 0) throw new Error("Meta+A did not highlight the terminal buffer");
+  await ptyPage.evaluate(() => {
+    window.__lumeTerminalCopied = null;
+    document.execCommand("copy");
+  });
+  const copied = await ptyPage.evaluate(() => window.__lumeTerminalCopied);
+  if (!copied || !copied.includes("select all row 1") || !copied.includes("select all row 30")) {
+    throw new Error("Meta+A selection is incomplete: " + JSON.stringify((copied || "").slice(0, 80)) + " len " + (copied || "").length);
+  }
+});
+
+await ptyStep("the active terminal tab scrolls into view when the strip overflows", async () => {
+  const tabInfo = () =>
+    ptyPage.evaluate(() => {
+      const strip = document.querySelector(".terminal-tabs");
+      const tab = document.querySelector(".terminal-tab.is-active");
+      if (!strip || !tab) return null;
+      const view = strip.getBoundingClientRect();
+      const rect = tab.getBoundingClientRect();
+      return {
+        tabs: document.querySelectorAll(".terminal-tab").length,
+        scrollLeft: Math.round(strip.scrollLeft),
+        scrollWidth: strip.scrollWidth,
+        clientWidth: strip.clientWidth,
+        visible: rect.left >= view.left - 1 && rect.right <= view.right + 1,
+        label: tab.textContent,
+      };
+    });
+  for (let count = 2; count <= 11; count += 1) {
+    await ptyPage.locator('.terminal-root button[aria-label="New terminal"]').click();
+    await until(async () => {
+      const info = await tabInfo();
+      if (!info || info.tabs !== count) throw new Error("tab " + count + " did not appear: " + JSON.stringify(info));
+    });
+  }
+  await until(
+    async () => {
+      const info = await tabInfo();
+      if (!info) throw new Error("tab strip missing");
+      if (info.scrollWidth <= info.clientWidth) throw new Error("strip did not overflow: " + JSON.stringify(info));
+      if (!info.visible) throw new Error("new active tab is off-screen: " + JSON.stringify(info));
+    },
+    { timeout: 4000 },
+  );
+  // Selecting the first tab scrolls it back into view too.
+  const firstLabel = (await ptyPage.locator(".terminal-tab").first().innerText()).trim();
+  await ptyPage.locator(".terminal-tab__select").first().click();
+  await until(async () => {
+    const info = await tabInfo();
+    if (!info || !(info.label || "").includes(firstLabel)) throw new Error("first tab did not become active: " + JSON.stringify(info));
+    if (!info.visible) throw new Error("selected tab is off-screen: " + JSON.stringify(info));
+  });
+});
+
 await ptyStep("no PTY-suite console errors", async () => {
   const ptyErrors = errors.filter((entry) => entry.startsWith("pty: "));
   if (ptyErrors.length) throw new Error(ptyErrors.slice(0, 4).join(" | "));
