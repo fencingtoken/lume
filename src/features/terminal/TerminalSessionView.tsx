@@ -8,6 +8,7 @@ import { useT } from "@/i18n";
 import { rootsOf, useAppStore } from "@/store/appStore";
 import { extractTerminalFileLinks, isPathInsideRoots, resolveTerminalPath, stringIndexToCellColumn } from "./terminalLinks";
 import { revealTerminalMatch, searchTerminalBuffer } from "./terminalSearch";
+import { installTerminalClickGuard } from "./terminalClickGuard";
 import { api, openExternal } from "@/lib/ipc";
 import { isTauri, platform } from "@/lib/platform";
 import { Button } from "@/ui/Button";
@@ -328,6 +329,9 @@ export function TerminalSessionView({
           }),
         );
         terminal.open(host);
+        // A click whose pointer twitches a pixel or two while output is
+        // scrolling must stay a click; see terminalClickGuard.ts.
+        disposables.push({ dispose: installTerminalClickGuard(window, host) });
 
         // macOS: Lume global shortcuts and native copy/paste win over xterm.
         if (platform === "macos") {

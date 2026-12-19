@@ -113,6 +113,14 @@ src/features/terminal/
   the four themes. There are no hardcoded surface colors.
 - The drawer surface has no animation or backdrop filter beyond the existing drawer motion;
   the terminal repaint path stays cheap.
+- **A click stays a click while output scrolls.** xterm anchors a selection on the buffer
+  row under the pointer at mousedown; when a command keeps printing between press and
+  release, that row scrolls away and a 1–2 px pointer jitter would make the click select
+  every line printed in between. `terminalClickGuard.ts` watches the primary press on the
+  terminal grid in the window capture phase and stops xterm's document `mousemove`
+  listener from seeing moves within 6 px of the press; once the pointer passes that slop,
+  moves reach xterm normally (drag selection, double-click word, triple-click line, and
+  programs that capture the mouse all keep working).
 
 ## IPC contract
 
@@ -197,7 +205,8 @@ node scripts/dev/shots.mjs docs-ink-zh  # regression shot for the docs scene
    session, output rendering, typing → `terminal_write`, New tab (2 independent PTYs),
    scrollback preserved across tabs, hide keeps both shells and output written while hidden
    flushes on reopen, per-tab close kills only that PTY, empty state + recreate, viewport
-   resize → `terminal_resize`, exit banner + restart.
+   resize → `terminal_resize`, exit banner + restart, a 1 px jitter click while output
+   scrolls selects nothing while a real drag and double-click still select.
 
 Screenshots: `.screenshots/terminal-ink.png`, `.screenshots/terminal-paper.png` (drawer
 chrome) and `.screenshots/terminal-tabs-ink.png` (two live sessions/tabs).
@@ -226,4 +235,6 @@ Run against the packaged/debug app (`pnpm tauri dev` or the built `Lume.app`):
    respawns a shell in that tab.
 9. Switch theme (Paper/Ink): every terminal's background, text and ANSI colors follow
    without restarting shells.
-10. Quit the app: no orphaned shell process remains.
+10. Run `seq 1 20000` and click in the terminal while it prints: no text gets selected.
+    Dragging across lines, double-clicking a word and triple-clicking a line still select.
+11. Quit the app: no orphaned shell process remains.

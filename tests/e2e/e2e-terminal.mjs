@@ -1,4 +1,4 @@
-import { baseUrl, frames, getBrowser, quiet, shot, until, gotoApp } from "./harness.mjs";
+import { animationsDone, baseUrl, frames, getBrowser, quiet, shot, until, gotoApp } from "./harness.mjs";
 import { mkdir } from "node:fs/promises";
 
 const base = baseUrl;
@@ -684,6 +684,123 @@ await ptyStep("exit event shows the banner and restart respawns", async () => {
   await banner.locator("button").click();
   await waitForCallCount("terminal_create", before + 1);
   await ptyPage.locator(".terminal-banner").waitFor({ state: "detached", timeout: 4000 });
+});
+
+await ptyStep("a click with 1px jitter while output scrolls selects no text", async () => {
+  // The drawer is already open; wait out any residual motion and make sure
+  // the text grid (not the viewer sliding behind it) is under the pointer.
+  await animationsDone(ptyPage);
+  const point = await until(
+    async () => {
+      const found = await ptyPage.evaluate(() => {
+        const host = document.querySelector(".terminal-session.is-active .terminal-host");
+        if (!host) return null;
+        const rect = host.getBoundingClientRect();
+        const x = rect.left + Math.min(300, rect.width - 40);
+        const y = rect.bottom - 30;
+        const target = document.elementFromPoint(x, y);
+        return target && target.closest && target.closest(".xterm-screen") ? { x, y } : null;
+      });
+      if (!found) throw new Error("terminal grid is not under the pointer yet");
+      return found;
+    },
+    { timeout: 4000 },
+  );
+  const sessions = await ptySessions();
+  // The restart above spawned a new PTY while the exited one is still in the
+  // mock's map; the active terminal is listening to the newest session.
+  const id = sessions[sessions.length - 1].id;
+  const emit = (text) =>
+    ptyPage.evaluate(([sessionId, data]) => window.__lumeTerminalMock.emitOutput(sessionId, data), [id, text]);
+  const waitRow = async (expected) => {
+    try {
+      await waitForActiveOutput(expected);
+    } catch (error) {
+      const state = await ptyPage.evaluate(() => {
+        const session = document.querySelector(".terminal-session.is-active");
+        return {
+          rows: session?.querySelector(".xterm-rows")?.textContent ?? null,
+          overlay: session?.querySelector(".terminal-overlay")?.textContent ?? null,
+          banner: session?.querySelector(".terminal-banner")?.textContent ?? null,
+          status: session?.querySelector(".terminal-status")?.getAttribute("data-status") ?? null,
+        };
+      });
+      throw new Error(
+        "waiting for " + JSON.stringify(expected) + " failed: " + JSON.stringify(state) + " sessions=" + JSON.stringify(await ptySessions()),
+      );
+    }
+  };
+  await emit("$ seq 1 40\r\n" + Array.from({ length: 40 }, (_, i) => "output line " + (i + 1) + "\r\n").join(""));
+  await waitRow("output line 40");
+  await frames(ptyPage);
+  await ptyPage.evaluate(() => {
+    window.__lumeTerminalCopied = null;
+    document.addEventListener("copy", (event) => {
+      window.__lumeTerminalCopied = event.clipboardData ? event.clipboardData.getData("text/plain") : null;
+    });
+  });
+  const copySelection = async () => {
+    await ptyPage.evaluate(() => {
+      window.__lumeTerminalCopied = null;
+      document.execCommand("copy");
+    });
+    return ptyPage.evaluate(() => window.__lumeTerminalCopied);
+  };
+
+  // Put the mouse on the prompt line, press, and let the "command" keep
+  // printing while the button is held: the grid scrolls under the pointer.
+  // Without the click slop xterm records the press on one buffer row and a
+  // 1px jitter on the row now under the pointer, selecting every line between.
+  await ptyPage.mouse.move(point.x, point.y);
+  await ptyPage.mouse.down();
+  await emit(Array.from({ length: 40 }, (_, i) => "more output " + (i + 1) + "\r\n").join(""));
+  await waitRow("more output 40");
+  await frames(ptyPage);
+  await ptyPage.mouse.move(point.x + 1, point.y + 1);
+  await frames(ptyPage);
+  const whilePressed = await ptyPage.locator(".terminal-session.is-active .xterm-selection > div").count();
+  await ptyPage.mouse.up();
+  await frames(ptyPage);
+  const afterRelease = await ptyPage.locator(".terminal-session.is-active .xterm-selection > div").count();
+  const copied = await copySelection();
+  if (whilePressed !== 0 || afterRelease !== 0 || copied) {
+    throw new Error(
+      "jitter click during streaming selected text: rows " +
+        whilePressed +
+        "/" +
+        afterRelease +
+        ", copied " +
+        JSON.stringify((copied || "").slice(0, 80)),
+    );
+  }
+
+  // A real drag still selects; only sub-slop moves are swallowed.
+  const rows = await ptyPage.evaluate(() => {
+    const divs = Array.from(document.querySelectorAll(".terminal-session.is-active .xterm-rows > div"));
+    const box = (needle) => {
+      const div = divs.find((node) => (node.textContent || "").includes(needle));
+      if (!div) return null;
+      const rect = div.getBoundingClientRect();
+      return { left: rect.left, y: rect.top + rect.height / 2 };
+    };
+    return { from: box("more output 38"), to: box("more output 40") };
+  });
+  if (!rows.from || !rows.to) throw new Error("streamed rows not found for drag check");
+  await ptyPage.mouse.move(rows.from.left + 2, rows.from.y);
+  await ptyPage.mouse.down();
+  await ptyPage.mouse.move(rows.to.left + 200, rows.to.y, { steps: 6 });
+  await ptyPage.mouse.up();
+  await frames(ptyPage);
+  const dragged = await copySelection();
+  if (!dragged || !dragged.includes("more output 38") || !dragged.includes("more output 40")) {
+    throw new Error("real drag no longer selects the output: " + JSON.stringify((dragged || "").slice(0, 80)));
+  }
+
+  // Double-click still selects a word.
+  await ptyPage.mouse.dblclick(rows.from.left + 60, rows.from.y);
+  await frames(ptyPage);
+  const word = await copySelection();
+  if (word !== "output") throw new Error("double-click word selection broke: " + JSON.stringify(word));
 });
 
 await ptyStep("no PTY-suite console errors", async () => {
