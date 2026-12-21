@@ -381,7 +381,9 @@ mod tests {
         )
         .expect("credential helper should answer for a username-less https URL");
         assert_eq!(
-            cred.credtype(),
+            // libgit2's `git_credtype_t` is a signed c_int on Windows and
+            // unsigned elsewhere; compare as u32 on every target.
+            cred.credtype() as u32,
             CredentialType::USER_PASS_PLAINTEXT.bits() as u32
         );
 
@@ -395,7 +397,7 @@ mod tests {
             CredentialType::SSH_KEY,
         );
         if let Ok(cred) = ssh {
-            assert_eq!(cred.credtype(), CredentialType::SSH_KEY.bits() as u32);
+            assert_eq!(cred.credtype() as u32, CredentialType::SSH_KEY.bits() as u32);
         }
     }
 
