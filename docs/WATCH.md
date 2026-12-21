@@ -46,6 +46,34 @@ src/features/settings/SettingsModal.tsx   Privacy → auto-refresh switch
   canonicalised root (`/var` vs `/private/var`).
 - The debouncer is deliberately free of Tauri types (`watch_workspace(root, emit)`), which
   is what the unit tests exercise — no GUI or app handle needed.
+- **External git dirs are watched too.** When the repository's common git dir lies
+  outside the workspace root (a linked worktree whose `.git` is a `gitdir:` file,
+  a submodule, or a workspace opened on a subfolder of a repository),
+  `external_git_dir(root)` finds it through `Repository::discover` +
+  `commondir()` and `watch_workspace` adds a recursive watch on it (best effort).
+  Events below it are folded into workspace-relative `.git/...` paths
+  (`fold_git_dir_events`), so `.git/worktrees/<name>/index`, `HEAD`, `MERGE_HEAD`
+  and shared `refs` become the same `.git` refresh marker; object churn is still
+  dropped by the normal metadata filter. A repository top (its `.git` is a
+  directory inside the root) gets no second watch. The whole
+  `.git/worktrees` subtree counts as metadata (`is_git_metadata`), so a
+  `git worktree add/remove` that only surfaces a folder event under
+  `.git/worktrees/` still emits the marker and an open branch popover re-reads
+  its worktree list.
+- A `.git/info/exclude` event that arrives through the shared git dir invalidates
+  the real file `ignore_rules::exclude_path(root)` resolves to (gitfile →
+  `commondir`), plus the workspace-relative path, before the batch is filtered.
+ - **Other worktrees of the repository are watched too (best effort).** The
+   watch on the opened root does not see files in its sibling linked checkouts,
+   yet the branch popover shows a dirty flag for each of them. So after
+   watching the root, `watch_workspace` also adds the repository's other
+   worktree roots (`git::worktree_watch_roots`) to the same recursive watch.
+   These extra roots are only read for cache invalidation: their events never
+   reach the renderer (the filter drops paths outside the workspace root) and
+   never emit `lume://fs-change`. If an extra root fails to watch, only its
+   dirty flag loses caching (it is walked fresh on each listing). A workspace
+   opened on a subfolder of a checkout does not get this coverage, so its
+   checkout's flag is also walked fresh.
 
 ## Event contract
 
@@ -130,6 +158,12 @@ walked on every keystroke.
   symlinks and `..`) and requires `scope::is_allowed`, exactly like every read command.
   A symlink that points outside the registered roots is resolved *before* the check, so
   it cannot smuggle a different tree into the watcher.
+ - **Sibling worktrees are watched only as a cache hint.** When a repository has
+   linked worktrees, their roots are added to the opened workspace's watcher so the
+   branch popover's dirty dots can be cached. They are read-only observers: events
+   under them are discarded before the filter and are never emitted to the webview,
+   and the roots are not registered as readable/writable workspaces. Closing the
+   opened workspace drops the whole watcher, extra roots included.
 - **No writes.** There is no write IPC. The watcher only observes; the event payload
   contains paths, never file contents. Nothing is written to the workspace, and no temp
   files are created there.
@@ -159,6 +193,10 @@ walked on every keystroke.
   content until re-opened. There is no stale dot in v1 (kept simple).
 - Watchers are per **workspace root**, not per tab; a file opened from outside the opened
   workspaces is impossible by construction (the reader refuses it).
+- A linked worktree's git dir lives in the main repository's `.git/worktrees/<name>`
+  and is not covered by the workspace root's recursive watch; the extra common-git-dir
+  watch above closes that gap. It is best effort: if the extra watch cannot start,
+  the workspace watch still runs and the app's own writes still refresh.
 - Network filesystems (SMB/NFS) may not deliver FSEvents; behavior degrades to "no live
   refresh" rather than errors.
 - `reloadToken` is session-only (not persisted), which is intentional: a cold start reads
@@ -180,6 +218,17 @@ Rust tests:
   paths rejected, `kind` derivation.
 - `debouncer_batches_a_file_write_into_one_event` — real temp dir + two writes, asserts a
   batched event arrives with `note.md` (the watcher helper is Tauri-free).
+- `external_git_dir_points_at_the_shared_common_dir_for_a_linked_worktree` — a linked
+  worktree's common dir is the main `.git`, a subfolder of a repository resolves to it
+  too, a plain folder has none; folded `worktrees`, `worktrees/<name>`,
+  `worktrees/<name>/index|HEAD|MERGE_HEAD|gitdir` and `info/exclude` events
+  become the `.git` marker, object churn stays out. `ignored_components_are_dropped`
+  also checks `.git/worktrees` paths map to the marker.
+- `linked_worktree_external_git_metadata_reaches_the_watcher` — a live watcher on a
+  linked worktree sees an index write made only in the shared git dir.
+- `linked_worktree_reads_the_shared_info_exclude` (read.rs) — shared
+  `.git/info/exclude` hides files in the linked worktree's tree, subfolder
+  (outer rules), index and search.
 
 Manual smoke (desktop app): open a workspace, edit a `.md` file in an external editor,
 confirm the tree stays expanded, the tab re-renders the new text, the scroll position is

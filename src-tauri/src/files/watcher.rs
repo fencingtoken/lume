@@ -329,6 +329,13 @@ fn index_stamp(path: &Path) -> Option<Stamp> {
 struct WatchFilter {
     settings: WatchSettings,
     memo: RuleMemo,
+    /// The repository's shared git dir when it lies outside the watched root
+    /// (linked worktree, or a workspace inside a repository). The watcher
+    /// also watches it, so external `git add` / commit / branch switches and
+    /// `.git/info/exclude` edits still reach this workspace. `None` when the
+    /// root is the repository top: its own recursive watch already covers
+    /// `.git`.
+    git_common: Option<PathBuf>,
     /// Scratch chain reused across events so filtering does not allocate.
     chain: Chain,
     /// Tracked files the git rules match. Git keeps tracking a file a rule
@@ -348,6 +355,7 @@ impl WatchFilter {
         Self {
             settings,
             memo: RuleMemo::new(root),
+            git_common: external_git_dir(root),
             chain: Chain::new(),
             tracked: HashSet::new(),
             index_stamp: None,
@@ -360,6 +368,7 @@ impl WatchFilter {
     fn set_root(&mut self, root: &Path) {
         if self.memo.root != root {
             self.memo = RuleMemo::new(root);
+            self.git_common = external_git_dir(root);
             self.tracked_stale = true;
         }
     }
@@ -422,9 +431,32 @@ impl WatchFilter {
     }
 }
 
+/// The shared git dir of the repository a workspace root belongs to when that
+/// dir lies *outside* the root: a linked worktree (.git there is a gitdir:
+/// file), a submodule, or a workspace opened on a folder inside a repository.
+/// The recursive watch of the root never reaches those files, so the watcher
+/// also watches this dir to see external index/HEAD/ref/exclude changes.
+/// None for a repository top whose .git is a directory (its own recursive
+/// watch already covers it) and for folders outside any repository.
+fn external_git_dir(root: &Path) -> Option<PathBuf> {
+    let root = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let repo = git2::Repository::discover(&root).ok()?;
+    let common = dunce::canonicalize(repo.commondir())
+        .unwrap_or_else(|_| repo.commondir().to_path_buf());
+    // A repository top's .git directory is already inside the watched root.
+    if common.starts_with(&root) {
+        None
+    } else {
+        Some(common)
+    }
+}
+
 /// One running watcher and the filter its event callback reads.
 struct WatchEntry {
     _debouncer: Watcher,
+    /// Keeps the worktree dirty-flag cache coverage alive as long as this
+    /// watcher runs; dropping the entry stops both.
+    _coverage: crate::git::WatchCoverage,
     filter: SharedFilter,
 }
 
@@ -551,6 +583,10 @@ fn is_git_metadata(name: &str) -> bool {
     ) || name.starts_with("index.")
         || name == "refs"
         || name == "logs"
+        // Worktree metadata: git worktree add/remove/lock rewrites files under
+        // .git/worktrees/<name>/, and a removal can surface only the folder
+        // event. Treat the whole subtree as metadata so the popover refreshes.
+        || name == "worktrees"
 }
 /// Convert an absolute event path into a workspace-relative, forward-slash path.
 /// Returns `None` for the root itself, for paths outside the root (a symlinked
@@ -642,10 +678,20 @@ fn prepare_batch(
         };
         let name = relative.file_name().and_then(|name| name.to_str());
         if name == Some(ignore_rules::RULE_FILE) || relative.ends_with(ignore_rules::EXCLUDE_PATH) {
+            // Events from an external shared git dir arrive as workspace-
+            // relative .git/... paths, but the parsed exclude file is cached
+            // under the real path the gitdir/commondir chain resolves to.
+            if relative.ends_with(ignore_rules::EXCLUDE_PATH) {
+                if let Some(real) = ignore_rules::exclude_path(root) {
+                    ignore_rules::invalidate(&real);
+                }
+            }
             ignore_rules::invalidate(&event.path);
             rules_changed = true;
         } else if name == Some("index")
-            && relative.parent().and_then(Path::file_name) == Some(std::ffi::OsStr::new(GIT_MARKER))
+            && relative
+                .components()
+                .any(|part| part.as_os_str() == std::ffi::OsStr::new(GIT_MARKER))
         {
             index_changed = true;
         }
@@ -739,10 +785,41 @@ fn build_event(
     })
 }
 
+/// Fold raw backend events into a single namespace: events from the shared
+/// git dir outside the root become workspace-relative `.git/...` paths so the
+/// existing filter maps them to the git refresh marker / exclude rule. Events
+/// already below the root (and anything outside the common dir) pass through.
+fn fold_git_dir_events(
+    root: &Path,
+    git_common: Option<&Path>,
+    events: Vec<DebouncedEvent>,
+) -> Vec<DebouncedEvent> {
+    let Some(common) = git_common else {
+        return events;
+    };
+    events
+        .into_iter()
+        .map(|event| match event.path.strip_prefix(common) {
+            Ok(rel) => DebouncedEvent::new(root.join(GIT_MARKER).join(rel), event.kind),
+            Err(_) => event,
+        })
+        .collect()
+}
+
 /// Build a recursive debounced watcher for `root` and forward batches to `emit`.
 ///
+/// Also watches the other worktrees of the same repository (best effort) so a
+/// file change in an unopened linked checkout still invalidates its cached
+/// dirty flag. Events outside `root` never reach `emit`: the filter drops
+/// them; they only evict cache entries.
+///
 /// Kept free of Tauri types so it can be unit-tested without a GUI event loop.
-fn watch_workspace<F>(root: &Path, filter: SharedFilter, emit: F) -> Result<Watcher, String>
+/// Returns the coverage guard the caller must keep alive with the watcher.
+fn watch_workspace<F>(
+    root: &Path,
+    filter: SharedFilter,
+    emit: F,
+) -> Result<(Watcher, crate::git::WatchCoverage), String>
 where
     F: Fn(FsChangeEvent) + Send + 'static,
 {
@@ -751,13 +828,30 @@ where
     let root = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     let workspace = root.to_string_lossy().to_string();
     let root_for_events = root.clone();
-    filter
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .set_root(&root);
+    let git_common = {
+        let mut guard = filter
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.set_root(&root);
+        guard.git_common.clone()
+    };
+    let root_for_git = root.clone();
+    let git_for_events = git_common.clone();
     let mut debouncer = new_debouncer(DEBOUNCE, move |result: DebounceEventResult| match result {
         Ok(events) => {
             crate::git::blame_invalidate_paths(events.iter().map(|event| event.path.as_path()));
+            // Raw paths, before folding: the cache knows each worktree root
+            // and the per-worktree/shared git dirs, and an edit in a sibling
+            // worktree is outside this workspace root on purpose.
+            crate::git::worktree_cache_invalidate_paths(
+                events.iter().map(|event| event.path.as_path()),
+            );
+            // Events from the shared git dir outside the workspace are folded
+            // into workspace-relative .git/... paths, so one filter maps both
+            // sources onto the same git refresh marker and exclude rule. The
+            // per-worktree git dir lives inside that common dir
+            // (.git/worktrees/<name>), so its index/HEAD events translate too.
+            let events = fold_git_dir_events(&root_for_git, git_for_events.as_deref(), events);
             // Locked per batch step, not per event: a settings change applies
             // to the next batch.
             if let Some(event) = process_batch(&workspace, &root_for_events, &events, &filter) {
@@ -774,8 +868,42 @@ where
         .watcher()
         .watch(&root, RecursiveMode::Recursive)
         .map_err(|error| format!("Could not watch this folder ({error})"))?;
+    // The other worktrees of this repository: their dirty flags are shown in
+    // the branch popover even when the checkout is not open as a workspace.
+    // Watching them is best effort and read-only; a failure only means that
+    // worktree is not cached (its flag is walked fresh each listing).
+    let worktrees = crate::git::worktree_watch_roots(&root);
+    let exact = worktrees.iter().any(|worktree| worktree == &root);
+    let mut covered = vec![root.clone()];
+    if exact {
+        for worktree in &worktrees {
+            if worktree == &root {
+                continue;
+            }
+            if debouncer
+                .watcher()
+                .watch(worktree, RecursiveMode::Recursive)
+                .is_ok()
+            {
+                covered.push(worktree.clone());
+            }
+        }
+    }
+    if let Some(common) = &git_common {
+        // Best effort: an unwatchable git dir must not take the workspace
+        // watcher down; the app still refreshes on its own writes and on focus.
+        let _ = debouncer.watcher().watch(common, RecursiveMode::Recursive);
+    }
 
-    Ok(debouncer)
+    // Only worktrees whose full root is watched may serve cached flags: a
+    // workspace opened on a subfolder is watched, but its parent checkout is
+    // not covered outside that subfolder and must keep walking fresh.
+    let covered = if exact {
+        covered
+    } else {
+        Vec::new()
+    };
+    Ok((debouncer, crate::git::WatchCoverage::new(covered)))
 }
 
 /// Start watching an opened workspace. Duplicate starts are idempotent; one
@@ -809,13 +937,14 @@ pub fn fs_watch_start(
     }
     let filter: SharedFilter = Arc::new(Mutex::new(WatchFilter::new(&root, settings.clone())));
     let handle = app.clone();
-    let debouncer = watch_workspace(&root, filter.clone(), move |event| {
+    let (debouncer, coverage) = watch_workspace(&root, filter.clone(), move |event| {
         let _ = handle.emit(FS_CHANGE_EVENT, event);
     })?;
     // A concurrent start won the race: ours is dropped (and stopped) here, and
     // the winner takes this call's settings so they are not lost.
     let entry = WatchEntry {
         _debouncer: debouncer,
+        _coverage: coverage,
         filter,
     };
     if !state.insert(root.clone(), entry) && configured {
@@ -923,7 +1052,16 @@ mod tests {
                 "{path} should be ignored"
             );
         }
-        for path in [".git/index", ".git/HEAD", ".git/refs/heads/main", ".git"] {
+        for path in [
+            ".git/index",
+            ".git/HEAD",
+            ".git/refs/heads/main",
+            ".git",
+            ".git/worktrees",
+            ".git/worktrees/review",
+            ".git/worktrees/review/index",
+            ".git/worktrees/review/gitdir",
+        ] {
             assert_eq!(
                 relative_event_path(&root, &root.join(path), &mut filter),
                 Some(".git".to_string()),
@@ -1335,7 +1473,7 @@ linked/
     fn debouncer_batches_a_file_write_into_one_event() {
         let root = unique_dir("debounce");
         let (sender, receiver) = mpsc::channel::<FsChangeEvent>();
-        let watcher = watch_workspace(&root, shared(defaults(&root)), move |event| {
+        let (watcher, _coverage) = watch_workspace(&root, shared(defaults(&root)), move |event| {
             let _ = sender.send(event);
         })
         .expect("watcher starts");
@@ -1371,7 +1509,7 @@ linked/
         let root = unique_dir("git-metadata");
         std::fs::create_dir_all(root.join(".git")).unwrap();
         let (sender, receiver) = mpsc::channel::<FsChangeEvent>();
-        let watcher = watch_workspace(&root, shared(defaults(&root)), move |event| {
+        let (watcher, _coverage) = watch_workspace(&root, shared(defaults(&root)), move |event| {
             let _ = sender.send(event);
         })
         .expect("watcher starts");
@@ -1401,7 +1539,7 @@ linked/
         let canonical = dunce::canonicalize(&root).unwrap_or_else(|_| root.clone());
         let (sender, receiver) = mpsc::channel::<FsChangeEvent>();
         let filter = shared(defaults(&root));
-        let watcher = watch_workspace(&root, filter.clone(), move |event| {
+        let (watcher, _coverage) = watch_workspace(&root, filter.clone(), move |event| {
             let _ = sender.send(event);
         })
         .expect("watcher starts");
@@ -1410,6 +1548,7 @@ linked/
             canonical.clone(),
             WatchEntry {
                 _debouncer: watcher,
+                _coverage,
                 filter,
             },
         ));
@@ -1432,5 +1571,309 @@ linked/
         state.stop_all();
         while receiver.try_recv().is_ok() {}
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A linked worktree's git dir and index live in the main repository's
+    /// .git/worktrees/<name>; the root's recursive watch never sees them.
+    #[test]
+    fn external_git_dir_points_at_the_shared_common_dir_for_a_linked_worktree() {
+        let main = dunce::canonicalize(unique_dir("wt-common")).unwrap();
+        let repo = git2::Repository::init(&main).unwrap();
+        {
+            let mut config = repo.config().unwrap();
+            config.set_str("user.name", "Test Author").unwrap();
+            config.set_str("user.email", "test@example.com").unwrap();
+        }
+        std::fs::write(main.join("a.txt"), "one\n").unwrap();
+        let sig = git2::Signature::now("Test Author", "test@example.com").unwrap();
+        let commit_id = {
+            let mut index = repo.index().unwrap();
+            index.add_path(Path::new("a.txt")).unwrap();
+            index.write().unwrap();
+            let tree_id = index.write_tree().unwrap();
+            let tree = repo.find_tree(tree_id).unwrap();
+            repo.commit(Some("HEAD"), &sig, &sig, "base", &tree, &[]).unwrap()
+        };
+        {
+            let commit = repo.find_commit(commit_id).unwrap();
+            repo.branch("wt-branch", &commit, false).unwrap();
+        }
+        let parent = unique_dir("wt-common-parent");
+        let linked = dunce::canonicalize(&parent).unwrap().join("linked");
+        {
+            let head = repo.find_reference("refs/heads/wt-branch").unwrap();
+            let mut options = git2::WorktreeAddOptions::new();
+            options.reference(Some(&head));
+            repo.worktree("linked", &linked, Some(&options)).unwrap();
+        }
+        // The main worktree's .git is a directory inside the root: the
+        // recursive watch already covers it, so no second watch is added.
+        assert_eq!(external_git_dir(&main), None);
+        // The linked worktree's common dir is outside its root.
+        let common = external_git_dir(&linked).expect("linked worktree common dir");
+        assert_eq!(common, main.join(".git"));
+        // A folder inside the main repository: its index is outside as well.
+        let sub = main.join("sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        assert_eq!(external_git_dir(&sub), Some(main.join(".git")));
+        // A folder outside any repository has nothing extra to watch.
+        let plain = unique_dir("wt-common-plain");
+        assert_eq!(external_git_dir(&plain), None);
+
+        // Its index / HEAD events translate onto the workspace git marker; a
+        // per-worktree state file (MERGE_HEAD) does too, object churn does not.
+        let folded = fold_git_dir_events(
+            &linked,
+            Some(&common),
+            vec![
+                any_event(common.join("worktrees")),
+                any_event(common.join("worktrees/linked")),
+                any_event(common.join("worktrees/linked/index")),
+                any_event(common.join("worktrees/linked/HEAD")),
+                any_event(common.join("worktrees/linked/MERGE_HEAD")),
+                any_event(common.join("worktrees/linked/gitdir")),
+                any_event(common.join("info/exclude")),
+                any_event(common.join("objects/ab/cdef")),
+                any_event(linked.join("src/main.go")),
+                any_event(linked.join(".git")),
+            ],
+        );
+        let filter = Mutex::new(defaults(&linked));
+        let event = process_batch("/workspace", &linked, &folded, &filter).expect("event");
+        assert!(
+            event.paths.iter().any(|path| path == ".git"),
+            "git metadata change must emit the marker: {:?}",
+            event.paths
+        );
+        assert!(
+            event.paths.iter().any(|path| path == "src/main.go"),
+            "worktree file change still reports: {:?}",
+            event.paths
+        );
+        assert!(
+            !event.paths.iter().any(|path| path.contains("objects")),
+            "object churn stays out: {:?}",
+            event.paths
+        );
+
+        // An exclude edit made through the shared dir is a rule file: the
+        // files it un-hides report in the same batch and Git refreshes.
+        std::fs::create_dir_all(common.join("info")).unwrap();
+        std::fs::write(common.join("info/exclude"), "scratch.md\n").unwrap();
+        // A new rule file is announced by its own event; the following batch
+        // sees the snapshot from before the edit, the next one after it.
+        let announce = fold_git_dir_events(
+            &linked,
+            Some(&common),
+            vec![any_event(common.join("info/exclude"))],
+        );
+        let _ = process_batch("/workspace", &linked, &announce, &filter);
+        // The exclude file exists now; start from a filter that has seen it.
+        let filter = Mutex::new(defaults(&linked));
+        std::fs::write(linked.join("scratch.md"), "x").unwrap();
+        let hidden_batch = fold_git_dir_events(
+            &linked,
+            Some(&common),
+            vec![any_event(linked.join("scratch.md"))],
+        );
+        assert!(
+            process_batch("/workspace", &linked, &hidden_batch, &filter).is_none(),
+            "scratch.md is hidden by the shared exclude before the edit"
+        );
+        std::fs::write(common.join("info/exclude"), "only-other.md\n").unwrap();
+        let batch = fold_git_dir_events(
+            &linked,
+            Some(&common),
+            vec![
+                any_event(linked.join("scratch.md")),
+                any_event(common.join("info/exclude")),
+            ],
+        );
+        let event = process_batch("/workspace", &linked, &batch, &filter).expect("event");
+        assert!(
+            event.paths.iter().any(|path| path == "scratch.md"),
+            "rule edit reports governed paths: {:?}",
+            event.paths
+        );
+        assert!(
+            event.paths.iter().any(|path| path == ".git"),
+            "exclude edit refreshes git: {:?}",
+            event.paths
+        );
+
+        let _ = std::fs::remove_dir_all(&parent);
+        let _ = std::fs::remove_dir_all(&main);
+        let _ = std::fs::remove_dir_all(&plain);
+    }
+
+    /// A live watcher on a linked worktree reports an external git command
+    /// that only touches the shared git dir (no worktree file changed).
+    #[test]
+    fn linked_worktree_external_git_metadata_reaches_the_watcher() {
+        let main = dunce::canonicalize(unique_dir("wt-live")).unwrap();
+        let repo = git2::Repository::init(&main).unwrap();
+        {
+            let mut config = repo.config().unwrap();
+            config.set_str("user.name", "Test Author").unwrap();
+            config.set_str("user.email", "test@example.com").unwrap();
+        }
+        std::fs::write(main.join("a.txt"), "one\n").unwrap();
+        let sig = git2::Signature::now("Test Author", "test@example.com").unwrap();
+        let commit_id = {
+            let mut index = repo.index().unwrap();
+            index.add_path(Path::new("a.txt")).unwrap();
+            index.write().unwrap();
+            let tree_id = index.write_tree().unwrap();
+            let tree = repo.find_tree(tree_id).unwrap();
+            repo.commit(Some("HEAD"), &sig, &sig, "base", &tree, &[]).unwrap()
+        };
+        {
+            let commit = repo.find_commit(commit_id).unwrap();
+            repo.branch("wt-branch", &commit, false).unwrap();
+        }
+        let parent = unique_dir("wt-live-parent");
+        let linked = dunce::canonicalize(&parent).unwrap().join("linked");
+        {
+            let head = repo.find_reference("refs/heads/wt-branch").unwrap();
+            let mut options = git2::WorktreeAddOptions::new();
+            options.reference(Some(&head));
+            repo.worktree("linked", &linked, Some(&options)).unwrap();
+        }
+        assert_eq!(external_git_dir(&linked), Some(main.join(".git")));
+        let (sender, receiver) = mpsc::channel::<FsChangeEvent>();
+        let (watcher, _coverage) = watch_workspace(&linked, shared(defaults(&linked)), move |event| {
+            let _ = sender.send(event);
+        })
+        .expect("watcher starts");
+        // Clear anything the start itself produced.
+        std::thread::sleep(Duration::from_millis(400));
+        while receiver.try_recv().is_ok() {}
+
+        // Like an external `git add a.txt`: only the index in the shared git
+        // dir moves; no file below the worktree root is touched.
+        let linked_repo = git2::Repository::open(&linked).unwrap();
+        let mut index = linked_repo.index().unwrap();
+        index.add_path(Path::new("a.txt")).unwrap();
+        index.write().unwrap();
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let mut marker_seen = false;
+        while std::time::Instant::now() < deadline {
+            if let Ok(event) = receiver.recv_timeout(Duration::from_millis(500)) {
+                if event.paths.iter().any(|path| path == ".git") {
+                    marker_seen = true;
+                    break;
+                }
+            }
+        }
+        assert!(
+            marker_seen,
+            "an external index write in the linked worktree git dir must emit the .git marker"
+        );
+        while receiver.try_recv().is_ok() {}
+        drop(watcher);
+        let _ = std::fs::remove_dir_all(&parent);
+        let _ = std::fs::remove_dir_all(&main);
+    }
+
+    /// A workspace opened on the main checkout also covers its linked
+    /// worktrees (best effort), so an edit in an unopened linked checkout
+    /// evicts only that worktree's cached dirty flag and never emits an event
+    /// for the main workspace.
+    #[test]
+    fn sibling_worktree_edits_invalidate_only_the_sibling_cache_entry() {
+        let main = dunce::canonicalize(unique_dir("wt-cache-main")).unwrap();
+        // `git_branches_sync` (like every read command) requires the opened
+        // root to be registered; only the main checkout is a workspace here.
+        crate::files::scope::register(&main);
+        let repo = git2::Repository::init(&main).unwrap();
+        {
+            let mut config = repo.config().unwrap();
+            config.set_str("user.name", "Test Author").unwrap();
+            config.set_str("user.email", "test@example.com").unwrap();
+        }
+        std::fs::write(main.join("a.txt"), "one\n").unwrap();
+        let sig = git2::Signature::now("Test Author", "test@example.com").unwrap();
+        let commit_id = {
+            let mut index = repo.index().unwrap();
+            index.add_path(Path::new("a.txt")).unwrap();
+            index.write().unwrap();
+            let tree_id = index.write_tree().unwrap();
+            let tree = repo.find_tree(tree_id).unwrap();
+            repo.commit(Some("HEAD"), &sig, &sig, "base", &tree, &[]).unwrap()
+        };
+        {
+            let commit = repo.find_commit(commit_id).unwrap();
+            repo.branch("wt-branch", &commit, false).unwrap();
+        }
+        let parent = unique_dir("wt-cache-parent");
+        let linked = dunce::canonicalize(&parent).unwrap().join("linked");
+        {
+            let head = repo.find_reference("refs/heads/wt-branch").unwrap();
+            let mut options = git2::WorktreeAddOptions::new();
+            options.reference(Some(&head));
+            repo.worktree("linked", &linked, Some(&options)).unwrap();
+        }
+        let linked = dunce::canonicalize(&linked).unwrap();
+        let (sender, receiver) = mpsc::channel::<FsChangeEvent>();
+        let (watcher, _coverage) = watch_workspace(&main, shared(defaults(&main)), move |event| {
+            let _ = sender.send(event);
+        })
+        .expect("watcher starts");
+        // Let the start-up events drain.
+        std::thread::sleep(Duration::from_millis(400));
+        while receiver.try_recv().is_ok() {}
+
+        assert!(crate::git::worktree_cache_is_covered(&main));
+        assert!(
+            crate::git::worktree_cache_is_covered(&linked),
+            "the linked worktree root must be covered by the main workspace's watcher"
+        );
+        let list = |workspace: &Path| {
+            crate::git::git_branches_sync(workspace.to_string_lossy().to_string(), None)
+                .expect("branches")
+                .worktrees
+        };
+        crate::git::worktree_cache_reset_scans(&[&main, &linked]);
+        let first = list(&main);
+        assert!(first.iter().all(|worktree| !worktree.dirty));
+        assert_eq!(crate::git::worktree_cache_scans_for(&main), 1);
+        assert_eq!(crate::git::worktree_cache_scans_for(&linked), 1);
+        crate::git::worktree_cache_reset_scans(&[&main, &linked]);
+        assert!(list(&main).iter().all(|worktree| !worktree.dirty));
+        assert_eq!(crate::git::worktree_cache_scans_for(&main), 0);
+        assert_eq!(crate::git::worktree_cache_scans_for(&linked), 0);
+
+        // A tracked edit in the unopened linked worktree: no index or HEAD
+        // move. The cache must be evicted by the extra root's watcher.
+        std::fs::write(linked.join("a.txt"), "edited in linked\n").unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let mut dirty_linked = false;
+        while std::time::Instant::now() < deadline {
+            let rows = list(&main);
+            if rows.iter().any(|worktree| worktree.name == "linked" && worktree.dirty) {
+                dirty_linked = true;
+                assert!(rows.iter().any(|worktree| worktree.is_main && !worktree.dirty));
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(dirty_linked, "an edit in the sibling worktree must reach its dirty flag");
+        assert_eq!(
+            crate::git::worktree_cache_scans_for(&main),
+            0,
+            "the main worktree's cached flag must survive the sibling edit"
+        );
+        // Sibling edits never reach the renderer for the opened workspace.
+        while let Ok(event) = receiver.try_recv() {
+            assert!(
+                !event.paths.iter().any(|path| path == "a.txt"),
+                "a sibling worktree edit must not be reported as a main-workspace change: {:?}",
+                event.paths
+            );
+        }
+        drop(watcher);
+        let _ = std::fs::remove_dir_all(&parent);
+        let _ = std::fs::remove_dir_all(&main);
     }
 }

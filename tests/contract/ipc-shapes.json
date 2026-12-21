@@ -150,7 +150,16 @@
       "$.branches[].name": "string",
       "$.branches[].upstream": "string",
       "$.current": "string",
-      "$.remoteCount": "number"
+      "$.remoteCount": "number",
+      "$.worktrees": "array",
+      "$.worktrees[]": "object",
+      "$.worktrees[].branch": "string",
+      "$.worktrees[].dirty": "boolean",
+      "$.worktrees[].head": "string",
+      "$.worktrees[].isCurrent": "boolean",
+      "$.worktrees[].isMain": "boolean",
+      "$.worktrees[].name": "string",
+      "$.worktrees[].path": "string"
     },
     "optional": [],
     "maps": []

@@ -177,6 +177,9 @@ pub(crate) fn fs_write_sync(
 
     let bytes = encode_for_disk(&content, &format);
     atomic_write(&canonical, &bytes, Some(metadata.permissions()))?;
+    // Our own save: drop a cached dirty flag for that checkout now instead of
+    // waiting for the watcher round-trip, which can lag behind a quick reopen.
+    crate::git::worktree_cache_invalidate_paths([canonical.as_path()]);
 
     let updated = fs::metadata(&canonical).map_err(|e| format!("无法读取文件信息（{e}）"))?;
     Ok(WriteResult {

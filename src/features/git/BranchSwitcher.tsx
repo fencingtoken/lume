@@ -13,6 +13,7 @@ import {
   ArrowUp,
   Check,
   ChevronDown,
+  ChevronRight,
   Cloud,
   FolderGit2,
   GitBranch,
@@ -23,12 +24,19 @@ import {
 } from "lucide-react";
 import { api } from "@/lib/ipc";
 import { formatTime } from "@/lib/format";
+import { compactHomePath } from "@/lib/path";
 import { useLanguage, useT } from "@/i18n";
-import type { GitBranch as GitBranchInfo, GitBranches } from "@/types";
+import type { GitBranch as GitBranchInfo, GitBranches, GitWorktree } from "@/types";
 import { rootsOf, useAppStore } from "@/store/appStore";
 import { Kbd } from "@/ui/Kbd";
 import "./styles/compare.css";
 import { LineIcon } from "@/ui/icon";
+import {
+  RECENT_LIMIT,
+  readRecentBranches,
+  recentRepoKey,
+  rememberSwitch,
+} from "./recentBranches";
 
 /**
  * Title-bar branch switcher. The chip is the existing `.ws-branch-chip` button;
@@ -39,11 +47,6 @@ import { LineIcon } from "@/ui/icon";
  * say so in the popover — Lume does not merge branches across repositories.
  */
 
-// Per repository: { [repoPath]: branch names, most recent first }. v1 was one
-// list shared by every repository and is ignored.
-const RECENT_KEY = "lume.git.recentBranches.v2";
-const RECENT_LIMIT = 5;
-const RECENT_REPOS_LIMIT = 50;
 // Paths listed inline when a checkout would overwrite untracked files.
 const OVERWRITE_LIST_LIMIT = 4;
 const POPOVER_GAP = 6;
@@ -57,65 +60,16 @@ interface Placement {
   ready: boolean;
 }
 
-interface Row {
-  key: string;
-  section: SectionKey;
-  branch: GitBranchInfo;
-}
+type Row =
+  | { kind: "branch"; key: string; section: SectionKey; branch: GitBranchInfo }
+  | { kind: "worktree"; key: string; worktree: GitWorktree };
 
 const INITIAL_PLACEMENT: Placement = { left: 0, top: 0, ready: false };
-
-type RecentStore = Record<string, string[]>;
-
-function readRecentStore(): RecentStore {
-  try {
-    const raw = typeof localStorage !== "undefined" ? localStorage.getItem(RECENT_KEY) : null;
-    if (!raw) return {};
-    const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-    const store: RecentStore = {};
-    for (const [repo, names] of Object.entries(parsed as Record<string, unknown>)) {
-      if (!Array.isArray(names)) continue;
-      store[repo] = names
-        .filter((item): item is string => typeof item === "string")
-        .slice(0, RECENT_LIMIT + 1);
-    }
-    return store;
-  } catch {
-    return {};
-  }
-}
-
-function readRecentBranches(repo: string | null): string[] {
-  return repo ? readRecentStore()[repo] ?? [] : [];
-}
-
-/**
- * Remember a switch from `previous` to `next` in this repository. Both are
- * kept so the branch the user just left is one click away (like `git switch -`);
- * the popover hides whichever one is current.
- */
-function rememberSwitch(repo: string, previous: string | null, next: string): string[] {
-  const head = previous && previous !== next ? [next, previous] : [next];
-  const names = [
-    ...head,
-    ...readRecentBranches(repo).filter((name) => !head.includes(name)),
-  ].slice(0, RECENT_LIMIT + 1);
-  try {
-    const store = readRecentStore();
-    delete store[repo];
-    // Most recently used repository last; drop the oldest beyond the cap.
-    const entries = [...Object.entries(store), [repo, names] as const].slice(-RECENT_REPOS_LIMIT);
-    localStorage.setItem(RECENT_KEY, JSON.stringify(Object.fromEntries(entries)));
-  } catch {
-    // A broken storage must never break branch switching.
-  }
-  return names;
-}
 
 type CheckoutProblem =
   | { kind: "dirty" }
   | { kind: "overwrite"; paths: string[] }
+  | { kind: "worktree"; message: string }
   | { kind: "other"; message: string };
 
 /** Map the Rust error tags (DIRTY: / OVERWRITE:) to something the popover can explain. */
@@ -153,6 +107,14 @@ export function BranchSwitcher() {
   const refreshWorkspace = useAppStore((state) => state.refreshWorkspace);
   const setSidebarView = useAppStore((state) => state.setSidebarView);
   const openRangeCompare = useAppStore((state) => state.openRangeCompare);
+  const addWorkspace = useAppStore((state) => state.addWorkspace);
+  // Every git refresh (a watcher batch, a stage/commit, the refresh button)
+  // bumps gitVersion; .git metadata changes also bump gitMetadataVersion. A
+  // popover left open follows those counters so worktrees added, removed or
+  // made dirty by another program appear without closing and reopening it.
+  const gitVersion = useAppStore((state) => state.gitVersion);
+  const gitMetadataVersion = useAppStore((state) => state.gitMetadataVersion);
+  const versionKey = gitVersion + ":" + gitMetadataVersion;
 
   const roots = useMemo(() => (workspace ? rootsOf(workspace) : []), [workspace]);
   const primaryRoot = useMemo(
@@ -180,6 +142,7 @@ export function BranchSwitcher() {
   const [remoteError, setRemoteError] = useState<string | null>(null);
   const [checkoutError, setCheckoutError] = useState<CheckoutProblem | null>(null);
   const [busyBranch, setBusyBranch] = useState<string | null>(null);
+  const [busyWorktree, setBusyWorktree] = useState<string | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
   const [placement, setPlacement] = useState<Placement>(INITIAL_PLACEMENT);
   const [recentNames, setRecentNames] = useState<string[]>(() => readRecentBranches(rootPath));
@@ -191,16 +154,22 @@ export function BranchSwitcher() {
   const searchRef = useRef<HTMLInputElement>(null);
   const requestRef = useRef(0);
   const keyboardNavRef = useRef(false);
+  // The version a request was started against. If a newer one arrives while
+  // the request is in flight, the refresh effect below sees the difference
+  // and fetches once more instead of trusting a payload that may be stale.
+  const seenVersionRef = useRef("");
 
   const load = useCallback(
-    async (includeRemote: boolean) => {
+    async (includeRemote: boolean, options?: { silent?: boolean }) => {
       if (!rootPath) return;
+      const silent = options?.silent === true;
+      seenVersionRef.current = versionKey;
       const requestId = requestRef.current + 1;
       requestRef.current = requestId;
       if (includeRemote) {
-        setRemoteLoading(true);
+        if (!silent) setRemoteLoading(true);
         setRemoteError(null);
-      } else {
+      } else if (!silent) {
         // A fresh local-only payload must not keep rendering stale remote rows.
         setLoading(true);
         setLoadError(null);
@@ -212,24 +181,34 @@ export function BranchSwitcher() {
         const result = await api.gitBranches(rootPath, includeRemote);
         if (requestRef.current !== requestId) return;
         setData(result);
+        setLoadError(null);
+        setRecentNames(
+          readRecentBranches(recentRepoKey(result.worktrees, rootPath), [
+            rootPath,
+            ...result.worktrees.map((worktree) => worktree.path),
+          ]),
+        );
         if (includeRemote) setRemoteLoaded(true);
       } catch (error) {
         if (requestRef.current !== requestId) return;
         if (includeRemote) {
-          // Keep the local rows usable; the footer offers a retry.
-          setRemoteError(errorText(error));
-        } else {
+          // Keep the local rows usable; the footer offers a retry. A silent
+          // refresh just leaves the last good list in place.
+          if (!silent) setRemoteError(errorText(error));
+        } else if (!silent) {
           setData(null);
           setLoadError(errorText(error));
         }
       } finally {
         if (requestRef.current === requestId) {
-          if (includeRemote) setRemoteLoading(false);
-          else setLoading(false);
+          // A silent refresh can supersede a visible load; clearing both
+          // spinners keeps the toggle from sticking busy.
+          setLoading(false);
+          setRemoteLoading(false);
         }
       }
     },
-    [rootPath],
+    [rootPath, versionKey],
   );
 
   const close = useCallback(() => {
@@ -240,9 +219,32 @@ export function BranchSwitcher() {
     requestRef.current += 1;
   }, []);
 
+  // Worktrees of this repository: only shown when a linked worktree exists,
+  // so a plain single-checkout repo keeps the popover unchanged. A branch
+  // checked out in another worktree maps to that worktree, so its row can
+  // take the user there instead of failing with git's "already checked out".
+  const worktrees = data?.worktrees ?? [];
+  const hasWorktrees =
+    worktrees.length > 1 || worktrees.some((worktree) => !worktree.isMain);
+  const worktreeByBranch = useMemo(() => {
+    const map = new Map<string, GitWorktree>();
+    for (const worktree of data?.worktrees ?? []) {
+      if (worktree.branch && !worktree.isCurrent) map.set(worktree.branch, worktree);
+    }
+    return map;
+  }, [data]);
+
+  // Recent branches belong to the repository, not one checkout: key them by
+  // the main worktree path and fold the per-checkout lists older builds wrote.
+  const repoKey = useMemo(() => recentRepoKey(data?.worktrees, rootPath), [data, rootPath]);
+  const checkoutPaths = useMemo(
+    () => [rootPath, ...(data?.worktrees ?? []).map((worktree) => worktree.path)],
+    [data, rootPath],
+  );
+
   const choose = useCallback(
     async (branch: GitBranchInfo) => {
-      if (!workspace || !rootPath || busyBranch) return;
+      if (!workspace || !rootPath || busyBranch || busyWorktree) return;
       if (branch.isCurrent) {
         close();
         return;
@@ -254,7 +256,7 @@ export function BranchSwitcher() {
         const result = await api.gitCheckout(rootPath, branch.name);
         await refreshGit(workspace.id);
         refreshWorkspace();
-        setRecentNames(rememberSwitch(rootPath, previous, result.branch));
+        setRecentNames(rememberSwitch(repoKey ?? rootPath, previous, result.branch, checkoutPaths));
         setToast(t("branch.switched", { branch: result.branch }));
         close();
       } catch (error) {
@@ -263,7 +265,61 @@ export function BranchSwitcher() {
         setBusyBranch(null);
       }
     },
-    [workspace, rootPath, busyBranch, data, displayBranch, refreshGit, refreshWorkspace, t, close],
+    [
+      workspace,
+      rootPath,
+      busyBranch,
+      busyWorktree,
+      data,
+      displayBranch,
+      refreshGit,
+      refreshWorkspace,
+      t,
+      close,
+      repoKey,
+      checkoutPaths,
+    ],
+  );
+
+  /** Switch to another worktree: reuse its workspace, or open its folder as one. */
+  const switchWorktree = useCallback(
+    async (worktree: GitWorktree) => {
+      if (busyBranch || busyWorktree) return;
+      if (worktree.isCurrent) {
+        close();
+        return;
+      }
+      setBusyWorktree(worktree.path);
+      setCheckoutError(null);
+      try {
+        const opened = await addWorkspace(worktree.path);
+        if (!opened) {
+          setCheckoutError({
+            kind: "worktree",
+            message: useAppStore.getState().workspaceError ?? "",
+          });
+          return;
+        }
+        setToast(t("branch.worktreeSwitched", { name: worktree.name }));
+        close();
+      } catch (error) {
+        setCheckoutError({ kind: "worktree", message: errorText(error) });
+      } finally {
+        setBusyWorktree(null);
+      }
+    },
+    [busyBranch, busyWorktree, addWorkspace, close, t],
+  );
+
+  /** A branch occupied by another worktree opens that worktree instead of
+   *  attempting a checkout git would refuse. */
+  const activateBranch = useCallback(
+    (branch: GitBranchInfo) => {
+      const occupied = branch.isRemote ? undefined : worktreeByBranch.get(branch.name);
+      if (occupied) return switchWorktree(occupied);
+      return choose(branch);
+    },
+    [worktreeByBranch, switchWorktree, choose],
   );
 
   /**
@@ -297,14 +353,14 @@ export function BranchSwitcher() {
     setCheckoutError(null);
     setActiveIndex(0);
     setPlacement(INITIAL_PLACEMENT);
-    setRecentNames(readRecentBranches(rootPath));
+    setRecentNames(readRecentBranches(repoKey ?? rootPath, checkoutPaths));
     setRemoteLoaded(false);
     setRemoteLoading(false);
     setRemoteError(null);
     setOpen(true);
     // Local branches only; remote refs load on demand from the popover footer.
     void load(false);
-  }, [load, rootPath]);
+  }, [load, rootPath, repoKey, checkoutPaths]);
 
   const toggle = useCallback(() => {
     if (open) close();
@@ -356,26 +412,51 @@ export function BranchSwitcher() {
 
   const localMatchCount = sections.find((section) => section.key === "local")?.branches.length ?? 0;
 
+  // Worktrees are searchable too: name, branch or path. Kept separate from the
+  // branch sections because they are navigation targets, not checkout targets.
+  const worktreeRows = useMemo<Row[]>(() => {
+    if (!hasWorktrees) return [];
+    const needle = query.trim().toLowerCase();
+    return worktrees
+      .filter(
+        (worktree) =>
+          !needle ||
+          worktree.name.toLowerCase().includes(needle) ||
+          worktree.path.toLowerCase().includes(needle) ||
+          (worktree.branch
+            ? worktree.branch.toLowerCase().includes(needle)
+            : t("git.detached").toLowerCase().includes(needle)),
+      )
+      .map((worktree) => ({
+        kind: "worktree" as const,
+        key: "worktree:" + worktree.path,
+        worktree,
+      }));
+  }, [hasWorktrees, worktrees, query, t]);
+
   useEffect(() => {
     // A search that matches no local branch looks in the remote refs once, so
     // a remote-only name is found without hunting for the footer button. A
     // failed load is not retried here; the footer keeps its retry.
     if (!open || !query.trim() || !data || loading) return;
     if (remoteLoaded || remoteLoading || remoteError) return;
-    if (data.remoteCount === 0 || localMatchCount > 0) return;
+    if (data.remoteCount === 0 || localMatchCount > 0 || worktreeRows.length > 0) return;
     void load(true);
-  }, [open, query, data, loading, remoteLoaded, remoteLoading, remoteError, localMatchCount, load]);
+  }, [open, query, data, loading, remoteLoaded, remoteLoading, remoteError, localMatchCount, worktreeRows.length, load]);
 
   const rows = useMemo<Row[]>(
-    () =>
-      sections.flatMap((section) =>
+    () => [
+      ...worktreeRows,
+      ...sections.flatMap((section) =>
         section.branches.map((branch) => ({
+          kind: "branch" as const,
           key: section.key + ":" + branch.fullName,
           section: section.key,
           branch,
         })),
       ),
-    [sections],
+    ],
+    [worktreeRows, sections],
   );
 
   useEffect(() => {
@@ -400,7 +481,22 @@ export function BranchSwitcher() {
     setLoading(false);
     setRemoteLoading(false);
     setOpen(false);
+    setRecentNames(readRecentBranches(rootPath));
   }, [rootPath]);
+
+  useEffect(() => {
+    // An open popover follows the repository while it stays open: a worktree
+    // added, removed, or given uncommitted changes by another program (the
+    // watcher refreshes git) is reflected in place, without closing the
+    // popover. The start of a load records the version it answers, so opening
+    // the popover (which already loads) and remote-only reloads never fetch
+    // twice for the same version.
+    if (!open || seenVersionRef.current === versionKey) return;
+    // Keep the rows and focus where they are: a background refresh is silent.
+    // Remote rows that were already expanded stay expanded; a remote load in
+    // flight is restarted as a remote load so its intent is not dropped.
+    void load(remoteLoaded || remoteLoading, { silent: true });
+  }, [open, versionKey, remoteLoaded, remoteLoading, load]);
 
   const measure = useCallback(() => {
     const chip = chipRef.current;
@@ -507,14 +603,19 @@ export function BranchSwitcher() {
         if (!row) return;
         event.preventDefault();
         event.stopPropagation();
-        // ⌥↵ compares instead of switching.
-        if (event.altKey) compareWith(row.branch);
-        else void choose(row.branch);
+        if (row.kind === "worktree") {
+          void switchWorktree(row.worktree);
+        } else if (event.altKey) {
+          // ⌥↵ compares instead of switching.
+          compareWith(row.branch);
+        } else {
+          void activateBranch(row.branch);
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [open, rows, activeIndex, choose, compareWith, close]);
+  }, [open, rows, activeIndex, switchWorktree, activateBranch, compareWith, close]);
 
   useEffect(() => {
     if (!toast) return;
@@ -584,8 +685,8 @@ export function BranchSwitcher() {
                     setQuery(event.target.value);
                     setActiveIndex(0);
                   }}
-                  placeholder={t("branch.search")}
-                  aria-label={t("branch.search")}
+                  placeholder={t(hasWorktrees ? "branch.searchWorktrees" : "branch.search")}
+                  aria-label={t(hasWorktrees ? "branch.searchWorktrees" : "branch.search")}
                   spellCheck={false}
                   autoComplete="off"
                 />
@@ -631,13 +732,99 @@ export function BranchSwitcher() {
                         : t("branch.noMatches")}
                   </div>
                 ) : (
-                  sections.map((section, sectionIndex) => {
+                  <>
+                  {worktreeRows.length > 0 ? (
+                    <div
+                      className="branch-pop__section"
+                      role="group"
+                      aria-label={t("branch.worktrees")}
+                      data-branch-worktree-section
+                    >
+                      <div className="branch-pop__section-title">
+                        <span>{t("branch.worktrees")}</span>
+                        <span className="branch-pop__section-count">{worktreeRows.length}</span>
+                      </div>
+                      {worktreeRows.map((row, rowIndex) => {
+                        if (row.kind !== "worktree") return null;
+                        const worktree = row.worktree;
+                        const index = rowIndex;
+                        return (
+                          <div
+                            key={row.key}
+                            className={clsx("branch-row-wrap", index === activeIndex && "is-active")}
+                          >
+                            <button
+                              id={"branch-row-" + index}
+                              type="button"
+                              role="option"
+                              aria-selected={worktree.isCurrent}
+                              data-branch-worktree={worktree.path}
+                              data-branch-worktree-name={worktree.name}
+                              data-branch-section="worktrees"
+                              data-branch-current={worktree.isCurrent ? "true" : undefined}
+                              data-branch-worktree-main={worktree.isMain ? "true" : undefined}
+                              data-branch-worktree-dirty={worktree.dirty ? "true" : undefined}
+                              className={clsx(
+                                "branch-row",
+                                "branch-row--worktree",
+                                worktree.isCurrent && "is-current",
+                                index === activeIndex && "is-active",
+                                busyWorktree === worktree.path && "is-busy",
+                              )}
+                              title={worktree.path}
+                              disabled={Boolean(busyWorktree)}
+                              onMouseEnter={() => setActiveIndex(index)}
+                              onClick={() => void switchWorktree(worktree)}
+                            >
+                              <span className="branch-row__icon" aria-hidden>
+                                <LineIcon icon={FolderGit2} size={12} />
+                              </span>
+                              <span className="branch-row__text">
+                                <span className="branch-row__name">
+                                  <span className="branch-row__label">{worktree.name}</span>
+                                  {worktree.dirty ? (
+                                    <span
+                                      className="branch-row__dirty"
+                                      data-branch-worktree-dirty-dot
+                                      title={t("branch.worktreeDirty")}
+                                    />
+                                  ) : null}
+                                  {worktree.isCurrent ? (
+                                    <span className="branch-row__current">{t("branch.current")}</span>
+                                  ) : null}
+                                </span>
+                                <span className="branch-row__meta">
+                                  {worktree.branch ?? t("git.detached")}
+                                  <span aria-hidden>·</span>
+                                  <span className="branch-row__path">
+                                    {compactHomePath(worktree.path)}
+                                  </span>
+                                </span>
+                              </span>
+                              <span className="branch-row__check" aria-hidden>
+                                {busyWorktree === worktree.path ? (
+                                  <LineIcon icon={LoaderCircle} size={12} className="branch-pop__spinner" />
+                                ) : worktree.isCurrent ? (
+                                  <LineIcon icon={Check} size={14} />
+                                ) : (
+                                  <LineIcon icon={ChevronRight} size={12} />
+                                )}
+                              </span>
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : null}{" "}
+                  {sections.map((section, sectionIndex) => {
                     // Rows are flattened in section order, so a section's rows
                     // start after all previous sections. Filtering and indexOf
                     // per row was O(n^2) on every hover over large remote lists.
-                    const offset = sections
-                      .slice(0, sectionIndex)
-                      .reduce((total, previous) => total + previous.branches.length, 0);
+                    const offset =
+                      worktreeRows.length +
+                      sections
+                        .slice(0, sectionIndex)
+                        .reduce((total, previous) => total + previous.branches.length, 0);
                     const sectionRows = rows.slice(offset, offset + section.branches.length);
                     return (
                       <div
@@ -653,8 +840,12 @@ export function BranchSwitcher() {
                           </span>
                         </div>
                         {sectionRows.map((row, rowIndex) => {
+                          if (row.kind !== "branch") return null;
                           const index = offset + rowIndex;
                           const branch = row.branch;
+                          const occupied = branch.isRemote
+                            ? undefined
+                            : worktreeByBranch.get(branch.name);
                           return (
                             <div
                               key={row.key}
@@ -669,20 +860,30 @@ export function BranchSwitcher() {
                               data-branch-section={section.key}
                               data-branch-remote={branch.isRemote ? "true" : undefined}
                               data-branch-current={branch.isCurrent ? "true" : undefined}
+                              data-branch-worktree-occupied={
+                                occupied ? occupied.name : undefined
+                              }
                               className={clsx(
                                 "branch-row",
                                 branch.isCurrent && "is-current",
+                                occupied && "is-worktree-occupied",
                                 index === activeIndex && "is-active",
                                 busyBranch === branch.name && "is-busy",
                               )}
-                              title={branch.fullName}
-                              disabled={Boolean(busyBranch)}
+                              title={
+                                occupied
+                                  ? t("branch.openWorktreeHint", { path: occupied.path })
+                                  : branch.fullName
+                              }
+                              disabled={Boolean(busyBranch || busyWorktree)}
                               onMouseEnter={() => setActiveIndex(index)}
-                              onClick={() => void choose(branch)}
+                              onClick={() => void activateBranch(branch)}
                             >
                               <span className="branch-row__icon" aria-hidden>
                                 {branch.isRemote ? (
                                   <LineIcon icon={Cloud} size={12} />
+                                ) : occupied ? (
+                                  <LineIcon icon={FolderGit2} size={12} />
                                 ) : (
                                   <LineIcon icon={GitBranch} size={12} />
                                 )}
@@ -697,9 +898,11 @@ export function BranchSwitcher() {
                                   ) : null}
                                 </span>
                                 <span className="branch-row__meta">
-                                  {branch.isRemote
-                                    ? t("branch.remote")
-                                    : branch.upstream ?? t("branch.noUpstream")}
+                                  {occupied
+                                    ? t("branch.openWorktree", { name: occupied.name })
+                                    : branch.isRemote
+                                      ? t("branch.remote")
+                                      : branch.upstream ?? t("branch.noUpstream")}
                                   <span aria-hidden>·</span>
                                   <span className="branch-row__time">
                                     {formatTime(branch.lastCommitTime, language)}
@@ -725,6 +928,8 @@ export function BranchSwitcher() {
                                   <LineIcon icon={LoaderCircle} size={12} className="branch-pop__spinner" />
                                 ) : branch.isCurrent ? (
                                   <LineIcon icon={Check} size={14} />
+                                ) : occupied ? (
+                                  <LineIcon icon={ChevronRight} size={12} />
                                 ) : null}
                               </span>
                             </button>
@@ -738,7 +943,7 @@ export function BranchSwitcher() {
                                   current: data?.current ?? displayBranch ?? "HEAD",
                                   branch: branch.name,
                                 })}
-                                disabled={Boolean(busyBranch)}
+                                disabled={Boolean(busyBranch || busyWorktree)}
                                 onMouseEnter={() => setActiveIndex(index)}
                                 onClick={() => compareWith(branch)}
                               >
@@ -750,7 +955,8 @@ export function BranchSwitcher() {
                         })}
                       </div>
                     );
-                  })
+                  })}
+                  </>
                 )}
               </div>
 
@@ -808,10 +1014,13 @@ export function BranchSwitcher() {
                             : null}
                         </span>
                       </>
+                    ) : checkoutError.kind === "worktree" ? (
+                      t("branch.worktreeFailed") +
+                      (checkoutError.message ? " — " + checkoutError.message : "")
                     ) : (
                       t("branch.checkoutFailed") + " — " + checkoutError.message
                     )}
-                    {checkoutError.kind !== "other" ? (
+                    {checkoutError.kind === "dirty" || checkoutError.kind === "overwrite" ? (
                       <button
                         type="button"
                         className="branch-pop__error-action"

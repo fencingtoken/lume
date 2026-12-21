@@ -203,6 +203,7 @@ pub(crate) fn fs_create_sync(path: String, kind: String) -> Result<FileNode, Str
             .open(&target)
             .map_err(|e| format!("无法创建文件（{e}）"))?;
     }
+    crate::git::worktree_cache_invalidate_paths([target.as_path()]);
     node_for(&target)
 }
 
@@ -289,6 +290,7 @@ pub(crate) fn fs_rename_sync(path: String, new_path: String) -> Result<FileNode,
             return Err("暂不支持跨磁盘移动文件夹，请先在访达中移动".into());
         }
     }
+    crate::git::worktree_cache_invalidate_paths([source.as_path(), target.as_path()]);
     node_for(&target)
 }
 
@@ -432,6 +434,7 @@ pub(super) fn copy_into_workspace(
         };
         return Err(error);
     }
+    crate::git::worktree_cache_invalidate_paths([target.as_path()]);
     node_for(&target)
 }
 
@@ -459,6 +462,7 @@ pub(crate) fn fs_delete_to_trash_sync(path: String) -> Result<(), String> {
     }
     // trash resolves only the parent folder, so a link is trashed as a link.
     trash::delete(&entry.path).map_err(|e| format!("无法移入废纸篓（{e}）"))?;
+    crate::git::worktree_cache_invalidate_paths([entry.path.as_path()]);
     Ok(())
 }
 

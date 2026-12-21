@@ -65,6 +65,34 @@ pub struct GitBranches {
     /// Always reported, even when remote rows were not requested, so the UI can
     /// show a "Remote branches (N)" affordance without loading them.
     pub remote_count: usize,
+    /// Every worktree of this repository, current first then main then by name.
+    /// Empty outside a worktree-capable repository; a normal single checkout
+    /// still yields its one main entry (the UI hides the section unless a
+    /// linked worktree exists).
+    pub worktrees: Vec<GitWorktree>,
+}
+
+/// One worktree of the current repository (the main checkout or a linked one).
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct GitWorktree {
+    /// Canonical path of the worktree root.
+    pub path: String,
+    /// Folder name shown in the switcher.
+    pub name: String,
+    /// Branch checked out in this worktree; None for a detached HEAD.
+    pub branch: Option<String>,
+    /// Short HEAD commit id (empty for an unborn branch).
+    pub head: String,
+    /// True for the worktree that contains the workspace the command ran for.
+    pub is_current: bool,
+    /// True for the main worktree, which owns the shared git dir.
+    pub is_main: bool,
+    /// Whether this worktree has staged, unstaged or untracked changes — the
+    /// same definition as GitInfo.dirty and the workspace switcher's dot.
+    /// Read on the popover's own refresh, so a worktree hidden from the
+    /// workspace switcher still tells the reader where uncommitted work sits.
+    pub dirty: bool,
 }
 
 /// Result of git_checkout: the local branch that is now checked out.

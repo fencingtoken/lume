@@ -11,6 +11,7 @@ import type {
   GitDiff,
   GitInfo,
   GitStatusEntry,
+  GitWorktree,
   PersistedState,
   SearchHit,
   SearchOptions,
@@ -255,7 +256,66 @@ const MOCK_BRANCH_TRACKED_FILES: Record<string, string[]> = {
 const MOCK_DEFAULT_BRANCHES: Record<string, string> = {
   "/Users/demo/atlas": "feat/lume-v1",
   "/Users/demo/research": "notes-v2",
+  "/Users/demo/atlas-main": "main",
+  "/Users/demo/atlas-experiment": "experiment/reading",
 };
+
+/**
+ * Linked worktrees of the atlas repository for `?scene=worktrees`. Every
+ * other scene keeps a single main worktree so the existing branch tests and
+ * fixtures stay untouched.
+ */
+const MOCK_WORKTREE_FIXTURES: {
+  path: string;
+  name: string;
+  branch: string;
+  head: string;
+  isMain: boolean;
+}[] = [
+  { path: "/Users/demo/atlas", name: "atlas", branch: "feat/lume-v1", head: "1a2b3c4", isMain: true },
+  { path: "/Users/demo/atlas-main", name: "atlas-main", branch: "main", head: "2b3c4d5", isMain: false },
+  { path: "/Users/demo/atlas-experiment", name: "atlas-experiment", branch: "experiment/reading", head: "3c4d5e6", isMain: false },
+];
+
+function mockWorktrees(root: string): GitWorktree[] {
+  if (scene !== "worktrees") return [];
+  if (!MOCK_WORKTREE_FIXTURES.some((worktree) => worktree.path === root)) return [];
+  // Mirrors git::repo::list_worktrees: current first, then the main worktree,
+  // then the rest by folder name. dirty uses the same status list as
+  // git_status, so staging/committing a worktree clears its dot.
+  return MOCK_WORKTREE_FIXTURES.map((worktree) => ({
+    ...worktree,
+    // A checkout made in a mocked worktree moves its branch like git would.
+    branch: mockCurrentBranch(worktree.path),
+    isCurrent: worktree.path === root,
+    dirty: mockStatusList(worktree.path).length > 0,
+  })).sort(
+    (a, b) =>
+      Number(b.isCurrent) - Number(a.isCurrent) ||
+      Number(b.isMain) - Number(a.isMain) ||
+      a.name.localeCompare(b.name),
+  );
+}
+
+/** Pristine copy for in-page e2e resets (the seam below mutates the fixture list). */
+const PRISTINE_WORKTREE_FIXTURES = MOCK_WORKTREE_FIXTURES.map((worktree) => ({ ...worktree }));
+
+function mockWorktreeWorkspace(path: string): Workspace | null {
+  if (scene !== "worktrees") return null;
+  const worktree = MOCK_WORKTREE_FIXTURES.find((item) => item.path === path && !item.isMain);
+  if (!worktree) return null;
+  return {
+    id: path,
+    name: worktree.name,
+    path,
+    isGit: true,
+    gitBranch: mockCurrentBranch(path),
+    gitRoot: path,
+    addedAt: Date.now(),
+    lastOpenedAt: Date.now(),
+    ignore: [],
+  };
+}
 
 const mockBranchLists: Record<string, GitBranch[]> = {};
 const mockCurrentBranches: Record<string, string> = {};
@@ -327,6 +387,40 @@ function exposeMockCleanWorktree() {
 exposeMockCleanWorktree();
 
 /**
+ * e2e seam for external worktree changes: the browser mock has no native
+ * watcher, so a test mutates the fixture list and then dispatches the same
+ * `.git` fs-change batch the watcher would emit. The popover should follow it
+ * while still open (worktree added / removed / made dirty elsewhere).
+ */
+function exposeMockWorktreeOps() {
+  if (typeof window === "undefined") return;
+  window.__lumeMockWorktreeOp = (op) => {
+    const index = MOCK_WORKTREE_FIXTURES.findIndex((worktree) => worktree.path === op.path);
+    if (op.kind === "add") {
+      if (index < 0) {
+        MOCK_WORKTREE_FIXTURES.push({
+          path: op.path,
+          name: op.name ?? op.path.split("/").filter(Boolean).pop() ?? op.path,
+          branch: op.branch ?? "main",
+          head: op.head ?? "4d5e6f7",
+          isMain: false,
+        });
+        // mockWorktrees reads the checkout's current branch through
+        // mockCurrentBranch, which otherwise falls back to atlas's default.
+        if (op.branch) mockCurrentBranches[gitRootKey(op.path)] = op.branch;
+      }
+    } else if (op.kind === "remove") {
+      if (index >= 0 && !MOCK_WORKTREE_FIXTURES[index].isMain) MOCK_WORKTREE_FIXTURES.splice(index, 1);
+    } else if (op.kind === "dirty") {
+      mockGitStatuses[gitRootKey(op.path)] = op.dirty
+        ? [{ rel: "README.md", status: "modified", staged: false }]
+        : [];
+    }
+  };
+}
+exposeMockWorktreeOps();
+
+/**
  * e2e page reuse: forget folders/workspaces registered by the previous in-page
  * case. A real reset (navigation) drops this module's state; the reset path
  * keeps the page, so the harness asks for it explicitly.
@@ -334,6 +428,7 @@ exposeMockCleanWorktree();
 if (typeof window !== "undefined") {
   window.__lumeMockResetSession = () => {
     mockSessionWorkspaces.clear();
+    MOCK_WORKTREE_FIXTURES.splice(0, MOCK_WORKTREE_FIXTURES.length, ...PRISTINE_WORKTREE_FIXTURES.map((worktree) => ({ ...worktree })));
   };
 }
 
@@ -341,6 +436,15 @@ declare global {
   interface Window {
     /** e2e helper: empty the mock working tree so a branch checkout succeeds. */
     __lumeMockCleanWorktree?: (workspacePath?: string, options?: { keepUntracked?: boolean }) => void;
+    /** e2e helper: simulate another program adding/removing/dirtying a worktree. */
+    __lumeMockWorktreeOp?: (op: {
+      kind: "add" | "remove" | "dirty";
+      path: string;
+      name?: string;
+      branch?: string;
+      head?: string;
+      dirty?: boolean;
+    }) => void;
     /** e2e: fixed mock latency in ms; absent = random 0-5 ms. */
     __lumeE2eMockDelay?: number;
     /** e2e page reuse: drop session-registered mock workspaces. */
@@ -1199,7 +1303,19 @@ function gitRootKey(workspacePath: string): string {
 function mockStatusList(workspacePath: string): MockGitEntry[] {
   const root = gitRootKey(workspacePath);
   if (!mockGitStatuses[root]) {
-    const seed = root === "/Users/demo/research" ? INITIAL_RESEARCH_STATUSES : [...INITIAL_ATLAS_STATUSES, ...benchGitStatuses(params.get("benchgit"))];
+    // Linked worktrees in the worktree scene are fresh checkouts: atlas-main
+    // starts clean (so a branch can be checked out there), while atlas-experiment
+    // carries one change so the worktree row's dirty dot has both states to show.
+    // The main atlas tree keeps its changes fixtures.
+    const linkedWorktree =
+      scene === "worktrees" && MOCK_WORKTREE_FIXTURES.some((worktree) => worktree.path === root && !worktree.isMain);
+    const seed = linkedWorktree
+      ? root === "/Users/demo/atlas-experiment"
+        ? [{ rel: "docs/product-notes.md", status: "modified", staged: false } satisfies MockGitEntry]
+        : []
+      : root === "/Users/demo/research"
+        ? INITIAL_RESEARCH_STATUSES
+        : [...INITIAL_ATLAS_STATUSES, ...benchGitStatuses(params.get("benchgit"))];
     mockGitStatuses[root] = seed.map((entry) => ({ ...entry }));
   }
   return mockGitStatuses[root];
@@ -1789,6 +1905,11 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
       });
       const existing = mockKnownWorkspaces().find((workspace) => workspace.path === path);
       if (existing) return delay(info(existing) as unknown as T);
+      const worktree = mockWorktreeWorkspace(path);
+      if (worktree) {
+        mockSessionWorkspaces.set(path, worktree);
+        return delay(info(worktree) as unknown as T);
+      }
       const name = path.split("/").filter(Boolean).pop() ?? "workspace";
       // A folder outside the seeded fixtures behaves like a plain, non-git
       // folder: the tree shows the generic mock inventory and Git reports
@@ -2153,7 +2274,7 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
       const workspacePath = String(a.workspacePath ?? ATLAS);
       const workspace = workspaceForPath(workspacePath);
       if (!workspace?.isGit) {
-        return delay({ current: null, branches: [], remoteCount: 0 } as GitBranches as unknown as T);
+        return delay({ current: null, branches: [], remoteCount: 0, worktrees: [] } as GitBranches as unknown as T);
       }
       const root = gitRootKey(workspacePath);
       const includeRemote = Boolean(a.includeRemote);
@@ -2165,6 +2286,7 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
         current: mockCurrentBranch(root),
         branches: includeRemote ? all : all.filter((branch) => !branch.isRemote),
         remoteCount,
+        worktrees: mockWorktrees(root),
       } as GitBranches as unknown as T);
     }
     case "git_checkout": {
@@ -2177,6 +2299,19 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
       const remote = local ? undefined : list.find((branch) => branch.isRemote && branch.name === requested);
       const targetLocal = local?.name ?? (remote ? requested.split("/").slice(1).join("/") : null);
       if (!targetLocal) throw new Error('Branch "' + requested + '" does not exist');
+      if (mockCurrentBranch(root) === targetLocal) {
+        return delay({ branch: targetLocal } as unknown as T);
+      }
+      // Mirrors checked_out_elsewhere: a branch checked out in another
+      // worktree is refused with the path that holds it.
+      const elsewhere = local
+        ? mockWorktrees(root).find((worktree) => !worktree.isCurrent && worktree.branch === targetLocal)
+        : undefined;
+      if (elsewhere) {
+        throw new Error(
+          'Branch "' + targetLocal + '" is already checked out in another worktree (' + elsewhere.path + ")",
+        );
+      }
       // Mirrors the Rust rules: only tracked changes block; an untracked file
       // blocks only when the target branch has a file at the same path.
       const statuses = mockStatusList(root);

@@ -7,6 +7,9 @@
 use git2::{Delta, Oid, Repository, Status, StatusOptions};
 use std::path::{Path, PathBuf};
 
+use super::types::GitWorktree;
+use super::worktree_cache;
+
 /// Hard cap for one side of a text diff (1.5 MiB). Larger blobs are truncated.
 pub(super) const MAX_DIFF_BYTES: usize = 1_572_864;
 /// Bytes inspected when deciding whether a blob is binary.
@@ -59,6 +62,218 @@ pub(super) fn canonical_workdir(repo: &Repository) -> Result<PathBuf, String> {
         .workdir()
         .ok_or_else(|| "This repository has no working tree".to_string())?;
     Ok(dunce::canonicalize(workdir).unwrap_or_else(|_| workdir.to_path_buf()))
+}
+
+/// Every worktree of the repository, current first, then the main worktree,
+/// then the rest by folder name. Linked worktrees keep their git metadata in
+/// the common git dir, so the main checkout is opened from `commondir()` and
+/// each linked one through `repo.worktrees()`. Unreadable or missing
+/// worktrees (prunable entries) are left out.
+///
+/// The per-worktree dirty check is a full status walk, and a repository can
+/// have a dozen linked checkouts: one after another they add up (nine
+/// worktrees measured ~290 ms warm and ~730 ms cold in a release build, about
+/// 30-45 ms per checkout). The walks are independent and I/O-bound, so they
+/// run on a small pool. A checkout whose root is covered by a running watcher
+/// is not walked again until its metadata stamp changes, its watcher reports a
+/// path inside it, or its cached flag expires (see [`super::worktree_cache`]);
+/// a worktree nobody watches is always walked. The result is merged back in
+/// listing order and is exactly the same as the sequential pass.
+pub(super) fn list_worktrees(repo: &Repository) -> Vec<GitWorktree> {
+    let current = repo
+        .workdir()
+        .and_then(|workdir| dunce::canonicalize(workdir).ok());
+    // (path, branch, head, is_main, repository) — the repository is kept so
+    // the dirty checks can run in parallel below.
+    let mut entries: Vec<(PathBuf, Option<String>, String, bool, Repository)> = Vec::new();
+    let mut seen: Vec<PathBuf> = Vec::new();
+
+    // The main worktree owns the common dir. A bare repository has none.
+    if let Ok(main) = Repository::open(repo.commondir()) {
+        if let Some(workdir) = main.workdir() {
+            let path = dunce::canonicalize(workdir).unwrap_or_else(|_| workdir.to_path_buf());
+            if path.is_dir() {
+                let (branch, head) = worktree_head(&main);
+                seen.push(path.clone());
+                entries.push((path, branch, head, true, main));
+            }
+        }
+    }
+
+    if let Ok(names) = repo.worktrees() {
+        for name in names.iter().flatten() {
+            let Ok(worktree) = repo.find_worktree(name) else {
+                continue;
+            };
+            let Ok(linked) = Repository::open_from_worktree(&worktree) else {
+                continue;
+            };
+            let Some(workdir) = linked.workdir() else {
+                continue;
+            };
+            let path = dunce::canonicalize(workdir).unwrap_or_else(|_| workdir.to_path_buf());
+            if !path.is_dir() || seen.contains(&path) {
+                continue;
+            }
+            let (branch, head) = worktree_head(&linked);
+            seen.push(path.clone());
+            entries.push((path, branch, head, false, linked));
+        }
+    }
+
+    let (metas, repos): (Vec<_>, Vec<_>) = entries
+        .into_iter()
+        .map(|(path, branch, head, is_main, repository)| {
+            ((path, branch, head, is_main), repository)
+        })
+        .unzip();
+    let targets: Vec<(PathBuf, Repository)> = metas
+        .iter()
+        .map(|(path, _, _, _)| path.clone())
+        .zip(repos)
+        .collect();
+    let listed: Vec<PathBuf> = targets.iter().map(|(path, _)| path.clone()).collect();
+    let common = dunce::canonicalize(repo.commondir()).unwrap_or_else(|_| repo.commondir().to_path_buf());
+    worktree_cache::retain_worktrees(&common, &listed);
+    let dirty = worktree_dirty_flags(targets);
+    let mut worktrees: Vec<GitWorktree> = metas
+        .into_iter()
+        .zip(dirty)
+        .map(|((path, branch, head, is_main), dirty)| GitWorktree {
+            name: path
+                .file_name()
+                .map(|name| name.to_string_lossy().to_string())
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| path_string(&path)),
+            is_current: current.as_deref() == Some(path.as_path()),
+            is_main,
+            dirty,
+            path: path_string(&path),
+            branch,
+            head,
+        })
+        .collect();
+    worktrees.sort_by(|a, b| {
+        b.is_current
+            .cmp(&a.is_current)
+            .then_with(|| b.is_main.cmp(&a.is_main))
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            .then_with(|| a.path.cmp(&b.path))
+    });
+    worktrees
+}
+
+/// How many status walks one worktree listing may run at the same time. The
+/// walks are independent and mostly wait on the filesystem; four keeps a
+/// repository with a dozen linked checkouts fast without flooding the disk or
+/// starving the rest of the app (the same cap blame uses for its workers).
+const WORKTREE_STATUS_WORKERS: usize = 4;
+
+/// Dirty flag per worktree, index-aligned with `worktrees`. The walks run on a
+/// small worker pool; a single worktree stays on the calling thread. A broken
+/// or unreadable index reads as clean, like `git_info_sync` does, and the row
+/// still lists.
+fn worktree_dirty_flags(worktrees: Vec<(PathBuf, Repository)>) -> Vec<bool> {
+    let count = worktrees.len();
+    if count <= 1 {
+        return worktrees
+            .into_iter()
+            .map(|(path, repo)| worktree_dirty(&path, &repo))
+            .collect();
+    }
+    let workers = std::thread::available_parallelism()
+        .map(|count| count.get())
+        .unwrap_or(1)
+        .clamp(1, WORKTREE_STATUS_WORKERS)
+        .min(count);
+    // Round-robin buckets so several slow checkouts are spread over workers.
+    let mut buckets: Vec<Vec<(usize, PathBuf, Repository)>> =
+        (0..workers).map(|_| Vec::new()).collect();
+    for (index, (path, repo)) in worktrees.into_iter().enumerate() {
+        buckets[index % workers].push((index, path, repo));
+    }
+    let mut flags = vec![false; count];
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = buckets
+            .into_iter()
+            .map(|bucket| {
+                scope.spawn(move || {
+                    bucket
+                        .into_iter()
+                        .map(|(index, path, repo)| (index, worktree_dirty(&path, &repo)))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        for handle in handles {
+            // A panicking worker (a libgit2 abort) must not take the popover
+            // down with it: its worktrees simply read as clean.
+            if let Ok(results) = handle.join() {
+                for (index, dirty) in results {
+                    flags[index] = dirty;
+                }
+            }
+        }
+    });
+    flags
+}
+
+/// One worktree's dirty flag, served from [`super::worktree_cache`] when the
+/// checkout is watched and its metadata fingerprint still matches.
+fn worktree_dirty(path: &Path, repo: &Repository) -> bool {
+    if !worktree_cache::is_covered(path) {
+        // No watcher means no way to hear about a tracked-file edit or a new
+        // untracked file, so an unwatched checkout is always walked fresh.
+        #[cfg(test)]
+        worktree_cache::note_scan(path);
+        return has_changes(repo).unwrap_or(false);
+    }
+    // Read the invalidation epoch before taking the stamp and walking: an
+    // event handled while we walk must make this result unstorable.
+    // The shared walk gate keeps the walk from overlapping a stage, checkout
+    // or commit whose invalidation has not run yet while still letting the
+    // walks of one listing run in parallel (`run_write` / `git_sync` take the
+    // exclusive side). Without it a walk could observe a half-applied write
+    // and cache that transient answer.
+    let _walk = worktree_cache::read_guard();
+    let epoch = worktree_cache::epoch_for(path);
+    let stamp = worktree_cache::Stamp::capture(repo);
+    if let Some(dirty) = worktree_cache::lookup(path, &stamp) {
+        return dirty;
+    }
+    #[cfg(test)]
+    worktree_cache::note_scan(path);
+    let dirty = has_changes(repo).unwrap_or(false);
+    let common = dunce::canonicalize(repo.commondir()).unwrap_or_else(|_| repo.commondir().to_path_buf());
+    let git_dir = dunce::canonicalize(repo.path()).unwrap_or_else(|_| repo.path().to_path_buf());
+    worktree_cache::store(path, &common, &git_dir, stamp, dirty, epoch);
+    dirty
+}
+
+/// Branch shorthand and short HEAD id of a worktree repository. An unborn
+/// branch still reports its symbolic name; a detached HEAD only the short id.
+fn worktree_head(repo: &Repository) -> (Option<String>, String) {
+    match repo.head() {
+        Ok(head) if head.is_branch() => (
+            head.shorthand().map(str::to_string),
+            head.target().map(short_oid).unwrap_or_default(),
+        ),
+        Ok(head) => (None, head.target().map(short_oid).unwrap_or_default()),
+        Err(_) => {
+            let branch = repo
+                .find_reference("HEAD")
+                .ok()
+                .and_then(|head| head.symbolic_target().map(str::to_string))
+                .map(|target| {
+                    target
+                        .strip_prefix("refs/heads/")
+                        .unwrap_or(&target)
+                        .to_string()
+                })
+                .filter(|name| !name.is_empty());
+            (branch, String::new())
+        }
+    }
 }
 
 pub(super) fn open_for_write(

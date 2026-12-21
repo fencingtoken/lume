@@ -29,7 +29,11 @@ fn coded(code: &str, detail: impl std::fmt::Display) -> String {
 
 #[tauri::command]
 pub async fn git_sync(workspace_path: String) -> Result<GitSyncResult, String> {
-    crate::blocking::run(move || git_sync_sync(workspace_path)).await
+    let result = crate::blocking::run(move || git_sync_sync(workspace_path)).await;
+    // A fetch/fast-forward may move refs, HEAD or the working tree even when it
+    // fails halfway; cached dirty flags are no longer known to be true.
+    super::worktree_cache_invalidate_all();
+    result
 }
 
 pub(crate) fn git_sync_sync(workspace_path: String) -> Result<GitSyncResult, String> {
@@ -96,6 +100,7 @@ pub(crate) fn git_sync_sync(workspace_path: String) -> Result<GitSyncResult, Str
     // fast-forward. The fetch itself stays outside the lock: it changes only
     // remote-tracking refs and may wait on the network for minutes.
     let _guard = super::write_guard();
+    let _walk = super::worktree_walk_write_guard();
     let upstream_oid = repo
         .refname_to_id(&upstream_name)
         .map_err(|e| coded(E_SYNC, format!("Cannot read \"{upstream_name}\" ({e})")))?;

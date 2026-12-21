@@ -32,6 +32,7 @@ pub(crate) fn git_branches_sync(
 ) -> Result<GitBranches, String> {
     let (repo, _workspace) = open_repo(&workspace_path)?;
     let current = current_branch(&repo);
+    let worktrees = super::repo::list_worktrees(&repo);
     let include_remote = include_remote.unwrap_or(false);
     let mut branches: Vec<(GitBranch, Option<(Oid, Oid)>)> = Vec::new();
 
@@ -93,6 +94,7 @@ pub(crate) fn git_branches_sync(
         current,
         branches,
         remote_count,
+        worktrees,
     })
 }
 
@@ -837,5 +839,284 @@ mod tests {
         assert!(git_checkout(temp.display(), "origin/missing".into()).is_err());
         assert!(git_checkout(temp.display(), "   ".into()).is_err());
         assert!(git_checkout(temp.display(), "-bad".into()).is_err());
+    }
+
+    #[test]
+    fn branches_payload_lists_worktrees_current_first() {
+        let temp = TempDir::new();
+        let repo = init_repo(&temp);
+        write_file(&repo, "a.txt", "main\n");
+        commit_all(&repo, "base");
+        {
+            let commit = repo.find_commit(head_id(&repo)).unwrap();
+            repo.branch("feature", &commit, false).unwrap();
+        }
+        let linked_parent = TempDir::new();
+        let linked = linked_parent.path().join("feature-tree");
+        {
+            let feature = repo.find_reference("refs/heads/feature").unwrap();
+            let mut options = git2::WorktreeAddOptions::new();
+            options.reference(Some(&feature));
+            repo.worktree("feature-tree", &linked, Some(&options))
+                .expect("linked worktree");
+        }
+        let main_path = dunce::canonicalize(temp.path()).unwrap();
+        let linked_path = dunce::canonicalize(&linked).unwrap();
+
+        let from_main = git_branches_sync(temp.display(), None).expect("branches from main");
+        assert_eq!(from_main.current.as_deref(), Some("main"));
+        assert_eq!(from_main.worktrees.len(), 2);
+        let current = &from_main.worktrees[0];
+        assert!(current.is_current && current.is_main);
+        assert_eq!(Path::new(&current.path), main_path);
+        assert_eq!(
+            current.name,
+            main_path.file_name().unwrap().to_string_lossy().to_string()
+        );
+        assert_eq!(current.branch.as_deref(), Some("main"));
+        assert_eq!(current.head.len(), 7);
+        let other = &from_main.worktrees[1];
+        assert!(!other.is_current && !other.is_main);
+        assert_eq!(Path::new(&other.path), linked_path);
+        assert_eq!(other.name, "feature-tree");
+        assert_eq!(other.branch.as_deref(), Some("feature"));
+
+        // From inside the linked worktree the same repository lists it first
+        // as the current worktree, with the main worktree still marked main.
+        let from_linked =
+            git_branches_sync(linked_path.to_string_lossy().to_string(), None)
+                .expect("branches from linked");
+        assert_eq!(from_linked.current.as_deref(), Some("feature"));
+        assert_eq!(from_linked.worktrees.len(), 2);
+        assert!(from_linked.worktrees[0].is_current);
+        assert!(!from_linked.worktrees[0].is_main);
+        assert_eq!(Path::new(&from_linked.worktrees[0].path), linked_path);
+        assert_eq!(from_linked.worktrees[0].branch.as_deref(), Some("feature"));
+        let main_entry = &from_linked.worktrees[1];
+        assert!(main_entry.is_main && !main_entry.is_current);
+        assert_eq!(Path::new(&main_entry.path), main_path);
+        assert_eq!(main_entry.branch.as_deref(), Some("main"));
+    }
+
+    #[test]
+    fn worktree_listing_reports_uncommitted_changes_per_worktree() {
+        let temp = TempDir::new();
+        let repo = init_repo(&temp);
+        write_file(&repo, "a.txt", "main\n");
+        commit_all(&repo, "base");
+        {
+            let commit = repo.find_commit(head_id(&repo)).unwrap();
+            repo.branch("feature", &commit, false).unwrap();
+        }
+        let linked_parent = TempDir::new();
+        let linked = linked_parent.path().join("dirty-tree");
+        {
+            let feature = repo.find_reference("refs/heads/feature").unwrap();
+            let mut options = git2::WorktreeAddOptions::new();
+            options.reference(Some(&feature));
+            repo.worktree("dirty-tree", &linked, Some(&options))
+                .expect("linked worktree");
+        }
+        let clean = git_branches_sync(temp.display(), None).expect("branches");
+        assert!(
+            clean.worktrees.iter().all(|entry| !entry.dirty),
+            "fresh worktrees start clean: {:?}",
+            clean.worktrees.iter().map(|entry| (entry.name.as_str(), entry.dirty)).collect::<Vec<_>>()
+        );
+
+        // A modified tracked file in the linked worktree marks only that row.
+        let linked_repo = git2::Repository::open(&linked).expect("open linked");
+        write_file(&linked_repo, "a.txt", "changed in linked\n");
+        let modified = git_branches_sync(temp.display(), None).expect("branches after edit");
+        let linked_entry = modified
+            .worktrees
+            .iter()
+            .find(|entry| entry.name == "dirty-tree")
+            .expect("linked row");
+        assert!(linked_entry.dirty, "modified linked worktree should be dirty");
+        let main_entry = modified
+            .worktrees
+            .iter()
+            .find(|entry| entry.is_main)
+            .expect("main row");
+        assert!(!main_entry.dirty, "the main worktree is still clean");
+
+        // The same is seen from inside the linked worktree (its own row first).
+        let from_linked =
+            git_branches_sync(linked.to_string_lossy().to_string(), None).expect("branches from linked");
+        assert!(from_linked.worktrees[0].dirty, "current linked row is dirty");
+        assert!(!from_linked.worktrees[1].dirty, "main row stays clean");
+
+        // Untracked files count as dirty too, like GitInfo.dirty.
+        fs::write(linked.join("new-file.txt"), "new\n").expect("write untracked");
+        let untracked = git_branches_sync(temp.display(), None).expect("branches with untracked");
+        assert!(
+            untracked
+                .worktrees
+                .iter()
+                .find(|entry| entry.name == "dirty-tree")
+                .unwrap()
+                .dirty
+        );
+
+        // Staging the tracked edit still reports dirty; once committed it clears.
+        {
+            let mut index = linked_repo.index().unwrap();
+            index.add_path(Path::new("a.txt")).unwrap();
+            index.write().unwrap();
+        }
+        let staged = git_branches_sync(temp.display(), None).expect("branches with staged edit");
+        assert!(staged.worktrees.iter().find(|entry| entry.name == "dirty-tree").unwrap().dirty);
+        {
+            let mut index = linked_repo.index().unwrap();
+            let tree_id = index.write_tree().unwrap();
+            let tree = linked_repo.find_tree(tree_id).unwrap();
+            let sig = linked_repo.signature().unwrap();
+            let parent = linked_repo.head().unwrap().peel_to_commit().unwrap();
+            linked_repo
+                .commit(Some("HEAD"), &sig, &sig, "linked edit", &tree, &[&parent])
+                .unwrap();
+        }
+        fs::remove_file(linked.join("new-file.txt")).expect("remove untracked");
+        let committed = git_branches_sync(temp.display(), None).expect("branches after commit");
+        assert!(
+            !committed.worktrees.iter().find(|entry| entry.name == "dirty-tree").unwrap().dirty,
+            "committed linked worktree is clean again"
+        );
+
+        // The main worktree reports its own edits independently.
+        write_file(&repo, "a.txt", "changed in main\n");
+        let main_dirty = git_branches_sync(temp.display(), None).expect("branches with main edit");
+        assert!(main_dirty.worktrees.iter().find(|entry| entry.is_main).unwrap().dirty);
+        assert!(!main_dirty.worktrees.iter().find(|entry| entry.name == "dirty-tree").unwrap().dirty);
+    }
+
+    #[test]
+    fn worktree_listing_handles_detached_prunable_and_unborn_trees() {
+        // Detached HEAD in a linked worktree: branch is None, head is the short id.
+        let temp = TempDir::new();
+        let repo = init_repo(&temp);
+        write_file(&repo, "a.txt", "main\n");
+        commit_all(&repo, "base");
+        {
+            let commit = repo.find_commit(head_id(&repo)).unwrap();
+            repo.branch("feature", &commit, false).unwrap();
+        }
+        let linked_parent = TempDir::new();
+        let linked = linked_parent.path().join("detached-tree");
+        {
+            let feature = repo.find_reference("refs/heads/feature").unwrap();
+            let mut options = git2::WorktreeAddOptions::new();
+            options.reference(Some(&feature));
+            repo.worktree("detached-tree", &linked, Some(&options))
+                .expect("linked worktree");
+        }
+        let linked_repo = git2::Repository::open(&linked).expect("open linked");
+        let feature_id = linked_repo
+            .head()
+            .unwrap()
+            .target()
+            .expect("feature head id");
+        linked_repo
+            .set_head_detached(feature_id)
+            .expect("detach linked HEAD");
+        let listed = git_branches_sync(temp.display(), None).expect("branches");
+        let detached = listed
+            .worktrees
+            .iter()
+            .find(|entry| entry.name == "detached-tree")
+            .expect("detached worktree listed");
+        assert_eq!(detached.branch, None);
+        assert_eq!(detached.head, &feature_id.to_string()[..7]);
+        assert!(!detached.is_current && !detached.is_main);
+
+        // A linked worktree whose folder was removed (prunable) is skipped.
+        let gone_parent = TempDir::new();
+        let gone = gone_parent.path().join("gone-tree");
+        {
+            let feature = repo.find_reference("refs/heads/feature").unwrap();
+            let mut options = git2::WorktreeAddOptions::new();
+            options.reference(Some(&feature));
+            repo.worktree("gone-tree", &gone, Some(&options))
+                .expect("linked worktree to remove");
+        }
+        fs::remove_dir_all(&gone).expect("remove linked worktree folder");
+        let listed = git_branches_sync(temp.display(), None).expect("branches after prune");
+        assert_eq!(listed.worktrees.len(), 2);
+        assert!(listed.worktrees.iter().all(|entry| entry.name != "gone-tree"));
+
+        // Unborn branch: no commit yet, the symbolic name is still reported.
+        let fresh = TempDir::new();
+        let _unborn = init_repo(&fresh);
+        let listed = git_branches_sync(fresh.display(), None).expect("branches of unborn repo");
+        assert_eq!(listed.worktrees.len(), 1);
+        let only = &listed.worktrees[0];
+        assert!(only.is_current && only.is_main);
+        assert_eq!(only.branch.as_deref(), Some("main"));
+        assert_eq!(only.head, "");
+        assert!(!only.dirty, "an empty unborn worktree has no changes");
+    }
+
+    #[test]
+    fn worktree_listing_merges_parallel_dirty_checks_in_order() {
+        let temp = TempDir::new();
+        let repo = init_repo(&temp);
+        write_file(&repo, "a.txt", "main\n");
+        commit_all(&repo, "base");
+        {
+            let commit = repo.find_commit(head_id(&repo)).unwrap();
+            for index in 0..6 {
+                repo.branch(&format!("feature-{index}"), &commit, false).unwrap();
+            }
+        }
+        let linked_parent = TempDir::new();
+        let mut linked_paths = Vec::new();
+        // More worktrees than worker threads, so buckets run several each.
+        for index in 0..6 {
+            let linked = linked_parent.path().join(format!("tree-{index}"));
+            let reference = repo.find_reference(&format!("refs/heads/feature-{index}")).unwrap();
+            let mut options = git2::WorktreeAddOptions::new();
+            options.reference(Some(&reference));
+            repo.worktree(&format!("tree-{index}"), &linked, Some(&options))
+                .expect("linked worktree");
+            linked_paths.push(linked);
+        }
+
+        let clean = git_branches_sync(temp.display(), None).expect("clean branches");
+        assert_eq!(clean.worktrees.len(), 7);
+        assert!(clean.worktrees.iter().all(|entry| !entry.dirty));
+        // Current first (it is also the main checkout here), then the linked
+        // rows by folder name.
+        let current = &clean.worktrees[0];
+        assert!(current.is_current && current.is_main);
+        let rest: Vec<&str> = clean.worktrees[1..]
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect();
+        let mut expected = rest.clone();
+        expected.sort_by_key(|name| name.to_lowercase());
+        assert_eq!(rest, expected, "linked rows are sorted by folder name");
+
+        // Edit every other linked worktree; each row must carry its own flag.
+        for (index, path) in linked_paths.iter().enumerate().filter(|(index, _)| index % 2 == 0) {
+            fs::write(path.join("a.txt"), format!("changed in {index}\n")).expect("edit linked");
+        }
+        let mixed = git_branches_sync(temp.display(), None).expect("mixed branches");
+        assert_eq!(mixed.worktrees.len(), 7);
+        let names = |listed: &GitBranches| -> Vec<String> {
+            listed.worktrees.iter().map(|entry| entry.name.clone()).collect()
+        };
+        assert_eq!(
+            names(&mixed),
+            names(&clean),
+            "dirty checks do not disturb the listing order"
+        );
+        for (index, path) in linked_paths.iter().enumerate() {
+            let name = path.file_name().unwrap().to_string_lossy().to_string();
+            let row = mixed.worktrees.iter().find(|entry| entry.name == name).expect("row");
+            assert_eq!(row.dirty, index % 2 == 0, "dirty flag for {name}");
+        }
+        assert!(!mixed.worktrees.iter().find(|entry| entry.is_main).unwrap().dirty);
+        assert!(!mixed.worktrees.iter().find(|entry| entry.is_current).unwrap().dirty);
     }
 }

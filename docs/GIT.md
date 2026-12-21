@@ -292,7 +292,7 @@ workspace chip stays separate.
 - IPC:
 
       api.gitBranches(workspacePath, includeRemote = false)
-      // -> { current, branches, remoteCount }
+      // -> { current, branches, remoteCount, worktrees }
       api.gitCheckout(workspacePath, branchName) // -> { branch }
 
   `GitBranch` is `{ name, fullName, isRemote, isCurrent, upstream, ahead,
@@ -301,6 +301,104 @@ workspace chip stays separate.
   canonical HEAD shorthand (null for a detached HEAD); `upstream` and
   ahead/behind come from `branch.upstream()` + `graph_ahead_behind`. The list is
   current-first, then most recent tip, capped at 200 entries.
+- `worktrees` lists every worktree of that repository: `{ path, name, branch,
+  head, isCurrent, isMain, dirty }`, ordered current first, then the main
+  worktree, then the rest by folder name. `repo::list_worktrees` opens the main
+  worktree from `repo.commondir()` and each linked one through
+  `repo.worktrees()`; unreadable or prunable entries are skipped. `dirty`
+  uses `repo::has_changes` — staged, unstaged or untracked files, ignored files
+  excluded — the same definition as `GitInfo.dirty`, computed for every
+  worktree on its own repository handle (a broken index reads as clean and the
+  row still lists). A linked worktree is just as much a repository root as the
+  main one (`workspace_open` and every git command use `Repository::discover`),
+  so the same list is returned whichever worktree the workspace opened.
+- **Dirty checks run in parallel.** Each dirty flag is a full status walk of
+  that checkout, so listing N worktrees sequentially costs N walks. In a real
+  repository with 9 worktrees (3892 tracked files) `git_branches` took
+  ~290 ms warm / ~730 ms cold in a release build sequentially, nearly all of it
+  in those walks (opening the repository handles was ~3 ms). The walks now run
+  on a small pool of up to 4 threads (`repo::worktree_dirty_flags`), and the
+  flags are merged back in listing order, so the sorted result is identical.
+  The same repository measured ~145 ms warm with the pool (~2x faster); the
+  first call after a cold start is ~335 ms. Single-worktree repositories stay
+  on the calling thread (no threads are spawned). The branch rows themselves
+  (24 local / 685 remote refs) are cheap; the remote rows only load on demand.
+  - **Dirty flags are cached per worktree while watched.** A watcher covers the
+    opened workspace root and, best effort, the other worktrees of the same
+    repository, so a save or `git` command in any checkout is observed. For a
+    watched checkout `git_branches` reuses the last flag without walking it
+    again. The cache entry is dropped when, and only when, one of these says
+    the answer may differ:
+    - a raw watcher path inside that worktree root (tracked edit, untracked
+      file, `.gitignore`); only that row is re-walked;
+    - an event for its own git dir (`index`, `HEAD`, `logs/HEAD`; a linked
+      worktree's own `.git/worktrees/<name>`); only that row is re-walked;
+    - a shared git-dir event (`refs`, `packed-refs`, `info/exclude`, `config`):
+      every cached row of that repository is re-walked; a commit, checkout,
+      stage, discard or sync initiated by Lume drops every cached row (it is
+      a rare user action, and invalidating directly avoids waiting for the
+      watcher tick);
+    - the metadata fingerprint moved: index mtime/size/inode, resolved HEAD
+      commit, and the rule files that decide untracked files (`.git/info/exclude`,
+      repo/global/XDG config, `core.excludesfile` / XDG ignore). This catches
+      a `reset --soft` (HEAD moved, index and files untouched) and rule edits;
+    - the entry is older than 60 s (FSEvents can coalesce or drop events under
+      heavy churn), or the worktree's watcher was closed and reopened (edits
+      made while closed are not trusted).
+    Index mtime alone is not enough: editing a tracked file in place, adding or
+    removing an untracked file, and editing ignore rules never touch the index.
+    Worktrees not covered by a watcher (a workspace opened on a subfolder, or
+    if the extra root watch failed to start) are never cached and keep walking
+    fresh. The cache is in memory only (bounded to 512 worktrees), is per
+    process, and survives nothing across restarts by design. The dirty walks
+    hold a shared gate that Lume's git write commands take exclusively, so a
+    walk never caches a half-applied checkout. With the cache a repeat
+    `git_branches` on the 9-worktree repository does no status walks at all
+    (only the cheap stamps and branch refs); a single changed worktree costs
+    one walk instead of nine.
+- **Worktrees section.** The popover renders it above Recent/Local only when the
+  repository actually has a linked worktree (more than one entry, or one that is
+  not main), so ordinary single-checkout repositories look unchanged. Each row
+  shows the folder name, its branch (or `git.detached`), the compacted path and
+  the current check. Clicking a row or pressing Enter calls `addWorkspace(path)`:
+  a worktree already open as a folder workspace is simply selected, a new one is
+  opened as a folder workspace and added to the workspace switcher (a root of a
+  multi-root group gets its own folder workspace). A toast `Opened <name>`
+  confirms the switch. Worktree rows are searchable by name, path or branch; searching
+  them does not trigger the lazy remote load. A worktree with uncommitted
+  changes shows the same small amber dot as a dirty folder workspace before its
+  Current pill (`data-branch-worktree-dirty`, the dot carries
+  `data-branch-worktree-dirty-dot` and the tooltip `branch.worktreeDirty`).
+  Only that worktree is marked: other worktrees of the same repository stay
+  clean, and staging/committing there clears the dot on the next refresh.
+- **The list follows the repository while open.** The popover re-reads
+  `git_branches` in place whenever a git refresh lands while it is open
+  (`gitVersion` from the watcher / the app's own writes / the refresh button,
+  and `.git` metadata changes). A worktree added or removed with
+  `git worktree add/remove` in another program, or made dirty by an editor
+  save in another worktree, shows up without closing and reopening; the
+  refresh is silent (no loading state, rows stay mounted, search focus stays in
+  the input) and keeps already-expanded remote rows expanded. A request that
+  was in flight when a newer refresh arrived is superseded and re-read. The
+  watcher reports `.git/worktrees/...` events (including a bare
+  `.git/worktrees` folder add/remove) as the `.git` marker for this (see
+  WATCH.md), and the shared common git dir is already watched from a linked
+  worktree. Adding/removing worktrees from Lume itself is not offered yet;
+  the list only reflects what git and the terminal do.
+- **Branches checked out in another worktree.** When a local branch is checked
+  out in a linked worktree, its row is marked `data-branch-worktree-occupied`
+  and its meta line reads "Open worktree <name>" (tooltip: "Checked out in
+  another worktree — open it (<path>)") with a chevron instead of the compare
+  button. Clicking it opens that worktree through the same `addWorkspace` path
+  instead of sending a checkout the Rust side would refuse. Remote rows are
+  never marked. This is presentation only: the Rust check
+  (`checked_out_elsewhere`, see checkout safety) remains the enforcement, and
+  the popover still maps its "already checked out in another worktree" error to
+  `branch.checkoutFailed` if a checkout ever reaches it.
+- **Multi-root groups** still have no title-bar chip (the status bar names the
+  first git root's branch). Worktree switching is a title-bar/folder-workspace
+  feature; a worktree opened as a folder workspace gets its own chip and
+  worktree list.
 - The Rust command is `git_branches(workspace_path, include_remote: Option<bool>)`
   (`#[serde(default)]`-style default `false`). With `false` it only builds
   `refs/heads/*` rows and never peeks at remote tips; `remoteCount` is still
@@ -340,13 +438,18 @@ workspace chip stays separate.
   limitation rather than a silent surprise.
 - On success the component calls `refreshGit` + `refreshWorkspace`, updates the
   chip and shows a "Switched to <branch>" toast.
-- **Recent** is per repository: localStorage `lume.git.recentBranches.v2` maps
-  the git root path to its branch names, most recent first (up to 50
-  repositories). A switch records both the branch switched to and the one left,
-  so the previous branch is one click away; the current branch is hidden. With
-  no recorded switch the section is absent (no fallback to the newest local
-  tips), and it is hidden while searching because Local already holds every
-  match. The old shared `v1` list is ignored.
+- **Recent is per repository**, shared by all its worktrees (the store lives in
+  `src/features/git/recentBranches.ts`): localStorage
+  `lume.git.recentBranches.v2` maps the **main worktree path** — the stable
+  identity every linked worktree's `git_branches.worktrees` reports as
+  `isMain` — to its branch names, most recent first (up to 50 repositories). A
+  switch in any worktree records both the branch switched to and the one left,
+  so the previous branch is one click away in every worktree; the current
+  branch is hidden. With no recorded switch the section is absent (no fallback
+  to the newest local tips), and it is hidden while searching because Local
+  already holds every match. Entries an earlier build keyed by a checkout path
+  instead of the repository key are merged in (newest list first, deduplicated)
+  and removed on the next switch. The old shared `v1` list is ignored.
 - Multi-root groups show the branches of their first available git root and
   name that root in the popover ("Branches from atlas (first git root)"). Lume
   does not merge branches across repositories.
@@ -357,7 +460,39 @@ i18n keys live in `src/i18n/{en,zh}/git.ts`: `branch.switch`, `branch.search`,
 `branch.loadFailed`, plus `branch.noMatches`, `branch.noUpstream`,
 `branch.checkoutFailed`, `branch.rootHint`, `branch.navHint`,
 `branch.openHint`, `branch.overwrite`, `branch.overwriteMore`,
-`branch.reviewChanges` and `branch.searchingRemote`.
+`branch.reviewChanges`, `branch.searchingRemote`, and the worktree keys
+`branch.worktrees`, `branch.searchWorktrees`, `branch.openWorktree`,
+`branch.openWorktreeHint`, `branch.worktreeSwitched`, `branch.worktreeFailed`.
+
+### Worktree ignore rules and external Git changes
+
+A linked worktree's `.git` is a `gitdir:` **file** pointing at
+`<main>/.git/worktrees/<name>`, whose `commondir` file points back at the
+shared `<main>/.git`. Two things follow for the file tree, search and live
+refresh:
+
+- **`.git/info/exclude` is shared.** `ignore_rules::exclude_file` resolves the
+  repository top's `.git`: a directory means `<top>/.git/info/exclude`; a
+  `gitdir:` file is followed to its git dir, then its `commondir` (if present;
+  a submodule git dir has none) and the exclude file is
+  `<common>/info/exclude`. The tree (`fs_list_dir`), the index
+  (`fs_file_index`), text search and the watcher all read it through
+  `folder_rules`/`outer_rules`, so a rule written once in the main repository
+  hides files in every worktree, and the same rules apply when the workspace is
+  a subfolder of a linked worktree (outer rules).
+- **External Git metadata refreshes linked worktrees too.** The recursive watch
+  of the workspace root never reaches `<main>/.git/worktrees/<name>`, so
+  `watch_workspace` additionally watches the repository's common git dir when
+  it lies outside the root (`external_git_dir`: linked worktree, submodule, or
+  a workspace on a subfolder). Its events are folded into workspace-relative
+  `.git/...` paths, so the existing filter turns `worktrees/<name>/index`,
+  `HEAD`, `MERGE_HEAD` etc. into the same `.git` marker and the renderer
+  refreshes Git like it does for the main worktree; object churn still stays
+  out. An exclude edit arriving that way invalidates the real common-dir file
+  (`ignore_rules::exclude_path`) and refreshes Git as a rule change. A plain
+  repository top (its `.git` is a directory inside the root) adds no second
+  watch. The extra watch is best effort: if it cannot be started, the workspace
+  watch still runs.
 
 ## Range comparison
 
@@ -551,6 +686,17 @@ can prove the rejection first and then a successful checkout;
 `__lumeMockCleanWorktree(undefined, { keepUntracked: true })` drops only the
 tracked changes.
 
+The worktree switcher has its own browser scenario: `?scene=worktrees` starts
+on `/Users/demo/atlas` and `git_branches` returns three worktrees for that
+repository — main `atlas` (`feat/lume-v1`), linked `atlas-experiment`
+(`experiment/reading`) and `atlas-main` (`main`) — so the Worktrees section
+and the "Open worktree …" rows for occupied branches can be exercised without
+a repository on disk. Every other scene reports `worktrees: []`. Opening a
+linked worktree path through `workspace_open` creates a seeded session
+workspace there (git, clean status, its own branch and worktree list);
+`git_checkout` refuses a branch checked out in another mocked worktree with the
+same "already checked out in another worktree (<path>)" message.
+
 ## QA
 
     pnpm typecheck
@@ -559,7 +705,7 @@ tracked changes.
     node tests/e2e/e2e-git-write.mjs   # tree/flat, stage, unstage, discard, delete, commit, menu
     LUME_E2E_GREP=git-menu node tests/e2e/e2e-git-read.mjs    # history menu + diff navigation regression
     LUME_E2E_GREP=git-refs node tests/e2e/e2e-git-read.mjs    # branch/remote/tag/local-only chips, commit flow, ink/paper, 980
-    LUME_E2E_GREP=branch node tests/e2e/e2e-git-read.mjs      # lazy remote, search, dirty rejection, local/remote checkout, keyboard
+    LUME_E2E_GREP=branch node tests/e2e/e2e-git-read.mjs      # lazy remote, search, dirty rejection, local/remote checkout, keyboard, worktree switcher
     pnpm test:ui
 
 Screenshots are written to .screenshots/e2e-git-write-*.png (ink/paper, 1440/980,

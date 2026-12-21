@@ -125,8 +125,69 @@ pub(crate) fn outer_rules(root: &Path) -> Outer {
             outer.gitignores.push(matcher);
         }
     }
-    outer.exclude = load(&top.join(".git").join("info").join("exclude"), top);
+    outer.exclude = exclude_file(top).and_then(|file| load(&file, top));
     outer
+}
+
+/// The shared `info/exclude` file of the repository whose worktree top is
+/// `folder`. `folder/.git` is a directory for an ordinary checkout and a
+/// `gitdir:` file for a linked worktree (or a submodule). In the latter case
+/// the exclude file lives in the common git dir named by the per-worktree
+/// git dir's `commondir` file, not in a (non-existent) `.git/info` below the
+/// worktree. `None` when `folder` is not a repository top.
+pub(crate) fn exclude_file(folder: &Path) -> Option<PathBuf> {
+    let marker = folder.join(".git");
+    // Follow a symlinked .git like git does (metadata, not symlink_metadata).
+    let metadata = std::fs::metadata(&marker).ok()?;
+    if metadata.is_dir() {
+        return Some(marker.join("info").join("exclude"));
+    }
+    if !metadata.is_file() {
+        return None;
+    }
+    // A gitfile: `gitdir: <path>`, relative to this folder unless absolute.
+    let text = std::fs::read_to_string(&marker).ok()?;
+    let target = text.lines().next()?.strip_prefix("gitdir:")?.trim();
+    if target.is_empty() {
+        return None;
+    }
+    let git_dir = resolve_path(folder, Path::new(target));
+    // A linked worktree's git dir names the shared common dir in `commondir`.
+    // A submodule git dir has no commondir file: the git dir is the common dir.
+    let common = std::fs::read_to_string(git_dir.join("commondir"))
+        .ok()
+        .and_then(|text| text.lines().next().map(str::trim).map(str::to_string))
+        .filter(|line| !line.is_empty())
+        .map(|line| resolve_path(&git_dir, Path::new(&line)))
+        .unwrap_or(git_dir);
+    Some(common.join("info").join("exclude"))
+}
+
+/// Resolve a git path relative to `base`; canonical when it exists, so a
+/// symlinked root and its real path name the same rule file (and share one
+/// parse-cache entry).
+fn resolve_path(base: &Path, path: &Path) -> PathBuf {
+    let joined = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        base.join(path)
+    };
+    dunce::canonicalize(&joined).unwrap_or(joined)
+}
+
+/// The exclude file that governs a workspace root: the root's own repository
+/// when it is a repository top, otherwise the enclosing repository's (outer
+/// rules). None outside any repository. Used by the watcher to invalidate the
+/// parsed file a gitdir/commondir chain actually points at.
+pub(crate) fn exclude_path(root: &Path) -> Option<PathBuf> {
+    if root.join(".git").exists() {
+        return exclude_file(root);
+    }
+    let top = root
+        .ancestors()
+        .skip(1)
+        .find(|folder| folder.join(".git").exists())?;
+    exclude_file(top)
 }
 
 /// Rule folders from the root down: the byte length of each folder's
@@ -198,7 +259,7 @@ fn load(file: &Path, base: &Path) -> Option<Arc<Gitignore>> {
 pub(crate) fn folder_rules(folder: &Path) -> FolderRules {
     FolderRules {
         gitignore: load(&folder.join(RULE_FILE), folder),
-        exclude: load(&folder.join(".git").join("info").join("exclude"), folder),
+        exclude: exclude_file(folder).and_then(|file| load(&file, folder)),
     }
 }
 

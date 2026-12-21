@@ -79,6 +79,26 @@ export interface GitBranches {
    * so the switcher can offer "Remote branches (N)" without loading them.
    */
   remoteCount: number;
+  /** Every worktree of this repository, current first then main then by name. */
+  worktrees: GitWorktree[];
+}
+
+/** One worktree of the current repository (the main checkout or a linked one). */
+export interface GitWorktree {
+  /** Canonical path of the worktree root. */
+  path: string;
+  /** Folder name shown in the switcher. */
+  name: string;
+  /** Branch checked out in this worktree; null for a detached HEAD. */
+  branch: string | null;
+  /** Short HEAD commit id (empty for an unborn branch). */
+  head: string;
+  /** True for the worktree that contains the workspace the command ran for. */
+  isCurrent: boolean;
+  /** True for the main worktree, which owns the shared git dir. */
+  isMain: boolean;
+  /** Staged, unstaged or untracked changes; same definition as GitInfo.dirty. */
+  dirty: boolean;
 }
 
 /** Result of git_checkout: the local branch that is now checked out. */

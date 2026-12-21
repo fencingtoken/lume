@@ -182,6 +182,7 @@ pub(crate) fn write_asset(doc_path: &str, file_name: &str, bytes: &[u8]) -> Resu
         return Err(format!("无法写入文件（{error}）"));
     }
     session().created_files.insert(path.clone());
+    crate::git::worktree_cache_invalidate_paths([path.as_path()]);
     Ok(result(&dir, &path, true))
 }
 
@@ -234,6 +235,7 @@ pub(crate) fn import_asset(
         return Err(format!("无法复制文件（{error}）"));
     }
     session().created_files.insert(path.clone());
+    crate::git::worktree_cache_invalidate_paths([path.as_path()]);
     Ok(result(&dir, &path, true))
 }
 
@@ -251,6 +253,7 @@ pub(crate) fn remove_asset(path: &str) -> Result<(), String> {
         Err(error) => return Err(format!("无法删除文件（{error}）")),
     }
     state.created_files.remove(&path);
+    crate::git::worktree_cache_invalidate_paths([path.as_path()]);
     if let Some(parent) = path.parent() {
         if state.created_dirs.contains(parent) && fs::remove_dir(parent).is_ok() {
             state.created_dirs.remove(parent);

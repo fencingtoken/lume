@@ -1848,8 +1848,331 @@ await step("multi-root groups report the first git root in the status bar", asyn
 });
 
 // ---------------------------------------------------------------------------
+// 3b. Linked worktrees: list, switch, occupied branches
+// ---------------------------------------------------------------------------
+
+await step("worktree section lists the repo's worktrees and marks occupied branches", async () => {
+  await open("ink", "en", "worktrees");
+  await openPopover();
+  const section = page.locator("[data-branch-worktree-section]");
+  await section.waitFor({ state: "visible", timeout: 6000 });
+  assert(
+    ((await section.locator(".branch-pop__section-title span:first-child").textContent()) ?? "").trim() === "Worktrees",
+    "worktree section title",
+  );
+  const names = await section
+    .locator(".branch-row")
+    .evaluateAll((rows) => rows.map((row) => row.getAttribute("data-branch-worktree-name")));
+  assert(JSON.stringify(names) === JSON.stringify(["atlas", "atlas-experiment", "atlas-main"]), "worktree order: " + JSON.stringify(names));
+  const current = section.locator('.branch-row[data-branch-current="true"]');
+  assert((await current.count()) === 1, "exactly one current worktree");
+  assert((await current.getAttribute("data-branch-worktree-name")) === "atlas", "current worktree is not atlas");
+  assert((await current.locator(".branch-row__current").innerText()).trim() === "Current", "current worktree badge");
+  assert((await current.innerText()).includes("feat/lume-v1"), "current worktree branch missing");
+  assert((await current.innerText()).includes("~/atlas"), "worktree path not compacted: " + (await current.innerText()));
+  // Dirty markers: the main worktree has the seeded changes, atlas-experiment
+  // has one change of its own, atlas-main is clean.
+  const experimentRow = section.locator('.branch-row[data-branch-worktree-name="atlas-experiment"]');
+  assert((await experimentRow.getAttribute("data-branch-worktree-dirty")) === "true", "dirty linked worktree is not marked");
+  const experimentDot = experimentRow.locator("[data-branch-worktree-dirty-dot]");
+  assert((await experimentDot.count()) === 1, "dirty linked worktree dot missing");
+  assert(((await experimentDot.getAttribute("title")) ?? "").includes("Uncommitted changes"), "dirty dot tooltip: " + (await experimentDot.getAttribute("title")));
+  const cleanRow = section.locator('.branch-row[data-branch-worktree-name="atlas-main"]');
+  assert((await cleanRow.getAttribute("data-branch-worktree-dirty")) === null, "clean worktree marked dirty");
+  assert((await cleanRow.locator("[data-branch-worktree-dirty-dot]").count()) === 0, "clean worktree rendered a dirty dot");
+  assert((await current.getAttribute("data-branch-worktree-dirty")) === "true", "the current worktree's own changes are not marked");
+  // Branch main is checked out in atlas-main, not in this worktree.
+  const main = page.locator('.branch-row[data-branch-section="local"][data-branch-name="main"]');
+  assert((await main.getAttribute("data-branch-worktree-occupied")) === "atlas-main", "main should name atlas-main");
+  assert((await main.innerText()).includes("Open worktree atlas-main"), "occupied branch does not offer to open the worktree: " + (await main.innerText()));
+  assert((await main.getAttribute("title"))?.includes("Checked out in another worktree"), "occupied branch tooltip missing");
+  await shot("e2e-branch-worktrees-ink");
+});
+
+await step("clicking a branch checked out elsewhere opens that worktree", async () => {
+  await page.locator('.branch-row[data-branch-section="local"][data-branch-name="main"]').click();
+  await pop().waitFor({ state: "detached", timeout: 6000 });
+  await page.waitForFunction(
+    () => document.querySelector(".ws-switcher__name")?.textContent?.trim() === "atlas-main",
+    null,
+    { timeout: 8000 },
+  );
+  await page.waitForFunction(
+    () => document.querySelector(".ws-branch-chip__name")?.textContent?.trim() === "main",
+    null,
+    { timeout: 8000 },
+  );
+  await until(async () => {
+    const count = await page.locator(".ws-switcher-item").count();
+    assert(count >= 0, "workspace switcher");
+  });
+  await openPopover();
+  await page.locator("[data-branch-worktree-section]").waitFor({ state: "visible", timeout: 6000 });
+  const order = await page
+    .locator("[data-branch-worktree-section] .branch-row")
+    .evaluateAll((rows) => rows.map((row) => row.getAttribute("data-branch-worktree-name")));
+  assert(JSON.stringify(order) === JSON.stringify(["atlas-main", "atlas", "atlas-experiment"]), "current worktree should sort first: " + JSON.stringify(order));
+  const current = page.locator('[data-branch-worktree-section] .branch-row[data-branch-current="true"]');
+  assert((await current.getAttribute("data-branch-worktree-name")) === "atlas-main", "current worktree is not atlas-main");
+  assert((await current.getAttribute("data-branch-worktree-main")) === null, "linked worktree marked as main");
+  assert((await page.locator('.branch-row[data-branch-section="local"][data-branch-name="feat/lume-v1"]').getAttribute("data-branch-worktree-occupied")) === "atlas", "main worktree's branch should name atlas");
+  assert((await page.locator('.branch-row[data-branch-section="local"][data-branch-name="main"]').getAttribute("data-branch-current")) === "true", "main is not current in its own worktree");
+  await shot("e2e-branch-worktrees-switched-ink");
+});
+
+await step("worktree rows are searchable and keyboard Enter opens the worktree", async () => {
+  await page.locator(".branch-pop__input").fill("atlas-experiment");
+  await until(async () => {
+    const rows = await page.locator(".branch-row").count();
+    assert(rows === 1, "worktree search should collapse to one row, got " + rows);
+  });
+  const filtered = page.locator('.branch-row[data-branch-section="worktrees"]');
+  assert((await filtered.getAttribute("data-branch-worktree-name")) === "atlas-experiment", "worktree search result");
+  await page.keyboard.press("Enter");
+  await pop().waitFor({ state: "detached", timeout: 6000 });
+  await page.waitForFunction(
+    () => document.querySelector(".ws-switcher__name")?.textContent?.trim() === "atlas-experiment",
+    null,
+    { timeout: 8000 },
+  );
+  await page.waitForFunction(
+    () => document.querySelector(".ws-branch-chip__name")?.textContent?.trim() === "experiment/reading",
+    null,
+    { timeout: 8000 },
+  );
+  // The linked worktree is now a workspace in the switcher, so it can be
+  // returned to without reopening the folder dialog.
+  await page.locator(".ws-switcher").click();
+  await page.locator(".ws-switcher-pop").waitFor({ state: "visible", timeout: 3000 });
+  const items = await page.locator(".ws-switcher-item").evaluateAll((rows) => rows.map((row) => row.getAttribute("data-workspace-id")));
+  assert(items.includes("/Users/demo/atlas-experiment") && items.includes("/Users/demo/atlas-main") && items.includes("/Users/demo/atlas"), "opened worktrees missing from workspace switcher: " + JSON.stringify(items));
+  await page.keyboard.press("Escape");
+});
+
+await step("switching back to the main worktree restores the original branch", async () => {
+  await openPopover();
+  await page.locator('[data-branch-worktree-section] .branch-row[data-branch-worktree-name="atlas"]').click();
+  await pop().waitFor({ state: "detached", timeout: 6000 });
+  await page.waitForFunction(
+    () => document.querySelector(".ws-switcher__name")?.textContent?.trim() === "atlas",
+    null,
+    { timeout: 8000 },
+  );
+  await page.waitForFunction(
+    () => document.querySelector(".ws-branch-chip__name")?.textContent?.trim() === "feat/lume-v1",
+    null,
+    { timeout: 8000 },
+  );
+});
+
+await step("an open popover follows external worktree add/remove/dirty changes", async () => {
+  await open("ink", "en", "worktrees");
+  await openPopover();
+  await page.locator("[data-branch-worktree-section]").waitFor({ state: "visible", timeout: 6000 });
+  const marker = (workspace, paths = [".git"]) =>
+    page.evaluate(
+      ({ workspace, paths }) => {
+        window.dispatchEvent(
+          new CustomEvent("lume:fs-change", { detail: { workspace, paths, kind: "modified" } }),
+        );
+      },
+      { workspace, paths },
+    );
+  const row = (name) =>
+    page.locator('[data-branch-worktree-section] .branch-row[data-branch-worktree-name="' + name + '"]');
+  const searchFocused = () =>
+    page.locator(".branch-pop__input").evaluate((element) => document.activeElement === element);
+
+  // Like `git worktree add ../atlas-review -b review/edge-cases` in a terminal:
+  // the shared git dir gains a worktree and the watcher emits the .git marker.
+  // The popover is already open and must pick the row up in place.
+  await page.evaluate(() => {
+    window.__lumeMockWorktreeOp?.({
+      kind: "add",
+      path: "/Users/demo/atlas-review",
+      name: "atlas-review",
+      branch: "review/edge-cases",
+    });
+  });
+  await marker("/Users/demo/atlas");
+  const added = row("atlas-review");
+  await added.waitFor({ state: "visible", timeout: 6000 });
+  assert((await pop().count()) === 1, "popover closed when the worktree list refreshed");
+  assert(await searchFocused(), "search focus lost when the worktree list refreshed");
+  assert((await added.innerText()).includes("review/edge-cases"), "new worktree branch missing: " + (await added.innerText()));
+  // The clean linked worktree is edited elsewhere: its dot appears without a reopen.
+  await page.evaluate(() => {
+    window.__lumeMockWorktreeOp?.({ kind: "dirty", path: "/Users/demo/atlas-main", dirty: true });
+  });
+  await marker("/Users/demo/atlas");
+  const mainRow = row("atlas-main");
+  await until(async () => {
+    assert((await mainRow.getAttribute("data-branch-worktree-dirty")) === "true", "dirty state did not refresh in place");
+    assert((await mainRow.locator("[data-branch-worktree-dirty-dot]").count()) === 1, "refreshed dirty row has no dot");
+  });
+  // Committing there clears it again.
+  await page.evaluate(() => {
+    window.__lumeMockWorktreeOp?.({ kind: "dirty", path: "/Users/demo/atlas-main", dirty: false });
+  });
+  await marker("/Users/demo/atlas");
+  await until(async () => {
+    assert((await mainRow.getAttribute("data-branch-worktree-dirty")) === null, "clean state did not refresh in place");
+    assert((await mainRow.locator("[data-branch-worktree-dirty-dot]").count()) === 0, "clean row kept its dot");
+  });
+  // Like `git worktree remove ../atlas-review`: the row goes away while open.
+  await page.evaluate(() => {
+    window.__lumeMockWorktreeOp?.({ kind: "remove", path: "/Users/demo/atlas-review" });
+  });
+  await marker("/Users/demo/atlas");
+  await added.waitFor({ state: "detached", timeout: 6000 });
+  assert((await pop().count()) === 1, "popover closed when the worktree was removed");
+  assert(await searchFocused(), "search focus lost when the worktree was removed");
+  assert((await row("atlas").count()) === 1 && (await row("atlas-main").count()) === 1, "other worktrees vanished on refresh");
+  await shot("e2e-branch-worktree-refreshed-ink");
+  await closePopover();
+});
+
+await step("worktree dirty markers localize and the popover keeps focus across a refresh", async () => {
+  await open("paper", "zh", "worktrees");
+  await openPopover();
+  const section = page.locator("[data-branch-worktree-section]");
+  await section.waitFor({ state: "visible", timeout: 6000 });
+  const experiment = section.locator('.branch-row[data-branch-worktree-name="atlas-experiment"]');
+  const dot = experiment.locator("[data-branch-worktree-dirty-dot]");
+  assert((await dot.count()) === 1, "zh dirty worktree dot missing");
+  assert((await dot.getAttribute("title")) === "此工作树有未提交的变更", "zh dirty tooltip: " + (await dot.getAttribute("title")));
+  // Lazy remote rows stay expanded across a background refresh.
+  await loadRemoteBranches();
+  await page.evaluate(() => {
+    window.__lumeMockWorktreeOp?.({ kind: "dirty", path: "/Users/demo/atlas-main", dirty: true });
+    window.dispatchEvent(
+      new CustomEvent("lume:fs-change", { detail: { workspace: "/Users/demo/atlas", paths: [".git"], kind: "modified" } }),
+    );
+  });
+  const mainRow = section.locator('.branch-row[data-branch-worktree-name="atlas-main"]');
+  await until(async () => {
+    assert((await mainRow.getAttribute("data-branch-worktree-dirty")) === "true", "zh refresh did not mark atlas-main dirty");
+    assert((await remoteRows().count()) > 0, "background refresh collapsed the expanded remote rows");
+    assert((await remoteToggle().count()) === 0, "remote toggle returned after a background refresh");
+  });
+  assert(
+    await page.locator(".branch-pop__input").evaluate((element) => document.activeElement === element),
+    "search focus lost across a background refresh",
+  );
+  await noOverflow("paper worktree popover after refresh at 1440px");
+  await shot("e2e-branch-worktree-dirty-paper-1440");
+  await page.evaluate(() => {
+    window.__lumeMockWorktreeOp?.({ kind: "dirty", path: "/Users/demo/atlas-main", dirty: false });
+  });
+  await page.evaluate(() => {
+    window.dispatchEvent(
+      new CustomEvent("lume:fs-change", { detail: { workspace: "/Users/demo/atlas", paths: [".git"], kind: "modified" } }),
+    );
+  });
+  await until(async () => {
+    assert((await mainRow.getAttribute("data-branch-worktree-dirty")) === null, "zh refresh did not clear atlas-main's dot");
+  });
+  await closePopover();
+});
+
+await step("recent branches are shared across the repository's worktrees", async () => {
+  // Seed the old per-worktree keys the way an earlier build stored them:
+  // atlas (main) has one list, atlas-experiment another. Opening atlas must
+  // merge both into one repository history and migrate on the next switch.
+  await page.evaluate(() => {
+    localStorage.setItem(
+      "lume.git.recentBranches.v2",
+      JSON.stringify({
+        "/Users/demo/atlas": ["hotfix/titlebar"],
+        "/Users/demo/atlas-experiment": ["experiment/reading"],
+      }),
+    );
+  });
+  await open("ink", "en", "worktrees");
+  await openPopover();
+  await page.locator("[data-branch-worktree-section]").waitFor({ state: "visible", timeout: 6000 });
+  await until(async () => {
+    const recent = await page
+      .locator('.branch-row[data-branch-section="recent"]')
+      .evaluateAll((rows) => rows.map((row) => row.getAttribute("data-branch-name")));
+    assert(recent.includes("hotfix/titlebar"), "own recent branch missing: " + JSON.stringify(recent));
+    assert(recent.includes("experiment/reading"), "legacy per-worktree recent list not merged: " + JSON.stringify(recent));
+  });
+  await closePopover();
+
+  // Switch a branch in the linked worktree atlas-main (clean, not occupied).
+  await openPopover();
+  await page
+    .locator('[data-branch-worktree-section] .branch-row[data-branch-worktree-name="atlas-main"]')
+    .click();
+  await pop().waitFor({ state: "detached", timeout: 6000 });
+  await page.waitForFunction(
+    () => document.querySelector(".ws-switcher__name")?.textContent?.trim() === "atlas-main",
+    null,
+    { timeout: 8000 },
+  );
+  await openPopover();
+  await page.locator(".branch-pop__input").fill("hotfix");
+  await page.locator('.branch-row[data-branch-section="local"][data-branch-name="hotfix/titlebar"]').click();
+  await pop().waitFor({ state: "detached", timeout: 6000 });
+  await page.waitForFunction(
+    () => document.querySelector(".ws-branch-chip__name")?.textContent?.trim() === "hotfix/titlebar",
+    null,
+    { timeout: 8000 },
+  );
+  // One repository entry in storage now: the per-worktree keys are gone.
+  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem("lume.git.recentBranches.v2") ?? "{}"));
+  assert(Array.isArray(stored["/Users/demo/atlas"]), "repository key missing: " + JSON.stringify(stored));
+  assert(stored["/Users/demo/atlas"][0] === "hotfix/titlebar", "newest branch not first: " + JSON.stringify(stored));
+  assert(!("/Users/demo/atlas-main" in stored), "per-worktree key not migrated: " + JSON.stringify(stored));
+  assert(!("/Users/demo/atlas-experiment" in stored), "legacy key not migrated: " + JSON.stringify(stored));
+
+  // Back in the main worktree, the branch switched in atlas-main is offered as
+  // Recent even though atlas never checked it out itself.
+  await openPopover();
+  await page.locator('[data-branch-worktree-section] .branch-row[data-branch-worktree-name="atlas"]').click();
+  await pop().waitFor({ state: "detached", timeout: 6000 });
+  await page.waitForFunction(
+    () => document.querySelector(".ws-switcher__name")?.textContent?.trim() === "atlas",
+    null,
+    { timeout: 8000 },
+  );
+  await openPopover();
+  await page.locator("[data-branch-worktree-section]").waitFor({ state: "visible", timeout: 6000 });
+  await until(async () => {
+    const row = page.locator('.branch-row[data-branch-section="recent"][data-branch-name="hotfix/titlebar"]');
+    assert((await row.count()) === 1, "recent list from the linked worktree is not shared");
+    // It is checked out in atlas-main now, so the row opens that worktree.
+    assert((await row.getAttribute("data-branch-worktree-occupied")) === "atlas-main", "shared recent row should name atlas-main");
+  });
+  // The stored list was migrated and is keyed only by the repository path.
+  const after = await page.evaluate(() => JSON.parse(localStorage.getItem("lume.git.recentBranches.v2") ?? "{}"));
+  assert(Object.keys(after).length === 1 && Object.keys(after)[0] === "/Users/demo/atlas", "recent store keys: " + JSON.stringify(after));
+  await closePopover();
+});
+
+// ---------------------------------------------------------------------------
 // 4. Screenshots: ink/paper at 1440 and 980 (lazy + loaded remote)
 // ---------------------------------------------------------------------------
+
+await step("worktree section localizes and fits paper/zh at 980px", async () => {
+  await open("paper", "zh", "worktrees");
+  await openPopover();
+  await page.locator("[data-branch-worktree-section]").waitFor({ state: "visible", timeout: 6000 });
+  const title = ((await page.locator("[data-branch-worktree-section] .branch-pop__section-title span:first-child").textContent()) ?? "").trim();
+  assert(title === "工作树", "zh worktree title: " + title);
+  const occupied = page.locator('.branch-row[data-branch-section="local"][data-branch-name="main"]');
+  assert((await occupied.innerText()).includes("打开工作树 atlas-main"), "zh occupied branch action: " + (await occupied.innerText()));
+  const placeholder = await page.locator(".branch-pop__input").getAttribute("placeholder");
+  assert(placeholder === "搜索分支和工作树…", "zh search placeholder: " + placeholder);
+  await noOverflow("paper worktree popover at 1440px");
+  await shot("e2e-branch-worktrees-paper-1440");
+  await page.setViewportSize({ width: 980, height: 620 });
+  await until(() => noOverflow("paper worktree popover at 980px"));
+  await shot("e2e-branch-worktrees-paper-980");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await closePopover();
+});
 
 await step("ink screenshots at 1440 and 980 have no overflow", async () => {
   await open("ink", "en", "docs");

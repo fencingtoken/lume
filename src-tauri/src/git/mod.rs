@@ -20,6 +20,7 @@ mod status;
 mod sync;
 mod types;
 mod write;
+mod worktree_cache;
 
 /// Serializes the commands that change the repository (index, HEAD, refs or
 /// the working tree). The panel already runs one write at a time, but a second
@@ -44,7 +45,13 @@ where
 {
     crate::blocking::run(move || {
         let _guard = write_guard();
-        work()
+        let _walk = worktree_cache::write_guard();
+        let result = work();
+        // Git may have moved the index, HEAD, refs or the working tree before
+        // failing halfway; either way cached dirty flags are no longer known
+        // to be true, so the next listing re-verifies.
+        worktree_cache_invalidate_all();
+        result
     })
     .await
 }
@@ -53,6 +60,18 @@ where
 // #[tauri::command], because generate_handler! resolves both by the same path.
 /// Evicts cached working-tree blames; called by the file watcher per batch.
 pub(crate) use blame::invalidate_paths as blame_invalidate_paths;
+/// Evicts cached per-worktree dirty flags; called by the file watcher per
+/// batch with the raw (pre-fold) event paths.
+pub(crate) use worktree_cache::invalidate_paths as worktree_cache_invalidate_paths;
+/// Drops every cached dirty flag; used after a git write command.
+pub(crate) use worktree_cache::invalidate_all as worktree_cache_invalidate_all;
+pub(crate) use worktree_cache::write_guard as worktree_walk_write_guard;
+/// Keeps cached dirty flags for a set of worktree roots alive while a watcher
+/// runs; dropping it forgets them.
+pub(crate) use worktree_cache::WatchCoverage;
+/// Linked worktree roots next to an opened workspace that the watcher should
+/// cover so their dirty flags can be cached too.
+pub(crate) use worktree_cache::watch_roots as worktree_watch_roots;
 pub use blame::{
     __cmd__git_blame, __cmd__git_file_at, __cmd__git_line_before, __tauri_command_name_git_blame,
     __tauri_command_name_git_file_at, __tauri_command_name_git_line_before,
@@ -115,7 +134,14 @@ pub(crate) use history::{git_commit_detail_sync, git_log_sync};
 #[cfg(test)]
 pub(crate) use status::{git_info_sync, git_status_sync};
 #[cfg(test)]
+pub(crate) use branch::git_branches_sync;
+#[cfg(test)]
 pub(crate) use write::git_discard_sync;
+#[cfg(test)]
+pub(crate) use worktree_cache::{
+    is_covered as worktree_cache_is_covered, reset_scans as worktree_cache_reset_scans,
+    scans_for as worktree_cache_scans_for,
+};
 
 #[cfg(test)]
 pub(super) mod test_support {

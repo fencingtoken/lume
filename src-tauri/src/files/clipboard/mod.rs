@@ -304,6 +304,7 @@ pub(super) fn write_png(destination: &str, name: &str, png: &[u8]) -> Result<Fil
         let _ = fs::remove_file(&target);
         return Err(format!("无法写入图片（{e}）"));
     }
+    crate::git::worktree_cache_invalidate_paths([target.as_path()]);
     node_for(&target)
 }
 

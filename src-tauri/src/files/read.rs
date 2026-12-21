@@ -433,6 +433,105 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
+    /// A linked worktree's .git is a gitdir: file; its exclude rules live in
+    /// the shared common dir named by the per-worktree commondir file. The
+    /// tree, index and search must all see them, like git itself does.
+    #[test]
+    fn linked_worktree_reads_the_shared_info_exclude() {
+        let main = temp_dir("wt-exclude-main");
+        let repo = git2::Repository::init(&main).unwrap();
+        {
+            let mut config = repo.config().unwrap();
+            config.set_str("user.name", "Test Author").unwrap();
+            config.set_str("user.email", "test@example.com").unwrap();
+        }
+        fs::create_dir_all(main.join(".git/info")).unwrap();
+        fs::write(main.join(".git/info/exclude"), "scratch.md\n*.local\n").unwrap();
+        fs::write(main.join("a.txt"), "one\n").unwrap();
+        let sig = git2::Signature::now("Test Author", "test@example.com").unwrap();
+        let commit_id = {
+            let mut index = repo.index().unwrap();
+            index.add_path(Path::new("a.txt")).unwrap();
+            index.write().unwrap();
+            let tree_id = index.write_tree().unwrap();
+            let tree = repo.find_tree(tree_id).unwrap();
+            repo.commit(Some("HEAD"), &sig, &sig, "base", &tree, &[]).unwrap()
+        };
+        {
+            let commit = repo.find_commit(commit_id).unwrap();
+            repo.branch("wt-branch", &commit, false).unwrap();
+        }
+        let parent = temp_dir("wt-exclude-parent");
+        let linked = parent.join("linked");
+        {
+            let head = repo.find_reference("refs/heads/wt-branch").unwrap();
+            let mut options = git2::WorktreeAddOptions::new();
+            options.reference(Some(&head));
+            repo.worktree("linked", &linked, Some(&options)).unwrap();
+        }
+        crate::files::scope::register(&linked);
+        fs::write(linked.join("scratch.md"), "x").unwrap();
+        fs::write(linked.join("notes.local"), "x").unwrap();
+        fs::write(linked.join("main.go"), "x").unwrap();
+        fs::write(linked.join(".gitignore"), "ignored.log\n").unwrap();
+        fs::write(linked.join("ignored.log"), "x").unwrap();
+        fs::create_dir_all(linked.join("sub")).unwrap();
+        fs::write(linked.join("sub/scratch.md"), "x").unwrap();
+        fs::write(linked.join("sub/x.go"), "x").unwrap();
+
+        let top = names(&linked, "");
+        assert!(!top.contains(&"scratch.md".to_string()), "exclude hides scratch.md: {top:?}");
+        assert!(!top.contains(&"notes.local".to_string()), "exclude glob hides: {top:?}");
+        assert!(!top.contains(&"ignored.log".to_string()), "gitignore still applies: {top:?}");
+        assert!(top.contains(&"main.go".to_string()));
+        let sub = names(&linked, "sub");
+        assert_eq!(sub, vec!["x.go".to_string()], "exclude applies below the root: {sub:?}");
+        // The index and search walkers use the ignore crate; it resolves the
+        // gitfile/commondir chain too, so the exclude must hide there as well.
+        let indexed = fs_file_index_sync(path_str(&linked), Vec::new(), None).unwrap();
+        assert!(
+            !indexed.iter().any(|path| path == "scratch.md" || path.ends_with(".local")),
+            "index skips exclude matches: {indexed:?}"
+        );
+        assert!(indexed.iter().any(|path| path == "main.go"), "index keeps ordinary files: {indexed:?}");
+
+        // A workspace opened on a subfolder of the linked worktree gets the
+        // same exclude through the outer rules.
+        crate::files::scope::register(&linked.join("sub"));
+        let nested = fs_list_dir_sync(
+            path_str(&linked.join("sub")),
+            String::new(),
+            Vec::new(),
+            false,
+        )
+        .unwrap();
+        assert!(
+            !nested.iter().any(|node| node.name == "scratch.md"),
+            "outer exclude hides scratch.md: {:?}",
+            nested.iter().map(|node| node.name.clone()).collect::<Vec<_>>()
+        );
+
+        // The main worktree keeps reading its own exclude file.
+        let main_top = names(&main, "");
+        assert!(main_top.contains(&"a.txt".to_string()));
+        fs::write(main.join("scratch.md"), "x").unwrap();
+        assert!(!names(&main, "").contains(&"scratch.md".to_string()));
+
+        // An edit through the commondir path applies on the next listing after
+        // the invalidation the watcher performs for that file.
+        fs::write(main.join(".git/info/exclude"), "scratch.md\n*.local\nnotes-only.txt\n").unwrap();
+        let real = ignore_rules::exclude_path(&linked).expect("linked exclude path");
+        assert!(real.ends_with("info/exclude"), "real exclude path: {}", real.display());
+        ignore_rules::invalidate(&real);
+        fs::write(linked.join("notes-only.txt"), "x").unwrap();
+        let top = names(&linked, "");
+        assert!(!top.contains(&"notes-only.txt".to_string()), "edited exclude applies: {top:?}");
+        assert!(ignore_rules::exclude_path(&main).is_some());
+
+        let _ = fs::remove_dir_all(&parent);
+        let _ = fs::remove_dir_all(&main);
+    }
+
     #[test]
     fn edited_rules_apply_to_the_next_listing() {
         let root = temp_dir("git-rules-edit");

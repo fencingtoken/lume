@@ -280,6 +280,52 @@
   text-overflow: ellipsis;
 }
 
+/* Worktree rows: folder icon instead of the branch icon, no compare button.
+   The path shares the meta line and ellipsizes; the row keeps the branch
+   row's density so the popover does not jump when the section appears. */
+.branch-row--worktree .branch-row__icon {
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--text-2);
+}
+
+.branch-row--worktree .branch-row__meta {
+  min-width: 0;
+}
+
+/* Uncommitted work in a worktree: the same small dot the workspace switcher
+   uses for a dirty folder workspace, so "dirty" means one thing in both
+   lists. It sits on the name line before the Current pill; the title explains
+   it, and the row itself keeps the path as its click target tooltip. */
+.branch-row__dirty {
+  width: 5px;
+  height: 5px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--git-modified-mark);
+}
+
+.branch-row__path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+}
+
+/* A local branch already checked out in another worktree: the row opens that
+   worktree instead of attempting a checkout git would refuse. Its meta line
+   reads "Open worktree <name>" and the chevron replaces the compare action. */
+.branch-row.is-worktree-occupied .branch-row__icon {
+  background: var(--float-hover);
+  color: var(--text-2);
+}
+
+.branch-row.is-worktree-occupied.is-active .branch-row__icon {
+  background: var(--float-active);
+}
+
 .branch-row__time {
   flex: 0 0 auto;
 }
