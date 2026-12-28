@@ -38,7 +38,11 @@ await step("markdown renders title, table, katex", async () => {
 await shot(page, { path: ".screenshots/e2e-docs.png" });
 
 await step("mermaid diagram becomes visible", async () => {
-  const svg = page.locator(".md-mermaid svg").first();
+  // Diagrams below the fold load Mermaid lazily once they scroll near the
+  // viewport, so bring the first one into view before waiting for its SVG.
+  const diagram = page.locator(".md-mermaid").first();
+  await diagram.scrollIntoViewIfNeeded();
+  const svg = diagram.locator("svg").first();
   await svg.waitFor({ timeout: 12000 });
   const box = await svg.boundingBox();
   if (!box || box.width < 100 || box.height < 60) throw new Error("diagram too small: " + JSON.stringify(box));

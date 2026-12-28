@@ -28,6 +28,12 @@ let instance: MermaidModule | null = null;
 let counter = 0;
 
 const containers = new Set<HTMLElement>();
+/** Containers that already started (or finished) a render pass. */
+const started = new WeakSet<HTMLElement>();
+/** Pending visibility watches, one per attached container. */
+const visibilityWatches = new WeakMap<HTMLElement, { stop: () => void }>();
+/** Prefetch diagrams shortly before they scroll into view once layout settled. */
+const NEAR_VIEWPORT_MARGIN = "400px 0px";
 let observer: MutationObserver | null = null;
 let rerenderTimer: number | null = null;
 // Keyed by theme + source, so a theme switch renders afresh while edit/preview
@@ -180,6 +186,8 @@ function errorElement(source: string, error: unknown): HTMLElement {
 async function renderContainer(container: HTMLElement): Promise<void> {
   const nodes = Array.from(container.querySelectorAll<HTMLElement>("[data-mermaid]"));
   if (nodes.length === 0) return;
+  stopWatching(container);
+  started.add(container);
   // Taken before the (first, slow) library load so a detach during the load
   // also cancels this pass.
   const version = bumpVersion(container);
@@ -267,13 +275,18 @@ function rerenderAll(): void {
   for (const container of Array.from(containers)) {
     if (!container.isConnected) {
       containers.delete(container);
+      stopWatching(container);
+      started.delete(container);
       continue;
     }
     // Force a fresh render pass after a theme change.
     for (const node of Array.from(container.querySelectorAll<HTMLElement>("[data-mermaid]"))) {
       delete node.dataset.renderedSource;
     }
-    void renderContainer(container);
+    // Offscreen diagrams have not pulled Mermaid in yet: leave them for their
+    // visibility observer so a theme change never loads the library early.
+    if (started.has(container)) void renderContainer(container);
+    else watchVisibility(container);
   }
 }
 
@@ -292,13 +305,115 @@ function ensureObserver(): void {
   });
 }
 
-/** Starts rendering every `[data-mermaid]` block inside `container`. */
+function stopWatching(container: HTMLElement): void {
+  const watch = visibilityWatches.get(container);
+  if (!watch) return;
+  visibilityWatches.delete(container);
+  watch.stop();
+}
+
+/**
+ * The nearest scrollable ancestor, if any. Observing against it lets the
+ * rootMargin prefetch below the fold; with the viewport as root an ancestor
+ * overflow clip hides an offscreen diagram until it is already on screen.
+ */
+function scrollParentFor(element: HTMLElement): Element | null {
+  let parent = element.parentElement;
+  while (parent && parent !== document.body && parent !== document.documentElement) {
+    const overflowY = getComputedStyle(parent).overflowY;
+    if (overflowY === "auto" || overflowY === "scroll" || overflowY === "overlay") return parent;
+    parent = parent.parentElement;
+  }
+  return null;
+}
+
+/**
+ * Defers the first Mermaid import until a diagram is near the viewport. A
+ * restored long document usually has diagrams below the fold; loading
+ * Mermaid + elk (~645 KB, ~75 ms of parse/eval) for them competed with the
+ * document that is actually visible. Once one diagram is near, the container
+ * renders as before (including theme changes).
+ */
+function watchVisibility(container: HTMLElement): void {
+  if (started.has(container) || visibilityWatches.has(container)) return;
+  const nodes = Array.from(container.querySelectorAll<HTMLElement>("[data-mermaid]"));
+  if (nodes.length === 0) return;
+  if (typeof IntersectionObserver === "undefined") {
+    void renderContainer(container);
+    return;
+  }
+  const root = scrollParentFor(nodes[0]);
+  let current: IntersectionObserver | null = null;
+  let settleTimer: number | null = null;
+  const stop = () => {
+    current?.disconnect();
+    current = null;
+    if (settleTimer !== null) {
+      window.clearTimeout(settleTimer);
+      settleTimer = null;
+    }
+  };
+  const watch = (rootMargin: string) => {
+    current?.disconnect();
+    current = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return;
+        stopWatching(container);
+        if (containers.has(container)) void renderContainer(container);
+      },
+      { root, rootMargin },
+    );
+    for (const node of nodes) current.observe(node);
+  };
+  visibilityWatches.set(container, { stop });
+  // Watch with no margin first so an on-screen diagram starts immediately.
+  // Offscreen diagrams only get the prefetch margin once the layout above
+  // them has settled: an unloaded image above can make a far-below diagram
+  // look close enough to the viewport to pull Mermaid in during startup.
+  watch("0px");
+  const first = nodes[0];
+  const images = Array.from(container.querySelectorAll("img")).filter(
+    (img) =>
+      !img.complete &&
+      (img.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+  );
+  const imagesReady = Promise.all(
+    images.map(
+      (img) =>
+        new Promise<void>((resolve) => {
+          const done = () => resolve();
+          img.addEventListener("load", done, { once: true });
+          img.addEventListener("error", done, { once: true });
+        }),
+    ),
+  );
+  const fontsReady = document.fonts?.ready ?? Promise.resolve();
+  const timeout = new Promise<void>((resolve) => {
+    settleTimer = window.setTimeout(() => {
+      settleTimer = null;
+      resolve();
+    }, 1200);
+  });
+  void Promise.race([Promise.all([imagesReady, fontsReady]).then(() => undefined), timeout]).then(() => {
+    if (settleTimer !== null) {
+      window.clearTimeout(settleTimer);
+      settleTimer = null;
+    }
+    if (visibilityWatches.get(container)?.stop === stop && !started.has(container)) {
+      watch(NEAR_VIEWPORT_MARGIN);
+    }
+  });
+}
+
+/** Starts rendering every `[data-mermaid]` block inside `container` once near the viewport. */
 export function attachMermaid(container: HTMLElement): () => void {
   containers.add(container);
   ensureObserver();
-  void renderContainer(container);
+  watchVisibility(container);
   return () => {
     containers.delete(container);
+    stopWatching(container);
+    started.delete(container);
     // Stop the pass: it would otherwise keep rendering every remaining diagram
     // of a document that is gone (or about to be replaced).
     bumpVersion(container);

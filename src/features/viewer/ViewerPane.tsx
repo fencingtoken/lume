@@ -6,7 +6,14 @@ import { viewerKindForPath } from "@/lib/language";
 import { Button } from "@/ui/Button";
 import { EmptyState } from "@/ui/EmptyState";
 import { CodeViewer } from "./code/CodeViewer";
-import { createModuleLoader, whenIdle, type ModuleLoader } from "./shared/lazyModule";
+import { createModuleLoader, type ModuleLoader } from "./shared/lazyModule";
+import { runIdleBatches, type IdleBatchRunner } from "./shared/idleQueue";
+import {
+  planViewerPreload,
+  preloadActivityKey,
+  type ViewerKey,
+} from "./shared/viewerPreloadPlan";
+import { useAppStore } from "@/store/appStore";
 import { LineIcon } from "@/ui/icon";
 
 type Viewer = ComponentType<ViewerProps>;
@@ -37,9 +44,9 @@ const VIEWERS = {
   commit: viewer(() => import("@/features/git/CommitView").then((m) => m.CommitView)),
   range: viewer(() => import("@/features/git/CompareView").then((m) => m.CompareView)),
   gitStory: viewer(() => import("@/features/git/WorktreeStoryViewer").then((m) => m.WorktreeStoryViewer)),
-} satisfies Record<string, ModuleLoader<Viewer>>;
+} satisfies Record<ViewerKey, ModuleLoader<Viewer>>;
 
-type SplitViewer = keyof typeof VIEWERS;
+type SplitViewer = ViewerKey;
 
 /** The split-out viewer for a tab, or null for the eager code viewer. */
 function splitViewerFor(tab: Tab): SplitViewer | null {
@@ -56,32 +63,75 @@ function splitViewerFor(tab: Tab): SplitViewer | null {
   return kind;
 }
 
-let preloadScheduled = false;
+let preloadStarted = false;
 
 /**
- * Settle window after the first viewer's chunk is in. Warming every other
- * chunk right away competed with the restored tab's own chunk, file read and
- * first layout (a dozen script and stylesheet loads, each stylesheet a full
- * style recalc). The window covers that first render and stays short, so the
- * warm-up still lands inside the launch burst rather than after it.
+ * Startup settling window after the first viewer chunk is in. Warming waits
+ * this long before asking for idle time so the restored tab's own chunk,
+ * images, fonts and first layout finish first.
  */
-const PRELOAD_SETTLE_MS = 250;
+const PRELOAD_START_DELAY_MS = 1500;
+/** Gap between viewer chunks so each lands in its own idle slice. */
+const PRELOAD_BATCH_GAP_MS = 100;
+/** requestIdleCallback timeout: keep moving even when the page is never idle. */
+const PRELOAD_IDLE_TIMEOUT_MS = 2000;
+/** After the user opens/closes a tab or switches workspace, settle again. */
+const PRELOAD_PAUSE_MS = 800;
+
+function canPreload(): boolean {
+  if (document.visibilityState === "hidden") return false;
+  const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+  return connection?.saveData !== true;
+}
 
 /**
- * Warms the split-out chunks once the app is idle, so the first Markdown file,
- * PDF or diff of a session opens without an empty frame. Waits for the
- * mounting viewer's own chunk first. Failures are ignored here: a mounting
- * viewer requests its chunk again.
+ * Warms the split-out viewers in small idle slices once startup has settled.
+ *
+ * - Restored/open tabs' viewers warm first, then lighter wrappers. Markdown
+ *   and Notebook (they share markdown-it, KaTeX, highlight.js and DOMPurify)
+ *   are only warmed when a tab already needs them; heavy PDF/Office/archive
+ *   libraries stay lazy inside their viewer and only the small wrapper chunks
+ *   warm.
+ * - One chunk per idle slice spreads requests and module evaluation instead of
+ *   bursting them together.
+ * - Tab opens/closes, workspace switches and session restore pause the queue
+ *   and it resumes after the user settles; hidden windows and data-saver
+ *   connections skip it.
+ * - Failures are ignored: a mounting viewer requests its chunk on demand, so
+ *   LazyViewer still renders or offers its retry state.
  */
 function schedulePreload(first: ModuleLoader<Viewer> | null): void {
-  if (preloadScheduled) return;
-  preloadScheduled = true;
-  const warm = () =>
-    whenIdle(() => {
-      for (const loader of Object.values(VIEWERS)) void loader.load().catch(() => undefined);
-    }, 4000);
+  if (preloadStarted) return;
+  preloadStarted = true;
   const settled = first ? first.load().catch(() => undefined) : Promise.resolve();
-  void settled.then(() => window.setTimeout(warm, PRELOAD_SETTLE_MS));
+  void settled.then(() => {
+    const restored = new Set<ViewerKey>();
+    for (const tab of useAppStore.getState().tabs) {
+      const split = splitViewerFor(tab);
+      if (split) restored.add(split);
+    }
+    const tasks = planViewerPreload(restored)
+      .filter((key) => VIEWERS[key].peek() === null)
+      .map((key) => () => {
+        void VIEWERS[key].load().catch(() => undefined);
+      });
+    let runner: IdleBatchRunner | null = null;
+    let activityKey = preloadActivityKey(useAppStore.getState());
+    const unsubscribe = useAppStore.subscribe((state) => {
+      const next = preloadActivityKey(state);
+      if (next === activityKey) return;
+      activityKey = next;
+      runner?.pause(PRELOAD_PAUSE_MS);
+    });
+    runner = runIdleBatches(tasks, {
+      delayMs: PRELOAD_START_DELAY_MS,
+      gapMs: PRELOAD_BATCH_GAP_MS,
+      idleTimeoutMs: PRELOAD_IDLE_TIMEOUT_MS,
+      pausedRetryMs: 500,
+      canRun: canPreload,
+      onDone: unsubscribe,
+    });
+  });
 }
 
 /**
@@ -162,7 +212,7 @@ interface ViewerPaneProps {
 
 export function ViewerPane({ tab, workspace, active = true }: ViewerPaneProps) {
   const split = splitViewerFor(tab);
-  // Only the first pane's viewer matters: preloadScheduled makes later calls no-ops.
+  // Only the first pane's viewer matters: preloadStarted makes later calls no-ops.
   useEffect(() => schedulePreload(split ? VIEWERS[split] : null), []);
   if (!split) return <CodeViewer tab={tab} workspace={workspace} active={active} />;
   // Keyed by viewer: a rename that changes the file kind must remount.
