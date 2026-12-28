@@ -1,55 +1,33 @@
 // Payloads of the native code navigation commands (py_*, go_*, ts_*, java_*).
 // Re-exported by src/types.ts; import from "@/types".
 
-/** A Python import resolved by the native module lookup. */
-export interface PyImportResolution {
-  path: string | null;
-  dir: string | null;
-  external: boolean;
-  module: string;
-}
-
-/** One Python declaration found in a module/package. */
-export interface PySymbolHit {
+/** A Python declaration returned by the native resolver (py_definition, py_hover). */
+export interface PyLocation {
   path: string;
+  /** 1-based. */
   line: number;
+  /** 1-based. */
   column: number;
-  preview: string;
-  /** function | class | method | variable | attribute | property */
+  external: boolean;
   kind: string;
-  /** Enclosing class for methods, properties and attributes (incl. self.x assignments). */
-  owner?: string | null;
-  /** One-line declaration, e.g. "def load(self, path: str, *, strict: bool = False) -> Config". */
+  name: string;
   signature?: string | null;
-  /**
-   * Type text: the annotation of a variable/attribute/parameterless property,
-   * a function's return annotation, or the class of an obvious constructor call
-   * (x = Client(...) -> "Client").
-   */
-  typeExpr?: string | null;
-  /** Docstring, cleaned like inspect.cleandoc. */
   doc?: string | null;
-  /** Decorator names as written without "@" and arguments, e.g. ["property"], ["dataclass"]. */
-  decorators?: string[];
-  /** Class bases as written, e.g. ["BaseModel"], ["abc.ABC"]. */
-  bases?: string[];
+  detail: string;
 }
 
-/** Extra filters for py_find_symbols. */
-export interface PyFindSymbolsOptions {
-  /**
-   * Only members (methods, properties, class attributes, self.x attributes) of
-   * this class, following its bases (same module or imported) up to depth 3.
-   */
-  owner?: string;
+export interface PyDefinition {
+  locations: PyLocation[];
+  approximate: boolean;
 }
 
-/** What a top-level name means inside one Python file on disk. */
-export interface PyNameResolution {
-  /** The name is bound to a module (import x / import x as y / from pkg import submodule). */
-  module: PyImportResolution | null;
-  /** The name is bound to declarations: defined in the file or imported (following re-exports). */
-  symbols: PySymbolHit[];
+export interface PyHover {
+  name: string;
+  kind: string;
+  signature: string;
+  doc?: string | null;
+  location: PyLocation | null;
+  approximate: boolean;
 }
 
 /** Zero-based position in a file, as the native Go xref commands report it. */

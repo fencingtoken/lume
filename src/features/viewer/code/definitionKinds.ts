@@ -51,7 +51,7 @@ const KIND_ALIASES: Record<string, CodeSymbolKind> = {
   local: "variable",
   const: "constant",
   property: "field",
-  // Python class and instance attributes (py_find_symbols kind "attribute").
+  // Python class and instance attributes (native scanner kind "attribute").
   attribute: "field",
   package: "module",
   import: "module",

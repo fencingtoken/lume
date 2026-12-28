@@ -24,7 +24,7 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 /// Virtualenv folders at the workspace root whose site-packages are searched.
 const VENV_DIRS: [&str; 3] = [".venv", "venv", "env"];
 
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct PyImportResolution {
     pub path: Option<String>,
@@ -33,7 +33,7 @@ pub struct PyImportResolution {
     pub module: String,
 }
 
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct PySymbolHit {
     pub path: String,
@@ -50,7 +50,7 @@ pub struct PySymbolHit {
     pub bases: Vec<String>,
 }
 
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct PyNameResolution {
     pub module: Option<PyImportResolution>,
@@ -81,23 +81,35 @@ fn valid_module(module: &str) -> bool {
 /// with __init__.py) wins over a module file of the same name.
 fn resolve_from_base(base: &Path, module: &str) -> Option<PathBuf> {
     if module.is_empty() {
-        return base
-            .join("__init__.py")
-            .is_file()
-            .then(|| base.to_path_buf());
+        return package_init(base).is_some().then(|| base.to_path_buf());
     }
     let package: PathBuf = base.join(module.split('.').collect::<PathBuf>());
-    if package.join("__init__.py").is_file() {
+    if package_init(&package).is_some() {
         return Some(package);
     }
     let file = package.with_extension("py");
-    file.is_file().then_some(file)
+    if file.is_file() {
+        return Some(file);
+    }
+    // A stub-only module (compiled extensions, typed packages) still names
+    // the definition the reader jumped to.
+    let stub = package.with_extension("pyi");
+    stub.is_file().then_some(stub)
 }
 
 fn resolution(resolved: &Path, external: bool, module: &str) -> PyImportResolution {
     let text = || Some(resolved.to_string_lossy().into_owned());
+    // A package whose only entry point is __init__.pyi reports that file as
+    // path (for display) while dir stays the lookup root.
+    let stub_init = package_init(resolved)
+        .filter(|init| init.extension().is_some_and(|e| e == "pyi"))
+        .map(|init| init.to_string_lossy().into_owned());
     PyImportResolution {
-        path: if resolved.is_file() { text() } else { None },
+        path: if resolved.is_file() {
+            text()
+        } else {
+            stub_init
+        },
         dir: if resolved.is_dir() { text() } else { None },
         external,
         module: module.to_string(),
@@ -240,20 +252,7 @@ fn probe_sys_path(python: &Path, timeout: Duration) -> Option<Vec<PathBuf>> {
     Some(entries.into_iter().map(PathBuf::from).collect())
 }
 
-#[tauri::command]
-pub async fn py_resolve_import(
-    workspace_path: String,
-    file_path: String,
-    module: String,
-    level: u32,
-) -> Result<PyImportResolution, String> {
-    crate::blocking::run(move || {
-        resolve_py_import_sync(&workspace_path, &file_path, &module, level)
-    })
-    .await
-}
-
-fn resolve_py_import_sync(
+pub(super) fn resolve_py_import_sync(
     workspace_path: &str,
     file_path: &str,
     module: &str,
@@ -304,20 +303,11 @@ fn resolve_py_import_sync(
     })
 }
 
-#[tauri::command]
-pub async fn py_find_symbols(
-    path: String,
-    name: String,
-    owner: Option<String>,
-) -> Result<Vec<PySymbolHit>, String> {
-    crate::blocking::run(move || find_py_symbols_sync(&path, &name, owner.as_deref())).await
-}
-
 /// Top-level declarations named name in the module at path (a .py file or a
 /// package folder, whose __init__.py comes first), following re-exports to
 /// the real definition. With an owner: members of that class, following its
 /// bases nearest first.
-fn find_py_symbols_sync(
+pub(super) fn find_py_symbols_sync(
     path: &str,
     name: &str,
     owner: Option<&str>,
@@ -336,13 +326,15 @@ fn find_py_symbols_sync(
         if !is_python_source(&root) {
             return Ok(Vec::new());
         }
-        root.clone()
+        Some(root.clone())
     } else {
-        root.join("__init__.py")
+        package_init(&root)
     };
     let mut resolver = Resolver::new(None);
     let wanted = owner.unwrap_or(name);
-    let mut found = resolver.top_level(&module_file, wanted, 0);
+    let mut found = module_file
+        .map(|file| resolver.top_level(&file, wanted, 0))
+        .unwrap_or_default();
     if found.is_empty() && root.is_dir() {
         // Namespace packages and plain folders: the other modules' own
         // top-level declarations, as before re-exports were followed.
@@ -379,7 +371,13 @@ fn sibling_modules(dir: &Path) -> Vec<PathBuf> {
             entries
                 .filter_map(Result::ok)
                 .map(|entry| entry.path())
-                .filter(|path| is_python_source(path) && !path.ends_with("__init__.py"))
+                .filter(|path| {
+                    is_python_source(path)
+                        && !matches!(
+                            path.file_name().and_then(|n| n.to_str()),
+                            Some("__init__.py" | "__init__.pyi")
+                        )
+                })
                 .collect()
         })
         .unwrap_or_default();
@@ -451,7 +449,7 @@ impl Resolver {
         }
         let mut roots = Vec::new();
         let mut dir = from_file.parent();
-        while let Some(current) = dir.filter(|current| current.join("__init__.py").is_file()) {
+        while let Some(current) = dir.filter(|current| is_package_dir(current)) {
             dir = current.parent();
         }
         roots.extend(dir.map(Path::to_path_buf));
@@ -659,13 +657,12 @@ fn module_binding(scan: &PyFileScan, name: &str) -> Option<(String, u32)> {
 }
 
 /// Source file of a resolved module: the .py file, or a package's
-/// __init__.py.
+/// __init__.py / __init__.pyi.
 fn module_source(resolved: &Path) -> Option<PathBuf> {
     if resolved.is_file() {
         return Some(resolved.to_path_buf());
     }
-    let init = resolved.join("__init__.py");
-    init.is_file().then_some(init)
+    package_init(resolved)
 }
 
 struct CachedScan {
@@ -715,19 +712,10 @@ fn cached_scan(path: &Path) -> Option<Arc<PyFileScan>> {
     Some(scan)
 }
 
-#[tauri::command]
-pub async fn py_resolve_name(
-    workspace_path: String,
-    file_path: String,
-    name: String,
-) -> Result<PyNameResolution, String> {
-    crate::blocking::run(move || Ok(resolve_py_name_sync(&workspace_path, &file_path, &name))).await
-}
-
 /// What a top-level name means inside file_path as saved on disk: its own
 /// definition, the module an import binds it to, or the definition an
 /// imported name comes from. Unknown names resolve to nothing.
-fn resolve_py_name_sync(workspace_path: &str, file_path: &str, name: &str) -> PyNameResolution {
+pub(super) fn resolve_py_name_sync(workspace_path: &str, file_path: &str, name: &str) -> PyNameResolution {
     let mut result = PyNameResolution {
         module: None,
         symbols: Vec::new(),
@@ -789,7 +777,22 @@ fn resolve_py_name_sync(workspace_path: &str, file_path: &str, name: &str) -> Py
 }
 
 fn is_python_source(path: &Path) -> bool {
-    path.extension().and_then(|ext| ext.to_str()) == Some("py")
+    matches!(path.extension().and_then(|ext| ext.to_str()), Some("py" | "pyi"))
+}
+
+/// A package's __init__ file: source first, then a stub when the package is
+/// shipped as interfaces only.
+fn package_init(dir: &Path) -> Option<PathBuf> {
+    let source = dir.join("__init__.py");
+    if source.is_file() {
+        return Some(source);
+    }
+    let stub = dir.join("__init__.pyi");
+    stub.is_file().then_some(stub)
+}
+
+fn is_package_dir(dir: &Path) -> bool {
+    package_init(dir).is_some()
 }
 
 /// Sources in a legacy encoding are decoded lossily so their (ASCII)
@@ -929,6 +932,65 @@ mod tests {
             result.dir.as_deref().map(Path::new),
             Some(site.join("requests").as_path())
         );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn resolves_and_finds_python_stub_modules() {
+        let root = temp_dir("stubs");
+        fs::create_dir_all(root.join("pkg")).unwrap();
+        fs::write(
+            root.join("pkg/__init__.pyi"),
+            "class StubThing:\n    pass\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("pkg/stub_only.pyi"),
+            "def stub_fn(value: int) -> str: ...\n",
+        )
+        .unwrap();
+        fs::write(root.join("pkg/helper.py"), "def helper():\n    pass\n").unwrap();
+        fs::write(root.join("pkg/helper.pyi"), "def helper() -> None: ...\n").unwrap();
+        fs::write(root.join("main.py"), "import pkg.stub_only\n").unwrap();
+        let workspace = root.to_string_lossy().into_owned();
+        let main = root.join("main.py").to_string_lossy().into_owned();
+
+        let stub = resolve_py_import_sync(&workspace, &main, "pkg.stub_only", 0).unwrap();
+        assert_eq!(
+            stub.path.as_deref().map(Path::new),
+            Some(root.join("pkg/stub_only.pyi").as_path())
+        );
+        // A source file still wins over a sibling stub for navigation.
+        let helper = resolve_py_import_sync(&workspace, &main, "pkg.helper", 0).unwrap();
+        assert_eq!(
+            helper.path.as_deref().map(Path::new),
+            Some(root.join("pkg/helper.py").as_path())
+        );
+        // A package shipped only as __init__.pyi resolves as a package and
+        // reports its stub entry file for display.
+        let package = resolve_py_import_sync(&workspace, &main, "pkg", 0).unwrap();
+        assert_eq!(
+            package.dir.as_deref().map(Path::new),
+            Some(root.join("pkg").as_path())
+        );
+        assert_eq!(
+            package.path.as_deref().map(Path::new),
+            Some(root.join("pkg/__init__.pyi").as_path())
+        );
+        let thing =
+            find_py_symbols_sync(&root.join("pkg").to_string_lossy(), "StubThing", None)
+                .unwrap();
+        assert_eq!(thing.len(), 1);
+        assert_eq!(thing[0].kind, "class");
+        assert!(thing[0].path.ends_with("__init__.pyi"));
+        let fn_hits = find_py_symbols_sync(
+            &root.join("pkg/stub_only.pyi").to_string_lossy(),
+            "stub_fn",
+            None,
+        )
+        .unwrap();
+        assert_eq!(fn_hits.len(), 1);
+        assert!(fn_hits[0].signature.as_deref().is_some_and(|s| s.contains("stub_fn")));
         let _ = fs::remove_dir_all(&root);
     }
 

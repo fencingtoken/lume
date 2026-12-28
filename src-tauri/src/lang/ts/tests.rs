@@ -467,4 +467,56 @@ mod nav_tests {
             ["types/more.d.ts:1"]
         );
     }
+
+    #[test]
+    fn pick_and_omit_filter_members() {
+        let root = temp("mapped");
+        put(
+            &root,
+            "shapes.ts",
+            "export interface User { id: string;\n name: string;\n age: number }\nexport type Summary = Pick<User, 'id' | 'name'>;\nexport type WithoutAge = Omit<User, 'age'>;\nexport interface Picked extends Pick<User, \"id\" | \"age\"> { extra: boolean }\n",
+        );
+        put(
+            &root,
+            "use.ts",
+            "import { Summary, WithoutAge, Picked } from './shapes';\nlet s: Summary;\ns.id; s.name; s.age;\nlet o: WithoutAge;\no.id; o.age;\nfunction f(p: Pick<Summary, 'name'>) {\n  p.name;\n  p.id;\n}\nlet i: Picked;\ni.id; i.extra; i.name; // end\n",
+        );
+        assert_eq!(def(&root, "use.ts", "id; s.name", 0)[..], ["shapes.ts:1"]);
+        assert_eq!(def(&root, "use.ts", "name; s.age", 0)[..], ["shapes.ts:2"]);
+        assert!(def(&root, "use.ts", "age;\nlet o", 0).is_empty());
+        assert_eq!(def(&root, "use.ts", "id; o.age", 0)[..], ["shapes.ts:1"]);
+        assert!(def(&root, "use.ts", "age;\nfunction", 0).is_empty());
+        assert_eq!(def(&root, "use.ts", "name;\n  p.id", 0)[..], ["shapes.ts:2"]);
+        assert!(def(&root, "use.ts", "id;\n}", 0).is_empty());
+        assert_eq!(def(&root, "use.ts", "id; i.extra", 0)[..], ["shapes.ts:1"]);
+        assert_eq!(def(&root, "use.ts", "extra; i.name", 0)[..], ["shapes.ts:6"]);
+        assert!(def(&root, "use.ts", "name; // end", 0).is_empty());
+    }
+
+    #[test]
+    fn umd_export_as_namespace_types_and_values() {
+        let root = temp("umd");
+        put(
+            &root,
+            "node_modules/@types/react/index.d.ts",
+            "export = React;\nexport as namespace React;\ndeclare namespace React {\n  interface SyntheticEvent<T = Element> { preventDefault(): void }\n  interface KeyboardEvent<T = Element> extends SyntheticEvent<T> { key: string }\n  interface RefObject<T> { current: T | null }\n  const StrictMode: unique symbol;\n}\n",
+        );
+        put(
+            &root,
+            "use.ts",
+            "let e: React.KeyboardEvent<HTMLElement>;\ne.preventDefault();\nlet r: React.RefObject<number>;\nr.current;\nconst s = React.StrictMode;\n",
+        );
+        assert_eq!(
+            def(&root, "use.ts", "preventDefault();", 0)[..],
+            ["node_modules/@types/react/index.d.ts:4"]
+        );
+        assert_eq!(
+            def(&root, "use.ts", "current;", 0)[..],
+            ["node_modules/@types/react/index.d.ts:6"]
+        );
+        assert_eq!(
+            def(&root, "use.ts", "StrictMode;", 0)[..],
+            ["node_modules/@types/react/index.d.ts:7"]
+        );
+    }
 }

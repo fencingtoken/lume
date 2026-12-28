@@ -33,10 +33,8 @@ import type {
   OsClipboardFile,
   OsClipboardPeek,
   OpenRequest,
-  PyFindSymbolsOptions,
-  PyImportResolution,
-  PyNameResolution,
-  PySymbolHit,
+  PyDefinition,
+  PyHover,
   PersistedState,
   SearchOptions,
   SearchResult,
@@ -474,21 +472,12 @@ export const api = {
     invoke<GoReference[]>("go_references", { workspacePath: workspace, filePath: path, text, offset }),
   /** Drop the cached Go checker of a closed workspace. */
   goXrefClose: (workspace: string) => invoke<void>("go_xref_close", { workspacePath: workspace }),
-  pyResolveImport: (workspacePath: string, filePath: string, module: string, level: number) =>
-    invoke<PyImportResolution>("py_resolve_import", {
-      workspacePath,
-      filePath,
-      module,
-      level,
-    }),
-  pyFindSymbols: (path: string, name: string, options: PyFindSymbolsOptions = {}) =>
-    invoke<PySymbolHit[]>("py_find_symbols", { path, name, owner: options.owner ?? null }),
-  /**
-   * Resolve a top-level name as seen from one Python file on disk: its own
-   * definition, or what an import binds it to (following package re-exports).
-   */
-  pyResolveName: (workspacePath: string, filePath: string, name: string) =>
-    invoke<PyNameResolution>("py_resolve_name", { workspacePath, filePath, name }),
+  /** Definition of the Python identifier at a UTF-16 offset; text overlays unsaved edits. */
+  pyDefinition: (workspacePath: string, path: string, text: string | null, offset: number) =>
+    invoke<PyDefinition>("py_definition", { workspacePath, path, text, offset }),
+  /** Signature and docstring of the Python identifier at a UTF-16 offset. */
+  pyHover: (workspacePath: string, path: string, text: string | null, offset: number) =>
+    invoke<PyHover | null>("py_hover", { workspacePath, path, text, offset }),
   /** Definition of the TS/JS identifier at a UTF-16 offset; text overlays unsaved edits. */
   tsDefinition: (workspacePath: string, path: string, text: string | null, offset: number) =>
     invoke<TsDefinition>("ts_definition", { workspacePath, path, text, offset }),

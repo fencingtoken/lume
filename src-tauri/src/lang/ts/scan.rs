@@ -231,6 +231,8 @@ pub struct FileModel {
     pub is_module: bool,
     /// Targets of /// <reference path|types|lib="..." /> directives.
     pub references: Vec<(String, String)>,
+    /// `export as namespace X` names: the module doubles as a UMD global.
+    pub umd_namespaces: Vec<String>,
 }
 
 /// Words that never name a binding (contextual keywords such as type,
@@ -364,6 +366,7 @@ struct S<'a> {
     tok_decl: HashMap<u32, u32>,
     dts: bool,
     js: bool,
+    umd: Vec<String>,
 }
 
 pub fn scan(text: String, jsx: bool, dts: bool, js: bool) -> FileModel {
@@ -385,6 +388,7 @@ pub fn scan(text: String, jsx: bool, dts: bool, js: bool) -> FileModel {
         tok_decl: HashMap::new(),
         dts,
         js,
+        umd: Vec::new(),
     };
     s.scopes.push(Scope {
         start: 0,
@@ -463,7 +467,8 @@ pub fn scan(text: String, jsx: bool, dts: bool, js: bool) -> FileModel {
             }
         }
     }
-    let (decls, scopes, exports, tok_decl) = (s.decls, s.scopes, s.exports, s.tok_decl);
+    let (decls, scopes, exports, tok_decl, umd_namespaces) =
+        (s.decls, s.scopes, s.exports, s.tok_decl, s.umd);
     let mut line_starts = vec![0u32];
     for (i, b) in text.bytes().enumerate() {
         if b == b'\n' {
@@ -486,6 +491,7 @@ pub fn scan(text: String, jsx: bool, dts: bool, js: bool) -> FileModel {
         tok_decl,
         is_module,
         references,
+        umd_namespaces,
     }
 }
 
@@ -2282,6 +2288,9 @@ impl<'a> S<'a> {
             return self.export_equals(i, j + 1, end, scope, fscope, container);
         }
         if self.is(j, "as") && self.is(j + 1, "namespace") {
+            if self.ident(j + 2) {
+                self.umd.push(self.tx(j + 2).to_string());
+            }
             return j + 3;
         }
         if self.is(j, "type") && (self.is(j + 1, "{") || self.is(j + 1, "*")) {

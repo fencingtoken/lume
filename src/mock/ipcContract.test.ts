@@ -45,10 +45,8 @@ const NATIVE_ONLY: Record<string, string> = {
   fs_grant_read: "read grants are requested only when isTauri",
   zip_list: "the browser opens archives with JSZip (zip/archiveSource.ts)",
   zip_read_entry: "the browser opens archives with JSZip (zip/archiveSource.ts)",
-  // Known gap: the browser call rejects and pyNavDeps degrades to "no result".
-  py_resolve_import: "unmocked; pyNavDeps turns the rejection into no result",
-  py_find_symbols: "unmocked; pyNavDeps turns the rejection into no result",
-  py_resolve_name: "unmocked; pyNavDeps turns the rejection into no result",
+  py_definition: "native Python navigation (isTauri only)",
+  py_hover: "native Python navigation (isTauri only)",
 };
 
 function stripLineComments(text: string): string {

@@ -2,8 +2,7 @@ import { isTauri } from "@/lib/platform";
 import type { Workspace, WorkspaceRoot } from "@/types";
 import { goNativeDeps } from "./goNativeDeps";
 import { createGoNativeProvider } from "./goNative";
-import { pyNavDeps } from "./pyNavDeps";
-import { createPyResolver } from "../python/pyResolve";
+import { createPyProvider } from "../python/pyNative";
 import { createTsProvider } from "../ts/tsProvider";
 import { createJavaProvider } from "../java/javaProvider";
 
@@ -114,7 +113,7 @@ export function providerFor(
   const java = createJavaProvider(path, getWorkspace, roots);
   if (java) return java;
   if (!isTauri) return null;
-  if (path.endsWith(".py") || path.endsWith(".pyi")) return createPyResolver(pyNavDeps(getWorkspace, roots));
+  if (path.endsWith(".py") || path.endsWith(".pyi")) return createPyProvider(getWorkspace, roots);
   // .ts .tsx .js .jsx .mjs .cjs .mts .cts (and .d.ts); null outside Tauri.
   const ts = createTsProvider(path, getWorkspace, roots);
   if (ts) return ts;

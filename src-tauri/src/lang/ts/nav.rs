@@ -48,6 +48,8 @@ pub struct GlobalsEntry {
 pub struct Globals {
     pub names: HashMap<String, Vec<(Arc<PathBuf>, u32)>>,
     pub ambient: HashMap<String, Vec<(Arc<PathBuf>, u32)>>,
+    /// UMD global names declared with `export as namespace X`.
+    pub umd: HashMap<String, Vec<Arc<PathBuf>>>,
     /// Every indexed file (and the workspace configs) with its stamp.
     pub files: Vec<(PathBuf, Option<Stamp>)>,
     /// Walked directories with their mtime: entries added or removed.
@@ -97,6 +99,12 @@ pub enum Ty {
     Module(DRef),
     /// An object type literal: the token index of its {.
     Literal(Arc<FileModel>, Arc<PathBuf>, u32),
+    /// `Pick<T, K>` / `Omit<T, K>`: T filtered to the named keys.
+    Mapped {
+        base: Box<Ty>,
+        keys: Vec<String>,
+        omit: bool,
+    },
 }
 
 pub fn file_flags(path: &Path) -> (bool, bool, bool) {
@@ -502,7 +510,7 @@ impl<'c> Session<'c> {
     pub fn static_member(&mut self, r: &DRef, name: &str) -> Vec<DRef> {
         let Some(d) = r.decl() else {
             return if r.tok == NONE {
-                self.export_lookup(r, name)
+                self.module_member(r, name)
             } else {
                 Vec::new()
             };
@@ -546,6 +554,22 @@ impl<'c> Session<'c> {
             Some(ty) => self.members(&ty, name),
             None => Vec::new(),
         }
+    }
+
+    /// A member of a module namespace. `export = React` / `export default`
+    /// namespaces carry the members, as in @types/react and its UMD global.
+    fn module_member(&mut self, module: &DRef, name: &str) -> Vec<DRef> {
+        let mut out = self.export_lookup(module, name);
+        if out.is_empty() {
+            let mut aliases = self.export_lookup(module, "=");
+            if aliases.is_empty() {
+                aliases = self.export_lookup(module, "default");
+            }
+            for alias in aliases {
+                out.extend(self.static_member(&alias, name));
+            }
+        }
+        out
     }
 
     /// Declarations with the same name merged into one symbol (interface
@@ -600,8 +624,14 @@ impl<'c> Session<'c> {
 
     fn members_inner(&mut self, ty: &Ty, name: &str) -> Vec<DRef> {
         let (r, instance) = match ty {
-            Ty::Module(r) => return self.export_lookup(r, name),
+            Ty::Module(r) => return self.module_member(r, name),
             Ty::Literal(m, path, open) => return literal_member(m, path, *open as usize, name),
+            Ty::Mapped { base, keys, omit } => {
+                if keys.iter().any(|key| key == name) == *omit {
+                    return Vec::new();
+                }
+                return self.members(base, name);
+            }
             Ty::Decl(r, instance) => (r.clone(), *instance),
         };
         let Some(d) = r.decl() else { return Vec::new() };
@@ -813,6 +843,19 @@ impl<'c> Session<'c> {
                 )
             {
                 return self.resolve_type(m, path, e + 1, close);
+            }
+            if e == i + 1 && matches!(w, "Pick" | "Omit") {
+                let args = split_commas(m, e + 1, close);
+                if args.len() < 2 {
+                    return None;
+                }
+                let base = self.resolve_type(m, path, args[0].0, args[0].1)?;
+                let keys = literal_keys(m, args[1].0, args[1].1)?;
+                return Some(Ty::Mapped {
+                    base: Box::new(base),
+                    keys,
+                    omit: w == "Omit",
+                });
             }
             after = close + 1;
         }
@@ -1211,6 +1254,25 @@ fn split_commas(m: &FileModel, a: usize, b: usize) -> Vec<(usize, usize)> {
     split_top(m, a, b, &[","])
 }
 
+/// The string-literal keys of a union such as "id" | "name". Anything
+/// else (`keyof T`, a generic parameter) is not a literal key list.
+fn literal_keys(m: &FileModel, a: usize, b: usize) -> Option<Vec<String>> {
+    let mut keys = Vec::new();
+    let mut i = a;
+    while i < b.min(m.tokens.len()) {
+        if is_tok(m, i, "|") {
+            i += 1;
+            continue;
+        }
+        if m.tokens[i].kind != Tok::Str {
+            return None;
+        }
+        keys.push(tok_text(m, i).trim_matches(['"', '\'']).to_string());
+        i += 1;
+    }
+    (!keys.is_empty()).then_some(keys)
+}
+
 fn split_top(m: &FileModel, a: usize, b: usize, seps: &[&str]) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
     let mut start = a;
@@ -1273,6 +1335,9 @@ fn literal_member(m: &Arc<FileModel>, path: &Arc<PathBuf>, open: usize, name: &s
 }
 
 fn index_file(g: &mut Globals, path: &Arc<PathBuf>, m: &FileModel) {
+    for name in &m.umd_namespaces {
+        g.umd.entry(name.clone()).or_default().push(path.clone());
+    }
     for (i, d) in m.decls.iter().enumerate() {
         if d.kind == Kind::AmbientModule {
             g.ambient
@@ -1468,11 +1533,9 @@ impl<'c> Session<'c> {
     /// Global declarations named name in the wanted spaces.
     pub fn global(&mut self, name: &str, want: u8) -> Vec<DRef> {
         let g = self.globals();
-        let Some(list) = g.names.get(name) else {
-            return Vec::new();
-        };
+        let list = g.names.get(name).cloned().unwrap_or_default();
         let mut out = Vec::new();
-        for (p, d) in list.clone() {
+        for (p, d) in list {
             if let Some(m) = self.model(&p) {
                 if m.decls.get(d as usize).is_some_and(|x| x.ns & want != 0) {
                     out.push(DRef {
@@ -1483,6 +1546,31 @@ impl<'c> Session<'c> {
                     });
                 }
             }
+        }
+        if want & (VALUE | TYPE | NAMESPACE) != 0 {
+            let umd = g.umd.get(name).cloned().unwrap_or_default();
+            for p in umd {
+                if let Some(m) = self.model(&p) {
+                    out.push(DRef {
+                        m,
+                        path: p,
+                        d: NONE,
+                        tok: NONE,
+                    });
+                }
+            }
+        }
+        // lib.*.d.ts comes before @types and project declarations, like tsc's
+        // program order. When two declarations merge (e.g. a DOM interface
+        // also present in @types/react/global.d.ts), jumping lands on the
+        // declaration that carries the real members.
+        if out.len() > 1 {
+            out.sort_by_key(|r| {
+                !r.path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with("lib.") && n.ends_with(".d.ts"))
+            });
         }
         out
     }

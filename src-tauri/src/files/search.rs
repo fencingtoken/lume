@@ -348,6 +348,28 @@ fn run_search(opts: SearchOptions) -> Result<SearchResult, String> {
     })
 }
 
+/// Python declaration-search fallback used by native go-to-definition: same
+/// walker and filters as search_text, restricted to Python sources and one
+/// workspace root.
+pub(crate) fn search_python_fallback(workspace_path: &str, pattern: &str) -> Vec<SearchHit> {
+    let options = SearchOptions {
+        workspace_path: workspace_path.to_string(),
+        query: pattern.to_string(),
+        regex: true,
+        case_sensitive: true,
+        whole_word: false,
+        include: Some("*.py,*.pyi".to_string()),
+        exclude: None,
+        ignore: Vec::new(),
+        max_results: Some(20),
+        search_channel: None,
+        search_id: None,
+    };
+    run_search(options)
+        .map(|result| result.hits)
+        .unwrap_or_default()
+}
+
 /// The per-search state the walker threads share.
 struct Scan {
     root: PathBuf,
