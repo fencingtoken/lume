@@ -151,6 +151,26 @@ await step("an explicit theme ignores the system appearance and hides the pairin
   await closeSettings();
 });
 
+await step("rapid theme switches keep the last theme and settle", async () => {
+  await openSettings();
+  await page.locator('.theme-card[data-theme="paper"]').click();
+  await expectTheme("paper");
+  await page.locator('.theme-card[data-theme="slate"]').click();
+  await expectTheme("slate");
+  await page.locator('.theme-card[data-theme="linen"]').click();
+  await expectTheme("linen");
+  await until(
+    async () => {
+      const state = await page.evaluate(() => ({
+        transition: document.documentElement.classList.contains("lm-theme-transition"),
+      }));
+      assert(!state.transition, "theme transition class stuck");
+    },
+    { timeout: 3000 },
+  );
+  await closeSettings();
+});
+
 await step("the pairing persists; invalid saved values fall back to Linen / Slate", async () => {
   // Without ?scene the mock restores the saved state, through sanitizeSettings.
   await load("lang=en");

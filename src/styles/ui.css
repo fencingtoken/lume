@@ -239,8 +239,8 @@
   justify-content: center;
   padding: 13vh 24px 24px;
   background: var(--overlay);
-  backdrop-filter: blur(14px) saturate(150%);
-  -webkit-backdrop-filter: blur(14px) saturate(150%);
+  backdrop-filter: var(--material-blur-overlay);
+  -webkit-backdrop-filter: var(--material-blur-overlay);
   animation: lm-fade-in var(--motion-base) var(--ease) both;
 }
 
@@ -283,7 +283,7 @@
   background: var(--material-elevated);
   border: 1px solid var(--hairline);
   border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-3), inset 0 1px 0 rgb(255 255 255 / 0.06);
+  box-shadow: var(--shadow-3), var(--material-edge);
   backdrop-filter: var(--material-blur);
   -webkit-backdrop-filter: var(--material-blur);
   overflow: hidden;
@@ -352,7 +352,7 @@
   background: var(--material-elevated);
   border: 1px solid var(--hairline);
   border-radius: 11px;
-  box-shadow: var(--shadow-3), inset 0 1px 0 rgb(255 255 255 / 0.06);
+  box-shadow: var(--shadow-3), var(--material-edge);
   backdrop-filter: var(--material-blur);
   -webkit-backdrop-filter: var(--material-blur);
   animation: lm-pop-in var(--motion-base) var(--motion-ease-emphasized) both;

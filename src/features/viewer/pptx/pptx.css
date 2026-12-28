@@ -122,8 +122,8 @@
   justify-content: center;
   gap: 9px;
   background: rgb(var(--bg-rgb) / 0.82);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: var(--material-blur-soft);
+  -webkit-backdrop-filter: var(--material-blur-soft);
   color: var(--text-3);
   font-size: var(--fs-12);
 }

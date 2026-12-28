@@ -243,8 +243,8 @@
   border-radius: 50%;
   background: rgb(0 0 0 / 0.42);
   color: #fff;
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: var(--material-blur-soft);
+  backdrop-filter: var(--material-blur-soft);
   cursor: pointer;
   transition: background var(--motion-fast) var(--motion-ease-standard);
 }

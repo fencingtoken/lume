@@ -63,7 +63,7 @@ export function Menu({ x, y, items, onClose, minWidth = 208, className, containe
     if (broken.length > 0) console.warn("Menu group mixes icon and icon-less rows:", broken.join(", "));
   }
   const ref = useRef<HTMLDivElement>(null);
-  const [position, setPosition] = useState({ left: x, top: y });
+  const [position, setPosition] = useState({ left: x, top: y, originX: 0, originY: 0 });
   const [activeIndex, setActiveIndex] = useState(-1);
 
   useLayoutEffect(() => {
@@ -71,9 +71,13 @@ export function Menu({ x, y, items, onClose, minWidth = 208, className, containe
     if (!element) return;
     const rect = element.getBoundingClientRect();
     const margin = 8;
-    const left = Math.min(x, window.innerWidth - rect.width - margin);
-    const top = Math.min(y, window.innerHeight - rect.height - margin);
-    setPosition({ left: Math.max(margin, left), top: Math.max(margin, top) });
+    const left = Math.max(margin, Math.min(x, window.innerWidth - rect.width - margin));
+    const top = Math.max(margin, Math.min(y, window.innerHeight - rect.height - margin));
+    // Grow out of the trigger: the click point stays put as the origin even
+    // when the menu is clamped away from the window edge.
+    const originX = rect.width > 0 ? Math.min(100, Math.max(0, ((x - left) / rect.width) * 100)) : 0;
+    const originY = rect.height > 0 ? Math.min(100, Math.max(0, ((y - top) / rect.height) * 100)) : 0;
+    setPosition({ left, top, originX, originY });
   }, [x, y]);
 
   useEffect(() => {
@@ -118,7 +122,12 @@ export function Menu({ x, y, items, onClose, minWidth = 208, className, containe
     <div
       ref={ref}
       className={clsx("lm-menu", className)}
-      style={{ left: position.left, top: position.top, minWidth }}
+      style={{
+        left: position.left,
+        top: position.top,
+        minWidth,
+        transformOrigin: `${position.originX}% ${position.originY}%`,
+      }}
       role="menu"
       onMouseMove={() => {
         // The pointer owns the highlight once the menu is open. Clearing the

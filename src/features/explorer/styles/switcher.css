@@ -15,6 +15,13 @@
   transition: background var(--motion-fast) var(--ease), border-color var(--motion-fast) var(--ease);
 }
 
+/* 110% interface zoom is the one fractional level where the 22px avatar's
+   centered gap rounds unevenly inside the 30px pill (bottom ~1px larger).
+   One extra row pixel keeps the optical padding equal top and bottom. */
+:root[data-ui-zoom="110"] .ws-switcher {
+  height: calc(var(--menu-row-h) + 1px);
+}
+
 .ws-switcher:hover {
   background: var(--surface-2);
 }
@@ -388,4 +395,3 @@
   padding: 0 4px;
   font-size: var(--fs-10);
 }
-

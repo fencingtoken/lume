@@ -35,8 +35,8 @@
      itself and its bottom group keeps the same place as the cards' edge. */
   padding: 6px 0 calc(4px + var(--shell-gutter));
   background: transparent;
-  backdrop-filter: var(--material-blur);
-  -webkit-backdrop-filter: var(--material-blur);
+  backdrop-filter: var(--material-blur-chrome);
+  -webkit-backdrop-filter: var(--material-blur-chrome);
   z-index: 12;
 }
 
@@ -372,6 +372,5 @@
     max-width: 208px;
   }
 }
-
 
 

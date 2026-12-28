@@ -144,9 +144,10 @@ kbd {
   color: var(--text);
   border: 1px solid var(--hairline);
   border-radius: 7px;
-  box-shadow: var(--shadow-2);
+  box-shadow: var(--shadow-2), var(--material-edge);
   backdrop-filter: var(--material-blur);
   -webkit-backdrop-filter: var(--material-blur);
+  transform-origin: top center;
   font-size: var(--fs-11);
   line-height: 1.35;
   letter-spacing: -0.005em;
@@ -173,12 +174,14 @@ kbd {
 [data-tip-pos="top"]::after {
   top: auto;
   bottom: calc(100% + 7px);
+  transform-origin: bottom center;
 }
 
 [data-tip-pos="right"]::after {
   top: 50%;
   left: calc(100% + 8px);
   transform: translateY(-50%) scale(0.98);
+  transform-origin: left center;
 }
 
 [data-tip-pos="right"]:hover::after {
@@ -196,9 +199,10 @@ kbd {
   border-radius: 7px;
   background: rgb(var(--float-rgb) / 0.94);
   color: var(--text);
-  box-shadow: var(--shadow-2);
+  box-shadow: var(--shadow-2), var(--material-edge);
   backdrop-filter: var(--material-blur);
   -webkit-backdrop-filter: var(--material-blur);
+  transform-origin: top center;
   font-size: var(--fs-11);
   line-height: 1.35;
   letter-spacing: -0.005em;
@@ -209,6 +213,7 @@ kbd {
 
 .lm-portal-tip--right {
   transform: translateY(-50%);
+  transform-origin: left center;
   animation-name: lm-portal-tip-right-in;
 }
 
@@ -432,9 +437,18 @@ textarea {
 :root.lm-theme-transition .palette,
 :root.lm-theme-transition .palette-layer {
   transition:
-    background-color var(--motion-base) var(--motion-ease-standard),
-    border-color var(--motion-base) var(--motion-ease-standard),
-    color var(--motion-base) var(--motion-ease-standard);
+    background-color var(--motion-slow) var(--motion-ease-standard),
+    border-color var(--motion-slow) var(--motion-ease-standard),
+    color var(--motion-slow) var(--motion-ease-standard);
+}
+
+/* The main reading card's frame: fade its canvas and border with the rest of
+   the shell, but leave the inherited text colour alone (content text colours
+   stay instant, as above). */
+:root.lm-theme-transition .app-main {
+  transition:
+    background-color var(--motion-slow) var(--motion-ease-standard),
+    border-color var(--motion-slow) var(--motion-ease-standard);
 }
 
 /* ---------- reduced motion ----------

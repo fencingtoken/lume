@@ -660,8 +660,8 @@
   justify-content: center;
   padding: 11vh 24px 24px;
   background: var(--overlay);
-  -webkit-backdrop-filter: blur(10px) saturate(125%);
-  backdrop-filter: blur(10px) saturate(125%);
+  -webkit-backdrop-filter: var(--material-blur-soft);
+  backdrop-filter: var(--material-blur-soft);
   animation: lm-fade-in var(--motion-base) var(--ease-out) both;
 }
 

@@ -785,7 +785,19 @@
   --material-bg: rgb(var(--shell-rgb) / var(--material-alpha));
   --panel-bg: rgb(var(--panel-rgb) / var(--material-alpha));
   --material-elevated: rgb(var(--float-rgb) / calc(var(--material-alpha) + 0.08));
-  --material-blur: saturate(180%) blur(24px);
+  /* Material tiers: floating (palette/menus/modals), chrome (rail/toolbars),
+     overlay scrims, and soft/media surfaces. Keep the values here so a blur
+     never drifts per component. */
+  --material-blur-floating: saturate(180%) blur(24px);
+  --material-blur: var(--material-blur-floating);
+  --material-blur-chrome: saturate(170%) blur(18px);
+  --material-blur-overlay: saturate(150%) blur(14px);
+  --material-blur-soft: blur(10px) saturate(125%);
+  --material-blur-media: blur(12px);
+  --material-blur-drop: blur(7px);
+  /* Top highlight + inner lower shadow give glass an edge without a second
+     backdrop layer (and without animating the blur). */
+  --material-edge: inset 0 1px 0 rgb(255 255 255 / 0.07), inset 0 -1px 0 rgb(var(--shadow-rgb) / 0.14);
   --hairline: rgb(255 255 255 / 0.07);
 }
 

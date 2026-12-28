@@ -384,9 +384,16 @@ after scrolling away; jumps cut.
 App watches `documentElement.dataset.theme` with a MutationObserver and adds
 `lm-theme-transition` to `<html>` until the colour transitions it starts have
 finished (`waitForAnimations`, fallback `--motion-slow`). [base.css](../src/styles/base.css)
-applies a `--motion-base` (180ms) colour transition to chrome/surface selectors only — code,
+applies a `--motion-slow` (280ms) colour transition to chrome/surface selectors only — code,
 Markdown content, syntax tokens and diff text are deliberately excluded, because
 shifting reading colours mid-sentence is noise.
+The main card's canvas and border (`.app-main`) fade on the same beat without
+transitioning inherited text colour, so the whole outer frame changes together.
+
+A second theme switch while the colour transition is still running aborts the
+previous wait and lets CSS retarget the running colour transitions from their
+current values, so rapid theme clicks stay interruptible and never queue stale
+animations.
 
 ### Press & hover micro-interactions
 
