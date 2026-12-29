@@ -421,6 +421,20 @@ export function GitPanel() {
     (entry) => entry.staged && entry.status !== "conflicted",
   ).length;
 
+  // The toolbar's cross-section stage-all targets the commit root and takes
+  // only unstaged, non-conflicted entries from Unstaged + Untracked. Conflicts
+  // are resolved explicitly, one file at a time.
+  const stageAllChangesPaths = useMemo(() => {
+    if (!activeCommitRoot) return [] as string[];
+    return Array.from(
+      new Set(
+        activeCommitStatus
+          .filter((entry) => !entry.staged && entry.status !== "conflicted")
+          .map((entry) => entry.relPath),
+      ),
+    );
+  }, [activeCommitRoot, activeCommitStatus]);
+
   const countMessage = (single: TKey, many: TKey, count: number) =>
     count === 1 ? t(single) : t(many, { n: count });
 
@@ -499,6 +513,48 @@ export function GitPanel() {
     void runWrite(
       () => unstageGit(paths, { workspaceId: workspace?.id, rootPath }),
       countMessage("git.unstageAllSuccessOne", "git.unstageAllSuccess", paths.length),
+    );
+  });
+
+  /** Discard all reuses the row confirmation: one dialog, same root and counts. */
+  const discardSection = useStableHandler(
+    (section: GitSectionId, sectionEntries: GitStatusEntry[], rootPath: string) => {
+      if (writeBusy) return;
+      const paths = Array.from(
+        new Set(
+          sectionEntries
+            .filter((entry) => !entry.staged && entry.status !== "conflicted")
+            .map((entry) => entry.relPath),
+        ),
+      );
+      if (paths.length === 0) return;
+      const untracked = section === "untracked";
+      setDiscardError(null);
+      setDiscardRequest({
+        workspaceId: workspace?.id ?? "",
+        rootPath,
+        paths,
+        trackedCount: untracked ? 0 : sectionEntries.length,
+        untrackedCount: untracked ? sectionEntries.length : 0,
+      });
+    },
+  );
+
+  /** Stage everything Unstaged and Untracked in the active commit root in one call. */
+  const stageAllChanges = useStableHandler(() => {
+    const root = activeCommitRoot;
+    if (!root) return;
+    const paths = Array.from(
+      new Set(
+        activeCommitStatus
+          .filter((entry) => !entry.staged && entry.status !== "conflicted")
+          .map((entry) => entry.relPath),
+      ),
+    );
+    if (paths.length === 0) return;
+    void runWrite(
+      () => stageGit(paths, { workspaceId: workspace?.id, rootPath: root.path }),
+      countMessage("git.stageAllSuccessOne", "git.stageAllSuccess", paths.length),
     );
   });
 
@@ -1012,6 +1068,7 @@ export function GitPanel() {
         onAction={handleAction}
         onSectionStage={stageSection}
         onSectionUnstage={unstageSection}
+        onSectionDiscard={discardSection}
         viewed={reviewMarks[rootPath]}
         stale={reviewStale[rootPath]}
         onToggleViewed={toggleViewedRow}
@@ -1375,6 +1432,26 @@ export function GitPanel() {
 
       {tab === "changes" && isRepo ? (
         <div className="git-actions" role="toolbar" aria-label={t("git.changes")}>
+          <button
+            type="button"
+            className="git-action git-action--icon"
+            data-action="stage-all-changes"
+            data-root-path={activeCommitRoot?.path}
+            aria-label={
+              activeCommitRoot
+                ? t("git.stageAllChangesHint", { root: activeCommitRoot.name })
+                : t("git.stageAll")
+            }
+            title={
+              activeCommitRoot
+                ? t("git.stageAllChangesHint", { root: activeCommitRoot.name })
+                : t("git.stageAll")
+            }
+            disabled={!activeCommitRoot || stageAllChangesPaths.length === 0 || writeBusy}
+            onClick={stageAllChanges}
+          >
+            <LineIcon icon={Plus} size={14} aria-hidden="true" />
+          </button>
           <div className="git-view-toggle" role="group" aria-label={t("git.changesView")}>
             <button
               type="button"

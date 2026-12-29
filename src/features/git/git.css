@@ -12,3 +12,14 @@
 @import "./styles/toast.css";
 @import "./styles/changes.css";
 @import "./styles/confirm.css";
+
+/* Section headers with two actions (stage all + discard all) share one auto
+   margin so the buttons stay grouped beside the count, and pack their gaps
+   tighter so both buttons and the count still fit the default sidebar. */
+.git-group__action + .git-group__action {
+  margin-left: 0;
+}
+
+.git-group__head:has(.git-group__action + .git-group__action) {
+  gap: 3px;
+}

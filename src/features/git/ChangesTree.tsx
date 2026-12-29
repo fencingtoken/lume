@@ -47,6 +47,8 @@ interface ChangesSectionProps {
   /** Section-wide action on the group header (stage all / unstage all). */
   onSectionStage?: (entries: GitStatusEntry[], rootPath: string) => void;
   onSectionUnstage?: (entries: GitStatusEntry[], rootPath: string) => void;
+  /** Discard every unstaged tracked change or every untracked file of a section. */
+  onSectionDiscard?: (section: GitSectionId, entries: GitStatusEntry[], rootPath: string) => void;
   /** Viewed marks of this root (relative path -> mark); see store/slices/review.ts. */
   viewed?: Record<string, unknown>;
   /** Files that changed after they were marked viewed. */
@@ -350,6 +352,7 @@ export const ChangesSection = memo(function ChangesSection({
   onAction,
   onSectionStage,
   onSectionUnstage,
+  onSectionDiscard,
   viewed,
   stale,
   onToggleViewed,
@@ -460,6 +463,12 @@ export const ChangesSection = memo(function ChangesSection({
 
   if (entries.length === 0) return null;
 
+  // Only Unstaged and Untracked can be discarded as a whole; Staged entries
+  // are not discardable and conflicted files must be resolved explicitly.
+  const discardable =
+    (section === "changes" || section === "untracked") &&
+    entries.some((entry) => !entry.staged && entry.status !== "conflicted");
+
   return (
     <section className="git-group git-section" data-section={section} aria-label={label}>
       <header className="git-group__head git-section__head">
@@ -511,6 +520,24 @@ export const ChangesSection = memo(function ChangesSection({
           >
             <LineIcon icon={Plus} size={12} aria-hidden="true" />
             {t("git.stageAll")}
+          </button>
+        ) : null}
+        {discardable && onSectionDiscard ? (
+          <button
+            type="button"
+            className="git-group__action"
+            data-action="discard-all"
+            disabled={busy}
+            aria-label={section === "untracked" ? t("git.deleteAllTitle") : t("git.discardAllTitle")}
+            title={section === "untracked" ? t("git.deleteAllTitle") : t("git.discardAllTitle")}
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              onSectionDiscard(section, entries, rootPath);
+            }}
+          >
+            <LineIcon icon={section === "untracked" ? Trash2 : Undo2} size={12} aria-hidden="true" />
+            {t("git.discardAll")}
           </button>
         ) : null}
         <span className="git-group__count">{entries.length}</span>

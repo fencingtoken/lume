@@ -427,6 +427,16 @@ await step("row buttons mounted while a write is busy start disabled and re-enab
       const states = await buttonStates();
       assert(states.length > 0 && states.every(Boolean), "folder button not disabled while busy: " + JSON.stringify(states));
     });
+    await until(async () => {
+      const states = await page.evaluate(() => ({
+        stageAll: Array.from(document.querySelectorAll('.git-section [data-action="stage-all"]')).map((button) => button.disabled),
+        discardAll: Array.from(document.querySelectorAll('.git-section [data-action="discard-all"]')).map((button) => button.disabled),
+        stageAllChanges: document.querySelector('[data-action="stage-all-changes"]')?.disabled,
+      }));
+      assert(states.stageAll.length > 0 && states.stageAll.every(Boolean), "section stage-all not disabled while busy: " + JSON.stringify(states));
+      assert(states.discardAll.length === 2 && states.discardAll.every(Boolean), "section discard-all not disabled while busy: " + JSON.stringify(states));
+      assert(states.stageAllChanges === true, "toolbar stage-all-changes not disabled while busy: " + states.stageAllChanges);
+    });
     await toggle.click();
     await until(async () =>
       assert((await docs.locator("> .git-tree__children .git-tree__file").count()) > 0, "docs did not expand"),
@@ -443,6 +453,16 @@ await step("row buttons mounted while a write is busy start disabled and re-enab
   await until(async () => {
     const states = await buttonStates();
     assert(states.length > 0 && states.every((value) => !value), "buttons stayed disabled after the write: " + JSON.stringify(states));
+  });
+  await until(async () => {
+    const states = await page.evaluate(() => ({
+      stageAll: Array.from(document.querySelectorAll('.git-section [data-action="stage-all"]')).map((button) => button.disabled),
+      discardAll: Array.from(document.querySelectorAll('.git-section [data-action="discard-all"]')).map((button) => button.disabled),
+      stageAllChanges: document.querySelector('[data-action="stage-all-changes"]')?.disabled,
+    }));
+    assert(states.stageAll.length > 0 && states.stageAll.every((value) => !value), "section stage-all stayed disabled: " + JSON.stringify(states));
+    assert(states.discardAll.length === 2 && states.discardAll.every((value) => !value), "section discard-all stayed disabled: " + JSON.stringify(states));
+    assert(states.stageAllChanges === false, "toolbar stage-all-changes stayed disabled: " + states.stageAllChanges);
   });
   // Put README.md back so the following steps start from the seeded state.
   await page.evaluate(
@@ -908,6 +928,13 @@ await step("paper tree and flat render at 1440px with zh labels", async () => {
   assert(await page.locator('[data-action="commit"]').isDisabled(), "zh commit should start disabled");
   const stageAll = await page.locator('.git-section [data-action="stage-all"]').first().innerText();
   assert(stageAll.includes("全部暂存"), "zh stage-all label: " + stageAll);
+  const discardAll = await page.locator('.git-section [data-action="discard-all"]').allInnerTexts();
+  assert(discardAll.length === 2 && discardAll.every((label) => label.includes("全部放弃")), "zh discard-all labels: " + JSON.stringify(discardAll));
+  assert((await page.locator('.git-section[data-section="staged"] [data-action="discard-all"]').count()) === 0, "zh staged section has discard-all");
+  const stageAllChanges = page.locator('[data-action="stage-all-changes"]');
+  const stageAllChangesTitle = await stageAllChanges.getAttribute("title");
+  assert(stageAllChangesTitle.includes("atlas") && stageAllChangesTitle.includes("未暂存"), "zh stage-all-changes title: " + stageAllChangesTitle);
+  assert((await stageAllChanges.getAttribute("aria-label")) === stageAllChangesTitle, "zh stage-all-changes aria-label mismatch");
   await shot("e2e-git-write-tree-paper-1440");
   await setView("flat");
   await waitMode("flat");
@@ -1061,6 +1088,267 @@ await step("review: Clear viewed marks from the palette", async () => {
   });
   await page.setViewportSize({ width: 980, height: 620 });
 });
+
+// ---------------------------------------------------------------------------
+// 8. Discard all + cross-section stage all (Git panel enhancements)
+// ---------------------------------------------------------------------------
+
+await step("discard all on Unstaged asks first, cancels safely, then discards only unstaged edits", async () => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open("diff", "ink", "en");
+  await waitVisible(section("staged"));
+  await waitVisible(section("changes"));
+  await waitVisible(section("untracked"));
+  const layout = await page.evaluate(() => {
+    const head = (id) => {
+      const node = document.querySelector('.git-section[data-section="' + id + '"] .git-section__head');
+      const box = node.getBoundingClientRect();
+      const buttons = Array.from(node.querySelectorAll(".git-group__action"));
+      return {
+        overflow: node.scrollWidth - node.clientWidth,
+        buttons: buttons.length,
+        inside: buttons.every((button) => {
+          const rect = button.getBoundingClientRect();
+          return rect.left >= box.left - 0.5 && rect.right <= box.right + 0.5;
+        }),
+      };
+    };
+    const toolbar = document.querySelector(".git-actions");
+    return { changes: head("changes"), untracked: head("untracked"), toolbarOverflow: toolbar.scrollWidth - toolbar.clientWidth };
+  });
+  assert(layout.changes.overflow <= 1 && layout.changes.buttons === 2 && layout.changes.inside, "unstaged header layout: " + JSON.stringify(layout.changes));
+  assert(layout.untracked.overflow <= 1 && layout.untracked.buttons === 2 && layout.untracked.inside, "untracked header layout: " + JSON.stringify(layout.untracked));
+  assert(layout.toolbarOverflow <= 1, "changes toolbar overflow: " + layout.toolbarOverflow);
+  assert((await page.locator('.git-section[data-section="staged"] [data-action="discard-all"]').count()) === 0, "staged section has discard-all");
+  const trigger = section("changes").locator('[data-action="discard-all"]');
+  assert((await trigger.count()) === 1, "unstaged section has no discard-all");
+  assert((await trigger.innerText()).trim() === "Discard all", "discard-all label: " + (await trigger.innerText()));
+  const title = await trigger.getAttribute("title");
+  assert(title.includes("unstaged"), "discard-all title: " + title);
+  const dialog = page.locator(".git-discard-dialog");
+  await trigger.click();
+  await dialog.waitFor({ state: "visible", timeout: 4000 });
+  const text = await dialog.innerText();
+  assert(text.includes("Discard changes?"), "dialog title: " + text.replace(/\n/g, " | "));
+  assert(text.includes("3 tracked files"), "tracked count missing: " + text.replace(/\n/g, " | "));
+  assert(text.includes("Staged content is kept"), "discard must say staged content stays: " + text.replace(/\n/g, " | "));
+  assert(!text.includes("untracked"), "tracked-only discard mentions untracked: " + text.replace(/\n/g, " | "));
+  await page.locator('[data-action="cancel-discard"]').click();
+  await dialog.waitFor({ state: "detached", timeout: 4000 });
+  assert((await fileCount("changes")) === 3, "cancel changed the unstaged list");
+  assert((await fileCount("staged")) === 2, "cancel changed staged");
+  assert((await fileCount("untracked")) === 4, "cancel changed untracked");
+
+  await trigger.click();
+  await dialog.waitFor({ state: "visible", timeout: 4000 });
+  await page.locator('[data-action="confirm-discard"]').click();
+  await waitGone(section("changes"));
+  await until(async () => {
+    const toast = await page.locator(".git-toast").first().innerText().catch(() => "");
+    assert(toast.includes("3 changes discarded"), "unexpected discard-all toast: " + toast);
+  }, { timeout: 8000 });
+  assert((await fileCount("staged")) === 2, "staged count after discard-all: " + (await fileCount("staged")));
+  assert((await fileRow("staged", "docs/architecture.md").count()) === 1, "staged docs/architecture.md lost");
+  assert((await fileRow("staged", "src/app/state.ts").count()) === 1, "staged src/app/state.ts lost");
+  assert((await fileCount("untracked")) === 4, "untracked changed by tracked discard-all");
+  await waitVisible(dirNode("untracked", "docs"));
+});
+
+await step("discard all on Untracked asks first, keeps files on cancel and failure, then moves all to Trash", async () => {
+  const trigger = section("untracked").locator('[data-action="discard-all"]');
+  assert((await trigger.count()) === 1, "untracked section has no discard-all");
+  assert((await trigger.innerText()).trim() === "Discard all", "untracked discard-all label: " + (await trigger.innerText()));
+  const title = await trigger.getAttribute("title");
+  assert(title.includes("untracked files") && title.includes("Trash"), "untracked discard-all title: " + title);
+  const dialog = page.locator(".git-discard-dialog");
+  await trigger.click();
+  await dialog.waitFor({ state: "visible", timeout: 4000 });
+  const text = await dialog.innerText();
+  assert(text.includes("Move untracked files to the Trash?"), "trash dialog title: " + text.replace(/\n/g, " | "));
+  assert(text.includes("4 untracked files"), "untracked count missing: " + text.replace(/\n/g, " | "));
+  assert(!text.includes("Staged content is kept") && !text.includes("will be undone"), "untracked-only discard mentions tracked edits: " + text.replace(/\n/g, " | "));
+  await page.locator('[data-action="cancel-discard"]').click();
+  await dialog.waitFor({ state: "detached", timeout: 4000 });
+  assert((await fileCount("untracked")) === 4, "cancel changed untracked");
+  assert((await fileCount("staged")) === 2, "cancel changed staged");
+
+  await trigger.click();
+  await dialog.waitFor({ state: "visible", timeout: 4000 });
+  await page.evaluate(() => {
+    window.__lumeMockTrashFail = true;
+  });
+  await page.locator('[data-action="confirm-discard"]').click();
+  await dialog.locator("[data-discard-error]").waitFor({ state: "visible", timeout: 4000 });
+  const failure = await dialog.locator("[data-discard-error]").innerText();
+  assert(failure.includes("Could not move to the Trash"), "trash failure copy: " + failure);
+  assert((await dialog.count()) === 1, "failed discard-all closed the dialog");
+  assert((await fileCount("untracked")) === 4, "failed discard-all removed rows");
+  assert((await fileCount("staged")) === 2, "failed discard-all changed staged");
+
+  await page.locator('[data-action="confirm-discard"]').click();
+  await dialog.waitFor({ state: "detached", timeout: 4000 });
+  await waitGone(section("untracked"));
+  await until(async () => {
+    const toast = await page.locator(".git-toast").first().innerText().catch(() => "");
+    assert(toast.includes("4 untracked files moved to the Trash"), "unexpected untracked discard-all toast: " + toast);
+  }, { timeout: 8000 });
+  assert((await fileCount("staged")) === 2, "staged count changed by untracked discard-all");
+  assert((await fileRow("staged", "docs/architecture.md").count()) === 1, "staged docs/architecture.md lost after untracked discard-all");
+  assert((await fileRow("staged", "src/app/state.ts").count()) === 1, "staged src/app/state.ts lost after untracked discard-all");
+  assert((await section("changes").count()) === 0, "changes section reappeared");
+});
+
+await step("toolbar stage-all stages Unstaged and Untracked together and reports the total", async () => {
+  await open("diff", "ink", "en");
+  await waitVisible(section("staged"));
+  await waitVisible(section("changes"));
+  await waitVisible(section("untracked"));
+  const button = page.locator('[data-action="stage-all-changes"]');
+  assert((await button.count()) === 1, "missing stage-all-changes button");
+  await until(async () => assert(!(await button.isDisabled()), "stage-all-changes disabled with stageable files"));
+  const title = await button.getAttribute("title");
+  assert(title.includes("Unstaged") && title.includes("Untracked") && title.includes("atlas"), "stage-all-changes title: " + title);
+  const aria = await button.getAttribute("aria-label");
+  assert(aria === title, "aria-label does not match tooltip: " + aria);
+  await button.click();
+  await waitGone(section("changes"));
+  await waitGone(section("untracked"));
+  await until(async () => {
+    assert((await fileCount("staged")) === 9, "staged after cross-section stage-all: " + (await fileCount("staged")));
+  });
+  await until(async () => {
+    const toast = await page.locator(".git-toast").first().innerText().catch(() => "");
+    assert(toast.includes("7 files staged"), "stage-all-changes toast: " + toast);
+  }, { timeout: 8000 });
+  assert((await fileRow("staged", "docs/architecture.md").count()) === 1, "old staged docs/architecture.md lost");
+  assert((await fileRow("staged", "src/app/state.ts").count()) === 1, "old staged src/app/state.ts lost");
+  const notes = fileRow("staged", "docs/product-notes.md");
+  await waitVisible(notes);
+  assert((await notes.getAttribute("data-status")) === "added", "untracked staged status: " + (await notes.getAttribute("data-status")));
+  for (const rel of ["README.md", "src/app/session.ts", "src/components/Button.tsx", "docs/guide/keyboard.md", "src/components/icons/moon.tsx", "assets/lume-cover.png"]) {
+    assert((await fileRow("staged", rel).count()) === 1, "file not staged: " + rel);
+  }
+  assert(await button.isDisabled(), "stage-all-changes still enabled with nothing to stage");
+});
+
+await step("toolbar stage-all leaves conflicted entries untouched", async () => {
+  await open("diff", "ink", "en");
+  await waitVisible(section("changes"));
+  await waitVisible(section("untracked"));
+  const clash = {
+    path: "/Users/demo/atlas/src/app/conflict.ts",
+    relPath: "src/app/conflict.ts",
+    status: "conflicted",
+    staged: false,
+  };
+  try {
+    await page.evaluate(async (conflicted) => {
+      const { api } = await window.__lumeE2e.module("ipc");
+      const originalStatus = api.gitStatusAndInfo;
+      const originalStage = api.gitStage;
+      window.__lumeGitWriteE2e = { originalStatus, originalStage, stageCalls: [] };
+      api.gitStatusAndInfo = async (workspacePath) => {
+        const snapshot = await originalStatus(workspacePath);
+        if (snapshot && workspacePath.replace(/\/+$/, "") === "/Users/demo/atlas") {
+          return {
+            ...snapshot,
+            status: [...snapshot.status.filter((entry) => entry.relPath !== conflicted.relPath), conflicted],
+          };
+        }
+        return snapshot;
+      };
+      api.gitStage = async (workspacePath, paths) => {
+        window.__lumeGitWriteE2e.stageCalls.push({ workspacePath, paths: [...paths] });
+        return originalStage(workspacePath, paths);
+      };
+    }, clash);
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent("lume:menu", { detail: "refresh" })));
+    await until(async () => {
+      assert((await fileCount("conflicted")) === 1, "conflicted section did not appear: " + (await fileCount("conflicted")));
+      assert((await fileCount("changes")) === 3, "unstaged count changed while injecting conflict");
+      assert((await fileCount("untracked")) === 4, "untracked count changed while injecting conflict");
+    }, { timeout: 8000 });
+    await waitVisible(fileRow("conflicted", "src/app/conflict.ts"));
+    assert((await section("conflicted").locator('[data-action="discard-all"]').count()) === 0, "conflicted section has discard-all");
+    assert((await section("conflicted").locator('[data-action="stage-all"]').count()) === 0, "conflicted section has stage-all");
+    const button = page.locator('[data-action="stage-all-changes"]');
+    await until(async () => assert(!(await button.isDisabled()), "stage-all-changes disabled despite stageable files"));
+    await button.click();
+    await waitGone(section("changes"));
+    await waitGone(section("untracked"));
+    await until(async () => {
+      assert((await fileCount("staged")) === 9, "staged count with conflict: " + (await fileCount("staged")));
+    });
+    await waitVisible(section("conflicted"));
+    const conflictRow = fileRow("conflicted", "src/app/conflict.ts");
+    assert((await conflictRow.getAttribute("data-status")) === "conflicted", "conflict status changed");
+    assert((await conflictRow.getAttribute("data-staged")) === "false", "conflicted row was staged");
+    await until(async () => {
+      const calls = await page.evaluate(() => window.__lumeGitWriteE2e?.stageCalls ?? []);
+      assert(calls.length === 1, "stage calls: " + calls.length);
+      assert(calls[0].workspacePath.replace(/\/+$/, "") === "/Users/demo/atlas", "wrong stage root: " + calls[0].workspacePath);
+      assert(calls[0].paths.length === 7, "staged paths: " + JSON.stringify(calls[0].paths));
+      assert(!calls[0].paths.includes("src/app/conflict.ts"), "conflicted path was staged");
+      for (const rel of ["README.md", "docs/product-notes.md", "src/components/Button.tsx"]) {
+        assert(calls[0].paths.includes(rel), "missing stage path: " + rel);
+      }
+    });
+    await until(async () => {
+      const toast = await page.locator(".git-toast").first().innerText().catch(() => "");
+      assert(toast.includes("7 files staged"), "conflict step toast: " + toast);
+    }, { timeout: 8000 });
+  } finally {
+    await page.evaluate(async () => {
+      const saved = window.__lumeGitWriteE2e;
+      if (!saved) return;
+      const { api } = await window.__lumeE2e.module("ipc");
+      api.gitStatusAndInfo = saved.originalStatus;
+      api.gitStage = saved.originalStage;
+      delete window.__lumeGitWriteE2e;
+    });
+  }
+});
+
+await step("multi-root stage-all targets the repository selected in the commit box", async () => {
+  await open("multiroot", "ink", "en");
+  await page.locator('.activity-rail button[aria-label="Changes"]').click();
+  await page.locator(".git-root-section").first().waitFor({ timeout: 6000 });
+  await expandCommitBox();
+  await page.locator(".git-commit-box__roots").waitFor({ state: "visible", timeout: 6000 });
+  const button = page.locator('[data-action="stage-all-changes"]');
+  await until(async () => {
+    assert(!(await button.isDisabled()), "multi-root stage-all disabled");
+    const title = await button.getAttribute("title");
+    assert(title.includes("atlas") && !title.includes("research"), "default stage-all target: " + title);
+  });
+  const researchChip = page.locator('.git-root-chip[data-root-path="/Users/demo/research"]');
+  await researchChip.click();
+  await until(async () => {
+    assert((await researchChip.getAttribute("aria-selected")) === "true", "research root not selected");
+    const title = await button.getAttribute("title");
+    assert(title.includes("research") && !title.includes("atlas"), "stage-all target did not follow the commit root: " + title);
+    assert((await button.getAttribute("aria-label")).includes("research"), "stage-all aria-label did not follow the commit root");
+  });
+  await button.click();
+  const research = page.locator('.git-root-section[aria-label="research"]');
+  await until(async () => {
+    assert((await research.locator('.git-section[data-section="changes"]').count()) === 0, "research changes not staged");
+    assert((await research.locator('.git-section[data-section="untracked"]').count()) === 0, "research untracked not staged");
+    assert((await research.locator('.git-tree__file').count()) === 3, "research staged count: " + (await research.locator('.git-tree__file').count()));
+  });
+  await until(async () => {
+    const toast = await page.locator(".git-toast").first().innerText().catch(() => "");
+    assert(toast.includes("2 files staged"), "multi-root stage-all toast: " + toast);
+  }, { timeout: 8000 });
+  const atlas = page.locator('.git-root-section[aria-label="atlas"]');
+  assert((await atlas.locator('.git-section[data-section="changes"] .git-tree__file').count()) === 3, "atlas changes were staged too");
+  assert((await atlas.locator('.git-section[data-section="untracked"] .git-tree__file').count()) === 4, "atlas untracked were staged too");
+  assert((await atlas.locator('.git-section[data-section="staged"] .git-tree__file').count()) === 2, "atlas staged count changed");
+});
+
+await open("diff", "ink", "en");
+await page.setViewportSize({ width: 980, height: 620 });
+await frames(page);
 
 await step("no horizontal overflow at 980px and zero console errors", async () => {
   await noOverflow("paper app at 980px");
