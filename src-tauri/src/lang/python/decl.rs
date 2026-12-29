@@ -1290,6 +1290,20 @@ impl<'a> Parser<'a> {
         }
         let callee = dotted(self.src, &value[..index])?;
         let last = callee.rsplit('.').next().unwrap_or(&callee);
+        // Typing factories construct type aliases/classes, not instances of
+        // themselves; treating `UserId = NewType(...)` as a NewType instance
+        // would shadow its real target type.
+        if matches!(
+            last,
+            "TypeVar"
+                | "ParamSpec"
+                | "TypeVarTuple"
+                | "NewType"
+                | "NamedTuple"
+                | "TypedDict"
+        ) {
+            return None;
+        }
         last.starts_with(|ch: char| ch.is_ascii_uppercase())
             .then_some(callee)
     }

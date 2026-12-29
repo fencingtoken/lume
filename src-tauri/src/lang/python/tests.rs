@@ -72,6 +72,20 @@ fn line_of(text: &str, needle: &str) -> u32 {
         + 1
 }
 
+fn line_of_nth(text: &str, needle: &str, nth: usize) -> u32 {
+    let mut offset = 0usize;
+    let mut found = None;
+    for _ in 0..=nth {
+        let position = text[offset..]
+            .find(needle)
+            .unwrap_or_else(|| panic!("needle not found: {needle}"))
+            + offset;
+        found = Some(position);
+        offset = position + needle.len();
+    }
+    text[..found.unwrap()].matches('\n').count() as u32 + 1
+}
+
 #[test]
 fn locals_self_attributes_docstrings_and_star_params() {
     let ws = temp_ws("locals");
@@ -393,6 +407,12 @@ fn typing_helpers_match_typescript_behavior() {
     assert_eq!(scope::py_unwrap_type("ClassVar[int]"), "int");
     assert_eq!(scope::py_unwrap_type("Final[str]"), "str");
     assert_eq!(scope::py_unwrap_type("Optional[list[Client]]"), "list[Client]");
+    assert_eq!(scope::py_union_types("A | B"), vec!["A", "B"]);
+    assert_eq!(scope::py_union_types("Optional[A]"), vec!["A"]);
+    assert_eq!(scope::py_union_types("Union[None, A, B]"), vec!["A", "B"]);
+    assert_eq!(scope::py_union_types("Annotated[A | B, 'meta']"), vec!["A", "B"]);
+    assert_eq!(scope::py_union_types("'A | B'"), vec!["A", "B"]);
+    assert_eq!(scope::py_union_types("Literal['a|b']"), vec!["Literal['a|b']"]);
     assert_eq!(scope::py_elem_type("list[Item]").as_deref(), Some("Item"));
     assert_eq!(scope::py_elem_type("dict[str, Item]").as_deref(), Some("str"));
     assert_eq!(scope::py_elem_type("tuple[int, str]").as_deref(), Some("int"));
@@ -916,4 +936,380 @@ fn generic_typing_and_cycles_degrade_without_panics() {
     assert!(missing.locations.is_empty() || missing.approximate);
     let _ = hov(&ws, &file, &text, at(&text, "a.missing", 0, 2));
     let _ = def(&ws, &file, &text, at(&text, "Alias", 0, 0));
+}
+
+#[test]
+fn union_and_optional_members_cover_all_branches() {
+    let ws = temp_ws("union");
+    let text = [
+        "from typing import Annotated, Optional, Union",
+        "",
+        "class A:",
+        "    \"\"\"A.\"\"\"",
+        "    def only_a(self) -> None:",
+        "        pass",
+        "    def shared(self) -> str:",
+        "        \"\"\"A shared.\"\"\"",
+        "        return 'a'",
+        "",
+        "class B:",
+        "    \"\"\"B.\"\"\"",
+        "    def only_b(self) -> None:",
+        "        pass",
+        "    def shared(self) -> str:",
+        "        \"\"\"B shared.\"\"\"",
+        "        return 'b'",
+        "",
+        "class C:",
+        "    pass",
+        "",
+        "def choose(flag: bool) -> A | B:",
+        "    return A()",
+        "",
+        "def maybe(flag: bool) -> Optional[A]:",
+        "    return A()",
+        "",
+        "def legacy(flag: bool) -> Union[A, B]:",
+        "    return B()",
+        "",
+        "def lists(flag: bool) -> list[A] | list[B]:",
+        "    return []",
+        "",
+        "def use(x: A | B, y: Optional[A], z: Union[A, B], w: Annotated[A | B, 'meta'], c: A | C, n: Union[None, A, B]):",
+        "    x.only_a",
+        "    x.only_b",
+        "    x.shared",
+        "    y.only_a",
+        "    z.only_b",
+        "    w.only_b",
+        "    c.only_a",
+        "    n.only_b",
+        "    choose(True).only_b",
+        "    maybe(True).only_a",
+        "    legacy(True).shared",
+        "    for item in lists(True):",
+        "        item.only_b",
+        "",
+        "picked = choose(True)",
+        "picked.only_b",
+        "",
+    ]
+    .join("\n");
+    let file = write(&ws, "app/main.py", &text);
+    let a_only = line_of(&text, "    def only_a(self) -> None:");
+    let b_only = line_of(&text, "    def only_b(self) -> None:");
+    let a_shared = line_of_nth(&text, "    def shared(self) -> str:", 0);
+    let b_shared = line_of_nth(&text, "    def shared(self) -> str:", 1);
+    let loc = |needle: &str, nth: usize| {
+        first(&def(&ws, &file, &text, at(&text, needle, nth, 1))).clone()
+    };
+    for nth in 0..4 {
+        let found = loc(".only_a", nth);
+        assert_eq!((found.kind.as_str(), found.line), ("method", a_only), ".only_a #{}", nth);
+    }
+    for nth in 0..7 {
+        let found = loc(".only_b", nth);
+        assert_eq!((found.kind.as_str(), found.line), ("method", b_only), ".only_b #{}", nth);
+    }
+    for nth in 0..2 {
+        let shared = def(&ws, &file, &text, at(&text, ".shared", nth, 1));
+        assert!(!shared.approximate, ".shared #{}", nth);
+        let lines: Vec<u32> = shared.locations.iter().map(|l| l.line).collect();
+        assert!(
+            lines.contains(&a_shared) && lines.contains(&b_shared),
+            ".shared #{}: {:?}",
+            nth,
+            lines
+        );
+    }
+    let hover = hov(&ws, &file, &text, at(&text, "x.shared", 0, 2)).unwrap();
+    assert_eq!(hover.doc.as_deref(), Some("A shared."));
+    assert_eq!(hover.signature, "def shared(self) -> str");
+    let picked = hov(&ws, &file, &text, at(&text, "picked = choose", 0, 0)).unwrap();
+    assert_eq!(picked.signature, "var picked: A | B");
+}
+
+#[test]
+fn multiple_returns_form_bounded_union_and_skip_none() {
+    let ws = temp_ws("multireturn");
+    let text = [
+        "from typing import Optional",
+        "",
+        "class A:",
+        "    def only_a(self) -> None: ...",
+        "class B:",
+        "    def only_b(self) -> None: ...",
+        "class C:",
+        "    def only_c(self) -> None: ...",
+        "class D:",
+        "    def only_d(self) -> None: ...",
+        "",
+        "def make_a() -> A: ...",
+        "def make_b() -> B: ...",
+        "def make_c() -> C: ...",
+        "def make_d() -> D: ...",
+        "",
+        "class Factory:",
+        "    def __init__(self):",
+        "        self.client = A()",
+        "    def pick(self, flag):",
+        "        if flag:",
+        "            return self.client",
+        "        return make_b()",
+        "    def same(self, flag):",
+        "        if flag:",
+        "            return self.client",
+        "        return make_a()",
+        "    def maybe(self, flag):",
+        "        if flag:",
+        "            return None",
+        "        return make_a()",
+        "    def noisy(self, flag):",
+        "        if flag:",
+        "            return None",
+        "        if flag:",
+        "            return lambda: 1",
+        "        if flag:",
+        "            return make_a()",
+        "        if flag:",
+        "            return make_b()",
+        "        if flag:",
+        "            return make_c()",
+        "        return make_d()",
+        "",
+        "f = Factory()",
+        "f.pick(True).only_a",
+        "f.pick(False).only_b",
+        "f.same(True).only_a",
+        "f.maybe(True).only_a",
+        "f.noisy(True).only_a",
+        "f.noisy(True).only_b",
+        "f.noisy(True).only_c",
+        "f.noisy(True).only_d",
+        "",
+        "x = f.maybe(True)",
+        "y = f.pick(True)",
+        "x.only_a",
+        "y.only_b",
+        "",
+    ]
+    .join("\n");
+    let file = write(&ws, "app/main.py", &text);
+    let a_line = line_of(&text, "    def only_a(self) -> None: ...");
+    let b_line = line_of(&text, "    def only_b(self) -> None: ...");
+    let c_line = line_of(&text, "    def only_c(self) -> None: ...");
+    for nth in 0..5 {
+        let found = first(&def(&ws, &file, &text, at(&text, ".only_a", nth, 1))).clone();
+        assert_eq!((found.kind.as_str(), found.line), ("method", a_line), ".only_a #{}", nth);
+    }
+    for nth in 0..3 {
+        let found = first(&def(&ws, &file, &text, at(&text, ".only_b", nth, 1))).clone();
+        assert_eq!((found.kind.as_str(), found.line), ("method", b_line), ".only_b #{}", nth);
+    }
+    let only_c = first(&def(&ws, &file, &text, at(&text, ".only_c", 0, 1))).clone();
+    assert_eq!((only_c.kind.as_str(), only_c.line), ("method", c_line));
+    // The fifth distinct return (`make_d`) is beyond the bounded candidate
+    // list, so it is not inferred as a precise union member.
+    let only_d = def(&ws, &file, &text, at(&text, ".only_d", 0, 1));
+    assert!(only_d.locations.is_empty() || only_d.approximate);
+    let x = hov(&ws, &file, &text, at(&text, "x = f.maybe", 0, 0)).unwrap();
+    assert_eq!(x.signature, "var x: A");
+    let y = hov(&ws, &file, &text, at(&text, "y = f.pick", 0, 0)).unwrap();
+    assert_eq!(y.signature, "var y: A | B");
+}
+
+#[test]
+fn async_def_await_async_with_and_async_for() {
+    let ws = temp_ws("async");
+    let text = [
+        "from typing import AsyncIterator, Optional",
+        "",
+        "class Client:",
+        "    def get(self) -> str:",
+        "        return ''",
+        "",
+        "class Session:",
+        "    async def __aenter__(self):",
+        "        return Client()",
+        "    async def __aexit__(self, *args) -> None:",
+        "        return None",
+        "",
+        "async def fetch():",
+        "    return Client()",
+        "",
+        "async def fetch_annotated() -> Client:",
+        "    return Client()",
+        "",
+        "async def maybe() -> Optional[Client]:",
+        "    return Client()",
+        "",
+        "async def stream() -> AsyncIterator[Client]:",
+        "    yield Client()",
+        "",
+        "async def use(session: Session):",
+        "    c = await fetch()",
+        "    c.get",
+        "    d = await fetch_annotated()",
+        "    d.get",
+        "    e = await maybe()",
+        "    e.get",
+        "    async with session as active:",
+        "        active.get",
+        "    async for item in stream():",
+        "        item.get",
+        "",
+    ]
+    .join("\n");
+    let file = write(&ws, "app/main.py", &text);
+    let get_line = line_of(&text, "    def get(self) -> str:");
+    for nth in 0..5 {
+        let found = first(&def(&ws, &file, &text, at(&text, ".get", nth, 1))).clone();
+        assert_eq!((found.kind.as_str(), found.line), ("method", get_line), ".get #{}", nth);
+    }
+}
+
+#[test]
+fn cross_file_typevar_typeddict_namedtuple_and_attribute_chain() {
+    let ws = temp_ws("common");
+    write(&ws, "app/__init__.py", "");
+    let models = [
+        "class User:",
+        "    name: str",
+        "    def greet(self) -> str:",
+        "        return self.name",
+        "",
+        "class Admin(User):",
+        "    level: int",
+        "",
+    ]
+    .join("\n");
+    write(&ws, "app/models.py", &models);
+    write(
+        &ws,
+        "app/types.py",
+        [
+            "from typing import NewType, TypeVar",
+            "from .models import User",
+            "",
+            "T = TypeVar('T', bound=User)",
+            "UserId = NewType('UserId', User)",
+            "",
+        ]
+        .join("\n")
+        .as_str(),
+    );
+    let box_src = [
+        "from typing import Generic, NamedTuple, NotRequired, TypedDict",
+        "from .types import T",
+        "",
+        "class Box(Generic[T]):",
+        "    def __init__(self, value: T):",
+        "        self.value = value",
+        "    def get(self) -> T:",
+        "        return self.value",
+        "",
+        "class Config(TypedDict):",
+        "    host: str",
+        "    port: int",
+        "    token: NotRequired[str]",
+        "",
+        "class PartialConfig(Config, total=False):",
+        "    debug: bool",
+        "",
+        "class Point(NamedTuple):",
+        "    x: int",
+        "    y: int = 0",
+        "",
+    ]
+    .join("\n");
+    write(&ws, "app/box.py", &box_src);
+    let text = [
+        "from .box import Box, Config, PartialConfig, Point",
+        "from .models import Admin, User",
+        "from .types import UserId",
+        "",
+        "def use(b: Box, cfg: Config, partial: PartialConfig, point: Point, uid: UserId):",
+        "    b.get().name",
+        "    b.value.name",
+        "    b2 = Box[User]()",
+        "    b2.get().name",
+        "    cfg.host",
+        "    cfg.token",
+        "    partial.host",
+        "    partial.debug",
+        "    point.x",
+        "    point.y",
+        "    uid.name",
+        "    uid.greet()",
+        "    p = Point(1, 2)",
+        "    p.x",
+        "    c = Config(host='x', port=1)",
+        "    c.host",
+        "",
+        "def inherited(admin: Admin):",
+        "    admin.name",
+        "    admin.greet()",
+        "    admin.level",
+        "",
+        "class LocalClient:",
+        "    def __init__(self, user: User):",
+        "        self.user = user",
+        "    def from_user(self):",
+        "        return self.user",
+        "",
+        "class LocalRepo(LocalClient):",
+        "    def chain(self):",
+        "        self.alias = self.user",
+        "        return self.alias",
+        "",
+        "def local(repo: LocalRepo):",
+        "    repo.user.name",
+        "    repo.from_user().name",
+        "    repo.chain().name",
+        "",
+    ]
+    .join("\n");
+    let file = write(&ws, "app/main.py", &text);
+    let models_path = path_str(&ws.join("app/models.py"));
+    let box_path = path_str(&ws.join("app/box.py"));
+    let name_line = line_of(&models, "name: str");
+    let greet_line = line_of(&models, "def greet");
+    let level_line = line_of(&models, "level: int");
+    let host_line = line_of(&box_src, "    host: str");
+    let token_line = line_of(&box_src, "    token: NotRequired[str]");
+    let debug_line = line_of(&box_src, "    debug: bool");
+    let x_line = line_of(&box_src, "    x: int");
+    let y_line = line_of(&box_src, "    y: int = 0");
+    let check = |needle: &str, nth: usize, path: &str, line: u32, kind: &str| {
+        let result = def(&ws, &file, &text, at(&text, needle, nth, 1));
+        assert!(
+            !result.locations.is_empty(),
+            "{needle} #{nth} resolved to no locations (approximate={})",
+            result.approximate
+        );
+        assert!(
+            !result.approximate,
+            "{needle} #{nth} fell back to approximate search"
+        );
+        let found = result.locations[0].clone();
+        assert_eq!(
+            (path_str(Path::new(&found.path)), found.kind.as_str(), found.line),
+            (path.to_string(), kind, line),
+            "{needle} #{nth}"
+        );
+    };
+    for nth in 0..8 {
+        check(".name", nth, &models_path, name_line, "attribute");
+    }
+    check(".greet", 0, &models_path, greet_line, "method");
+    check(".host", 0, &box_path, host_line, "attribute");
+    check(".host", 1, &box_path, host_line, "attribute");
+    check(".host", 2, &box_path, host_line, "attribute");
+    check(".token", 0, &box_path, token_line, "attribute");
+    check(".debug", 0, &box_path, debug_line, "attribute");
+    check(".x", 0, &box_path, x_line, "attribute");
+    check(".x", 1, &box_path, x_line, "attribute");
+    check(".y", 0, &box_path, y_line, "attribute");
+    check(".greet", 1, &models_path, greet_line, "method");
+    check(".level", 0, &models_path, level_line, "attribute");
 }

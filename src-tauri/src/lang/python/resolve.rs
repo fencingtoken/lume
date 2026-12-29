@@ -17,7 +17,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 const MAX_LOCATIONS: usize = 20;
-const MAX_DEPTH: u32 = 12;
+const MAX_DEPTH: u32 = 18;
 
 pub const BUILTIN_SIGNATURES: &[(&str, &str)] = &[
     ("abs", "abs(x, /)"),
@@ -134,6 +134,9 @@ pub struct ClassDecl {
     /// Concrete type arguments for a generic class use, e.g. `Box[User]`
     /// maps T -> User for members and return annotations.
     pub subst: HashMap<String, String>,
+    /// Module where each type argument was written, so `Box[User]` can
+    /// resolve `User` even when the generic class is defined elsewhere.
+    pub subst_files: HashMap<String, String>,
 }
 
 #[derive(Debug, Clone)]
@@ -151,6 +154,8 @@ pub enum Val {
         /// is present.
         inferred: Option<Box<Val>>,
     },
+    /// Alternatives merged from a union type or multiple inferred returns.
+    Union(Vec<Val>),
 }
 
 #[derive(Debug, Clone)]
@@ -549,6 +554,7 @@ impl<'a> Resolver<'a> {
             scope: Some(scope),
             hit: None,
             subst: HashMap::new(),
+            subst_files: HashMap::new(),
         }
     }
 
@@ -566,6 +572,10 @@ impl<'a> Resolver<'a> {
             .as_ref()
             .map(|cls| cls.subst.clone())
             .unwrap_or_default();
+        let subst_files = owner
+            .as_ref()
+            .map(|cls| cls.subst_files.clone())
+            .unwrap_or_default();
         let mut type_ref = hit
             .type_expr
             .as_deref()
@@ -576,7 +586,7 @@ impl<'a> Resolver<'a> {
                 at: None,
             });
         if let Some(tr) = type_ref.as_mut() {
-            *tr = subst_type_ref(tr, &subst);
+            *tr = subst_type_ref(tr, &subst, &subst_files);
         }
         match hit.kind.as_str() {
             "class" => Some(Val::Class(ClassDecl {
@@ -585,6 +595,7 @@ impl<'a> Resolver<'a> {
                 scope: None,
                 hit: Some(hit.clone()),
                 subst: HashMap::new(),
+                subst_files: HashMap::new(),
             })),
             "function" | "method" => Some(Val::Func {
                 name: name.to_string(),
@@ -599,7 +610,7 @@ impl<'a> Resolver<'a> {
                 let init = hit.init_expr.as_deref().filter(|s| !s.is_empty())?;
                 let mut val = self.eval_expr(init, &hit.path, None, depth + 1)?;
                 if !subst.is_empty() {
-                    val = self.subst_val(val, &subst, depth + 1);
+                    val = self.subst_val(val, &subst, &subst_files, depth + 1);
                 }
                 Some(val)
             }
@@ -671,13 +682,17 @@ impl<'a> Resolver<'a> {
             val = self.first_value(members, depth + 1);
         }
         match val {
-            Some(Val::Class(cls)) => Some(self.with_args(cls, args)),
+            Some(Val::Class(cls)) => Some(self.with_args(cls, args, Some(&type_ref.file))),
             Some(Val::Instance(inner)) => {
                 // A type alias (`type Alias = Client`, `Alias: TypeAlias = ...`,
                 // `Alias = Client`) evaluates to the aliased class; a generic
-                // alias such as `list[Client]` resolves no further here.
+                // alias such as `list[Client]` resolves no further here. A
+                // TypeVar/NewType initializer may itself have been recorded
+                // as a constructor call, so fall back to the alias target.
                 if inner.expr != type_ref.expr && inner.expr != unwrapped {
-                    return self.class_of_type(&inner, depth + 1);
+                    if let Some(cls) = self.class_of_type(&inner, depth + 1) {
+                        return Some(cls);
+                    }
                 }
                 self.alias_class(&base, &type_ref.file, type_ref.at, depth + 1)
             }
@@ -708,7 +723,7 @@ impl<'a> Resolver<'a> {
         params
     }
 
-    fn with_args(&mut self, mut cls: ClassDecl, args: Vec<String>) -> ClassDecl {
+    fn with_args(&mut self, mut cls: ClassDecl, args: Vec<String>, arg_file: Option<&str>) -> ClassDecl {
         if args.is_empty() {
             return cls;
         }
@@ -720,6 +735,9 @@ impl<'a> Resolver<'a> {
             let arg = arg.trim();
             if !arg.is_empty() {
                 cls.subst.insert(param.clone(), arg.to_string());
+                if let Some(file) = arg_file {
+                    cls.subst_files.insert(param.clone(), file.to_string());
+                }
             }
         }
         cls
@@ -737,19 +755,27 @@ impl<'a> Resolver<'a> {
         if depth > MAX_DEPTH || expr.contains('.') {
             return None;
         }
-        let init = self.binding_init_expr(expr, file, at, depth + 1)?;
+        let (init, origin) = self.binding_init_expr(expr, file, at, depth + 1)?;
         let target = alias_target(&init)?;
         if target == expr {
             return None;
         }
-        self.class_of_type(
-            &TypeRef {
-                expr: target,
-                file: file.to_string(),
-                at,
-            },
-            depth + 1,
-        )
+        let resolve_in = |this: &mut Self, origin_file: &str, at: Option<usize>| {
+            this.class_of_type(
+                &TypeRef {
+                    expr: target.clone(),
+                    file: origin_file.to_string(),
+                    at,
+                },
+                depth + 1,
+            )
+        };
+        if origin != file {
+            if let Some(cls) = resolve_in(self, &origin, None) {
+                return Some(cls);
+            }
+        }
+        resolve_in(self, file, at)
     }
 
     fn binding_init_expr(
@@ -758,7 +784,7 @@ impl<'a> Resolver<'a> {
         file: &str,
         at: Option<usize>,
         depth: u32,
-    ) -> Option<String> {
+    ) -> Option<(String, String)> {
         if depth > MAX_DEPTH {
             return None;
         }
@@ -766,26 +792,35 @@ impl<'a> Resolver<'a> {
             let binding = match at {
                 Some(at) => self.analysis.lookup_binding(name, at),
                 None => self.analysis.module_last_binding(name),
-            }?;
-            let b = self.analysis.bindings.get(binding)?;
-            if b.kind == BindingKind::Import {
-                return None;
+            };
+            if let Some(binding) = binding {
+                let b = self.analysis.bindings.get(binding)?;
+                if b.kind != BindingKind::Import {
+                    if let Some(init) = b.extra.init_expr.clone().filter(|s| !s.is_empty()) {
+                        return Some((init, self.path.clone()));
+                    }
+                    return None;
+                }
             }
-            return b.extra.init_expr.clone();
         }
         let resolution = self.resolve_name(name, file)?;
-        resolution
-            .symbols
-            .first()
-            .and_then(|hit| hit.init_expr.clone())
+        let hit = resolution.symbols.first()?;
+        let init = hit.init_expr.clone().filter(|s| !s.is_empty())?;
+        Some((init, hit.path.clone()))
     }
 
-    fn subst_val(&mut self, val: Val, subst: &HashMap<String, String>, depth: u32) -> Val {
+    fn subst_val(
+        &mut self,
+        val: Val,
+        subst: &HashMap<String, String>,
+        subst_files: &HashMap<String, String>,
+        depth: u32,
+    ) -> Val {
         if subst.is_empty() || depth > MAX_DEPTH {
             return val;
         }
         match val {
-            Val::Instance(tr) => Val::Instance(subst_type_ref(&tr, subst)),
+            Val::Instance(tr) => Val::Instance(subst_type_ref(&tr, subst, subst_files)),
             Val::Func {
                 name,
                 returns,
@@ -793,14 +828,22 @@ impl<'a> Resolver<'a> {
                 inferred,
             } => Val::Func {
                 name,
-                returns: returns.map(|r| subst_type_ref(&r, subst)),
-                owner: owner.map(|cls| self.apply_class_subst(cls, subst, depth + 1)),
-                inferred: inferred.map(|val| Box::new(self.subst_val(*val, subst, depth + 1))),
+                returns: returns.map(|r| subst_type_ref(&r, subst, subst_files)),
+                owner: owner.map(|cls| self.apply_class_subst(cls, subst, subst_files, depth + 1)),
+                inferred: inferred.map(|val| {
+                    Box::new(self.subst_val(*val, subst, subst_files, depth + 1))
+                }),
             },
-            Val::Object(cls) => Val::Object(self.apply_class_subst(cls, subst, depth + 1)),
-            Val::Class(cls) => Val::Class(self.apply_class_subst(cls, subst, depth + 1)),
-            Val::Super(cls) => Val::Super(self.apply_class_subst(cls, subst, depth + 1)),
+            Val::Object(cls) => Val::Object(self.apply_class_subst(cls, subst, subst_files, depth + 1)),
+            Val::Class(cls) => Val::Class(self.apply_class_subst(cls, subst, subst_files, depth + 1)),
+            Val::Super(cls) => Val::Super(self.apply_class_subst(cls, subst, subst_files, depth + 1)),
             Val::Module(module) => Val::Module(module),
+            Val::Union(variants) => Val::Union(
+                variants
+                    .into_iter()
+                    .map(|variant| self.subst_val(variant, subst, subst_files, depth + 1))
+                    .collect(),
+            ),
         }
     }
 
@@ -811,6 +854,7 @@ impl<'a> Resolver<'a> {
         &mut self,
         mut cls: ClassDecl,
         subst: &HashMap<String, String>,
+        subst_files: &HashMap<String, String>,
         depth: u32,
     ) -> ClassDecl {
         if subst.is_empty() || depth > MAX_DEPTH {
@@ -819,22 +863,33 @@ impl<'a> Resolver<'a> {
         if cls.subst.is_empty() {
             let params = self.class_type_params(&cls);
             let mut resolved = HashMap::new();
+            let mut resolved_files = HashMap::new();
             for param in params {
                 if let Some(value) = subst.get(&param) {
-                    resolved.insert(param, value.clone());
+                    resolved.insert(param.clone(), value.clone());
+                    if let Some(file) = subst_files.get(&param) {
+                        resolved_files.insert(param, file.clone());
+                    }
                 }
             }
             if !resolved.is_empty() {
                 cls.subst = resolved;
+                cls.subst_files = resolved_files;
                 return cls;
             }
         }
         if !cls.subst.is_empty() {
-            cls.subst = cls
-                .subst
-                .iter()
-                .map(|(key, value)| (key.clone(), subst_type(value, subst)))
-                .collect();
+            let mut mapped = HashMap::new();
+            let mut mapped_files = cls.subst_files.clone();
+            for (key, value) in &cls.subst {
+                let (next, origin) = subst_type_impl(value, subst, Some(subst_files));
+                mapped.insert(key.clone(), next);
+                if let Some(file) = origin {
+                    mapped_files.insert(key.clone(), file);
+                }
+            }
+            cls.subst = mapped;
+            cls.subst_files = mapped_files;
         }
         cls
     }
@@ -922,17 +977,16 @@ impl<'a> Resolver<'a> {
                     .and_then(|sc| sc.method_of)
                     .map(|method_of| self.local_class(method_of))
             });
-            let return_expr = b
-                .extra
-                .return_expr
-                .as_deref()
-                .filter(|s| !s.is_empty());
             let inferred = if returns.is_none() {
-                return_expr
-                    .and_then(|expr| {
-                        self.eval_expr(expr, &file, b.extra.return_at, depth + 1)
+                let candidates: Vec<Val> = b
+                    .extra
+                    .return_exprs
+                    .iter()
+                    .filter_map(|candidate| {
+                        self.eval_expr(&candidate.expr, &file, candidate.at, depth + 1)
                     })
-                    .map(Box::new)
+                    .collect();
+                merge_vals(candidates).map(Box::new)
             } else {
                 None
             };
@@ -984,13 +1038,20 @@ impl<'a> Resolver<'a> {
         let mut val = self.eval_expr(init_expr.unwrap(), &file, at, depth + 1);
         if let Some(v) = val.take() {
             val = match b.extra.role {
-                Some(Role::Iter) => iter_val(v),
-                Some(Role::Enter) => self.enter_val(v, depth + 1),
+                Some(Role::Iter) => self.iter_value(v, depth + 1),
+                Some(Role::Enter) => self.enter_val(v, depth + 1, false),
+                Some(Role::AsyncEnter) => self.enter_val(v, depth + 1, true),
                 _ => Some(v),
             };
         }
         for index in b.extra.unpack.iter().copied() {
             val = match val {
+                Some(Val::Union(variants)) => merge_vals(
+                    variants
+                        .into_iter()
+                        .filter_map(|variant| unpack_val(variant, index))
+                        .collect(),
+                ),
                 Some(v) => unpack_val(v, index),
                 None => None,
             };
@@ -1056,11 +1117,29 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    fn enter_val(&mut self, val: Val, depth: u32) -> Option<Val> {
+    fn enter_val(&mut self, val: Val, depth: u32, async_: bool) -> Option<Val> {
+        if depth > MAX_DEPTH {
+            return None;
+        }
         match val {
+            Val::Union(variants) => {
+                let entered: Vec<Val> = variants
+                    .into_iter()
+                    .filter_map(|variant| self.enter_val(variant, depth + 1, async_))
+                    .collect();
+                merge_vals(entered)
+            }
             Val::Object(_) | Val::Instance(_) => {
-                let members = self.attr_members(val.clone(), "__enter__", depth + 1);
-                let entered = self.first_value(members, depth + 1);
+                let mut entered = if async_ {
+                    let members = self.attr_members(val.clone(), "__aenter__", depth + 1);
+                    self.first_value(members, depth + 1)
+                } else {
+                    None
+                };
+                if entered.is_none() {
+                    let members = self.attr_members(val.clone(), "__enter__", depth + 1);
+                    entered = self.first_value(members, depth + 1);
+                }
                 if let Some(func @ Val::Func { .. }) = entered {
                     if let Val::Func { inferred: Some(val), .. } = &func {
                         return Some((**val).clone());
@@ -1074,6 +1153,68 @@ impl<'a> Resolver<'a> {
                 Some(val)
             }
             other => Some(other),
+        }
+    }
+
+    /// Element value produced by iterating `val`. Handles union alternatives,
+    /// builtin containers and simple custom `__iter__` implementations.
+    fn iter_value(&mut self, val: Val, depth: u32) -> Option<Val> {
+        if depth > MAX_DEPTH {
+            return None;
+        }
+        match val {
+            Val::Union(variants) => {
+                let elems: Vec<Val> = variants
+                    .into_iter()
+                    .filter_map(|variant| self.iter_value(variant, depth + 1))
+                    .collect();
+                merge_vals(elems)
+            }
+            Val::Instance(type_ref) => {
+                let branches = scope::py_union_types(&type_ref.expr);
+                if branches.len() > 1 {
+                    let elems: Vec<Val> = branches
+                        .into_iter()
+                        .filter_map(|branch| {
+                            self.iter_value(
+                                Val::Instance(TypeRef {
+                                    expr: branch,
+                                    file: type_ref.file.clone(),
+                                    at: type_ref.at,
+                                }),
+                                depth + 1,
+                            )
+                        })
+                        .collect();
+                    return merge_vals(elems);
+                }
+                if let Some(elem) = scope::py_elem_type(&type_ref.expr) {
+                    return Some(Val::Instance(TypeRef {
+                        expr: elem,
+                        file: type_ref.file,
+                        at: type_ref.at,
+                    }));
+                }
+                let members = self.attr_members(Val::Instance(type_ref), "__iter__", depth + 1);
+                let iter = self.first_value(members, depth + 1);
+                if let Some(func @ Val::Func { .. }) = iter {
+                    if let Some(iterated) = self.call_val(func, depth + 1) {
+                        return self.iter_value(iterated, depth + 1);
+                    }
+                }
+                None
+            }
+            Val::Object(_) => {
+                let members = self.attr_members(val, "__iter__", depth + 1);
+                let iter = self.first_value(members, depth + 1);
+                if let Some(func @ Val::Func { .. }) = iter {
+                    if let Some(iterated) = self.call_val(func, depth + 1) {
+                        return self.iter_value(iterated, depth + 1);
+                    }
+                }
+                None
+            }
+            _ => None,
         }
     }
 
@@ -1175,7 +1316,7 @@ impl<'a> Resolver<'a> {
                 }
             }
             if let Some(cls) = cls.as_ref() {
-                val = self.subst_val(val, &cls.subst, depth + 1);
+                val = self.subst_val(val, &cls.subst, &cls.subst_files, depth + 1);
             }
             return Some(val);
         }
@@ -1405,6 +1546,49 @@ impl<'a> Resolver<'a> {
         if depth > MAX_DEPTH {
             return Vec::new();
         }
+        if let Val::Union(variants) = &val {
+            let variants = variants.clone();
+            let mut out = Vec::new();
+            let mut seen = HashSet::new();
+            for variant in variants {
+                for member in self.attr_members(variant, name, depth + 1) {
+                    let key = format!(
+                        "{}:{}:{}",
+                        member.location.path, member.location.line, member.location.column
+                    );
+                    if seen.insert(key) {
+                        out.push(member);
+                    }
+                }
+            }
+            return out;
+        }
+        if let Val::Instance(type_ref) = &val {
+            let branches = scope::py_union_types(&type_ref.expr);
+            if branches.len() > 1 {
+                let file = type_ref.file.clone();
+                let at = type_ref.at;
+                let mut out = Vec::new();
+                let mut seen = HashSet::new();
+                for branch in branches {
+                    let branch_val = Val::Instance(TypeRef {
+                        expr: branch,
+                        file: file.clone(),
+                        at,
+                    });
+                    for member in self.attr_members(branch_val, name, depth + 1) {
+                        let key = format!(
+                            "{}:{}:{}",
+                            member.location.path, member.location.line, member.location.column
+                        );
+                        if seen.insert(key) {
+                            out.push(member);
+                        }
+                    }
+                }
+                return out;
+            }
+        }
         match &val {
             Val::Module(module) => {
                 let module = module.clone();
@@ -1440,6 +1624,37 @@ impl<'a> Resolver<'a> {
     fn call_val(&mut self, val: Val, depth: u32) -> Option<Val> {
         if depth > MAX_DEPTH {
             return None;
+        }
+        let val = match val {
+            Val::Union(variants) => {
+                let results: Vec<Val> = variants
+                    .into_iter()
+                    .filter_map(|variant| self.call_val(variant, depth + 1))
+                    .collect();
+                return merge_vals(results);
+            }
+            other => other,
+        };
+        if let Val::Instance(type_ref) = &val {
+            let branches = scope::py_union_types(&type_ref.expr);
+            if branches.len() > 1 {
+                let file = type_ref.file.clone();
+                let at = type_ref.at;
+                let results: Vec<Val> = branches
+                    .into_iter()
+                    .filter_map(|branch| {
+                        self.call_val(
+                            Val::Instance(TypeRef {
+                                expr: branch,
+                                file: file.clone(),
+                                at,
+                            }),
+                            depth + 1,
+                        )
+                    })
+                    .collect();
+                return merge_vals(results);
+            }
         }
         match val {
             Val::Class(cls) => Some(Val::Object(cls)),
@@ -1482,10 +1697,46 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    fn index_val(&mut self, val: Val, args: &str, depth: u32) -> Option<Val> {
+    fn index_val(&mut self, val: Val, args: &str, file: &str, depth: u32) -> Option<Val> {
+        if depth > MAX_DEPTH {
+            return None;
+        }
+        let val = match val {
+            Val::Union(variants) => {
+                let results: Vec<Val> = variants
+                    .into_iter()
+                    .filter_map(|variant| self.index_val(variant, args, file, depth + 1))
+                    .collect();
+                return merge_vals(results);
+            }
+            other => other,
+        };
+        if let Val::Instance(type_ref) = &val {
+            let branches = scope::py_union_types(&type_ref.expr);
+            if branches.len() > 1 {
+                let branch_file = type_ref.file.clone();
+                let at = type_ref.at;
+                let results: Vec<Val> = branches
+                    .into_iter()
+                    .filter_map(|branch| {
+                        self.index_val(
+                            Val::Instance(TypeRef {
+                                expr: branch,
+                                file: branch_file.clone(),
+                                at,
+                            }),
+                            args,
+                            file,
+                            depth + 1,
+                        )
+                    })
+                    .collect();
+                return merge_vals(results);
+            }
+        }
         if let Val::Class(cls) = val {
             let args: Vec<String> = scope::split_type_args(args, ',');
-            return Some(Val::Class(self.with_args(cls, args)));
+            return Some(Val::Class(self.with_args(cls, args, Some(file))));
         }
         if let Val::Instance(type_ref) = &val {
             let (base, params) = scope::py_generic(&scope::py_unwrap_type(&type_ref.expr));
@@ -1611,6 +1862,7 @@ impl<'a> Resolver<'a> {
         &mut self,
         val: Val,
         step: &Step,
+        file: &str,
         depth: u32,
     ) -> Option<Val> {
         match step {
@@ -1619,7 +1871,7 @@ impl<'a> Resolver<'a> {
                 self.first_value(members, depth + 1)
             }
             Step::Call(_) => self.call_val(val, depth + 1),
-            Step::Index(args) => self.index_val(val, args, depth + 1),
+            Step::Index(args) => self.index_val(val, args, file, depth + 1),
         }
     }
 
@@ -1702,7 +1954,7 @@ impl<'a> Resolver<'a> {
         let mut index = next;
         while index < chain.steps.len() {
             let Some(current) = val.take() else { break };
-            val = self.apply_step(current, &chain.steps[index], depth + 1);
+            val = self.apply_step(current, &chain.steps[index], file, depth + 1);
             index += 1;
         }
         val
@@ -1857,10 +2109,21 @@ impl<'a> Resolver<'a> {
 
     fn display_val(&self, val: Option<Val>) -> Option<String> {
         match val? {
-            Val::Instance(type_ref) => Some(scope::py_unwrap_type(&type_ref.expr)),
+            Val::Instance(type_ref) => Some(display_type(&type_ref.expr)),
             Val::Object(cls) => Some(cls.name),
             Val::Class(cls) => Some(format!("type[{}]", cls.name)),
             Val::Module(module) => Some(format!("module {}", module.module)),
+            Val::Union(variants) => {
+                let mut parts: Vec<String> = Vec::new();
+                for variant in variants {
+                    if let Some(part) = self.display_val(Some(variant)) {
+                        if !parts.contains(&part) {
+                            parts.push(part);
+                        }
+                    }
+                }
+                (!parts.is_empty()).then(|| parts.join(" | "))
+            }
             _ => None,
         }
     }
@@ -2359,11 +2622,22 @@ fn class_key(cls: &ClassDecl) -> String {
 }
 
 fn subst_type(expr: &str, subst: &HashMap<String, String>) -> String {
+    subst_type_impl(expr, subst, None).0
+}
+
+/// Substitute identifiers and report the module of the first substituted
+/// type argument, so a substituted type keeps its original namespace.
+fn subst_type_impl(
+    expr: &str,
+    subst: &HashMap<String, String>,
+    files: Option<&HashMap<String, String>>,
+) -> (String, Option<String>) {
     if subst.is_empty() {
-        return expr.to_string();
+        return (expr.to_string(), None);
     }
     let mut out = String::with_capacity(expr.len());
     let mut i = 0usize;
+    let mut origin: Option<String> = None;
     while i < expr.len() {
         let Some(ch) = expr[i..].chars().next() else {
             break;
@@ -2384,6 +2658,11 @@ fn subst_type(expr: &str, subst: &HashMap<String, String>) -> String {
             let ident = &expr[start..i];
             if let Some(replacement) = subst.get(ident) {
                 out.push_str(replacement);
+                if origin.is_none() {
+                    if let Some(file) = files.and_then(|files| files.get(ident)) {
+                        origin = Some(file.clone());
+                    }
+                }
             } else {
                 out.push_str(ident);
             }
@@ -2392,13 +2671,18 @@ fn subst_type(expr: &str, subst: &HashMap<String, String>) -> String {
             i += ch.len_utf8();
         }
     }
-    out
+    (out, origin)
 }
 
-fn subst_type_ref(type_ref: &TypeRef, subst: &HashMap<String, String>) -> TypeRef {
+fn subst_type_ref(
+    type_ref: &TypeRef,
+    subst: &HashMap<String, String>,
+    files: &HashMap<String, String>,
+) -> TypeRef {
+    let (expr, origin) = subst_type_impl(&type_ref.expr, subst, Some(files));
     TypeRef {
-        expr: subst_type(&type_ref.expr, subst),
-        file: type_ref.file.clone(),
+        expr,
+        file: origin.unwrap_or_else(|| type_ref.file.clone()),
         at: type_ref.at,
     }
 }
@@ -2474,6 +2758,57 @@ fn iter_val(val: Val) -> Option<Val> {
             }))
         }
         _ => None,
+    }
+}
+
+fn val_key(val: &Val) -> String {
+    match val {
+        Val::Instance(type_ref) => format!("i:{}", scope::py_unwrap_type(&type_ref.expr)),
+        Val::Object(cls) => format!("i:{}", cls.name),
+        Val::Class(cls) => format!("c:{}:{}", cls.file, cls.name),
+        Val::Super(cls) => format!("s:{}:{}", cls.file, cls.name),
+        Val::Module(module) => format!("m:{}", module.module),
+        Val::Func { name, owner, .. } => format!(
+            "f:{}:{}",
+            name,
+            owner.as_ref().map(|cls| cls.name.as_str()).unwrap_or("")
+        ),
+        Val::Union(variants) => variants.iter().map(val_key).collect::<Vec<_>>().join("|"),
+    }
+}
+
+/// Type text for hover: keep all non-None union alternatives visible while
+/// still unwrapping Optional/Annotated/ClassVar and quoted forward refs.
+fn display_type(expr: &str) -> String {
+    let parts = scope::py_union_types(expr);
+    if parts.len() > 1 {
+        parts.join(" | ")
+    } else {
+        scope::py_unwrap_type(expr)
+    }
+}
+
+/// Merge alternative values in order, dropping duplicates; a single value
+/// stays unwrapped so existing fast paths are unchanged.
+fn merge_vals(vals: Vec<Val>) -> Option<Val> {
+    let mut flat = Vec::new();
+    for val in vals {
+        match val {
+            Val::Union(inner) => flat.extend(inner),
+            other => flat.push(other),
+        }
+    }
+    let mut unique = Vec::new();
+    let mut seen = HashSet::new();
+    for val in flat {
+        if seen.insert(val_key(&val)) {
+            unique.push(val);
+        }
+    }
+    match unique.len() {
+        0 => None,
+        1 => unique.pop(),
+        _ => Some(Val::Union(unique)),
     }
 }
 

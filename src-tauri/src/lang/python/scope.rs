@@ -127,6 +127,14 @@ pub enum Role {
     Value,
     Iter,
     Enter,
+    AsyncEnter,
+}
+
+/// One simple `return <expr>` candidate of an unannotated function.
+#[derive(Debug, Clone)]
+pub struct ReturnExpr {
+    pub expr: String,
+    pub at: Option<usize>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -156,10 +164,9 @@ pub struct BindingExtra {
     pub default_expr: Option<String>,
     pub signature: Option<String>,
     pub returns: Option<String>,
-    /// Simple expression of the first meaningful `return` in a function whose
-    /// return annotation is absent; evaluated lazily during navigation.
-    pub return_expr: Option<String>,
-    pub return_at: Option<usize>,
+    /// Simple expressions of meaningful `return` statements in a function
+    /// whose return annotation is absent; evaluated lazily during navigation.
+    pub return_exprs: Vec<ReturnExpr>,
     pub doc: Option<String>,
     pub decorators: Vec<String>,
     pub scope: Option<ScopeId>,
@@ -1523,7 +1530,7 @@ impl Builder {
         -1
     }
 
-    fn parse_with(&mut self, s: usize, e: usize, scope: ScopeId) {
+    fn parse_with(&mut self, s: usize, e: usize, scope: ScopeId, async_: bool) {
         let mut a = s + 1;
         let z = self.find_op(a, e, 0, ":");
         let mut z = if z < 0 { e } else { z as usize };
@@ -1542,7 +1549,11 @@ impl Builder {
                 continue;
             }
             let as_idx = as_idx as usize;
-            let value = self.value_extra(from, as_idx, Role::Enter);
+            let value = self.value_extra(
+                from,
+                as_idx,
+                if async_ { Role::AsyncEnter } else { Role::Enter },
+            );
             self.bind_targets(as_idx + 1, to, depth, scope, BindingKind::With, &value, None);
         }
     }
@@ -1677,10 +1688,12 @@ impl Builder {
         }
     }
 
-    /// First meaningful `return <expr>` of a function without a return
-    /// annotation. The expression is only evaluated when a caller needs the
-    /// inferred type, so nothing extra runs during analysis.
+    /// Meaningful simple `return <expr>` candidates of a function without a
+    /// return annotation. Candidates are evaluated only when a caller needs
+    /// the inferred type, capped so huge functions stay cheap and unions do
+    /// not grow without bound.
     fn parse_return(&mut self, s: usize, e: usize, scope: ScopeId) {
+        const MAX_RETURN_CANDIDATES: usize = 4;
         if self.scopes.get(scope).map(|sc| sc.kind) != Some(ScopeKind::Function) {
             return;
         }
@@ -1692,15 +1705,18 @@ impl Builder {
             return;
         }
         let expr = self.src(from, e, 200);
-        if expr.is_empty() || expr == "None" {
+        if expr.is_empty() || expr == "None" || expr == "..." {
             return;
         }
         let at = self.tokens.get(from).map(|t| t.from);
         if let Some(b) = self.bindings.get_mut(binding) {
-            if b.extra.returns.is_none() && b.extra.return_expr.is_none() {
-                b.extra.return_expr = Some(expr);
-                b.extra.return_at = at;
+            if b.extra.returns.is_some()
+                || b.extra.return_exprs.len() >= MAX_RETURN_CANDIDATES
+                || b.extra.return_exprs.iter().any(|candidate| candidate.expr == expr)
+            {
+                return;
             }
+            b.extra.return_exprs.push(ReturnExpr { expr, at });
         }
     }
 
@@ -2056,7 +2072,7 @@ pub fn analyze(text: &str) -> Analysis {
             b.parse_for(start, e, scope, 0, BindingKind::For);
         } else if keyword == "with" || (keyword == "async" && second_is("with")) {
             let start = if keyword == "with" { s } else { s + 1 };
-            b.parse_with(start, e, scope);
+            b.parse_with(start, e, scope, keyword == "async");
         } else if keyword == "except" {
             b.parse_except(s, e, scope);
         } else if keyword == "case"
@@ -2639,7 +2655,7 @@ pub fn py_unwrap_type(ty: &str) -> String {
             current = inner.trim().to_string();
             continue;
         }
-        let union: Vec<String> = split_type_args(&current, '|')
+        let union: Vec<String> = split_union_parts(&current)
             .into_iter()
             .filter(|part| !NONE_TYPES.contains(&part.as_str()))
             .collect();
@@ -2664,6 +2680,105 @@ pub fn py_unwrap_type(ty: &str) -> String {
         return current;
     }
     current
+}
+
+/// Top-level `A | B` split that ignores pipes inside brackets and quotes.
+fn split_union_parts(text: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut depth = 0i32;
+    let mut quote: Option<char> = None;
+    let mut start = 0usize;
+    let mut chars = text.char_indices().peekable();
+    while let Some((index, ch)) = chars.next() {
+        if let Some(active) = quote {
+            if ch == '\\' {
+                let _ = chars.next();
+            } else if ch == active {
+                quote = None;
+            }
+            continue;
+        }
+        match ch {
+            '\'' | '"' => quote = Some(ch),
+            '[' | '(' | '{' => depth += 1,
+            ']' | ')' | '}' => depth -= 1,
+            '|' if depth == 0 => {
+                parts.push(text[start..index].trim().to_string());
+                start = index + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(text[start..].trim().to_string());
+    parts.into_iter().filter(|part| !part.is_empty()).collect()
+}
+
+/// All non-`None` alternatives of a union/optional type in source order.
+/// Wrappers such as Optional/Annotated/ClassVar/Final and quoted forward
+/// references are unwrapped recursively; a non-union type yields one entry.
+pub fn py_union_types(ty: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    collect_union_types(ty, &mut out, 0);
+    if out.is_empty() {
+        out.push(py_unwrap_type(ty));
+    }
+    out
+}
+
+fn collect_union_types(ty: &str, out: &mut Vec<String>, depth: u32) {
+    if depth > 8 {
+        return;
+    }
+    let mut current = ty.trim().to_string();
+    loop {
+        let chars: Vec<char> = current.chars().collect();
+        if chars.len() >= 2
+            && (chars[0] == '\'' || chars[0] == '"')
+            && chars[chars.len() - 1] == chars[0]
+        {
+            current = chars[1..chars.len() - 1]
+                .iter()
+                .collect::<String>()
+                .trim()
+                .to_string();
+        } else {
+            break;
+        }
+    }
+    if current.is_empty() {
+        return;
+    }
+    let parts = split_union_parts(&current);
+    if parts.len() > 1 {
+        for part in parts {
+            if NONE_TYPES.contains(&part.as_str()) {
+                continue;
+            }
+            collect_union_types(&part, out, depth + 1);
+        }
+        return;
+    }
+    let (base, args) = py_generic(&current);
+    let short = last_segment(&base);
+    if !args.is_empty() && WRAPPERS.contains(&short) {
+        collect_union_types(&args[0], out, depth + 1);
+        return;
+    }
+    if !args.is_empty() && short == "Union" {
+        for arg in args {
+            if NONE_TYPES.contains(&arg.as_str()) {
+                continue;
+            }
+            collect_union_types(&arg, out, depth + 1);
+        }
+        return;
+    }
+    if NONE_TYPES.contains(&current.as_str()) {
+        return;
+    }
+    if !out.iter().any(|existing| existing == &current) {
+        out.push(current);
+    }
 }
 
 pub fn py_elem_type(ty: &str) -> Option<String> {

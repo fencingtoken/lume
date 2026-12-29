@@ -571,6 +571,12 @@ impl Resolver {
         depth: u32,
     ) -> Vec<(PathBuf, PyDecl)> {
         let segments: Vec<&str> = target.split('.').collect();
+        if segments.len() == 1 {
+            // A single name is resolved in this module first: same-file
+            // classes, aliases and `from .x import Base` re-exports all go
+            // through top_level, which follows imports and value aliases.
+            return self.top_level(file, target, depth);
+        }
         let [first, middle @ .., last] = segments.as_slice() else {
             return self.top_level(file, target, depth);
         };
