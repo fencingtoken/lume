@@ -321,6 +321,15 @@ export function filterTreeRows(tree: ArchiveTree, term: string): ArchiveRow[] {
   return matches;
 }
 
+/** Every folder path in the tree (excluding the synthetic root), for expand-all. */
+export function allFolderPaths(tree: ArchiveTree): Set<string> {
+  const paths = new Set<string>();
+  for (const node of tree.nodesByPath.values()) {
+    if (node.dir && node.path) paths.add(node.path);
+  }
+  return paths;
+}
+
 /** First previewable file: root-level files first, then the first descendant. */
 export function firstFilePath(root: ArchiveNode): string | null {
   for (const child of root.children) {

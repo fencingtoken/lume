@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildArchiveTree, cleanEntryPath, filterTreeRows, visibleTreeRows, type ZipEntryHandle } from "./tree";
+import { allFolderPaths, buildArchiveTree, cleanEntryPath, filterTreeRows, visibleTreeRows, type ZipEntryHandle } from "./tree";
 
 function entry(name: string, size = 1): ZipEntryHandle {
   return {
@@ -62,4 +62,15 @@ test("the entry cap truncates the listing", () => {
   const tree = buildArchiveTree(archive(...names), 4);
   assert.equal(tree.truncated, true);
   assert.equal(tree.counts.files, 4);
+});
+
+test("expand-all collects every folder but not the synthetic root", () => {
+  const tree = buildArchiveTree(archive("docs/", "docs/guide/readme.md", "src/main.ts", "README.md"));
+  assert.deepEqual([...allFolderPaths(tree)].sort(), ["docs", "docs/guide", "src"]);
+  const rows = visibleTreeRows(tree, allFolderPaths(tree));
+  assert.deepEqual(
+    rows.rows.map((row) => row.node.path),
+    ["docs", "docs/guide", "docs/guide/readme.md", "src", "src/main.ts", "README.md"],
+  );
+  assert.equal(rows.hidden, 0);
 });

@@ -1492,10 +1492,341 @@ await step("large archive: only expanded branches render and the row cap warns",
   await shot(page, { path: outDir + "/zip-tree-large-ink-1440.png" });
   await collapse("deep");
   assert((await page.locator(".zip-row").count()) === 2, "large archive did not collapse back");
+  await page.locator(".zip-list__tool", { hasText: "Expand all" }).click();
+  await until(async () => {
+    assert((await page.locator(".zip-row").count()) === 1200, "expand-all row cap=" + (await page.locator(".zip-row").count()));
+  });
+  const expandAllNotice = (await page.locator(".zip-list__foot-notice").textContent()) ?? "";
+  assert(expandAllNotice.includes("1200") && expandAllNotice.includes("2202"), "expand-all cap notice=" + expandAllNotice);
+  await page.locator(".zip-list__tool", { hasText: "Collapse all" }).click();
+  await until(async () => {
+    assert((await page.locator(".zip-row").count()) === 2, "collapse-all did not return to root");
+  });
   await page.unroute("**/demo/bundle.zip");
 });
 
 await step("no console errors during the ZIP tree suite", async () => {
+  assert(errors.length === 0, "console errors: " + errors.slice(0, 4).join(" | "));
+});
+
+console.log("\nSUMMARY " + JSON.stringify({ results, errors: errors.slice(0, 8) }, null, 2));
+await browser.close();
+if (results.some((entry) => !entry.ok) || errors.length > 0) harness.markFailed();
+});
+
+
+await harness.suite("zip-preview", async () => {
+const { animationsDone, baseUrl, clipboardPermissions, getBrowser, quiet, shot, until, gotoApp } = harness;
+const JSZip = mod_jszip.default;
+const process = mod_node_process.default;
+const base = baseUrl;
+const outDir = process.env.LUME_SHOTS ?? ".screenshots";
+const results = [];
+const errors = [];
+let activeStep = "boot";
+
+const browser = await getBrowser();
+const context = await browser.newContext({
+  viewport: { width: 1440, height: 900 },
+  deviceScaleFactor: 2,
+  permissions: clipboardPermissions,
+});
+const page = await context.newPage();
+page.on("pageerror", (error) => errors.push(String(error)));
+page.on("console", (message) => {
+  if (message.type() === "error") {
+    const location = message.location();
+    errors.push("[" + activeStep + "] " + message.text() + (location.url ? " @ " + location.url : ""));
+  }
+});
+page.on("requestfailed", (request) => {
+  if (request.resourceType() === "script" && ["net::ERR_ABORTED", "cancelled"].includes(request.failure()?.errorText)) return;
+  errors.push("[" + activeStep + "] requestfailed: " + request.url() + " " + (request.failure()?.errorText ?? "unknown"));
+});
+
+function assert(condition, message) {
+  if (!condition) throw new Error(message);
+}
+
+async function step(name, fn) {
+  activeStep = name;
+  try {
+    await fn();
+    results.push({ name, ok: true });
+    console.log("PASS " + name);
+  } catch (error) {
+    results.push({ name, ok: false, error: String(error).split("\n")[0] });
+    console.log("FAIL " + name + " :: " + String(error).split("\n")[0]);
+  }
+}
+
+async function go(theme, lang) {
+  await gotoApp(page, base + "/?scene=zip&theme=" + theme + "&lang=" + lang);
+  await page.locator(".zip-row, .office-state__title").first().waitFor({ timeout: 20000 });
+  await quiet(page, { idleMs: 200 });
+  await animationsDone(page);
+}
+
+const row = (path) => page.locator('.zip-row[data-path="' + path + '"]');
+
+async function selectFile(path) {
+  const target = row(path);
+  await target.waitFor({ state: "visible", timeout: 8000 });
+  await target.click();
+  await page.locator('.zip-row.is-selected[data-path="' + path + '"]').waitFor({ timeout: 5000 });
+}
+
+async function clipboardUntil(expected, label) {
+  await until(async () => {
+    const text = await page.evaluate(() => navigator.clipboard.readText());
+    if (text !== expected) throw new Error(label + "=" + text);
+  }, { timeout: 5000 });
+}
+
+async function toastUntil(text) {
+  await until(async () => {
+    const toast = (await page.locator(".zip-toast").count()) ? await page.locator(".zip-toast").textContent() : "";
+    if (!toast || !toast.includes(text)) throw new Error("toast=" + toast);
+  }, { timeout: 4000 });
+}
+
+// One fixture built with JSZip so the mock archive is independent of
+// public/demo/bundle.zip (whose root order/counts other steps assert).
+const yamlSource = "name: lume\nenabled: true\nitems:\n  - zip\n  - json\n";
+const tsSource = 'export function hello(name: string): string {\n  const evil = "<img src=x onerror=window.__zipXss=1>";\n  return evil + name;\n}\n';
+const jsonSource = '{\n  "name": "lume",\n  "version": 2,\n  "features": ["zip", "json-tree"],\n  "nested": { "enabled": true, "owner": null }\n}\n';
+const jsoncSource = '{\n  // theme comment\n  "theme": "ink",\n  "tabs": [1, 2,],\n}\n';
+const invalidJsonSource = '{\n  "name": "lume",\n  "items": [1, 2, }\n';
+const mediumText = Array.from({ length: 9000 }, (_, index) => "line " + String(index).padStart(5, "0") + " — the archive preview keeps text up to two megabytes.").join("\n");
+const largeText = "x".repeat(3 * 1024 * 1024);
+const fixture = new JSZip();
+fixture.file("a-intro.txt", "Lume ZIP preview fixture.\n");
+fixture.file("blob.bin", new Uint8Array([0, 1, 2, 3, 4, 5, 6, 7]));
+fixture.file("broken.json", invalidJsonSource);
+fixture.file("config.yaml", yamlSource);
+fixture.file("data.json", jsonSource);
+fixture.file("demo.ts", tsSource);
+fixture.file("large.txt", largeText);
+fixture.file("medium.txt", mediumText, { compression: "STORE" });
+fixture.file("settings.jsonc", jsoncSource);
+fixture.file("nested/deep/two.txt", "nested two\n");
+fixture.file("nested/one.txt", "nested one\n");
+const fixtureBytes = await fixture.generateAsync({ type: "nodebuffer" });
+
+async function withFixture(fn) {
+  await page.route("**/demo/bundle.zip", (route) =>
+    route.fulfill({ status: 200, contentType: "application/zip", body: fixtureBytes }),
+  );
+  try {
+    await fn();
+  } finally {
+    await page.unroute("**/demo/bundle.zip");
+  }
+}
+
+await step("zip preview: valid JSON opens as a scoped tree and toggles to raw", async () => {
+  await withFixture(async () => {
+    await go("ink", "zh");
+    const rootRows = await page.locator(".zip-row").count();
+    assert(rootRows === 10, "fixture root rows=" + rootRows);
+    await selectFile("data.json");
+    await page.locator(".code-json-tree").waitFor({ timeout: 8000 });
+    await page.locator('[data-path="$.name"]').waitFor({ timeout: 5000 });
+    assert((await page.locator(".zip-text").count()) === 0, "raw text still rendered behind tree");
+    const layout = await page.evaluate(() => {
+      const body = document.querySelector(".zip-preview__body");
+      const tree = document.querySelector(".code-json-tree");
+      const treeBody = document.querySelector(".code-json-tree__body");
+      if (!body || !tree || !treeBody) return null;
+      const bodyRect = body.getBoundingClientRect();
+      const treeRect = tree.getBoundingClientRect();
+      return {
+        bodyClass: body.className,
+        bodyOverflow: getComputedStyle(body).overflow,
+        treePosition: getComputedStyle(tree).position,
+        treeContains: treeRect.left >= bodyRect.left - 1 && treeRect.right <= bodyRect.right + 1 && treeRect.top >= bodyRect.top - 1 && treeRect.bottom <= bodyRect.bottom + 1,
+        treeBodyOverflow: getComputedStyle(treeBody).overflowY,
+        width: Math.round(treeRect.width),
+        bodyWidth: Math.round(bodyRect.width),
+      };
+    });
+    assert(layout, "tree layout missing");
+    assert(layout.bodyClass.includes("zip-preview__body--tree"), "body class=" + layout.bodyClass);
+    assert(layout.bodyOverflow === "hidden", "preview body overflow=" + layout.bodyOverflow);
+    assert(layout.treePosition === "absolute", "tree position=" + layout.treePosition);
+    assert(layout.treeContains, "tree escapes preview body: " + JSON.stringify(layout));
+    assert(layout.treeBodyOverflow === "auto", "tree body overflow=" + layout.treeBodyOverflow);
+    assert(Math.abs(layout.width - layout.bodyWidth) <= 2, "tree width mismatch=" + JSON.stringify(layout));
+    const nameNode = (await page.locator('[data-path="$.name"]').textContent()) ?? "";
+    assert(nameNode.includes("lume"), "json tree name=" + nameNode);
+    assert((await page.locator(".zip-view-toggle__tree").getAttribute("aria-pressed")) === "true", "tree toggle not pressed");
+    assert((await page.locator(".zip-view-toggle__raw").getAttribute("aria-pressed")) === "false", "raw toggle pressed in tree mode");
+    await page.locator(".code-json-tree__search input").fill("json-tree");
+    await page.locator('[data-path="$.features[1]"]').waitFor({ timeout: 5000 });
+    assert((await page.locator('[data-path="$.name"]').count()) === 0, "search did not filter rows");
+    await page.locator(".code-json-tree__search input").fill("");
+    await page.locator('[data-path="$.name"]').waitFor({ timeout: 5000 });
+    await page.evaluate(() => navigator.clipboard.writeText("e2e-zip-json-sentinel"));
+    const featureRow = page.locator('[data-path="$.features[1]"]');
+    await featureRow.hover();
+    await featureRow.locator('button[aria-label="复制路径"]').click();
+    await clipboardUntil("$.features[1]", "copied tree path");
+    await toastUntil("已复制路径");
+    await page.locator(".zip-view-toggle__raw").click();
+    await page.locator(".zip-text").waitFor({ timeout: 6000 });
+    await page.locator('[data-path="$.name"]').waitFor({ state: "detached", timeout: 5000 });
+    const raw = (await page.locator(".zip-text").textContent()) ?? "";
+    assert(raw.includes('"name": "lume"'), "raw JSON missing: " + raw.slice(0, 80));
+    assert((await page.locator(".zip-view-toggle__raw").getAttribute("aria-pressed")) === "true", "raw toggle not pressed");
+    await page.locator(".zip-view-toggle__tree").click();
+    await page.locator(".code-json-tree").waitFor({ timeout: 6000 });
+    await page.locator('[data-path="$.name"]').waitFor({ timeout: 5000 });
+    await shot(page, { path: outDir + "/zip-preview-json-tree.png" });
+    await selectFile("settings.jsonc");
+    await page.locator('[data-path="$.theme"]').waitFor({ timeout: 6000 });
+    assert(((await page.locator('[data-path="$.theme"]').textContent()) ?? "").includes("ink"), "jsonc tree value missing");
+    await page.locator(".zip-view-toggle__raw").click();
+    await page.locator(".zip-text").waitFor({ timeout: 6000 });
+    assert(((await page.locator(".zip-text").textContent()) ?? "").includes("// theme comment"), "jsonc raw comment missing");
+  });
+});
+
+await step("zip preview: invalid JSON falls back to raw text with a hint", async () => {
+  await withFixture(async () => {
+    await go("ink", "zh");
+    await selectFile("broken.json");
+    await page.locator(".zip-json-hint").waitFor({ timeout: 6000 });
+    await page.locator(".zip-text").waitFor({ timeout: 6000 });
+    assert((await page.locator(".code-json-tree").count()) === 0, "invalid JSON rendered a tree");
+    const hint = (await page.locator(".zip-json-hint").textContent()) ?? "";
+    assert(hint.includes("JSON 无效") && /第 \d+ 行第 \d+ 列/.test(hint) && hint.includes("已显示原文"), "hint=" + hint);
+    assert(((await page.locator(".zip-text").textContent()) ?? "").includes('"items": [1, 2, }'), "raw invalid JSON missing");
+    assert((await page.locator(".zip-view-toggle__raw").getAttribute("aria-pressed")) === "true", "invalid JSON raw toggle not active");
+    assert(await page.locator(".zip-view-toggle__tree").isDisabled(), "invalid JSON tree toggle should be disabled");
+  });
+});
+
+await step("zip preview: YAML and TypeScript highlight on demand and escape markup", async () => {
+  await withFixture(async () => {
+    await go("ink", "zh");
+    await selectFile("config.yaml");
+    const yamlPre = page.locator('.zip-text[data-language="yaml"][data-highlighted="true"]');
+    await yamlPre.waitFor({ timeout: 8000 });
+    assert((await yamlPre.locator(".hljs-attr").count()) > 0, "YAML keys were not highlighted");
+    assert((await yamlPre.locator(".hljs-string, .hljs-literal").count()) > 0, "YAML values were not highlighted");
+    assert(((await yamlPre.textContent()) ?? "") === yamlSource, "YAML highlighted text changed");
+    await shot(page, { path: outDir + "/zip-preview-yaml-highlight.png" });
+    await selectFile("demo.ts");
+    const tsPre = page.locator('.zip-text[data-language="ts"][data-highlighted="true"]');
+    await tsPre.waitFor({ timeout: 8000 });
+    assert((await tsPre.locator(".hljs-keyword").count()) > 0, "TS keywords were not highlighted");
+    const tsText = (await tsPre.textContent()) ?? "";
+    assert(tsText.includes('<img src=x onerror=window.__zipXss=1>'), "escaped markup text missing");
+    assert((await page.locator(".zip-text img").count()) === 0, "highlighted markup injected an img");
+    assert((await page.locator(".zip-text script").count()) === 0, "highlighted markup injected a script");
+    assert((await page.evaluate(() => window.__zipXss)) === undefined, "highlighted markup executed");
+    await selectFile("a-intro.txt");
+    await page.locator('.zip-text[data-highlighted="false"]').waitFor({ timeout: 5000 });
+    assert((await page.locator(".zip-text .hljs").count()) === 0, "plain text was highlighted");
+  });
+});
+
+await step("zip preview: 2 MB text cap previews mid-size files and explains oversized ones", async () => {
+  await withFixture(async () => {
+    await go("ink", "zh");
+    assert(mediumText.length > 512 * 1024 && mediumText.length < 2 * 1024 * 1024, "medium fixture size=" + mediumText.length);
+    await selectFile("medium.txt");
+    await until(async () => {
+      const length = await page.evaluate(() => document.querySelector(".zip-text")?.textContent?.length ?? 0);
+      if (length !== mediumText.length) throw new Error("medium text length=" + length);
+    }, { timeout: 8000 });
+    const medium = await page.evaluate(() => {
+      const pre = document.querySelector(".zip-text");
+      return pre ? { length: pre.textContent?.length ?? 0, tail: (pre.textContent ?? "").slice(-80), highlighted: pre.getAttribute("data-highlighted") } : null;
+    });
+    assert(medium && medium.length === mediumText.length, "medium text truncated: " + JSON.stringify(medium));
+    assert(medium.tail.includes("line 08999"), "medium tail missing: " + medium.tail);
+    assert(medium.highlighted === "false", "plain .txt should not be highlighted");
+    assert((await page.locator(".zip-meta-card").count()) === 0, "medium text showed a size card");
+    await selectFile("large.txt");
+    await until(async () => {
+      const value = (await page.locator(".zip-meta-card__title").textContent().catch(() => "")) ?? "";
+      if (!value.includes("文件过大")) throw new Error("size card title=" + value);
+    }, { timeout: 6000 });
+    assert((await page.locator(".zip-text").count()) === 0, "oversized text still rendered");
+    const title = (await page.locator(".zip-meta-card__title").textContent()) ?? "";
+    const note = (await page.locator(".zip-meta-card__note").textContent()) ?? "";
+    assert(title.includes("文件过大"), "size card title=" + title);
+    assert(!title.includes("暂不支持"), "size card used the type wording: " + title);
+    assert(note.includes("3 MB") && note.includes("2 MB"), "size note=" + note);
+    await shot(page, { path: outDir + "/zip-preview-large-text.png" });
+    await selectFile("blob.bin");
+    await until(async () => {
+      const value = (await page.locator(".zip-meta-card__title").textContent().catch(() => "")) ?? "";
+      if (!value.includes("二进制条目")) throw new Error("binary title=" + value);
+    }, { timeout: 6000 });
+    const binaryTitle = (await page.locator(".zip-meta-card__title").textContent()) ?? "";
+    const binaryNote = (await page.locator(".zip-meta-card__note").textContent()) ?? "";
+    assert(binaryTitle.includes("二进制条目") && binaryNote.includes("二进制条目无法预览"), "binary card=" + binaryTitle + " / " + binaryNote);
+    assert(!binaryTitle.includes("文件过大"), "binary card used the size wording");
+  });
+});
+
+await step("zip preview: copy path and copy content buttons give clipboard and toast feedback", async () => {
+  await withFixture(async () => {
+    await go("ink", "zh");
+    await selectFile("config.yaml");
+    await page.locator('.zip-text[data-highlighted="true"]').waitFor({ timeout: 8000 });
+    const copyPath = page.locator(".zip-copy-path");
+    const copyContent = page.locator(".zip-copy-content");
+    await copyPath.waitFor({ timeout: 5000 });
+    await copyContent.waitFor({ timeout: 5000 });
+    assert((await copyPath.getAttribute("aria-label")) === "复制条目路径", "copy path label=" + (await copyPath.getAttribute("aria-label")));
+    assert((await copyContent.getAttribute("aria-label")) === "复制内容", "copy content label=" + (await copyContent.getAttribute("aria-label")));
+    await page.evaluate(() => navigator.clipboard.writeText("e2e-zip-copy-path-sentinel"));
+    await copyPath.click();
+    await toastUntil("已复制条目路径");
+    await clipboardUntil("config.yaml", "copied entry path");
+    await page.evaluate(() => navigator.clipboard.writeText("e2e-zip-copy-content-sentinel"));
+    await copyContent.click();
+    await toastUntil("已复制内容");
+    await clipboardUntil(yamlSource, "copied content");
+    await selectFile("large.txt");
+    await until(async () => {
+      const value = (await page.locator(".zip-meta-card__title").textContent().catch(() => "")) ?? "";
+      if (!value.includes("文件过大")) throw new Error("large preview card=" + value);
+    }, { timeout: 6000 });
+    assert((await page.locator(".zip-copy-content").count()) === 0, "copy content offered for an oversized non-text entry");
+    await page.evaluate(() => navigator.clipboard.writeText("e2e-zip-copy-path-sentinel-2"));
+    await page.locator(".zip-copy-path").click();
+    await toastUntil("已复制条目路径");
+    await clipboardUntil("large.txt", "copied oversized entry path");
+  });
+});
+
+await step("zip preview: expand all and collapse all keep nested rows and footer in sync", async () => {
+  await withFixture(async () => {
+    await go("ink", "zh");
+    assert((await page.locator(".zip-row").count()) === 10, "collapsed root rows=" + (await page.locator(".zip-row").count()));
+    await page.locator(".zip-list__tool", { hasText: "全部展开" }).click();
+    await until(async () => {
+      assert((await page.locator(".zip-row").count()) === 13, "expanded rows=" + (await page.locator(".zip-row").count()));
+    });
+    assert((await row("nested/deep/two.txt").count()) === 1, "nested file missing after expand all");
+    const expandedFooter = (await page.locator(".zip-list__foot").textContent()) ?? "";
+    assert(expandedFooter.includes("已展开 2 个"), "footer expanded count=" + expandedFooter);
+    await page.locator(".zip-list__tool", { hasText: "全部折叠" }).click();
+    await until(async () => {
+      assert((await page.locator(".zip-row").count()) === 10, "collapsed rows=" + (await page.locator(".zip-row").count()));
+    });
+    assert((await row("nested/deep/two.txt").count()) === 0, "nested row still rendered after collapse all");
+    const collapsedFooter = (await page.locator(".zip-list__foot").textContent()) ?? "";
+    assert(collapsedFooter.includes("已展开 0 个"), "footer expanded count after collapse=" + collapsedFooter);
+    assert(await page.locator(".zip-list__tool", { hasText: "全部折叠" }).isDisabled(), "collapse all should disable when nothing is expanded");
+  });
+});
+
+await step("no console errors during the ZIP preview suite", async () => {
   assert(errors.length === 0, "console errors: " + errors.slice(0, 4).join(" | "));
 });
 

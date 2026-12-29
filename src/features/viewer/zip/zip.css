@@ -1,6 +1,7 @@
 /* Read-only ZIP archive viewer. Shared chrome comes from office.css. */
 
 .zip-root {
+  position: relative;
   background: var(--bg);
 }
 
@@ -51,6 +52,39 @@
   flex: none;
   padding: 8px;
   border-bottom: 1px solid var(--border);
+}
+
+.zip-list__tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 7px;
+}
+
+.zip-list__tool {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+  color: var(--text-3);
+  font-size: var(--fs-11);
+  line-height: 1;
+  transition:
+    color var(--speed-fast) var(--ease),
+    background var(--speed-fast) var(--ease);
+}
+
+.zip-list__tool:hover:not(:disabled) {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.zip-list__tool:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 .zip-filter-clear {
@@ -261,11 +295,63 @@
   background: rgb(var(--bg-rgb) / 0.45);
 }
 
+.zip-preview__head-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
 .zip-preview__title {
+  flex: 1;
+  min-width: 0;
   color: var(--text);
   font-size: var(--fs-13);
   font-weight: 550;
   overflow-wrap: anywhere;
+}
+
+.zip-preview__actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+
+.zip-view-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  margin-right: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+}
+
+.zip-view-toggle button {
+  height: 21px;
+  padding: 0 8px;
+  border-radius: 999px;
+  color: var(--text-3);
+  font-size: var(--fs-11);
+  line-height: 1;
+  transition:
+    color var(--speed-fast) var(--ease),
+    background var(--speed-fast) var(--ease);
+}
+
+.zip-view-toggle button[aria-pressed="true"] {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.zip-view-toggle button:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.zip-view-toggle button:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 
 .zip-preview__meta {
@@ -302,6 +388,24 @@
   overflow: auto;
 }
 
+/* JsonTree fills the code editor pane on its own; inside the ZIP preview it
+   fills this relative body instead. There is no floating code toolbar here,
+   so the header uses compact padding (watchJsonHeadClearance is a no-op). */
+.zip-preview__body--tree {
+  overflow: hidden;
+}
+
+.zip-preview__body .code-json-tree {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: var(--bg);
+}
+
+.zip-preview__body .code-json-tree__head {
+  padding: 8px 14px;
+}
+
 .zip-preview__empty {
   display: flex;
   align-items: center;
@@ -330,6 +434,29 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   tab-size: 2;
+}
+
+.zip-text code {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+}
+
+.zip-json-hint {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--git-deleted) 10%, var(--surface));
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  line-height: 1.45;
+}
+
+.zip-json-hint svg {
+  flex: none;
+  color: var(--git-deleted);
 }
 
 .zip-image-wrap {
@@ -403,6 +530,41 @@
   word-break: break-word;
 }
 
+.zip-toast {
+  position: absolute;
+  bottom: 22px;
+  left: 50%;
+  z-index: 9;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 13px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-3);
+  color: var(--text);
+  font-size: var(--fs-12);
+  transform: translateX(-50%);
+  animation: zip-toast-in var(--motion-base) var(--ease-out);
+}
+
+.zip-toast svg {
+  color: var(--git-added);
+}
+
+@keyframes zip-toast-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 6px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
 @media (max-width: 1100px) {
   .zip-list {
     flex-basis: 268px;
@@ -424,7 +586,11 @@
 
 @media (prefers-reduced-motion: reduce) {
   .zip-chevron,
-  .zip-row {
+  .zip-row,
+  .zip-list__tool,
+  .zip-view-toggle button,
+  .zip-toast {
     transition: none;
+    animation: none;
   }
 }
