@@ -1,4 +1,8 @@
 import type { GoHover, GoImplementation, GoLocation, GoReference } from "@/types";
+import { api } from "@/lib/ipc";
+import { isTauri } from "@/lib/platform";
+import type { CodeSymbol } from "../symbols/types";
+import { toCodeSymbols } from "../ts/tsResolve";
 import type {
   DefinitionLocation,
   DefinitionProvider,
@@ -7,6 +11,27 @@ import type {
   HoverInfo,
   ReferenceLocation,
 } from "./definitionProvider";
+
+export function isGoPath(path: string): boolean {
+  return path.endsWith(".go");
+}
+
+/** The browser mock serves Go commands only when a test installs stubs. */
+function goMockActive(): boolean {
+  return typeof window !== "undefined" && "__lumeGoMock" in window;
+}
+
+/**
+ * Outline symbols from the native scanner; null when unavailable (browser
+ * preview, other languages, failed call) so the caller keeps its fallback.
+ */
+export function goOutlineSymbols(path: string, text: string): Promise<CodeSymbol[] | null> | null {
+  if (!isGoPath(path) || !(isTauri || goMockActive())) return null;
+  return api
+    .goOutline(path, text)
+    .then((symbols) => toCodeSymbols(symbols, "go"))
+    .catch(() => null);
+}
 
 /**
  * Go provider on the native, type-checked commands (go_definition, go_hover,

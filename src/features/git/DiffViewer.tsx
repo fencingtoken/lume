@@ -45,7 +45,6 @@ import { setDiffWrap, useDiffWrap } from "./diffWrap";
 import { ImageDiffSurface, isImageDiffPath } from "./ImageDiffSurface";
 import { useWorktreeHunks } from "./hunkActions";
 import {
-  countLineStats,
   fileBase,
   fileDir,
   readDiffMode,
@@ -204,10 +203,10 @@ export function DiffViewer({ tab, workspace }: ViewerProps) {
     writeDiffMode(next);
   };
 
-  const stats = useMemo(
-    () => (diff && !diff.binary ? countLineStats(diff.original, diff.modified) : { additions: 0, deletions: 0 }),
-    [diff],
-  );
+  const stats =
+    diff && !diff.binary
+      ? { additions: diff.additions, deletions: diff.deletions }
+      : { additions: 0, deletions: 0 };
 
   const status = diff?.status ?? tabStatus;
   const isBinary = Boolean(diff?.binary);

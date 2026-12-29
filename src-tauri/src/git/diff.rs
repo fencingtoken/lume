@@ -13,6 +13,7 @@ use super::repo::{
     workspace_prefix, MAX_DIFF_BYTES,
 };
 use super::GitDiff;
+use crate::text_stats::line_stats;
 
 #[tauri::command]
 pub async fn git_worktree_diff(
@@ -182,17 +183,24 @@ fn build_diff(
             modified: String::new(),
             binary: true,
             status: status.to_string(),
+            additions: 0,
+            deletions: 0,
             original_image,
             modified_image,
         }
     } else {
+        let original = text_side(&old);
+        let modified = text_side(&new);
+        let stats = line_stats(&original, &modified);
         GitDiff {
             path,
             old_path,
-            original: text_side(&old),
-            modified: text_side(&new),
+            original,
+            modified,
             binary: false,
             status: status.to_string(),
+            additions: stats.additions,
+            deletions: stats.deletions,
             original_image,
             modified_image,
         }
@@ -798,24 +806,29 @@ mod tests {
         assert_eq!(modified.modified, "const a = 2;\n");
         assert!(!modified.binary);
         assert_eq!(modified.status, "modified");
+        assert_eq!((modified.additions, modified.deletions), (1, 1));
 
         let added =
             git_worktree_diff_sync(temp.display(), "src/new.ts".into()).expect("added diff");
         assert_eq!(added.original, "");
         assert_eq!(added.modified, "export const fresh = true;\n");
         assert_eq!(added.status, "untracked");
+        // A trailing newline is an empty final line, as in the old TS splitLines.
+        assert_eq!((added.additions, added.deletions), (2, 0));
 
         let deleted =
             git_worktree_diff_sync(temp.display(), "src/gone.ts".into()).expect("deleted diff");
         assert_eq!(deleted.original, "export {};\n");
         assert_eq!(deleted.modified, "");
         assert_eq!(deleted.status, "deleted");
+        assert_eq!((deleted.additions, deleted.deletions), (0, 2));
 
         let binary =
             git_worktree_diff_sync(temp.display(), "assets/logo.png".into()).expect("binary");
         assert!(binary.binary);
         assert_eq!(binary.original, "");
         assert_eq!(binary.modified, "");
+        assert_eq!((binary.additions, binary.deletions), (0, 0));
         // HEAD side by blob id, working-tree side as the file itself; the
         // bytes never ride in the reply.
         let original = binary.original_image.as_deref().unwrap_or("");

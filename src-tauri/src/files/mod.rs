@@ -31,15 +31,16 @@ pub use ops::{
 };
 pub use ops::{fs_copy, fs_create, fs_delete_to_trash, fs_rename};
 pub use read::{
-    __cmd__fs_file_index, __cmd__fs_list_dir, __cmd__fs_read_binary, __cmd__fs_read_file,
-    __tauri_command_name_fs_file_index, __tauri_command_name_fs_list_dir,
-    __tauri_command_name_fs_read_binary, __tauri_command_name_fs_read_file,
+    __cmd__fs_diff_stats, __cmd__fs_file_index, __cmd__fs_list_dir, __cmd__fs_read_binary,
+    __cmd__fs_read_file, __tauri_command_name_fs_diff_stats, __tauri_command_name_fs_file_index,
+    __tauri_command_name_fs_list_dir, __tauri_command_name_fs_read_binary,
+    __tauri_command_name_fs_read_file,
 };
-pub use read::{fs_file_index, fs_list_dir, fs_read_binary, fs_read_file};
+pub use read::{fs_diff_stats, fs_file_index, fs_list_dir, fs_read_binary, fs_read_file};
 pub(crate) use read::build_globs;
 pub use stat::fs_stat;
 pub use stat::{__cmd__fs_stat, __tauri_command_name_fs_stat};
-pub use types::{BinaryFile, FileContent, FileNode, WriteResult};
+pub use types::{BinaryFile, DiffStats, FileContent, FileNode, WriteResult};
 pub use write::fs_write;
 pub use write::{__cmd__fs_write, __tauri_command_name_fs_write};
 

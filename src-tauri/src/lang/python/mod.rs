@@ -1,6 +1,7 @@
 //! Python import resolution and declaration search.
 
 mod decl;
+mod outline;
 pub(crate) mod nav;
 pub mod scope;
 pub mod resolve;
@@ -29,6 +30,13 @@ pub async fn py_hover(
     offset: u32,
 ) -> Result<Option<PyHover>, String> {
     crate::blocking::run(move || Ok(query::hover_sync(&workspace_path, &path, text, offset))).await
+}
+
+/// Outline symbols of a Python document, in source order.
+#[tauri::command]
+pub async fn py_outline(path: String, text: String) -> Result<Vec<crate::lang::OutlineSymbol>, String> {
+    let _ = path;
+    crate::blocking::run(move || Ok(outline::outline_sync(&text))).await
 }
 
 #[cfg(test)]

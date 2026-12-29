@@ -9,7 +9,7 @@ function file(path: string, status: GitFileStatus = "modified", oldPath: string 
 }
 
 function diff(original: string, modified: string, binary = false): GitDiff {
-  return { path: "x", oldPath: null, original, modified, binary, status: "modified" };
+  return { path: "x", oldPath: null, original, modified, binary, status: "modified", additions: 0, deletions: 0 };
 }
 
 const lines = (...items: string[]) => items.join("\n");

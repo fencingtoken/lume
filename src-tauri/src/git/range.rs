@@ -22,6 +22,7 @@ use super::repo::{
     is_binary_bytes, open_repo, path_string, read_commit_blob, short_oid, text_side, MAX_DIFF_BYTES,
 };
 use super::{GitCommitFile, GitDiff};
+use crate::text_stats::line_stats;
 
 /// Head value that stands for the working tree (":" never appears in a ref name).
 pub(crate) const WORKTREE_REV: &str = ":worktree";
@@ -423,13 +424,22 @@ pub(crate) fn git_diff_range_file_sync(
     let old_img_path = old_path.as_deref().unwrap_or(&full_path);
     let original_image = blob_image_url(&repo, &workspace, old_oid, old_img_path);
     let binary = is_binary_bytes(&old) || is_binary_bytes(&new);
+    let original = if binary { String::new() } else { text_side(&old) };
+    let modified = if binary { String::new() } else { text_side(&new) };
+    let stats = if binary {
+        crate::text_stats::LineStats::default()
+    } else {
+        line_stats(&original, &modified)
+    };
     Ok(GitDiff {
         path: full_path,
         old_path,
-        original: if binary { String::new() } else { text_side(&old) },
-        modified: if binary { String::new() } else { text_side(&new) },
+        original,
+        modified,
         binary,
         status: status.to_string(),
+        additions: stats.additions,
+        deletions: stats.deletions,
         original_image,
         modified_image,
     })
@@ -628,6 +638,7 @@ mod tests {
         )
         .expect("a.txt");
         assert_eq!((diff.original.as_str(), diff.modified.as_str()), ("one\n", "one\ntwo\n"));
+        assert_eq!((diff.additions, diff.deletions), (1, 0));
         assert_eq!(diff.status, "modified");
         let renamed = git_diff_range_file_sync(
             temp.display(),

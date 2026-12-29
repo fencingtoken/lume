@@ -162,6 +162,9 @@ pub struct GitDiff {
     pub modified: String,
     pub binary: bool,
     pub status: String,
+    /// Added / removed lines, computed natively (bounded LCS). Zero for binary.
+    pub additions: u32,
+    pub deletions: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub original_image: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

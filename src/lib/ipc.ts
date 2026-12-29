@@ -27,6 +27,7 @@ import type {
   GoHover,
   GoImplementation,
   GoLocation,
+  GoOutlineSymbol,
   GoReference,
   MdAssetResult,
   OsClipboard,
@@ -35,6 +36,7 @@ import type {
   OpenRequest,
   PyDefinition,
   PyHover,
+  PyOutlineSymbol,
   PersistedState,
   SearchOptions,
   SearchResult,
@@ -49,6 +51,7 @@ import type {
   Workspace,
   WriteResult,
   FileStat,
+  DiffStats,
   ZipEntryData,
   ZipListing,
 } from "@/types";
@@ -349,6 +352,9 @@ export const api = {
   grantRead: (path: string) => invoke<void>("fs_grant_read", { path }),
   readFile: (path: string, maxBytes?: number) =>
     invoke<FileContent>("fs_read_file", { path, maxBytes: maxBytes ?? null }),
+  /** Line additions/deletions between two arbitrary files, counted natively. */
+  fsDiffStats: (leftPath: string, rightPath: string) =>
+    invoke<DiffStats>("fs_diff_stats", { leftPath, rightPath }),
   readBinary: (path: string, maxBytes?: number) =>
     invoke<BinaryFile>("fs_read_binary", { path, maxBytes: maxBytes ?? null }),
   /** List a ZIP archive from its central directory (default cap 5000 entries). */
@@ -470,6 +476,8 @@ export const api = {
     }),
   goReferences: (workspace: string, path: string, text: string | null, offset: number) =>
     invoke<GoReference[]>("go_references", { workspacePath: workspace, filePath: path, text, offset }),
+  /** Outline symbols of a Go document from the native scanner. */
+  goOutline: (path: string, text: string) => invoke<GoOutlineSymbol[]>("go_outline", { path, text }),
   /** Drop the cached Go checker of a closed workspace. */
   goXrefClose: (workspace: string) => invoke<void>("go_xref_close", { workspacePath: workspace }),
   /** Definition of the Python identifier at a UTF-16 offset; text overlays unsaved edits. */
@@ -478,6 +486,8 @@ export const api = {
   /** Signature and docstring of the Python identifier at a UTF-16 offset. */
   pyHover: (workspacePath: string, path: string, text: string | null, offset: number) =>
     invoke<PyHover | null>("py_hover", { workspacePath, path, text, offset }),
+  /** Outline symbols of a Python document from the native scanner. */
+  pyOutline: (path: string, text: string) => invoke<PyOutlineSymbol[]>("py_outline", { path, text }),
   /** Definition of the TS/JS identifier at a UTF-16 offset; text overlays unsaved edits. */
   tsDefinition: (workspacePath: string, path: string, text: string | null, offset: number) =>
     invoke<TsDefinition>("ts_definition", { workspacePath, path, text, offset }),

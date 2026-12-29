@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use super::encoding::{classify, detect_eol, read_prefix};
 use super::ignore_rules;
-use super::{BinaryFile, FileContent, FileNode};
+use super::{BinaryFile, DiffStats, FileContent, FileNode};
 
 const FULL_READ_LIMIT: u64 = 2 * 1024 * 1024;
 const PARTIAL_READ: usize = 512 * 1024;
@@ -266,6 +266,34 @@ pub(crate) fn fs_read_file_sync(
         eol,
         lines,
         mtime,
+    })
+}
+
+/// Line additions/deletions between two arbitrary files, read under the same
+/// scope and size rules as fs_read_file. Used by the read-only file compare
+/// view so the two texts never travel to the renderer just to be counted.
+#[tauri::command]
+pub async fn fs_diff_stats(left_path: String, right_path: String) -> Result<DiffStats, String> {
+    crate::blocking::run(move || fs_diff_stats_sync(left_path, right_path)).await
+}
+
+pub(crate) fn fs_diff_stats_sync(
+    left_path: String,
+    right_path: String,
+) -> Result<DiffStats, String> {
+    let left = fs_read_file_sync(left_path, None)?;
+    let right = fs_read_file_sync(right_path, None)?;
+    let (Some(left_text), Some(right_text)) = (left.content.as_deref(), right.content.as_deref())
+    else {
+        return Ok(DiffStats::default());
+    };
+    if left.kind != "text" || right.kind != "text" || left.truncated || right.truncated {
+        return Ok(DiffStats::default());
+    }
+    let stats = crate::text_stats::line_stats(left_text, right_text);
+    Ok(DiffStats {
+        additions: stats.additions,
+        deletions: stats.deletions,
     })
 }
 
@@ -762,5 +790,47 @@ mod tests {
         assert!(!files.contains(&"out.txt".to_string()), "{files:?}");
         assert!(!files.contains(&"sub/gen/b.go".to_string()), "{files:?}");
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn diff_stats_counts_lines_under_the_read_scope() {
+        let root = temp_dir("diff-stats");
+        let left = root.join("left.txt");
+        let right = root.join("right.txt");
+        fs::write(&left, "a\nb\nc\n").unwrap();
+        fs::write(&right, "a\nx\nc\n").unwrap();
+        let stats = fs_diff_stats_sync(path_str(&left), path_str(&right)).unwrap();
+        assert_eq!((stats.additions, stats.deletions), (1, 1));
+
+        // Same content and CRLF-only differences report no changes.
+        fs::write(&right, "a\r\nb\r\nc\r\n").unwrap();
+        let same = fs_diff_stats_sync(path_str(&left), path_str(&right)).unwrap();
+        assert_eq!((same.additions, same.deletions), (0, 0));
+
+        // Binary files have no line stats.
+        let binary = root.join("image.bin");
+        fs::write(&binary, [0u8, 1, 2, 3, 0, 255]).unwrap();
+        let none = fs_diff_stats_sync(path_str(&left), path_str(&binary)).unwrap();
+        assert_eq!((none.additions, none.deletions), (0, 0));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn diff_stats_refuses_files_outside_the_scope() {
+        let root = temp_dir("diff-stats-scope");
+        let inside = root.join("inside.txt");
+        fs::write(&inside, "a\n").unwrap();
+        let outside = std::env::temp_dir().join(format!(
+            "lume-fsx-diff-outside-{}-{}.txt",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        fs::write(&outside, "secret\n").unwrap();
+        assert!(fs_diff_stats_sync(path_str(&inside), path_str(&outside)).is_err());
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_file(&outside);
     }
 }

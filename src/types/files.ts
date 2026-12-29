@@ -40,6 +40,12 @@ export interface FileStat {
   size: number;
 }
 
+/** Line counts between two files from fs_diff_stats. */
+export interface DiffStats {
+  additions: number;
+  deletions: number;
+}
+
 /** Result of md_asset_write / md_asset_import (Markdown images and attachments). */
 export interface MdAssetResult {
   /** Absolute path of the asset on disk. */

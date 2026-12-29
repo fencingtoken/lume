@@ -3,12 +3,12 @@ export { declarationInclude, declarationPattern, findLocalDeclaration, isCodeSym
 
 import type { CodeSymbol } from "./types";
 import { extractGenericSymbols } from "./generic";
-import { extractGoSymbols } from "./go";
-import { extractPythonSymbols } from "./python";
-import { extOf } from "./shared";
 
+/**
+ * Instant, line-based fallback outline. Go and Python native scanners replace
+ * it in the app (go_outline / py_outline); the browser preview and non-Tauri
+ * paths keep these generic rules.
+ */
 export function extractCodeSymbols(path: string, text: string): CodeSymbol[] {
-  if (extOf(path) === "go") return extractGoSymbols(text);
-  if (extOf(path) === "py" || extOf(path) === "pyi") return extractPythonSymbols(text);
   return extractGenericSymbols(path, text);
 }

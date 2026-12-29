@@ -1530,6 +1530,8 @@ function worktreeDiff(relPath: string): GitDiff {
   const current = findMockFile(workspace.path, relPath);
   // Saved edits (fs_write) show up in the worktree side, as on disk.
   const modified = current ? (mockContentFor(workspace.path, current) ?? "") : "";
+  const stats = (original: string, changed: string) =>
+    mockLineCounts(original, changed) ?? { additions: 0, deletions: 0 };
   if (relPath === "README.md") {
     return {
       path: workspace.path + "/" + relPath,
@@ -1538,6 +1540,7 @@ function worktreeDiff(relPath: string): GitDiff {
       modified,
       binary: false,
       status: "modified",
+      ...stats(MOCK_README_ORIGINAL, modified),
     };
   }
   if (relPath === "docs/architecture.md") {
@@ -1548,6 +1551,7 @@ function worktreeDiff(relPath: string): GitDiff {
       modified,
       binary: false,
       status: "modified",
+      ...stats(MOCK_ARCH_ORIGINAL, modified),
     };
   }
   if (/\.(png|jpe?g|gif|webp|svg)$/i.test(relPath)) {
@@ -1560,17 +1564,21 @@ function worktreeDiff(relPath: string): GitDiff {
       modified: "",
       binary: true,
       status: "modified",
+      additions: 0,
+      deletions: 0,
       originalImage: svgBefore,
       modifiedImage: svgAfter,
     };
   }
+  const original = "// " + base + "\n// previous revision\n";
   return {
     path: workspace.path + "/" + relPath,
     oldPath: null,
-    original: "// " + base + "\n// previous revision\n",
+    original,
     modified,
     binary: false,
     status: "modified",
+    ...stats(original, modified),
   };
 }
 
@@ -1657,6 +1665,7 @@ const GO_XREF_EMPTY: Record<string, unknown> = {
   go_hover: null,
   go_implementations: [],
   go_references: [],
+  go_outline: [],
   go_xref_close: null,
 };
 
@@ -1713,6 +1722,26 @@ declare global {
   interface Window {
     /** e2e helper: per-command answers for the native Java navigation commands. */
     __lumeJavaMock?: Record<string, unknown>;
+  }
+}
+
+/** Native Python outline; py_definition / py_hover are isTauri-only. */
+const PY_NAV_EMPTY: Record<string, unknown> = {
+  py_outline: [],
+};
+
+/** Python outline stubs, steered with window.__lumePyMock[command]. */
+function pyNavMock(command: string, args: Record<string, unknown>): unknown {
+  const steer = typeof window === "undefined" ? undefined : window.__lumePyMock?.[command];
+  if (typeof steer === "function") return (steer as (a: Record<string, unknown>) => unknown)(args);
+  if (steer !== undefined) return steer;
+  return structuredClone(PY_NAV_EMPTY[command]);
+}
+
+declare global {
+  interface Window {
+    /** e2e helper: per-command answers for the native Python outline. */
+    __lumePyMock?: Record<string, unknown>;
   }
 }
 
@@ -1824,6 +1853,7 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
   if (command in TS_NAV_EMPTY) return structuredClone(TS_NAV_EMPTY[command]) as T;
   if (command in GO_XREF_EMPTY) return goXrefMock(command, a) as T;
   if (command in JAVA_NAV_EMPTY) return javaNavMock(command, a) as T;
+  if (command in PY_NAV_EMPTY) return pyNavMock(command, a) as T;
   switch (command) {
     case "update_check":
       return (await mockUpdateCheck()) as T;
@@ -1996,6 +2026,29 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
         result.lines = file.content.split("\n").length;
       }
       return delay(result as unknown as T);
+    }
+    case "fs_diff_stats": {
+      const left = await mockInvoke<FileContent>("fs_read_file", {
+        path: String(a.leftPath ?? ""),
+        maxBytes: null,
+      });
+      const right = await mockInvoke<FileContent>("fs_read_file", {
+        path: String(a.rightPath ?? ""),
+        maxBytes: null,
+      });
+      if (
+        left.kind !== "text" ||
+        right.kind !== "text" ||
+        left.truncated ||
+        right.truncated ||
+        left.content === null ||
+        right.content === null
+      ) {
+        return delay({ additions: 0, deletions: 0 } as unknown as T);
+      }
+      return delay(
+        (mockLineCounts(left.content, right.content) ?? { additions: 0, deletions: 0 }) as unknown as T,
+      );
     }
     case "fs_write": {
       const path = String(a.path ?? "");
@@ -2419,13 +2472,17 @@ export async function mockInvoke<T>(command: string, args?: Record<string, unkno
     case "git_commit_diff": {
       const rel = String(a.relPath ?? "src/app/reading.ts");
       const workspace = MOCK_WORKSPACES[0];
+      const original = "export function saveReadingPosition() {\n  // old implementation\n}\n";
+      const modified =
+        "export function saveReadingPosition(tabId: string, offset: number) {\n  const store = useAppStore.getState();\n  store.setReading(tabId, offset);\n}\n";
       return delay({
         path: workspace.path + "/" + rel,
         oldPath: null,
-        original: "export function saveReadingPosition() {\n  // old implementation\n}\n",
-        modified: "export function saveReadingPosition(tabId: string, offset: number) {\n  const store = useAppStore.getState();\n  store.setReading(tabId, offset);\n}\n",
+        original,
+        modified,
         binary: false,
         status: "modified" as const,
+        ...(mockLineCounts(original, modified) ?? { additions: 0, deletions: 0 }),
       } as unknown as T);
     }
     default:

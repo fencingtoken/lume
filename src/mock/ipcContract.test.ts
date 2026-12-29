@@ -183,6 +183,7 @@ const CASES: Record<string, Args | (() => Promise<Args>)> = {
   },
   fs_list_dir: { workspacePath: ATLAS, relPath: "", ignore: [], showIgnored: false },
   fs_read_file: { path: ATLAS + "/README.md", maxBytes: null },
+  fs_diff_stats: { leftPath: ATLAS + "/README.md", rightPath: ATLAS + "/docs/architecture.md" },
   fs_write: { path: ATLAS + "/README.md", content: "# contract\n", expectedMtime: null },
   fs_stat: { paths: [ATLAS + "/README.md"] },
   fs_create: { path: ATLAS + "/contract-new.txt", kind: "file" },

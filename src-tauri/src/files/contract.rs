@@ -5,7 +5,7 @@
 use super::assets::AssetResult;
 use super::search::{SearchHit, SearchResult};
 use super::stat::FileStat;
-use super::types::{FileContent, FileNode, WriteResult};
+use super::types::{DiffStats, FileContent, FileNode, WriteResult};
 use crate::ipc_contract::{sample, Sample};
 
 fn s(text: &str) -> String {
@@ -52,6 +52,13 @@ pub(crate) fn samples() -> Vec<Sample> {
                 eol: s("lf"),
                 lines: 1,
                 mtime: 1,
+            },
+        ),
+        sample(
+            "fs_diff_stats",
+            DiffStats {
+                additions: 1,
+                deletions: 1,
             },
         ),
         sample(

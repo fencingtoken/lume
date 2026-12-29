@@ -77,10 +77,10 @@ const OUTLINE_KINDS: ReadonlySet<string> = new Set<CodeSymbolKind>([
   "function", "method", "class", "struct", "interface", "type", "enum", "variable", "constant", "field", "module",
 ]);
 
-/** Outline entries from ts_outline as the outline panel's CodeSymbols. */
-export function toCodeSymbols(symbols: TsOutlineSymbol[]): CodeSymbol[] {
+/** Outline entries from a native *_outline command as CodeSymbols. */
+export function toCodeSymbols(symbols: TsOutlineSymbol[], prefix = "ts"): CodeSymbol[] {
   return symbols.map((symbol, index) => ({
-    id: `ts:${index}:${symbol.line}:${symbol.name}`,
+    id: `${prefix}:${index}:${symbol.line}:${symbol.name}`,
     name: symbol.name,
     kind: (OUTLINE_KINDS.has(symbol.kind) ? symbol.kind : "variable") as CodeSymbolKind,
     line: symbol.line,

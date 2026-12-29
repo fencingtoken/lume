@@ -1,5 +1,8 @@
 import { api } from "@/lib/ipc";
+import { isTauri } from "@/lib/platform";
 import type { PyDefinition, PyHover, PyLocation, Workspace } from "@/types";
+import type { CodeSymbol } from "../symbols/types";
+import { toCodeSymbols } from "../ts/tsResolve";
 import type {
   DefinitionLocation,
   DefinitionProvider,
@@ -7,6 +10,22 @@ import type {
   HoverInfo,
   WorkspaceRootAccess,
 } from "../provider/definitionProvider";
+
+export function isPyPath(path: string): boolean {
+  return path.endsWith(".py") || path.endsWith(".pyi");
+}
+
+/**
+ * Outline symbols from the native scanner; null when unavailable (browser
+ * preview, other languages, failed call) so the caller keeps its fallback.
+ */
+export function pyOutlineSymbols(path: string, text: string): Promise<CodeSymbol[] | null> | null {
+  if (!isPyPath(path) || !isTauri) return null;
+  return api
+    .pyOutline(path, text)
+    .then((symbols) => toCodeSymbols(symbols, "py"))
+    .catch(() => null);
+}
 
 function toLocation(location: PyLocation): DefinitionLocation {
   return {

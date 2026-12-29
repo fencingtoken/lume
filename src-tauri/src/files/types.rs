@@ -43,6 +43,14 @@ pub struct FileContent {
     pub mtime: i64,
 }
 
+/// Line counts of two texts, computed natively (fs_diff_stats).
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffStats {
+    pub additions: u32,
+    pub deletions: u32,
+}
+
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct WriteResult {

@@ -158,5 +158,7 @@ export function mockGitRangeFile(
     modified: file.modified,
     binary: false,
     status: file.status,
+    additions: file.additions,
+    deletions: file.deletions,
   };
 }

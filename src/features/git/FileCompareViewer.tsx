@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeftRight,
   Binary,
@@ -10,7 +10,7 @@ import {
   RefreshCw,
   Rows2,
 } from "lucide-react";
-import type { CompareFileRef, FileContent, ViewerProps } from "@/types";
+import type { CompareFileRef, DiffStats, FileContent, ViewerProps } from "@/types";
 import { useT } from "@/i18n";
 import { api } from "@/lib/ipc";
 import { EmptyState } from "@/ui/EmptyState";
@@ -19,7 +19,7 @@ import { IconButton } from "@/ui/IconButton";
 import { Segmented } from "@/ui/Segmented";
 import { Spinner } from "@/ui/Spinner";
 import { DiffSurface, type DiffNavState, type DiffSurfaceHandle } from "./DiffSurface";
-import { countLineStats, fileDir, readDiffMode, writeDiffMode, type DiffMode } from "./diffModel";
+import { fileDir, readDiffMode, writeDiffMode, type DiffMode } from "./diffModel";
 import "./git.css";
 import "./file-compare.css";
 import { LineIcon } from "@/ui/icon";
@@ -76,6 +76,7 @@ export function FileCompareViewer({ tab }: ViewerProps) {
   const [mode, setMode] = useState<DiffMode>(readDiffMode);
   const [swapped, setSwapped] = useState(false);
   const [nav, setNav] = useState<DiffNavState>({ index: -1, count: 0 });
+  const [stats, setStats] = useState<DiffStats>({ additions: 0, deletions: 0 });
   const surfaceRef = useRef<DiffSurfaceHandle>(null);
 
   useEffect(() => {
@@ -100,6 +101,29 @@ export function FileCompareViewer({ tab }: ViewerProps) {
       setLeftState(left);
       setRightState(right);
     });
+    return () => {
+      cancelled = true;
+    };
+  }, [leftPath, rightPath, reloadToken, reload]);
+
+  // Line stats come from Rust (fs_diff_stats) so neither file's text is sent
+  // back over IPC just to be counted; the command re-reads both files under
+  // the same scope and size rules as fs_read_file.
+  useEffect(() => {
+    if (!leftPath || !rightPath) {
+      setStats({ additions: 0, deletions: 0 });
+      return;
+    }
+    let cancelled = false;
+    setStats({ additions: 0, deletions: 0 });
+    api
+      .fsDiffStats(leftPath, rightPath)
+      .then((next) => {
+        if (!cancelled) setStats(next);
+      })
+      .catch(() => {
+        if (!cancelled) setStats({ additions: 0, deletions: 0 });
+      });
     return () => {
       cancelled = true;
     };
@@ -132,13 +156,10 @@ export function FileCompareViewer({ tab }: ViewerProps) {
     bothReady && !blocked && displayLeft!.content === displayRight!.content;
   const canDiff = bothReady && !blocked && !identical;
 
-  // Depend on the blocked kind, not the per-render object: the LCS pass is the
-  // heaviest work here and used to rerun on every change-navigation step.
-  const blockedKind = blocked?.kind ?? null;
-  const stats = useMemo(() => {
-    if (!displayLeft || !displayRight || blockedKind) return { additions: 0, deletions: 0 };
-    return countLineStats(displayLeft.content ?? "", displayRight.content ?? "");
-  }, [displayLeft, displayRight, blockedKind]);
+  // Swapping only flips presentation, so the native left->right counts swap too.
+  const displayStats = swapped
+    ? { additions: stats.deletions, deletions: stats.additions }
+    : stats;
 
   const changeMode = (next: DiffMode) => {
     setMode(next);
@@ -166,13 +187,13 @@ export function FileCompareViewer({ tab }: ViewerProps) {
           <SideChip side={headerRight} label={t("compare.right")} />
         </div>
         <div className="diff-head__actions">
-          {canDiff && (stats.additions > 0 || stats.deletions > 0) ? (
+          {canDiff && (displayStats.additions > 0 || displayStats.deletions > 0) ? (
             <span
               className="diff-stats"
-              aria-label={t("git.changedFiles", { n: stats.additions + stats.deletions })}
+              aria-label={t("git.changedFiles", { n: displayStats.additions + displayStats.deletions })}
             >
-              <span className="diff-stats__add">{t("git.additions", { n: stats.additions })}</span>
-              <span className="diff-stats__del">{t("git.deletions", { n: stats.deletions })}</span>
+              <span className="diff-stats__add">{t("git.additions", { n: displayStats.additions })}</span>
+              <span className="diff-stats__del">{t("git.deletions", { n: displayStats.deletions })}</span>
             </span>
           ) : null}
           <div

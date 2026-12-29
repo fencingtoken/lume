@@ -292,6 +292,9 @@ export interface GitDiff {
   modified: string;
   binary: boolean;
   status: GitFileStatus;
+  /** Added / removed lines, computed natively with the bounded LCS. Zero for binary. */
+  additions: number;
+  deletions: number;
   /**
    * Image URLs for the image diff, never inline bytes in the app: lume://
    * blob or file URLs (CORS-enabled for the app origin, so pixel mode can read

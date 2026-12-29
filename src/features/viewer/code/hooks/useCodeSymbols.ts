@@ -6,6 +6,8 @@ import { extractCodeSymbols, type CodeSymbol } from "@/features/codeintel/symbol
 import { tsOutlineSymbols } from "@/features/codeintel/ts/tsProvider";
 import { isTsPath } from "@/features/codeintel/ts/tsResolve";
 import { isJavaPath, javaOutlineSymbols } from "@/features/codeintel/java/javaProvider";
+import { goOutlineSymbols, isGoPath } from "@/features/codeintel/provider/goNative";
+import { isPyPath, pyOutlineSymbols } from "@/features/codeintel/python/pyNative";
 import { isLezerOutlinePath, lezerCodeSymbols } from "@/features/codeintel/symbols/lezer";
 import { activeSymbolForLine } from "@/features/outline/outlineTree";
 
@@ -61,7 +63,21 @@ export function useCodeSymbols({ path, tabId, status, content, docVersion, viewR
         useOutlineStore.getState().clearCodeSymbols(tabId);
         return;
       }
-      const initial = extractCodeSymbols(path, text);
+      // Native outlines override the instant fallback. Go/Python skip the
+      // generic fallback up front (and never parse on the UI thread); if the
+      // native call fails they fall back to it below. TS/Java keep their
+      // instant generic outline while the scanner answers.
+      const native = isJavaPath(path)
+        ? javaOutlineSymbols(path, text)
+        : isTsPath(path)
+          ? tsOutlineSymbols(path, text)
+          : isGoPath(path)
+            ? goOutlineSymbols(path, text)
+            : isPyPath(path)
+              ? pyOutlineSymbols(path, text)
+              : null;
+      const nativeFirst = isGoPath(path) || isPyPath(path);
+      const initial = native && nativeFirst ? [] : extractCodeSymbols(path, text);
       symbolsRef.current = initial;
       useOutlineStore.getState().setCodeSymbols(tabId, initial);
       syncActiveSymbol();
@@ -78,11 +94,13 @@ export function useCodeSymbols({ path, tabId, status, content, docVersion, viewR
         });
         return;
       }
-      if (!isTsPath(path) && !isJavaPath(path)) return;
-      void (isJavaPath(path) ? javaOutlineSymbols(path, text) : tsOutlineSymbols(path, text)).then((symbols) => {
-        if (symbols && seq === outlineSeqRef.current) {
-          symbolsRef.current = symbols;
-          useOutlineStore.getState().setCodeSymbols(tabId, symbols);
+      if (!native) return;
+      void native.then((symbols) => {
+        if (seq !== outlineSeqRef.current) return;
+        const next = symbols ?? (nativeFirst ? extractCodeSymbols(path, text) : null);
+        if (next) {
+          symbolsRef.current = next;
+          useOutlineStore.getState().setCodeSymbols(tabId, next);
           syncActiveSymbol();
         }
       });

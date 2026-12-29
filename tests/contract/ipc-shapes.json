@@ -27,6 +27,15 @@
     "optional": [],
     "maps": []
   },
+  "fs_diff_stats": {
+    "fields": {
+      "$": "object",
+      "$.additions": "number",
+      "$.deletions": "number"
+    },
+    "optional": [],
+    "maps": []
+  },
   "fs_file_index": {
     "fields": {
       "$": "array",
@@ -216,7 +225,9 @@
   "git_commit_diff": {
     "fields": {
       "$": "object",
+      "$.additions": "number",
       "$.binary": "boolean",
+      "$.deletions": "number",
       "$.modified": "string",
       "$.modifiedImage": "string",
       "$.oldPath": "string",
@@ -269,7 +280,9 @@
   "git_diff_range_file": {
     "fields": {
       "$": "object",
+      "$.additions": "number",
       "$.binary": "boolean",
+      "$.deletions": "number",
       "$.modified": "string",
       "$.modifiedImage": "string",
       "$.oldPath": "string",
@@ -453,7 +466,9 @@
   "git_worktree_diff": {
     "fields": {
       "$": "object",
+      "$.additions": "number",
       "$.binary": "boolean",
+      "$.deletions": "number",
       "$.modified": "string",
       "$.modifiedImage": "string",
       "$.oldPath": "string",

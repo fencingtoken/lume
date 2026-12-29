@@ -165,6 +165,8 @@ test("a mark survives an unchanged diff and turns stale when the file changes", 
     modified: disk[rel],
     binary: false,
     status: "modified",
+    additions: 0,
+    deletions: 0,
   }));
   const store = reviewStore();
   assert.equal(await store.get().markReviewed("/r", "a.ts"), true);
@@ -192,7 +194,16 @@ test("an unreadable diff neither marks nor clears a mark", async () => {
   });
   assert.equal(await store.get().markReviewed("/r", "x.ts"), false);
   assert.deepEqual(store.get().reviewMarks, {});
-  setReviewDiffReader(async () => ({ path: "/r/y", oldPath: null, original: "", modified: "y", binary: false, status: "modified" }));
+  setReviewDiffReader(async () => ({
+    path: "/r/y",
+    oldPath: null,
+    original: "",
+    modified: "y",
+    binary: false,
+    status: "modified",
+    additions: 1,
+    deletions: 0,
+  }));
   await store.get().markReviewed("/r", "y.ts");
   setReviewDiffReader(async () => {
     throw new Error("mid-write");
@@ -208,4 +219,3 @@ test("hydrate drops bad data and keeps valid marks", () => {
   store.get().hydrateReview("not json");
   assert.deepEqual(store.get().reviewMarks, {});
 });
-

@@ -10,7 +10,7 @@ import {
   type GitTreeDir,
   type GitTreeFile,
 } from "./gitTree";
-import { countLineStats, fileBase, fileDir, splitLines } from "./diffModel";
+import { fileBase, fileDir, splitLines } from "./diffModel";
 
 function entry(relPath: string, status: GitFileStatus = "modified"): GitStatusEntry {
   return { path: "/repo/" + relPath, relPath, status, staged: false };
@@ -131,13 +131,6 @@ test("a 275-file commit builds and flattens quickly", () => {
   const rows = visibleTreeRows(tree, () => true);
   assert.equal(rows.filter(({ node }) => node.kind === "file").length, 275);
   assert.ok(performance.now() - started < 1000);
-});
-
-test("line stats count an LCS edit script", () => {
-  assert.deepEqual(countLineStats("a\nb\nc", "a\nx\nc"), { additions: 1, deletions: 1 });
-  assert.deepEqual(countLineStats("", "a\nb"), { additions: 2, deletions: 0 });
-  assert.deepEqual(countLineStats("a\r\nb", "a\nb"), { additions: 0, deletions: 0 });
-  assert.deepEqual(countLineStats("a\nb\nc\nd", "b\nc\nd\na"), { additions: 1, deletions: 1 });
 });
 
 test("path helpers split folder and name", () => {

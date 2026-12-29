@@ -12,6 +12,7 @@
 
 mod build;
 mod modules;
+mod outline;
 pub mod syntax;
 pub mod types;
 pub mod xref;
@@ -24,6 +25,13 @@ fn xref_request(
     offset: u32,
 ) -> xref::Request {
     xref::Request { workspace: workspace_path, path: file_path, text, offset }
+}
+
+/// Outline symbols of a Go document, in source order.
+#[tauri::command]
+pub async fn go_outline(path: String, text: String) -> Result<Vec<crate::lang::OutlineSymbol>, String> {
+    let _ = path;
+    crate::blocking::run(move || Ok(outline::outline_sync(&text))).await
 }
 
 /// Type-checked definition of the identifier at a UTF-16 offset of the

@@ -6,6 +6,7 @@ mod git;
 mod ipc_contract;
 mod lang;
 mod terminal;
+mod text_stats;
 mod workspace;
 
 use serde::Serialize;
@@ -283,9 +284,11 @@ pub fn run() {
             lang::go::go_hover,
             lang::go::go_implementations,
             lang::go::go_references,
+            lang::go::go_outline,
             lang::go::go_xref_close,
             lang::python::py_definition,
             lang::python::py_hover,
+            lang::python::py_outline,
             lang::ts::ts_definition,
             lang::ts::ts_hover,
             lang::ts::ts_outline,
@@ -297,6 +300,7 @@ pub fn run() {
             lang::java::java_prime,
             lang::java::java_release,
             files::search::search_text,
+            files::fs_diff_stats,
             git::git_info,
             git::git_status,
             git::git_status_and_info,

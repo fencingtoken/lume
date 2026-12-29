@@ -162,6 +162,12 @@ export interface JavaHover {
 /** One outline entry from java_outline (same shape as ts_outline). */
 export type JavaOutlineSymbol = TsOutlineSymbol;
 
+/** One outline entry from go_outline (same shape as ts_outline). */
+export type GoOutlineSymbol = TsOutlineSymbol;
+
+/** One outline entry from py_outline (same shape as ts_outline). */
+export type PyOutlineSymbol = TsOutlineSymbol;
+
 /** One outline entry from ts_outline. */
 export interface TsOutlineSymbol {
   name: string;

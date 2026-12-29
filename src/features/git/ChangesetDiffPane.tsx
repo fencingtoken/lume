@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { Binary, ChevronDown, ChevronUp, CircleAlert, Columns2, FileDiff, RefreshCw, Rows2 } from "lucide-react";
 import type { GitCommitFile, GitDiff } from "@/types";
 import { useT } from "@/i18n";
@@ -9,7 +9,7 @@ import { Spinner } from "@/ui/Spinner";
 import { LineIcon } from "@/ui/icon";
 import { DiffSurface, type DiffNavState, type DiffSideLabels, type DiffSurfaceHandle } from "./DiffSurface";
 import { ImageDiffSurface, isImageDiffPath } from "./ImageDiffSurface";
-import { countLineStats, fileBase, fileDir, STATUS_LABEL_KEY, STATUS_LETTER, type DiffMode } from "./diffModel";
+import { fileBase, fileDir, STATUS_LABEL_KEY, STATUS_LETTER, type DiffMode } from "./diffModel";
 
 export interface ChangesetDiffPaneProps {
   /** The selected file of the changeset; null shows the "select a file" state. */
@@ -54,10 +54,10 @@ export function ChangesetDiffPane({
   const surfaceRef = useRef<DiffSurfaceHandle>(null);
   const [nav, setNav] = useState<DiffNavState>({ index: -1, count: 0 });
   const hasChanges = nav.count > 0;
-  const diffStats = useMemo(() => {
-    if (diff && !diff.binary) return countLineStats(diff.original, diff.modified);
-    return { additions: file?.additions ?? 0, deletions: file?.deletions ?? 0 };
-  }, [diff, file]);
+  const diffStats =
+    diff && !diff.binary
+      ? { additions: diff.additions, deletions: diff.deletions }
+      : { additions: file?.additions ?? 0, deletions: file?.deletions ?? 0 };
 
   if (!file) {
     return (

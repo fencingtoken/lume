@@ -77,6 +77,8 @@ fn diff() -> GitDiff {
         modified: s("b\n"),
         binary: false,
         status: s("modified"),
+        additions: 1,
+        deletions: 1,
         original_image: Some(s("lume://localhost/__git-blob/0123456.png?ws=%2Frepo")),
         modified_image: Some(s("lume://localhost/repo/a.png")),
     }

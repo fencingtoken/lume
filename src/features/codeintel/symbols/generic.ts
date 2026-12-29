@@ -55,6 +55,22 @@ function rulesFor(path: string): Rule[] {
     ];
   }
   if (ext === "java") return JAVA_RULES;
+  if (ext === "go") {
+    // Fallback only: go_outline owns the real outline in the app. These rules
+    // keep browser preview and same-file definition fallback useful.
+    return [
+      { regex: /^\s*func\s+\([^)]*\)\s*([A-Za-z_]\w*)/, kind: "method" },
+      { regex: /^\s*func\s+([A-Za-z_]\w*)/, kind: "function" },
+      {
+        regex: /^\s*type\s+([A-Za-z_]\w*)\s+(struct|interface)/,
+        nameGroup: 1,
+        kind: (match) => (match[2] === "struct" ? "struct" : "interface"),
+      },
+      { regex: /^\s*type\s+([A-Za-z_]\w*)/, kind: "type" },
+      { regex: /^\s*var\s+([A-Za-z_]\w*)/, kind: "variable" },
+      { regex: /^\s*const\s+([A-Za-z_]\w*)/, kind: "constant" },
+    ];
+  }
   if (["kt", "kts", "cs", "swift"].includes(ext)) {
     return [
       {

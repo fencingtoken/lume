@@ -21,7 +21,7 @@ import { Spinner } from "@/ui/Spinner";
 import { LineIcon } from "@/ui/icon";
 import { DiffSurface } from "./DiffSurface";
 import { ImageDiffSurface, isImageDiffPath } from "./ImageDiffSurface";
-import { countLineStats, fileBase, fileDir, STATUS_LETTER, type DiffMode } from "./diffModel";
+import { fileBase, fileDir, STATUS_LETTER, type DiffMode } from "./diffModel";
 import "./styles/story-diff.css";
 
 export interface StoryFileItem {
@@ -295,7 +295,7 @@ const StoryCard = memo(function StoryCard({
 
   const stats =
     diff && !diff.binary
-      ? countLineStats(diff.original, diff.modified)
+      ? { additions: diff.additions, deletions: diff.deletions }
       : item.additions !== undefined && item.deletions !== undefined
         ? { additions: item.additions, deletions: item.deletions }
         : null;
