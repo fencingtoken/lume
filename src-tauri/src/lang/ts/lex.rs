@@ -89,6 +89,10 @@ struct Lexer<'a> {
     s: &'a [u8],
     i: usize,
     jsx: bool,
+    /// Nesting depth of type arguments inside a JSX opening tag
+    /// (`<Comp<Prop>>`): the closing `>` returns to the tag header instead of
+    /// ending the tag and switching to JSX children.
+    type_args_depth: i32,
     out: Vec<Token>,
     comments: Vec<(u32, u32)>,
     modes: Vec<Mode>,
@@ -100,6 +104,7 @@ pub fn lex(src: &str, jsx: bool) -> Lexed {
         s: src.as_bytes(),
         i: 0,
         jsx,
+        type_args_depth: 0,
         out: Vec::new(),
         comments: Vec::new(),
         modes: Vec::new(),
@@ -191,6 +196,13 @@ impl<'a> Lexer<'a> {
             }
         }
         while self.i < self.s.len() {
+            if self.type_args_depth > 0 {
+                if !self.trivia() {
+                    break;
+                }
+                self.type_arg();
+                continue;
+            }
             match self.modes.last().copied() {
                 Some(Mode::JsxTag { closing }) => self.jsx_tag(closing),
                 Some(Mode::JsxChildren) => self.jsx_children(),
@@ -210,6 +222,24 @@ impl<'a> Lexer<'a> {
             j += 1;
         }
         j
+    }
+
+    fn type_arg(&mut self) {
+        let start = self.i;
+        let c = self.s[self.i];
+        if c == b'<' {
+            self.i += 1;
+            self.type_args_depth += 1;
+            self.push(Tok::Punct, start, Jsx::Tag);
+            return;
+        }
+        if c == b'>' {
+            self.i += 1;
+            self.type_args_depth -= 1;
+            self.push(Tok::Punct, start, Jsx::Tag);
+            return;
+        }
+        self.code();
     }
 
     fn code(&mut self) {
@@ -261,7 +291,12 @@ impl<'a> Lexer<'a> {
             self.push(Tok::Punct, start, Jsx::Code);
         } else if c == b'/' && self.expr_allowed() {
             self.regex(start);
-        } else if c == b'<' && self.jsx && self.expr_allowed() && self.jsx_starts() {
+        } else if c == b'<'
+            && self.type_args_depth == 0
+            && self.jsx
+            && self.expr_allowed()
+            && self.jsx_starts()
+        {
             self.i += 1;
             self.push(Tok::Punct, start, Jsx::Tag);
             self.modes.push(Mode::JsxTag { closing: false });
@@ -361,6 +396,11 @@ impl<'a> Lexer<'a> {
                 self.i += 2;
                 self.push(Tok::Punct, start, Jsx::Tag);
                 self.modes.pop();
+            }
+            b'<' => {
+                self.i += 1;
+                self.type_args_depth = 1;
+                self.push(Tok::Punct, start, Jsx::Tag);
             }
             b'{' => {
                 self.i += 1;

@@ -26,7 +26,15 @@ fn norm(s: &str) -> String {
 fn ts_eval() {
     let repo = dunce::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join("..")).unwrap();
     for set in ["cases.json", "holdout.json"] {
-        if let Ok(raw) = std::fs::read_to_string(repo.join("tests/ts-eval").join(set)) {
+        let env_key = if set == "cases.json" {
+            "TS_EVAL_CASES"
+        } else {
+            "TS_EVAL_HOLDOUT"
+        };
+        let path = std::env::var(env_key)
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|_| repo.join("tests/ts-eval").join(set));
+        if let Ok(raw) = std::fs::read_to_string(path) {
             println!(
                 "
 ### {set}"

@@ -255,8 +255,11 @@ pub fn targets(
             let d = &m.decls[d as usize];
             // A name in a destructuring parameter ({ a }: Props, or a
             // component's forwardRef/FC props) goes to the property, like tsc.
-            if d.kind == Kind::Param && d.ty.is_none() {
-                if let Some(hits) = s.param_member(m, path, i, d) {
+            if d.ty.is_none()
+                && (d.kind == Kind::Param
+                    || matches!(d.kind, Kind::Const | Kind::Let | Kind::Var | Kind::CatchVar))
+            {
+                if let Some(hits) = s.destructured_member(m, path, i, d) {
                     return (hits, false);
                 }
             }

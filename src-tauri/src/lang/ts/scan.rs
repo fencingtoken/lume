@@ -125,6 +125,11 @@ pub struct Decl {
     /// Annotation of the binding pattern a destructured parameter belongs to
     /// (`{ a }: Props`): the pattern type, not the type of the bound name.
     pub pattern_ty: Option<(u32, u32)>,
+    /// Initializer expression of a destructured declaration (`const { a } =
+    /// expr`), kept separately from `init` so hover keeps showing the binding.
+    pub destructure_init: Option<(u32, u32)>,
+    /// Iterable expression of a `for (const x of expr)` binding.
+    pub for_of: Option<(u32, u32)>,
     /// Initializer token range [a, b); for type aliases the aliased type.
     pub init: Option<(u32, u32)>,
     /// extends (false) / implements (true) clauses as token ranges.
@@ -587,6 +592,8 @@ impl<'a> S<'a> {
             head_end: name_tok as u32 + 1,
             ty: None,
             pattern_ty: None,
+            destructure_init: None,
+            for_of: None,
             init: None,
             heritage: Vec::new(),
             container: NONE,
@@ -759,8 +766,16 @@ impl<'a> S<'a> {
                     } else {
                         s
                     };
-                    let (after, _) = self.pattern(k + 1, c, bind, kind, k);
-                    self.expr(after, c, s, fscope, Stop::All);
+                    let (after, ds) = self.pattern(k + 1, c, bind, kind, k);
+                    if self.is(after, "of") {
+                        let v = after + 1;
+                        let e = self.expr(v, c, s, fscope, Stop::All);
+                        for &d in &ds {
+                            self.decls[d as usize].for_of = Some((v as u32, e as u32));
+                        }
+                    } else {
+                        self.expr(after, c, s, fscope, Stop::All);
+                    }
                 } else {
                     self.expr(k, c, s, fscope, Stop::All);
                 }
@@ -1969,6 +1984,11 @@ impl<'a> S<'a> {
                 if single {
                     self.decls[ds[0] as usize].ty = Some((k as u32 + 1, te as u32));
                     self.decls[ds[0] as usize].head_end = te as u32;
+                } else {
+                    for &d in &ds {
+                        self.decls[d as usize].pattern_ty = Some((k as u32 + 1, te as u32));
+                        self.decls[d as usize].head_end = te as u32;
+                    }
                 }
                 k = te;
             }
@@ -2009,6 +2029,10 @@ impl<'a> S<'a> {
                     let e = self.expr(v, end, scope, scope, Stop::Single);
                     if single {
                         self.decls[ds[0] as usize].init = Some((v as u32, e as u32));
+                    } else {
+                        for &d in &ds {
+                            self.decls[d as usize].destructure_init = Some((v as u32, e as u32));
+                        }
                     }
                     k = e;
                 }

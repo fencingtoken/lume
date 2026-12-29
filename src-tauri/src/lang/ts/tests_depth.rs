@@ -514,3 +514,79 @@ fn repo_textfield_source_forward_ref_props() {
     assert_eq!(h.kind, "parameter");
     assert!(h.signature.contains("trailing"), "{}", h.signature);
 }
+
+#[test]
+fn generic_jsx_tags_inline_literals_and_destructured_vars() {
+    let root = temp("round2");
+    // Inline type literal properties carry their annotation type into member
+    // access (SideChip in FileCompareViewer.tsx).
+    put(
+        &root,
+        "inline.ts",
+        r#"export interface CompareFileRef {
+  path: string;
+  name: string;
+}
+function SideChip({ side }: { side: CompareFileRef; label: string }) {
+  return side.path;
+}
+"#,
+    );
+    assert_eq!(
+        def_at(&root, "inline.ts", "side.path", 0, 5)[..],
+        ["inline.ts:2"]
+    );
+    // Destructuring a function's returned object literal lands on the
+    // object property (terminalSearch.test.ts).
+    put(
+        &root,
+        "search.ts",
+        r#"function fake() {
+  const selected: number[] = [];
+  return { term: 1, selected };
+}
+const { selected } = fake();
+selected;
+"#,
+    );
+    assert_eq!(
+        def(&root, "search.ts", "selected } = fake", 0)[..],
+        ["search.ts:3"]
+    );
+    // Destructuring a for-of element whose array comes from an interface
+    // property (python.ts).
+    put(
+        &root,
+        "lines.ts",
+        r#"interface PyLine {
+  from: number;
+  to: number;
+  indent: number;
+}
+interface PyTokens { lines: PyLine[]; }
+export function extract(t: PyTokens) {
+  for (const line of t.lines) {
+    const { from, to, indent } = line;
+    use(to);
+  }
+}
+"#,
+    );
+    assert_eq!(
+        def(&root, "lines.ts", "to, indent", 0)[..],
+        ["lines.ts:3"]
+    );
+    // Generic JSX tags (<Segmented<DocWidth>>) must keep the lexer's bracket
+    // balancing and scopes intact (SettingsModal.tsx).
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let src = fs::read_to_string(repo.join("src/features/settings/SettingsModal.tsx")).unwrap();
+    put(&root, "SettingsModal.tsx", &src);
+    assert_eq!(
+        def(&root, "SettingsModal.tsx", "rowMatches", 1)[..],
+        ["SettingsModal.tsx:919"]
+    );
+    assert_eq!(
+        def(&root, "SettingsModal.tsx", "container.addEventListener(\"touchstart\"", 0)[..],
+        ["SettingsModal.tsx:977"]
+    );
+}
