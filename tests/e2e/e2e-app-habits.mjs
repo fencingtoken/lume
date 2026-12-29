@@ -24,8 +24,12 @@ import {
   suite,
   until,
 } from "./harness.mjs";
+import { readFileSync } from "node:fs";
 
 const base = baseUrl;
+const APP_VERSION = JSON.parse(
+  readFileSync(new URL("../../src-tauri/tauri.conf.json", import.meta.url), "utf8"),
+).version;
 const ATLAS = "/Users/demo/atlas";
 const README = "README.md";
 const MAIN = "src/main.rs";
@@ -871,7 +875,7 @@ await suite("app-update", async () => {
     await popover().getByRole("button", { name: "Later" }).click();
     await until(async () => {
       if ((await page.locator(".statusbar__update").count()) !== 0) throw new Error("button still shown after Later");
-      if (((await page.locator(".statusbar__right .statusbar__muted").textContent()) ?? "") !== "v0.1.0") throw new Error("no grey version");
+      if (((await page.locator(".statusbar__right .statusbar__muted").textContent()) ?? "") !== "v" + APP_VERSION) throw new Error("no grey version");
     });
     const checks = await mock("checks");
     await nextPeriod(7);
@@ -927,7 +931,7 @@ await suite("app-update", async () => {
     await until(async () => {
       const result = dialog.locator('[data-update-result="upToDate"]');
       if ((await result.count()) !== 1) throw new Error("no up-to-date feedback");
-      if (!((await result.textContent()) ?? "").includes("Lume is up to date (0.1.0)")) throw new Error(await result.textContent());
+      if (!((await result.textContent()) ?? "").includes("Lume is up to date (" + APP_VERSION + ")")) throw new Error(await result.textContent());
       if ((await dialog.locator("[data-update-last-check]").count()) !== 1) throw new Error("no last check time");
     });
     if ((await mock("checks")) !== checks + 1) throw new Error("manual check did not ask");
