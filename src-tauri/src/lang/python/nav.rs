@@ -8,7 +8,7 @@
 
 use super::decl::{self, PyDecl, PyDeclKind, PyFileScan, PyImport};
 use serde::Serialize;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::OsStr;
 use std::fs;
 use std::io::Read;
@@ -36,6 +36,7 @@ pub struct PyImportResolution {
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct PySymbolHit {
+    pub name: String,
     pub path: String,
     pub line: u32,
     pub column: u32,
@@ -48,6 +49,8 @@ pub struct PySymbolHit {
     pub doc: Option<String>,
     pub decorators: Vec<String>,
     pub bases: Vec<String>,
+    pub type_params: Vec<String>,
+    pub init_expr: Option<String>,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -394,6 +397,7 @@ fn to_hits(found: Vec<(PathBuf, PyDecl)>) -> Vec<PySymbolHit> {
             continue;
         }
         hits.push(PySymbolHit {
+            name: decl.name.clone(),
             path: path.to_string_lossy().into_owned(),
             line: decl.line,
             column: decl.column,
@@ -405,6 +409,8 @@ fn to_hits(found: Vec<(PathBuf, PyDecl)>) -> Vec<PySymbolHit> {
             doc: decl.doc,
             decorators: decl.decorators,
             bases: decl.bases,
+            type_params: decl.type_params,
+            init_expr: decl.init_expr,
         });
         if hits.len() >= MAX_HITS {
             break;
@@ -475,9 +481,19 @@ impl Resolver {
     /// from .sub import X [as name], and star imports whose __all__ (or
     /// public names) include it.
     fn top_level(&mut self, file: &Path, name: &str, depth: u32) -> Vec<(PathBuf, PyDecl)> {
-        if !self.visited.insert((file.to_path_buf(), name.to_string())) {
+        // The visited set is a recursion stack: a lookup that already
+        // finished may be needed again, e.g. when both sides of a diamond
+        // resolve the same base class.
+        let key = (file.to_path_buf(), name.to_string());
+        if !self.visited.insert(key.clone()) {
             return Vec::new();
         }
+        let found = self.top_level_inner(file, name, depth);
+        self.visited.remove(&key);
+        found
+    }
+
+    fn top_level_inner(&mut self, file: &Path, name: &str, depth: u32) -> Vec<(PathBuf, PyDecl)> {
         let Some(scan) = cached_scan(file) else {
             return Vec::new();
         };
@@ -577,9 +593,9 @@ impl Resolver {
         }
     }
 
-    /// Members named name of class (declared in file), then of its bases
-    /// left to right, depth first like the MRO of simple hierarchies. The
-    /// nearest class that has the member wins.
+    /// Members named name of class (declared in file), following the C3
+    /// linearization of its bases so diamond hierarchies pick the same
+    /// override Python does. The nearest class that has the member wins.
     fn members(
         &mut self,
         file: &Path,
@@ -591,21 +607,39 @@ impl Resolver {
         if !self.visited.insert((file.to_path_buf(), key)) {
             return Vec::new();
         }
-        let Some(scan) = cached_scan(file) else {
-            return Vec::new();
-        };
-        let own: Vec<(PathBuf, PyDecl)> = scan
-            .decls
-            .iter()
-            .filter(|decl| decl.owner.as_deref() == Some(class.name.as_str()) && decl.name == name)
-            .map(|decl| (file.to_path_buf(), decl.clone()))
-            .collect();
-        if !own.is_empty() || depth >= FOLLOW_DEPTH {
-            return own;
+        for (class_file, class) in self.linearize(file, class, depth) {
+            let Some(scan) = cached_scan(&class_file) else {
+                continue;
+            };
+            let own: Vec<(PathBuf, PyDecl)> = scan
+                .decls
+                .iter()
+                .filter(|decl| {
+                    decl.owner.as_deref() == Some(class.name.as_str()) && decl.name == name
+                })
+                .map(|decl| (class_file.clone(), decl.clone()))
+                .collect();
+            if !own.is_empty() {
+                return own;
+            }
         }
-        for base in &class.bases {
+        Vec::new()
+    }
+
+    /// C3 linearization of a class and its resolvable bases. Inconsistent or
+    /// cyclic hierarchies fall back to the remaining bases in source order.
+    fn linearize(&mut self, file: &Path, class: &PyDecl, depth: u32) -> Vec<(PathBuf, PyDecl)> {
+        let mut out = vec![(file.to_path_buf(), class.clone())];
+        if depth >= FOLLOW_DEPTH {
+            return out;
+        }
+        let Some(scan) = cached_scan(file) else {
+            return out;
+        };
+        let mut bases: Vec<(PathBuf, PyDecl)> = Vec::new();
+        for raw in &class.bases {
             // Generic[T] and Base[int] name the class before the subscript.
-            let base = base.split('[').next().unwrap_or(base).trim();
+            let base = raw.split('[').next().unwrap_or(raw).trim();
             if base.is_empty() || !valid_module(base) {
                 continue;
             }
@@ -616,13 +650,60 @@ impl Resolver {
             else {
                 continue;
             };
-            let found = self.members(&base_file, &base_class, name, depth + 1);
-            if !found.is_empty() {
-                return found;
+            if decl_key(&base_file, &base_class) == decl_key(file, class) {
+                continue;
+            }
+            bases.push((base_file, base_class));
+        }
+        if bases.is_empty() {
+            return out;
+        }
+        let mut seqs: Vec<VecDeque<(PathBuf, PyDecl)>> = Vec::new();
+        for (base_file, base_class) in &bases {
+            seqs.push(self.linearize(base_file, base_class, depth + 1).into());
+        }
+        seqs.push(bases.iter().cloned().collect());
+        while seqs.iter().any(|seq| !seq.is_empty()) {
+            let mut picked = None;
+            for (index, seq) in seqs.iter().enumerate() {
+                let Some(head) = seq.front() else { continue };
+                let key = decl_key(&head.0, &head.1);
+                let in_tail = seqs.iter().enumerate().any(|(other_index, other)| {
+                    other_index != index
+                        && other
+                            .iter()
+                            .skip(1)
+                            .any(|(path, decl)| decl_key(path, decl) == key)
+                });
+                if !in_tail {
+                    picked = Some(index);
+                    break;
+                }
+            }
+            match picked {
+                Some(index) => {
+                    if let Some(item) = seqs[index].pop_front() {
+                        out.push(item);
+                    }
+                }
+                None => {
+                    for seq in seqs.iter_mut() {
+                        while let Some(item) = seq.pop_front() {
+                            out.push(item);
+                        }
+                    }
+                    break;
+                }
             }
         }
-        Vec::new()
+        let mut seen = HashSet::new();
+        out.retain(|(path, decl)| seen.insert(decl_key(path, decl)));
+        out
     }
+}
+
+fn decl_key(file: &Path, decl: &PyDecl) -> (PathBuf, u32, String) {
+    (file.to_path_buf(), decl.line, decl.name.clone())
 }
 
 /// The module a name is bound to by an import of scan, as (dotted module,
@@ -1177,6 +1258,48 @@ mod tests {
         let id = member(&models, "User", "id");
         assert_eq!(one(&id).signature.as_deref(), Some("id: int"));
         assert!(member(&models, "User", "missing").is_empty());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn py_find_symbols_uses_c3_mro_across_modules() {
+        let root = temp_dir("c3");
+        write_tree(
+            &root,
+            &[
+                ("pkg/__init__.py", ""),
+                (
+                    "pkg/root.py",
+                    "class Root:\n    def shared(self):\n        pass\n    def root_only(self):\n        pass\n",
+                ),
+                (
+                    "pkg/left.py",
+                    "from .root import Root\nclass Left(Root):\n    def left_only(self):\n        pass\n",
+                ),
+                (
+                    "pkg/right.py",
+                    "from .root import Root\nclass Right(Root):\n    def shared(self):\n        pass\n",
+                ),
+                (
+                    "pkg/diamond.py",
+                    "from .left import Left\nfrom .right import Right\nclass Diamond(Left, Right):\n    pass\n",
+                ),
+            ],
+        );
+        let diamond = root.join("pkg/diamond.py").to_string_lossy().into_owned();
+        let member = |name: &str| find_py_symbols_sync(&diamond, name, Some("Diamond")).unwrap();
+        // C3 order is Diamond, Left, Right, Root: Right overrides Root.shared.
+        let shared = member("shared");
+        let shared = one(&shared);
+        assert!(shared.path.ends_with("pkg/right.py"));
+        assert_eq!((shared.owner.as_deref(), shared.line), (Some("Right"), 3));
+        let root_only = member("root_only");
+        let root_only = one(&root_only);
+        assert!(root_only.path.ends_with("pkg/root.py"));
+        assert_eq!((root_only.owner.as_deref(), root_only.line), (Some("Root"), 4));
+        let left_only = member("left_only");
+        assert!(one(&left_only).path.ends_with("pkg/left.py"));
+        assert!(member("missing").is_empty());
         let _ = fs::remove_dir_all(&root);
     }
 

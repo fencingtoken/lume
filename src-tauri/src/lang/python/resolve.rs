@@ -17,7 +17,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 const MAX_LOCATIONS: usize = 20;
-const MAX_DEPTH: u32 = 6;
+const MAX_DEPTH: u32 = 12;
 
 pub const BUILTIN_SIGNATURES: &[(&str, &str)] = &[
     ("abs", "abs(x, /)"),
@@ -131,6 +131,9 @@ pub struct ClassDecl {
     pub file: String,
     pub scope: Option<ScopeId>,
     pub hit: Option<PySymbolHit>,
+    /// Concrete type arguments for a generic class use, e.g. `Box[User]`
+    /// maps T -> User for members and return annotations.
+    pub subst: HashMap<String, String>,
 }
 
 #[derive(Debug, Clone)]
@@ -144,6 +147,9 @@ pub enum Val {
         name: String,
         returns: Option<TypeRef>,
         owner: Option<ClassDecl>,
+        /// Value inferred from a simple `return <expr>` when no annotation
+        /// is present.
+        inferred: Option<Box<Val>>,
     },
 }
 
@@ -542,11 +548,25 @@ impl<'a> Resolver<'a> {
             file: self.path.clone(),
             scope: Some(scope),
             hit: None,
+            subst: HashMap::new(),
         }
     }
 
-    fn hit_val(&self, hit: &PySymbolHit, name: &str, owner: Option<ClassDecl>) -> Option<Val> {
-        let type_ref = hit
+    fn hit_val(
+        &mut self,
+        hit: &PySymbolHit,
+        name: &str,
+        owner: Option<ClassDecl>,
+        depth: u32,
+    ) -> Option<Val> {
+        if depth > MAX_DEPTH {
+            return None;
+        }
+        let subst = owner
+            .as_ref()
+            .map(|cls| cls.subst.clone())
+            .unwrap_or_default();
+        let mut type_ref = hit
             .type_expr
             .as_deref()
             .filter(|s| !s.is_empty())
@@ -555,19 +575,34 @@ impl<'a> Resolver<'a> {
                 file: hit.path.clone(),
                 at: None,
             });
+        if let Some(tr) = type_ref.as_mut() {
+            *tr = subst_type_ref(tr, &subst);
+        }
         match hit.kind.as_str() {
             "class" => Some(Val::Class(ClassDecl {
-                name: name.to_string(),
+                name: hit.name.clone(),
                 file: hit.path.clone(),
                 scope: None,
                 hit: Some(hit.clone()),
+                subst: HashMap::new(),
             })),
             "function" | "method" => Some(Val::Func {
                 name: name.to_string(),
                 returns: type_ref,
                 owner,
+                inferred: None,
             }),
-            _ => type_ref.map(Val::Instance),
+            _ => {
+                if let Some(type_ref) = type_ref {
+                    return Some(Val::Instance(type_ref));
+                }
+                let init = hit.init_expr.as_deref().filter(|s| !s.is_empty())?;
+                let mut val = self.eval_expr(init, &hit.path, None, depth + 1)?;
+                if !subst.is_empty() {
+                    val = self.subst_val(val, &subst, depth + 1);
+                }
+                Some(val)
+            }
         }
     }
 
@@ -576,10 +611,11 @@ impl<'a> Resolver<'a> {
         resolution: Option<PyNameResolution>,
         name: &str,
         file: &str,
+        depth: u32,
     ) -> Option<Val> {
         let resolution = resolution?;
         if let Some(hit) = resolution.symbols.first() {
-            return self.hit_val(hit, name, None);
+            return self.hit_val(hit, name, None, depth + 1);
         }
         if let Some(module) = resolution.module.as_ref() {
             let module_name = module.module.clone();
@@ -607,14 +643,15 @@ impl<'a> Resolver<'a> {
             }
         }
         let resolution = self.resolve_name(name, file);
-        self.resolution_val(resolution, name, file)
+        self.resolution_val(resolution, name, file, depth + 1)
     }
 
     fn class_of_type(&mut self, type_ref: &TypeRef, depth: u32) -> Option<ClassDecl> {
         if depth > MAX_DEPTH {
             return None;
         }
-        let (base, _) = scope::py_generic(&scope::py_unwrap_type(&type_ref.expr));
+        let unwrapped = scope::py_unwrap_type(&type_ref.expr);
+        let (base, args) = scope::py_generic(&unwrapped);
         if !is_qualified_name(&base) {
             return None;
         }
@@ -634,9 +671,172 @@ impl<'a> Resolver<'a> {
             val = self.first_value(members, depth + 1);
         }
         match val {
-            Some(Val::Class(cls)) => Some(cls),
-            _ => None,
+            Some(Val::Class(cls)) => Some(self.with_args(cls, args)),
+            Some(Val::Instance(inner)) => {
+                // A type alias (`type Alias = Client`, `Alias: TypeAlias = ...`,
+                // `Alias = Client`) evaluates to the aliased class; a generic
+                // alias such as `list[Client]` resolves no further here.
+                if inner.expr != type_ref.expr && inner.expr != unwrapped {
+                    return self.class_of_type(&inner, depth + 1);
+                }
+                self.alias_class(&base, &type_ref.file, type_ref.at, depth + 1)
+            }
+            _ => self.alias_class(&base, &type_ref.file, type_ref.at, depth + 1),
         }
+    }
+
+    /// Type parameters declared by a generic class: PEP 695 `[T]` list, or
+    /// `Generic[T]` / `Protocol[T]` in the base list.
+    fn class_type_params(&mut self, cls: &ClassDecl) -> Vec<String> {
+        let mut params = Vec::new();
+        if let Some(scope_id) = cls.scope {
+            if let Some(scope) = self.analysis.scopes.get(scope_id) {
+                params.extend(scope.type_params.iter().cloned());
+                for base in &scope.bases {
+                    collect_generic_params(base, &mut params);
+                }
+            }
+        }
+        if let Some(hit) = &cls.hit {
+            params.extend(hit.type_params.iter().cloned());
+            for base in &hit.bases {
+                collect_generic_params(base, &mut params);
+            }
+        }
+        let mut seen = HashSet::new();
+        params.retain(|param| seen.insert(param.clone()));
+        params
+    }
+
+    fn with_args(&mut self, mut cls: ClassDecl, args: Vec<String>) -> ClassDecl {
+        if args.is_empty() {
+            return cls;
+        }
+        let params = self.class_type_params(&cls);
+        if params.is_empty() {
+            return cls;
+        }
+        for (param, arg) in params.iter().zip(args.iter()) {
+            let arg = arg.trim();
+            if !arg.is_empty() {
+                cls.subst.insert(param.clone(), arg.to_string());
+            }
+        }
+        cls
+    }
+
+    /// Resolve a bare TypeVar to its bound/constraint, or a NewType to its
+    /// underlying type, so annotations using them still navigate.
+    fn alias_class(
+        &mut self,
+        expr: &str,
+        file: &str,
+        at: Option<usize>,
+        depth: u32,
+    ) -> Option<ClassDecl> {
+        if depth > MAX_DEPTH || expr.contains('.') {
+            return None;
+        }
+        let init = self.binding_init_expr(expr, file, at, depth + 1)?;
+        let target = alias_target(&init)?;
+        if target == expr {
+            return None;
+        }
+        self.class_of_type(
+            &TypeRef {
+                expr: target,
+                file: file.to_string(),
+                at,
+            },
+            depth + 1,
+        )
+    }
+
+    fn binding_init_expr(
+        &mut self,
+        name: &str,
+        file: &str,
+        at: Option<usize>,
+        depth: u32,
+    ) -> Option<String> {
+        if depth > MAX_DEPTH {
+            return None;
+        }
+        if file == self.path {
+            let binding = match at {
+                Some(at) => self.analysis.lookup_binding(name, at),
+                None => self.analysis.module_last_binding(name),
+            }?;
+            let b = self.analysis.bindings.get(binding)?;
+            if b.kind == BindingKind::Import {
+                return None;
+            }
+            return b.extra.init_expr.clone();
+        }
+        let resolution = self.resolve_name(name, file)?;
+        resolution
+            .symbols
+            .first()
+            .and_then(|hit| hit.init_expr.clone())
+    }
+
+    fn subst_val(&mut self, val: Val, subst: &HashMap<String, String>, depth: u32) -> Val {
+        if subst.is_empty() || depth > MAX_DEPTH {
+            return val;
+        }
+        match val {
+            Val::Instance(tr) => Val::Instance(subst_type_ref(&tr, subst)),
+            Val::Func {
+                name,
+                returns,
+                owner,
+                inferred,
+            } => Val::Func {
+                name,
+                returns: returns.map(|r| subst_type_ref(&r, subst)),
+                owner: owner.map(|cls| self.apply_class_subst(cls, subst, depth + 1)),
+                inferred: inferred.map(|val| Box::new(self.subst_val(*val, subst, depth + 1))),
+            },
+            Val::Object(cls) => Val::Object(self.apply_class_subst(cls, subst, depth + 1)),
+            Val::Class(cls) => Val::Class(self.apply_class_subst(cls, subst, depth + 1)),
+            Val::Super(cls) => Val::Super(self.apply_class_subst(cls, subst, depth + 1)),
+            Val::Module(module) => Val::Module(module),
+        }
+    }
+
+    /// Map an outer type substitution into a class value. A bare `self` value
+    /// inside a generic class has no arguments of its own, so it inherits the
+    /// receiver's arguments for its own type parameters.
+    fn apply_class_subst(
+        &mut self,
+        mut cls: ClassDecl,
+        subst: &HashMap<String, String>,
+        depth: u32,
+    ) -> ClassDecl {
+        if subst.is_empty() || depth > MAX_DEPTH {
+            return cls;
+        }
+        if cls.subst.is_empty() {
+            let params = self.class_type_params(&cls);
+            let mut resolved = HashMap::new();
+            for param in params {
+                if let Some(value) = subst.get(&param) {
+                    resolved.insert(param, value.clone());
+                }
+            }
+            if !resolved.is_empty() {
+                cls.subst = resolved;
+                return cls;
+            }
+        }
+        if !cls.subst.is_empty() {
+            cls.subst = cls
+                .subst
+                .iter()
+                .map(|(key, value)| (key.clone(), subst_type(value, subst)))
+                .collect();
+        }
+        cls
     }
 
     fn first_value(&mut self, members: Vec<Member>, depth: u32) -> Option<Val> {
@@ -722,13 +922,31 @@ impl<'a> Resolver<'a> {
                     .and_then(|sc| sc.method_of)
                     .map(|method_of| self.local_class(method_of))
             });
-            if b.extra.decorators.iter().any(|name| last_segment(name) == "property") {
-                return returns.map(Val::Instance);
+            let return_expr = b
+                .extra
+                .return_expr
+                .as_deref()
+                .filter(|s| !s.is_empty());
+            let inferred = if returns.is_none() {
+                return_expr
+                    .and_then(|expr| {
+                        self.eval_expr(expr, &file, b.extra.return_at, depth + 1)
+                    })
+                    .map(Box::new)
+            } else {
+                None
+            };
+            if b.extra.decorators.iter().any(|name| is_property_decorator(name)) {
+                if let Some(returns) = returns {
+                    return Some(Val::Instance(returns));
+                }
+                return inferred.map(|val| *val);
             }
             return Some(Val::Func {
                 name: b.name.clone(),
                 returns,
                 owner,
+                inferred,
             });
         }
         if b.kind == BindingKind::Class {
@@ -744,7 +962,12 @@ impl<'a> Resolver<'a> {
             }
         }
         let unpacked = !b.extra.unpack.is_empty();
-        if let Some(type_expr) = b.extra.type_expr.as_deref().filter(|s| !s.is_empty()) {
+        if let Some(type_expr) = b
+            .extra
+            .type_expr
+            .as_deref()
+            .filter(|s| !s.is_empty() && !is_bare_annotation(s))
+        {
             if !unpacked || b.kind == BindingKind::Param {
                 return Some(Val::Instance(TypeRef {
                     expr: type_expr.to_string(),
@@ -775,14 +998,14 @@ impl<'a> Resolver<'a> {
         val
     }
 
-    fn import_val(&mut self, spec: &ImportSpec, _depth: u32) -> Option<Val> {
+    fn import_val(&mut self, spec: &ImportSpec, depth: u32) -> Option<Val> {
         let targets = self.import_targets(spec, spec.name.as_deref());
         if let Some(mod_ref) = targets.mod_ref {
             return Some(Val::Module(mod_ref));
         }
         let hit = targets.hits.first()?.clone();
         let name = spec.name.clone().unwrap_or_else(|| spec.bound.clone());
-        self.hit_val(&hit, &name, None)
+        self.hit_val(&hit, &name, None, depth + 1)
     }
 
     fn import_targets(&mut self, spec: &ImportSpec, name: Option<&str>) -> ImportTargets {
@@ -839,6 +1062,9 @@ impl<'a> Resolver<'a> {
                 let members = self.attr_members(val.clone(), "__enter__", depth + 1);
                 let entered = self.first_value(members, depth + 1);
                 if let Some(func @ Val::Func { .. }) = entered {
+                    if let Val::Func { inferred: Some(val), .. } = &func {
+                        return Some((**val).clone());
+                    }
                     if let Val::Func { returns: Some(ret), .. } = &func {
                         if scope::py_unwrap_type(&ret.expr) != "Self" {
                             return self.call_val(func, depth + 1);
@@ -858,7 +1084,7 @@ impl<'a> Resolver<'a> {
         match b.kind {
             BindingKind::Param => "param",
             BindingKind::Function => {
-                if b.extra.decorators.iter().any(|name| last_segment(name) == "property") {
+                if b.extra.decorators.iter().any(|name| is_property_decorator(name)) {
                     "property"
                 } else {
                     let is_method = b
@@ -873,6 +1099,7 @@ impl<'a> Resolver<'a> {
             BindingKind::Class => "class",
             BindingKind::Import => "import",
             BindingKind::Attribute => "attribute",
+            BindingKind::Var if self.analysis.binding_in_class_scope(binding) => "attribute",
             _ => "variable",
         }
     }
@@ -947,10 +1174,13 @@ impl<'a> Resolver<'a> {
                     }
                 }
             }
+            if let Some(cls) = cls.as_ref() {
+                val = self.subst_val(val, &cls.subst, depth + 1);
+            }
             return Some(val);
         }
         if let Some((hit, name, owner)) = member.value.hit.as_ref() {
-            return self.hit_val(hit, name, owner.clone());
+            return self.hit_val(hit, name, owner.clone(), depth + 1);
         }
         if let Some(module) = member.value.module.as_ref() {
             return Some(Val::Module(module.clone()));
@@ -960,6 +1190,7 @@ impl<'a> Resolver<'a> {
                 name: name.clone(),
                 returns: returns.clone(),
                 owner: None,
+                inferred: None,
             });
         }
         None
@@ -969,11 +1200,16 @@ impl<'a> Resolver<'a> {
         if depth > MAX_DEPTH {
             return Vec::new();
         }
-        if let Some(scope_id) = cls.scope {
-            let Some(scope) = self.analysis.scopes.get(scope_id).cloned() else {
-                return Vec::new();
-            };
-            if !super_only {
+        let chain = self.mro(cls, depth);
+        for (index, current) in chain.iter().enumerate() {
+            if super_only && index == 0 {
+                continue;
+            }
+            if let Some(scope_id) = current.scope {
+                let Some(scope) = self.analysis.scopes.get(scope_id).cloned() else {
+                    continue;
+                };
+                let _ = scope;
                 let own = self.analysis.class_members(scope_id, name);
                 let body = own.iter().copied().find(|id| {
                     self.analysis
@@ -989,67 +1225,151 @@ impl<'a> Resolver<'a> {
                 });
                 let best = body.or(init).or_else(|| own.first().copied());
                 if let Some(best) = best {
-                    return vec![self.local_member(best, Some(cls.clone()))];
+                    return vec![self.local_member(best, Some(current.clone()))];
+                }
+                continue;
+            }
+            if current.hit.is_some() {
+                let hits = self.find_symbols(&current.file.clone(), name, Some(&current.name));
+                let own: Vec<PySymbolHit> = hits
+                    .into_iter()
+                    .filter(|hit| {
+                        hit.path == current.file && hit.owner.as_deref() == Some(current.name.as_str())
+                    })
+                    .collect();
+                if !own.is_empty() {
+                    return own
+                        .iter()
+                        .map(|hit| self.hit_member(hit, name, Some(current.clone()), None))
+                        .collect();
                 }
             }
-            for base in scope.bases.iter() {
-                let base_cls = self.class_of_type(
-                    &TypeRef {
-                        expr: base.clone(),
-                        file: self.path.clone(),
-                        at: Some(scope.from),
-                    },
-                    depth + 1,
-                );
-                if let Some(base_cls) = base_cls {
-                    let found = self.members_of(&base_cls, name, depth + 1, false);
-                    if !found.is_empty() {
-                        return found;
-                    }
-                }
-            }
-            let parent_is_module = scope
-                .parent
-                .and_then(|parent| self.analysis.scopes.get(parent))
-                .is_some_and(|parent| parent.kind == ScopeKind::Module);
-            if super_only || !parent_is_module {
-                return Vec::new();
-            }
-            let hits = self.find_symbols(&self.path.clone(), name, Some(&cls.name));
-            return hits
-                .into_iter()
-                .filter(|hit| hit.path != self.path)
-                .map(|hit| self.hit_member(&hit, name, Some(cls.clone()), None))
-                .collect();
         }
         if super_only {
-            let bases = cls
-                .hit
-                .as_ref()
-                .map(|hit| hit.bases.clone())
-                .unwrap_or_default();
-            for base in bases {
-                let base_cls = self.class_of_type(
-                    &TypeRef {
-                        expr: base,
-                        file: cls.file.clone(),
-                        at: None,
-                    },
-                    depth + 1,
-                );
-                if let Some(base_cls) = base_cls {
-                    let found = self.members_of(&base_cls, name, depth + 1, false);
-                    if !found.is_empty() {
-                        return found;
-                    }
-                }
-            }
             return Vec::new();
         }
-        let hits = self.find_symbols(&cls.file.clone(), name, Some(&cls.name));
-        hits.iter()
-            .map(|hit| self.hit_member(hit, name, Some(cls.clone()), None))
-            .collect()
+        if let Some(scope_id) = cls.scope {
+            let parent_is_module = self
+                .analysis
+                .scopes
+                .get(scope_id)
+                .and_then(|scope| scope.parent)
+                .and_then(|parent| self.analysis.scopes.get(parent))
+                .is_some_and(|parent| parent.kind == ScopeKind::Module);
+            if parent_is_module {
+                let hits = self.find_symbols(&self.path.clone(), name, Some(&cls.name));
+                return hits
+                    .into_iter()
+                    .filter(|hit| hit.path != self.path)
+                    .map(|hit| self.hit_member(&hit, name, Some(cls.clone()), None))
+                    .collect();
+            }
+        }
+        Vec::new()
+    }
+
+    /// Resolved direct bases of a class, with the current generic
+    /// substitution applied to each base expression. Typing-only bases that
+    /// never contribute runtime members are skipped.
+    fn class_bases(&mut self, cls: &ClassDecl, depth: u32) -> Vec<ClassDecl> {
+        if depth > MAX_DEPTH {
+            return Vec::new();
+        }
+        let mut raw: Vec<(String, String, Option<usize>)> = Vec::new();
+        if let Some(scope_id) = cls.scope {
+            if let Some(scope) = self.analysis.scopes.get(scope_id) {
+                for base in &scope.bases {
+                    raw.push((base.clone(), self.path.clone(), Some(scope.from)));
+                }
+            }
+        } else if let Some(hit) = &cls.hit {
+            for base in &hit.bases {
+                raw.push((base.clone(), hit.path.clone(), None));
+            }
+        }
+        let mut out = Vec::new();
+        for (base, file, at) in raw {
+            let expr = subst_type(&base, &cls.subst);
+            let (name, _) = scope::py_generic(&scope::py_unwrap_type(&expr));
+            let short = last_segment(&name);
+            if matches!(
+                short,
+                "Generic" | "Protocol" | "TypedDict" | "NamedTuple" | "object"
+            ) {
+                continue;
+            }
+            if let Some(base_cls) = self.class_of_type(&TypeRef { expr, file, at }, depth + 1) {
+                if class_key(&base_cls) != class_key(cls) {
+                    out.push(base_cls);
+                }
+            }
+        }
+        out
+    }
+
+    /// C3 linearization with cycle and inconsistency fallbacks.
+    fn mro(&mut self, cls: &ClassDecl, depth: u32) -> Vec<ClassDecl> {
+        if depth > MAX_DEPTH {
+            return vec![cls.clone()];
+        }
+        let bases = self.class_bases(cls, depth);
+        let mut out = vec![cls.clone()];
+        if bases.is_empty() {
+            return out;
+        }
+        let mut seqs: Vec<std::collections::VecDeque<ClassDecl>> = Vec::new();
+        for base in &bases {
+            seqs.push(self.mro(base, depth + 1).into());
+        }
+        seqs.push(bases.into_iter().collect());
+        let mut seen: HashSet<String> = HashSet::new();
+        seen.insert(class_key(cls));
+        loop {
+            for seq in seqs.iter_mut() {
+                while seq.front().is_some_and(|c| seen.contains(&class_key(c))) {
+                    seq.pop_front();
+                }
+            }
+            if seqs.iter().all(|seq| seq.is_empty()) {
+                break;
+            }
+            let mut picked = None;
+            for (index, seq) in seqs.iter().enumerate() {
+                let Some(head) = seq.front() else { continue };
+                let key = class_key(head);
+                let in_tail = seqs.iter().enumerate().any(|(other_index, other)| {
+                    other_index != index
+                        && other.iter().skip(1).any(|candidate| {
+                            let candidate_key = class_key(candidate);
+                            candidate_key == key && !seen.contains(&candidate_key)
+                        })
+                });
+                if !in_tail {
+                    picked = Some(index);
+                    break;
+                }
+            }
+            match picked {
+                Some(index) => {
+                    if let Some(item) = seqs[index].pop_front() {
+                        if seen.insert(class_key(&item)) {
+                            out.push(item);
+                        }
+                    }
+                }
+                None => {
+                    for seq in seqs.iter_mut() {
+                        while let Some(item) = seq.pop_front() {
+                            if seen.insert(class_key(&item)) {
+                                out.push(item);
+                            }
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+        out
     }
 
     fn module_members(&mut self, module: &ModRef, name: &str) -> Vec<Member> {
@@ -1123,7 +1443,10 @@ impl<'a> Resolver<'a> {
         }
         match val {
             Val::Class(cls) => Some(Val::Object(cls)),
-            Val::Func { returns, owner, .. } => {
+            Val::Func { returns, owner, inferred, .. } => {
+                if let Some(inferred) = inferred {
+                    return Some(*inferred);
+                }
                 let returns = returns?;
                 let unwrapped = scope::py_unwrap_type(&returns.expr);
                 if (unwrapped == "Self" || unwrapped == "typing.Self") && owner.is_some() {
@@ -1132,6 +1455,22 @@ impl<'a> Resolver<'a> {
                 Some(Val::Instance(returns))
             }
             Val::Object(_) | Val::Instance(_) => {
+                if let Val::Instance(type_ref) = &val {
+                    let expr = scope::py_unwrap_type(&type_ref.expr);
+                    let (meta, inner) = type_meta(&expr);
+                    if meta {
+                        if let Some(cls) = self.class_of_type(
+                            &TypeRef {
+                                expr: inner,
+                                file: type_ref.file.clone(),
+                                at: type_ref.at,
+                            },
+                            depth + 1,
+                        ) {
+                            return Some(Val::Object(cls));
+                        }
+                    }
+                }
                 let members = self.attr_members(val, "__call__", depth + 1);
                 let call = self.first_value(members, depth + 1);
                 match call {
@@ -1144,8 +1483,9 @@ impl<'a> Resolver<'a> {
     }
 
     fn index_val(&mut self, val: Val, args: &str, depth: u32) -> Option<Val> {
-        if let Val::Class(_) = val {
-            return Some(val);
+        if let Val::Class(cls) = val {
+            let args: Vec<String> = scope::split_type_args(args, ',');
+            return Some(Val::Class(self.with_args(cls, args)));
         }
         if let Val::Instance(type_ref) = &val {
             let (base, params) = scope::py_generic(&scope::py_unwrap_type(&type_ref.expr));
@@ -1296,6 +1636,10 @@ impl<'a> Resolver<'a> {
         let chain = parse_chain(source)?;
         let mut val: Option<Val>;
         let mut next = 0usize;
+        if let Some((special, consumed)) = self.typing_special(&chain, file, at, depth) {
+            val = Some(special);
+            next = consumed;
+        } else {
         match &chain.head {
             Head::Literal(kind) => {
                 val = Some(Val::Instance(TypeRef {
@@ -1314,7 +1658,28 @@ impl<'a> Resolver<'a> {
                     None
                 };
                 let first_is_call = matches!(chain.steps.first(), Some(Step::Call(_)));
-                if local.is_none() && first_is_call && is_builtin(name) {
+                let generic = if local.is_none() {
+                    match chain.steps.first() {
+                        Some(Step::Index(args)) => self
+                            .generic_builtin_name(name, at)
+                            .map(|base| {
+                                let called = base != "type"
+                                    && matches!(chain.steps.get(1), Some(Step::Call(_)));
+                                (format!("{}[{}]", base, args), called)
+                            }),
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
+                if let Some((expr, called)) = generic {
+                    val = Some(Val::Instance(TypeRef {
+                        expr,
+                        file: file.to_string(),
+                        at,
+                    }));
+                    next = if called { 2 } else { 1 };
+                } else if local.is_none() && first_is_call && is_builtin(name) {
                     let args = match &chain.steps[0] {
                         Step::Call(args) => args.as_str(),
                         _ => "",
@@ -1333,6 +1698,7 @@ impl<'a> Resolver<'a> {
                 }
             }
         }
+        }
         let mut index = next;
         while index < chain.steps.len() {
             let Some(current) = val.take() else { break };
@@ -1340,6 +1706,153 @@ impl<'a> Resolver<'a> {
             index += 1;
         }
         val
+    }
+
+    /// `typing.cast(T, value)` and `from typing import cast; cast(T, value)`
+    /// return the value typed as T. Only the leading call is consumed so a
+    /// chain such as `cast(Client, raw).get` keeps resolving.
+    fn typing_special(
+        &mut self,
+        chain: &Chain,
+        file: &str,
+        at: Option<usize>,
+        depth: u32,
+    ) -> Option<(Val, usize)> {
+        let Head::Name(head) = &chain.head else {
+            return None;
+        };
+        if let Some(Step::Attr(member)) = chain.steps.first() {
+            if member == "cast" {
+                if let Some(Step::Call(args)) = chain.steps.get(1) {
+                    if self.is_typing_qualifier(head, file, at, depth) {
+                        return self.cast_val(args, file, at).map(|val| (val, 2));
+                    }
+                }
+            }
+            return None;
+        }
+        if let Some(Step::Call(args)) = chain.steps.first() {
+            if self.is_typing_member(head, file, at, "cast") {
+                return self.cast_val(args, file, at).map(|val| (val, 1));
+            }
+        }
+        None
+    }
+
+    fn cast_val(&self, args: &str, file: &str, at: Option<usize>) -> Option<Val> {
+        let first = call_args(args).into_iter().next()?;
+        let expr = scope::py_unwrap_type(first.trim());
+        if expr.is_empty() || expr == "..." {
+            return None;
+        }
+        Some(Val::Instance(TypeRef {
+            expr,
+            file: file.to_string(),
+            at,
+        }))
+    }
+
+    fn is_typing_qualifier(
+        &mut self,
+        head: &str,
+        file: &str,
+        at: Option<usize>,
+        depth: u32,
+    ) -> bool {
+        if depth > MAX_DEPTH {
+            return false;
+        }
+        if file == self.path {
+            let binding = match at {
+                Some(at) => self.analysis.lookup_binding(head, at),
+                None => self.analysis.module_last_binding(head),
+            };
+            if let Some(binding) = binding {
+                if let Some(index) = self.analysis.bindings.get(binding).and_then(|b| b.extra.import) {
+                    if let Some(spec) = self.analysis.imports.get(index) {
+                        if spec.kind == ImportKind::Import
+                            && matches!(spec.module.as_str(), "typing" | "typing_extensions")
+                        {
+                            return true;
+                        }
+                    }
+                }
+                return false;
+            }
+        }
+        self.resolve_name(head, file)
+            .and_then(|res| res.module)
+            .is_some_and(|module| matches!(module.module.as_str(), "typing" | "typing_extensions"))
+    }
+
+    fn is_typing_member(
+        &mut self,
+        name: &str,
+        file: &str,
+        at: Option<usize>,
+        member: &str,
+    ) -> bool {
+        if file == self.path {
+            let binding = match at {
+                Some(at) => self.analysis.lookup_binding(name, at),
+                None => self.analysis.module_last_binding(name),
+            };
+            if let Some(binding) = binding {
+                if let Some(index) = self.analysis.bindings.get(binding).and_then(|b| b.extra.import) {
+                    if let Some(spec) = self.analysis.imports.get(index) {
+                        if spec.kind == ImportKind::From
+                            && matches!(spec.module.as_str(), "typing" | "typing_extensions")
+                            && spec.name.as_deref() == Some(member)
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        self.resolve_name(name, file)
+            .and_then(|res| res.symbols.into_iter().next())
+            .is_some_and(|hit| hit.name == member && is_typing_path(&hit.path))
+    }
+
+    /// Builtin/typing generic type names usable as `list[T]()` style
+    /// expressions; typing aliases map to their runtime builtin spelling.
+    fn generic_builtin_name(&mut self, name: &str, at: Option<usize>) -> Option<String> {
+        if matches!(
+            name,
+            "list" | "dict" | "set" | "frozenset" | "tuple" | "type"
+        ) {
+            return Some(name.to_string());
+        }
+        let binding = match at {
+            Some(at) => self.analysis.lookup_binding(name, at),
+            None => self.analysis.module_last_binding(name),
+        }?;
+        let index = self.analysis.bindings.get(binding)?.extra.import?;
+        let spec = self.analysis.imports.get(index)?;
+        if spec.kind != ImportKind::From
+            || !matches!(spec.module.as_str(), "typing" | "typing_extensions")
+        {
+            return None;
+        }
+        let original = spec.name.as_deref()?;
+        let mapped = match original {
+            "List" => "list",
+            "Dict" => "dict",
+            "Set" => "set",
+            "FrozenSet" => "frozenset",
+            "Tuple" => "tuple",
+            "Type" => "type",
+            "Sequence" => "Sequence",
+            "MutableSequence" => "MutableSequence",
+            "Iterable" => "Iterable",
+            "Iterator" => "Iterator",
+            "Mapping" => "Mapping",
+            "MutableMapping" => "MutableMapping",
+            "Deque" => "Deque",
+            _ => return None,
+        };
+        Some(mapped.to_string())
     }
 
     fn display_val(&self, val: Option<Val>) -> Option<String> {
@@ -1789,6 +2302,154 @@ fn type_meta(expr: &str) -> (bool, String) {
         }
     }
     (false, trimmed.to_string())
+}
+
+fn is_property_decorator(name: &str) -> bool {
+    matches!(
+        last_segment(name),
+        "property" | "cached_property" | "abstractproperty"
+    )
+}
+
+/// Annotations that carry no type by themselves; the initializer supplies it.
+fn is_bare_annotation(expr: &str) -> bool {
+    let (base, args) = scope::py_generic(expr.trim());
+    args.is_empty()
+        && matches!(
+            last_segment(&base),
+            "Final" | "ClassVar" | "ReadOnly" | "TypeAlias" | "InitVar"
+        )
+}
+
+fn is_typing_path(path: &str) -> bool {
+    matches!(
+        path.rsplit('/').next().unwrap_or(path),
+        "typing.py" | "typing.pyi" | "typing_extensions.py" | "typing_extensions.pyi"
+    )
+}
+
+fn collect_generic_params(base: &str, out: &mut Vec<String>) {
+    let (name, args) = scope::py_generic(base);
+    if !matches!(last_segment(&name), "Generic" | "Protocol") {
+        return;
+    }
+    for arg in args {
+        let arg = arg.trim();
+        if arg.is_empty()
+            || !arg
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+        {
+            continue;
+        }
+        if !out.iter().any(|existing| existing == arg) {
+            out.push(arg.to_string());
+        }
+    }
+}
+
+fn class_key(cls: &ClassDecl) -> String {
+    if let Some(scope) = cls.scope {
+        format!("{}#{}", cls.file, scope)
+    } else if let Some(hit) = &cls.hit {
+        format!("{}#{}:{}", hit.path, hit.line, hit.name)
+    } else {
+        format!("{}#{}", cls.file, cls.name)
+    }
+}
+
+fn subst_type(expr: &str, subst: &HashMap<String, String>) -> String {
+    if subst.is_empty() {
+        return expr.to_string();
+    }
+    let mut out = String::with_capacity(expr.len());
+    let mut i = 0usize;
+    while i < expr.len() {
+        let Some(ch) = expr[i..].chars().next() else {
+            break;
+        };
+        if ch.is_ascii_alphabetic() || ch == '_' {
+            let start = i;
+            i += ch.len_utf8();
+            while i < expr.len() {
+                let Some(next) = expr[i..].chars().next() else {
+                    break;
+                };
+                if next.is_ascii_alphanumeric() || next == '_' {
+                    i += next.len_utf8();
+                } else {
+                    break;
+                }
+            }
+            let ident = &expr[start..i];
+            if let Some(replacement) = subst.get(ident) {
+                out.push_str(replacement);
+            } else {
+                out.push_str(ident);
+            }
+        } else {
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+    out
+}
+
+fn subst_type_ref(type_ref: &TypeRef, subst: &HashMap<String, String>) -> TypeRef {
+    TypeRef {
+        expr: subst_type(&type_ref.expr, subst),
+        file: type_ref.file.clone(),
+        at: type_ref.at,
+    }
+}
+
+fn split_call(source: &str) -> Option<(&str, &str)> {
+    let trimmed = source.trim();
+    let open = trimmed.find('(')?;
+    if !trimmed.ends_with(')') || trimmed.len() <= open + 1 {
+        return None;
+    }
+    let callee = trimmed[..open].trim();
+    if callee.is_empty() || !is_qualified_name(callee) {
+        return None;
+    }
+    Some((callee, &trimmed[open + 1..trimmed.len() - 1]))
+}
+
+/// The type a TypeVar or NewType alias stands for, from its initializer.
+fn alias_target(init: &str) -> Option<String> {
+    let (callee, inner) = split_call(init)?;
+    let short = last_segment(callee);
+    let args = scope::split_type_args(inner, ',');
+    match short {
+        "TypeVar" => {
+            for keyword in ["bound", "default"] {
+                for arg in &args {
+                    if let Some((key, value)) = arg.split_once('=') {
+                        if key.trim() == keyword {
+                            let value = value.trim();
+                            if !value.is_empty() && value != "None" {
+                                return Some(value.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+            for arg in args.iter().skip(1) {
+                let arg = arg.trim();
+                if arg.is_empty() || arg.contains('=') || arg.starts_with(['\'', '"']) {
+                    continue;
+                }
+                return Some(arg.to_string());
+            }
+            None
+        }
+        "NewType" => args
+            .get(1)
+            .map(|arg| arg.trim().to_string())
+            .filter(|arg| !arg.is_empty()),
+        _ => None,
+    }
 }
 
 fn typed_name(prefix: &str, name: &str, type_expr: Option<&str>) -> String {

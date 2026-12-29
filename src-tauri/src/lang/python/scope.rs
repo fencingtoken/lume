@@ -156,6 +156,10 @@ pub struct BindingExtra {
     pub default_expr: Option<String>,
     pub signature: Option<String>,
     pub returns: Option<String>,
+    /// Simple expression of the first meaningful `return` in a function whose
+    /// return annotation is absent; evaluated lazily during navigation.
+    pub return_expr: Option<String>,
+    pub return_at: Option<usize>,
     pub doc: Option<String>,
     pub decorators: Vec<String>,
     pub scope: Option<ScopeId>,
@@ -188,6 +192,7 @@ pub struct Scope {
     pub globals: Vec<String>,
     pub nonlocals: Vec<String>,
     pub bases: Vec<String>,
+    pub type_params: Vec<String>,
     pub attrs: Vec<BindingId>,
     pub method_of: Option<ScopeId>,
     pub binding: Option<BindingId>,
@@ -858,6 +863,7 @@ impl Builder {
             globals: Vec::new(),
             nonlocals: Vec::new(),
             bases: Vec::new(),
+            type_params: Vec::new(),
             attrs: Vec::new(),
             method_of: None,
             binding: None,
@@ -1183,8 +1189,16 @@ impl Builder {
         }
         let name_tok = s + 1;
         let mut bases = Vec::new();
+        let mut type_params = Vec::new();
         let open = if self.is_op(s + 2, "[") {
-            self.pair(s + 2).unwrap_or(line.end) + 1
+            let close = self.pair(s + 2).unwrap_or(line.end);
+            let open_depth = self.tokens.get(s + 2).map(|t| t.depth + 1).unwrap_or(0);
+            for (from, to) in self.split_at(s + 3, close, open_depth, ",") {
+                if let Some(tok) = (from..to).find(|&k| self.is_name_any(k) && !is_keyword(&self.tokens[k].value)) {
+                    type_params.push(self.tokens[tok].value.clone());
+                }
+            }
+            close + 1
         } else {
             s + 2
         };
@@ -1216,6 +1230,7 @@ impl Builder {
         self.scopes[cls_id].header_to = header_to;
         self.scopes[cls_id].indent = line.indent as i32;
         self.scopes[cls_id].bases = bases;
+        self.scopes[cls_id].type_params = type_params;
         let sig_end = if (colon as usize) < line.end {
             self.tokens.get(colon as usize).map(|t| t.from).unwrap_or(line.to)
         } else {
@@ -1662,6 +1677,64 @@ impl Builder {
         }
     }
 
+    /// First meaningful `return <expr>` of a function without a return
+    /// annotation. The expression is only evaluated when a caller needs the
+    /// inferred type, so nothing extra runs during analysis.
+    fn parse_return(&mut self, s: usize, e: usize, scope: ScopeId) {
+        if self.scopes.get(scope).map(|sc| sc.kind) != Some(ScopeKind::Function) {
+            return;
+        }
+        let Some(binding) = self.scopes.get(scope).and_then(|sc| sc.binding) else {
+            return;
+        };
+        let from = s + 1;
+        if from >= e {
+            return;
+        }
+        let expr = self.src(from, e, 200);
+        if expr.is_empty() || expr == "None" {
+            return;
+        }
+        let at = self.tokens.get(from).map(|t| t.from);
+        if let Some(b) = self.bindings.get_mut(binding) {
+            if b.extra.returns.is_none() && b.extra.return_expr.is_none() {
+                b.extra.return_expr = Some(expr);
+                b.extra.return_at = at;
+            }
+        }
+    }
+
+    /// PEP 695 type alias: `type Alias[T] = Target`. The right-hand side is
+    /// kept as the initializer so aliases to classes navigate like the class.
+    fn parse_type_alias(&mut self, s: usize, e: usize, scope: ScopeId) {
+        let Some(name_tok) = (s + 1 < e && self.is_name_any(s + 1)).then_some(s + 1) else {
+            return;
+        };
+        let mut eq = None;
+        for k in (s + 2)..e {
+            if self.tokens.get(k).is_some_and(|t| t.kind == TokKind::Op && t.value == "=" && t.depth == 0) {
+                eq = Some(k);
+                break;
+            }
+        }
+        let Some(eq) = eq else { return };
+        let from = eq + 1;
+        if from >= e {
+            return;
+        }
+        let init = self.src(from, e, 200);
+        if init.is_empty() {
+            return;
+        }
+        let extra = BindingExtra {
+            init_expr: Some(init),
+            value_from: self.tokens.get(from).map(|t| t.from),
+            value_to: self.tokens.get(e - 1).map(|t| t.to),
+            ..Default::default()
+        };
+        self.bind_token(scope, name_tok, BindingKind::Var, extra);
+    }
+
     fn expr_end(&self, k: usize, e: usize, depth: usize) -> usize {
         for j in k..e {
             let Some(token) = self.tokens.get(j) else { break };
@@ -1906,6 +1979,7 @@ pub fn analyze(text: &str) -> Analysis {
         globals: Vec::new(),
         nonlocals: Vec::new(),
         bases: Vec::new(),
+        type_params: Vec::new(),
         attrs: Vec::new(),
         method_of: None,
         binding: None,
@@ -1970,6 +2044,13 @@ pub fn analyze(text: &str) -> Analysis {
             if let Some(sc) = b.scopes.get_mut(scope) {
                 sc.nonlocals.extend(names);
             }
+        } else if keyword == "return" {
+            b.parse_return(s, e, scope);
+        } else if keyword == "type"
+            && b.is_name_any(s + 1)
+            && (b.is_op(s + 2, "=") || b.is_op(s + 2, "["))
+        {
+            b.parse_type_alias(s, e, scope);
         } else if keyword == "for" || (keyword == "async" && second_is("for")) {
             let start = if keyword == "for" { s } else { s + 1 };
             b.parse_for(start, e, scope, 0, BindingKind::For);

@@ -55,6 +55,12 @@ pub struct PyDecl {
     /// Dotted right-hand side of a plain alias (X = sub.X), which navigation
     /// follows like a re-export.
     pub value_ref: Option<String>,
+    /// Type parameters of a generic class: Generic[T], Protocol[T] or the
+    /// PEP 695 `class Box[T]` form.
+    pub type_params: Vec<String>,
+    /// Right-hand side of a plain assignment, used to infer the value of
+    /// variables and attributes whose annotation is missing or too loose.
+    pub init_expr: Option<String>,
     /// The trimmed source line of the name.
     pub preview: String,
 }
@@ -701,9 +707,9 @@ struct Frame {
     ctx: Ctx,
 }
 
-/// (object, name, type, alias) of one assignment target; object is the
+/// (object, name, type, alias, init) of one assignment target; object is the
 /// self of a self.x target.
-type AssignTarget = (Option<Tok>, Tok, Option<String>, Option<String>);
+type AssignTarget = (Option<Tok>, Tok, Option<String>, Option<String>, Option<String>);
 
 struct SelfAttr {
     decl: PyDecl,
@@ -877,6 +883,8 @@ impl<'a> Parser<'a> {
             decorators: Vec::new(),
             bases: Vec::new(),
             value_ref: None,
+            type_params: Vec::new(),
+            init_expr: None,
             preview: clip(
                 self.src[line_start..line_end].trim().to_string(),
                 PREVIEW_MAX_CHARS,
@@ -1030,10 +1038,22 @@ impl<'a> Parser<'a> {
             return;
         };
         let header = &toks[..colon.unwrap_or(toks.len())];
-        let mut bases = Vec::new();
-        if self.is(header, 2, "(") {
+        let mut type_params = Vec::new();
+        let mut open_at = 2usize;
+        if self.is(header, 2, "[") {
             if let Some(close) = matching_close(self.src, header, 2) {
                 for part in split_top(self.src, &header[3..close], ",") {
+                    if let Some(name) = part.iter().find(|tok| is_name(self.src, tok)) {
+                        type_params.push(self.text(name).to_string());
+                    }
+                }
+                open_at = close + 1;
+            }
+        }
+        let mut bases = Vec::new();
+        if self.is(header, open_at, "(") {
+            if let Some(close) = matching_close(self.src, header, open_at) {
+                for part in split_top(self.src, &header[open_at + 1..close], ",") {
                     // metaclass=M and other keywords are not bases.
                     if part.is_empty() || find_top(self.src, part, "=").is_some() {
                         continue;
@@ -1057,6 +1077,10 @@ impl<'a> Parser<'a> {
         );
         decl.decorators = decorators;
         decl.bases = bases;
+        decl.type_params = type_params;
+        for base in &decl.bases {
+            generic_params(base, &mut decl.type_params);
+        }
         let name: Rc<str> = Rc::from(decl.name.as_str());
         self.scan.decls.push(decl);
         let id = self.scan.decls.len() - 1;
@@ -1084,7 +1108,7 @@ impl<'a> Parser<'a> {
                 } else {
                     PyDeclKind::Variable
                 };
-                for (obj, name_tok, type_expr, value_ref) in self.assignment(st) {
+                for (obj, name_tok, type_expr, value_ref, init_expr) in self.assignment(st) {
                     if obj.is_some() {
                         continue;
                     }
@@ -1092,6 +1116,7 @@ impl<'a> Parser<'a> {
                         self.decl(&name_tok, kind, owner.clone(), join_tokens(self.src, st));
                     decl.type_expr = type_expr;
                     decl.value_ref = value_ref;
+                    decl.init_expr = init_expr;
                     decl.doc = self.trailing_comment(st);
                     if let Ctx::Class { id, .. } = ctx {
                         self.class_members.insert((*id, decl.name.clone()));
@@ -1111,7 +1136,7 @@ impl<'a> Parser<'a> {
                 let Some(self_name) = method.self_name.as_deref() else {
                     return;
                 };
-                for (obj, name_tok, type_expr, _) in self.assignment(st) {
+                for (obj, name_tok, type_expr, _, init_expr) in self.assignment(st) {
                     if obj.map(|obj| self.text(&obj)) != Some(self_name) {
                         continue;
                     }
@@ -1126,6 +1151,7 @@ impl<'a> Parser<'a> {
                         let value = st.get(eq + 1..).filter(|value| value.len() == 1)?;
                         method.params.get(self.text(&value[0])).cloned()
                     });
+                    decl.init_expr = init_expr;
                     decl.doc = self.trailing_comment(st);
                     self.self_attrs.push(SelfAttr {
                         decl,
@@ -1138,7 +1164,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// Assignment targets of one statement as (object, name, type, alias):
+    /// Assignment targets of one statement as (object, name, type, alias, init):
     /// object is Some(self) for self.x targets, type comes from the
     /// annotation or an obvious constructor call, alias is a dotted
     /// right-hand side (X = sub.X). Augmented assignments declare nothing.
@@ -1148,7 +1174,11 @@ impl<'a> Parser<'a> {
             && st.get(1).is_some_and(|tok| is_name(src, tok))
             && (self.is(st, 2, "=") || self.is(st, 2, "["))
         {
-            return vec![(None, st[1], None, None)];
+            let init = find_top(src, st, "=")
+                .map(|eq| join_tokens(src, &st[eq + 1..]))
+                .filter(|text| !text.is_empty())
+                .map(|text| clip(text, 200));
+            return vec![(None, st[1], None, None, init)];
         }
         let leading_ok = match st[0].kind {
             TokKind::Name => is_name(src, &st[0]),
@@ -1172,7 +1202,11 @@ impl<'a> Parser<'a> {
             let annotation =
                 join_tokens(src, &st[colon + 1..eq.unwrap_or(st.len()).max(colon + 1)]);
             let annotation = (!annotation.is_empty()).then_some(annotation);
-            return vec![(target.0, target.1, annotation, None)];
+            let init = eq
+                .map(|eq| join_tokens(src, &st[eq + 1..]))
+                .filter(|text| !text.is_empty())
+                .map(|text| clip(text, 200));
+            return vec![(target.0, target.1, annotation, None, init)];
         }
         // Every top-level "=" before a lambda separates chained targets.
         let mut eqs = Vec::new();
@@ -1198,13 +1232,17 @@ impl<'a> Parser<'a> {
             start = eq + 1;
         }
         if targets.len() != 1 {
+            let init = join_tokens(src, value);
+            let init = (!init.is_empty()).then(|| clip(init, 200));
             return targets
                 .into_iter()
-                .map(|(obj, name)| (obj, name, None, None))
+                .map(|(obj, name)| (obj, name, None, None, init.clone()))
                 .collect();
         }
         let (obj, name) = targets[0];
-        vec![(obj, name, self.constructor(value), dotted(src, value))]
+        let init = join_tokens(src, value);
+        let init = (!init.is_empty()).then(|| clip(init, 200));
+        vec![(obj, name, self.constructor(value), dotted(src, value), init)]
     }
 
     fn collect_targets(&self, seg: &[Tok], depth: u32, out: &mut Vec<(Option<Tok>, Tok)>) {
@@ -1386,6 +1424,52 @@ impl<'a> Parser<'a> {
 
 fn ctx_is_module(ctx: &Ctx) -> bool {
     matches!(ctx, Ctx::Module)
+}
+
+/// Type parameters declared through a `Generic[T]` / `Protocol[T]` base.
+fn generic_params(base: &str, out: &mut Vec<String>) {
+    let Some(open) = base.find('[') else { return };
+    let Some(inner) = base.get(open + 1..).and_then(|rest| rest.strip_suffix(']')) else {
+        return;
+    };
+    let name = base[..open].trim();
+    let short = name.rsplit('.').next().unwrap_or(name);
+    if !matches!(short, "Generic" | "Protocol") {
+        return;
+    }
+    let mut depth = 0i32;
+    let mut start = 0usize;
+    for (index, ch) in inner.char_indices() {
+        match ch {
+            '[' | '(' | '{' => depth += 1,
+            ']' | ')' | '}' => depth -= 1,
+            ',' if depth == 0 => {
+                push_type_param(&inner[start..index], out);
+                start = index + ch.len_utf8();
+            }
+            _ => {}
+        }
+    }
+    push_type_param(&inner[start..], out);
+}
+
+fn push_type_param(part: &str, out: &mut Vec<String>) {
+    let part = part.trim();
+    let name: String = part
+        .chars()
+        .take_while(|ch| ch.is_ascii_alphanumeric() || *ch == '_')
+        .collect();
+    if name.is_empty()
+        || !name
+            .chars()
+            .next()
+            .is_some_and(|ch| ch.is_ascii_alphabetic() || ch == '_')
+    {
+        return;
+    }
+    if !out.iter().any(|existing| existing == &name) {
+        out.push(name);
+    }
 }
 
 #[cfg(test)]
@@ -1638,6 +1722,34 @@ class User(models.Model):
         );
         assert_eq!(find(&scan, "lower").type_expr, None);
         assert_eq!(find(&scan, "not_call").type_expr, None);
+    }
+
+    #[test]
+    fn generic_type_params_and_initializer_expressions() {
+        let src = [
+            "from typing import Generic, TypeVar",
+            "T = TypeVar('T')",
+            "class Box(Generic[T]):",
+            "    def __init__(self, value: T):",
+            "        self.value = value",
+            "    def get(self) -> T:",
+            "        return self.value",
+            "class Pair[K, V](Box[K]):",
+            "    pass",
+            "alias = make()",
+            "current: Final = Client()",
+            "type Modern = Client",
+            "",
+        ]
+        .join("\n");
+        let scan = scan_py_source(&src);
+        assert_eq!(find(&scan, "Box").type_params, ["T"]);
+        assert_eq!(find(&scan, "Pair").type_params, ["K", "V"]);
+        assert_eq!(find(&scan, "Pair").bases, ["Box[K]"]);
+        assert_eq!(find(&scan, "value").init_expr.as_deref(), Some("value"));
+        assert_eq!(find(&scan, "alias").init_expr.as_deref(), Some("make()"));
+        assert_eq!(find(&scan, "current").init_expr.as_deref(), Some("Client()"));
+        assert_eq!(find(&scan, "Modern").init_expr.as_deref(), Some("Client"));
     }
 
     #[test]
