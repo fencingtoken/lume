@@ -1313,3 +1313,283 @@ fn cross_file_typevar_typeddict_namedtuple_and_attribute_chain() {
     check(".greet", 1, &models_path, greet_line, "method");
     check(".level", 0, &models_path, level_line, "attribute");
 }
+
+fn write_common_stubs(ws: &Path) -> (String, String, String) {
+    let pydantic_main = [
+        "from typing import Any, Self",
+        "",
+        "class BaseModel:",
+        "    def model_dump(self, *, by_alias: bool = False, exclude_none: bool = False) -> dict[str, Any]:",
+        "        \"\"\"Serialize the model.\"\"\"",
+        "        return {}",
+        "    def model_copy(self) -> Self:",
+        "        return self",
+        "    @classmethod",
+        "    def model_validate(cls, data: Any) -> Self:",
+        "        return cls()",
+        "",
+    ]
+    .join("\n");
+    let pydantic_fields = [
+        "from typing import Any",
+        "",
+        "def Field(default: Any = ..., *, description: str = '') -> Any:",
+        "    \"\"\"Declare a field.\"\"\"",
+        "    return default",
+        "",
+    ]
+    .join("\n");
+    let enum_src = [
+        "class Enum:",
+        "    @property",
+        "    def name(self) -> str:",
+        "        \"\"\"Member name.\"\"\"",
+        "        return self._name_",
+        "    @property",
+        "    def value(self) -> str:",
+        "        \"\"\"Member value.\"\"\"",
+        "        return self._value_",
+        "",
+    ]
+    .join("\n");
+    write(&ws, "pydantic/__init__.py", "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from .main import BaseModel\n    from .fields import Field\n");
+    write(&ws, "pydantic/main.py", &pydantic_main);
+    write(&ws, "pydantic/fields.py", &pydantic_fields);
+    write(&ws, "enum.py", &enum_src);
+    (pydantic_main, pydantic_fields, enum_src)
+}
+
+#[test]
+fn pydantic_like_models_module_chains_and_classmethods() {
+    let ws = temp_ws("pydantic");
+    let (pydantic_main, pydantic_fields, _enum_src) = write_common_stubs(&ws);
+    let schemas = [
+        "import pydantic",
+        "",
+        "class RequestBodySchema(pydantic.BaseModel):",
+        "    pass",
+        "",
+        "class RequestQuerySchema(pydantic.BaseModel):",
+        "    pass",
+        "",
+    ]
+    .join("\n");
+    write(&ws, "libs/__init__.py", "");
+    write(&ws, "libs/schemas.py", &schemas);
+    let models = [
+        "from enum import Enum",
+        "from typing import Literal, Optional",
+        "from pydantic import BaseModel, Field",
+        "from libs.schemas import RequestBodySchema, RequestQuerySchema",
+        "",
+        "class LocationEnum(str, Enum):",
+        "    BJ = 'bj'",
+        "    SU = 'su'",
+        "",
+        "class ModelConfig(BaseModel):",
+        "    name: str",
+        "    temperature: Optional[float] = Field(default=None, description='temperature')",
+        "    mode: Literal['fast', 'slow'] = 'fast'",
+        "",
+        "class Record(RequestBodySchema):",
+        "    location: LocationEnum = Field(LocationEnum.BJ, description='region')",
+        "    config: Optional[ModelConfig] = Field(default=None)",
+        "    tags: list[str] = []",
+        "    def describe(self) -> str:",
+        "        return self.location.value",
+        "    @classmethod",
+        "    def create(cls) -> 'Record':",
+        "        return cls()",
+        "    @classmethod",
+        "    def build(cls):",
+        "        return cls()",
+        "    @classmethod",
+        "    def from_config(cls, cfg: ModelConfig):",
+        "        return cls(config=cfg)",
+        "    @classmethod",
+        "    def load(cls, cfg: ModelConfig):",
+        "        return cls.from_config(cfg)",
+        "    @staticmethod",
+        "    def default_config() -> ModelConfig:",
+        "        return ModelConfig(name='default')",
+        "",
+    ]
+    .join("\n");
+    write(&ws, "services/__init__.py", "");
+    write(&ws, "services/models.py", &models);
+    write(
+        &ws,
+        "services/helpers.py",
+        "from services.models import Record\n\ndef make_record() -> Record:\n    return Record()\n",
+    );
+    let text = [
+        "import pydantic",
+        "import services.models as models",
+        "from pydantic import BaseModel, Field",
+        "from libs.schemas import RequestBodySchema",
+        "from services import helpers",
+        "from services.models import LocationEnum, ModelConfig, Record",
+        "from typing import Optional",
+        "",
+        "def use(record: Record, cfg: Optional[ModelConfig], base: RequestBodySchema):",
+        "    record.location",
+        "    record.location.value",
+        "    record.config.name",
+        "    record.config.model_dump",
+        "    record.model_dump",
+        "    record.model_dump(by_alias=True)",
+        "    record.tags",
+        "    base.model_dump",
+        "    pydantic.BaseModel",
+        "    pydantic.Field",
+        "    models.Record",
+        "    models.ModelConfig",
+        "    helpers.make_record().model_dump",
+        "    Record.create",
+        "    Record.create().config.name",
+        "    Record.build",
+        "    Record.build().config.name",
+        "    Record.from_config",
+        "    Record.from_config(cfg).location.value",
+        "    Record.load",
+        "    Record.load(cfg).config.name",
+        "    Record.default_config",
+        "    Record.default_config().name",
+        "    Record.model_validate",
+        "    Record.model_validate({}).config.name",
+        "",
+    ]
+    .join("\n");
+    let file = write(&ws, "app.py", &text);
+    let main_path = path_str(&ws.join("pydantic/main.py"));
+    let fields_path = path_str(&ws.join("pydantic/fields.py"));
+    let enum_path = path_str(&ws.join("enum.py"));
+    let models_path = path_str(&ws.join("services/models.py"));
+    let schemas_path = path_str(&ws.join("libs/schemas.py"));
+    let model_dump = line_of(&pydantic_main, "def model_dump");
+    let model_validate = line_of(&pydantic_main, "def model_validate");
+    let field_line = line_of(&pydantic_fields, "def Field");
+    let enum_value = line_of(&_enum_src, "def value");
+    let check = |needle: &str, delta: usize, path: &str, line: u32, kind: &str| {
+        let result = def(&ws, &file, &text, at(&text, needle, 0, delta));
+        assert!(
+            !result.locations.is_empty(),
+            "{needle} resolved to no locations (approximate={})",
+            result.approximate
+        );
+        assert!(!result.approximate, "{needle} fell back to approximate search");
+        let found = &result.locations[0];
+        assert_eq!(
+            (path_str(Path::new(&found.path)), found.kind.as_str(), found.line),
+            (path.to_string(), kind, line),
+            "{needle}"
+        );
+    };
+    check("record.location", 7, &models_path, line_of(&models, "location: LocationEnum"), "attribute");
+    check("record.location.value", 16, &enum_path, enum_value, "property");
+    check("record.config.name", 14, &models_path, line_of(&models, "name: str"), "attribute");
+    check("record.config.model_dump", 14, &main_path, model_dump, "method");
+    check("record.model_dump", 7, &main_path, model_dump, "method");
+    check("base.model_dump", 5, &main_path, model_dump, "method");
+    check("record.tags", 7, &models_path, line_of(&models, "tags: list[str]"), "attribute");
+    check("pydantic.BaseModel", 9, &main_path, line_of(&pydantic_main, "class BaseModel"), "class");
+    check("pydantic.Field", 9, &fields_path, field_line, "function");
+    check("models.Record", 7, &models_path, line_of(&models, "class Record"), "class");
+    check("models.ModelConfig", 7, &models_path, line_of(&models, "class ModelConfig"), "class");
+    check("helpers.make_record().model_dump", 22, &main_path, model_dump, "method");
+    check("Record.create", 7, &models_path, line_of(&models, "def create"), "method");
+    check("Record.create().config.name", 23, &models_path, line_of(&models, "name: str"), "attribute");
+    check("Record.build", 7, &models_path, line_of(&models, "def build"), "method");
+    check("Record.build().config.name", 22, &models_path, line_of(&models, "name: str"), "attribute");
+    check("Record.from_config", 7, &models_path, line_of(&models, "def from_config"), "method");
+    check("Record.from_config(cfg).location.value", 33, &enum_path, enum_value, "property");
+    check("Record.load", 7, &models_path, line_of(&models, "def load"), "method");
+    check("Record.load(cfg).config.name", 24, &models_path, line_of(&models, "name: str"), "attribute");
+    check("Record.default_config", 7, &models_path, line_of(&models, "def default_config"), "method");
+    check("Record.default_config().name", 24, &models_path, line_of(&models, "name: str"), "attribute");
+    check("Record.model_validate", 7, &main_path, model_validate, "method");
+    check("Record.model_validate({}).config.name", 33, &models_path, line_of(&models, "name: str"), "attribute");
+    // Keyword args on an imported method still resolve to a param entry.
+    let keyword = hov(&ws, &file, &text, at(&text, "record.model_dump(by_alias=True)", 0, 19)).unwrap();
+    assert_eq!(keyword.name, "by_alias");
+    assert_eq!(keyword.kind, "param");
+    let _ = schemas_path;
+}
+
+#[test]
+fn enum_members_iteration_and_custom_attributes() {
+    let ws = temp_ws("enum");
+    write_common_stubs(&ws);
+    let models = [
+        "from enum import Enum",
+        "",
+        "class LocationEnum(str, Enum):",
+        "    \"\"\"Region.\"\"\"",
+        "    BJ = 'bj'",
+        "    SU = 'su'",
+        "",
+        "class ComponentEnum(Enum):",
+        "    \"\"\"Converter kinds.\"\"\"",
+        "    WORD = ('word', 'docx')",
+        "    PDF = ('pdf', 'pdf')",
+        "    def __init__(self, kind: str, suffix: str):",
+        "        self.kind = kind",
+        "        self.suffix = suffix",
+        "    @staticmethod",
+        "    def find(kind: str):",
+        "        for item in ComponentEnum:",
+        "            if item.kind == kind:",
+        "                return item",
+        "        return None",
+        "",
+    ]
+    .join("\n");
+    write(&ws, "models.py", &models);
+    let text = [
+        "from models import ComponentEnum, LocationEnum",
+        "",
+        "def use():",
+        "    LocationEnum.BJ",
+        "    LocationEnum.BJ.value",
+        "    LocationEnum.BJ.name",
+        "    for location in LocationEnum:",
+        "        location.value",
+        "    for item in ComponentEnum:",
+        "        item.kind",
+        "        item.suffix",
+        "    ComponentEnum.find('x').kind",
+        "    ComponentEnum['WORD'].suffix",
+        "",
+    ]
+    .join("\n");
+    let file = write(&ws, "main.py", &text);
+    let models_path = path_str(&ws.join("models.py"));
+    let enum_path = path_str(&ws.join("enum.py"));
+    let value_line = line_of(&std::fs::read_to_string(ws.join("enum.py")).unwrap(), "def value");
+    let name_line = line_of(&std::fs::read_to_string(ws.join("enum.py")).unwrap(), "def name");
+    let check = |needle: &str, delta: usize, path: &str, line: u32, kind: &str| {
+        let result = def(&ws, &file, &text, at(&text, needle, 0, delta));
+        assert!(
+            !result.locations.is_empty(),
+            "{needle} resolved to no locations (approximate={})",
+            result.approximate
+        );
+        assert!(!result.approximate, "{needle} fell back to approximate search");
+        let found = &result.locations[0];
+        assert_eq!(
+            (path_str(Path::new(&found.path)), found.kind.as_str(), found.line),
+            (path.to_string(), kind, line),
+            "{needle}"
+        );
+    };
+    check("LocationEnum.BJ", 13, &models_path, line_of(&models, "BJ = 'bj'"), "attribute");
+    check("LocationEnum.BJ.value", 16, &enum_path, value_line, "property");
+    check("LocationEnum.BJ.name", 16, &enum_path, name_line, "property");
+    check("location.value", 9, &enum_path, value_line, "property");
+    check("item.kind", 5, &models_path, line_of(&models, "self.kind = kind"), "attribute");
+    check("item.suffix", 5, &models_path, line_of(&models, "self.suffix = suffix"), "attribute");
+    check("ComponentEnum.find('x').kind", 24, &models_path, line_of(&models, "self.kind = kind"), "attribute");
+    check("ComponentEnum['WORD'].suffix", 22, &models_path, line_of(&models, "self.suffix = suffix"), "attribute");
+    let hover = hov(&ws, &file, &text, at(&text, "LocationEnum.BJ", 0, 13)).unwrap();
+    assert_eq!(hover.signature, "attribute BJ: LocationEnum");
+}

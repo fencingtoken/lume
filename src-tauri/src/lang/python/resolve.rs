@@ -17,7 +17,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 const MAX_LOCATIONS: usize = 20;
-const MAX_DEPTH: u32 = 18;
+const MAX_DEPTH: u32 = 24;
+/// Cross-file unannotated-return inference hops per request.
+const MAX_CROSS_DEPTH: u32 = 3;
 
 pub const BUILTIN_SIGNATURES: &[(&str, &str)] = &[
     ("abs", "abs(x, /)"),
@@ -249,6 +251,8 @@ pub struct Resolver<'a> {
     symbols_cache: HashMap<String, Vec<PySymbolHit>>,
     names_cache: HashMap<String, Option<PyNameResolution>>,
     searches_cache: HashMap<String, Vec<SearchRow>>,
+    inferred_cache: HashMap<String, Option<TypeRef>>,
+    cross_depth: u32,
 }
 
 fn dirname(path: &str) -> String {
@@ -332,6 +336,8 @@ impl<'a> Resolver<'a> {
             symbols_cache: HashMap::new(),
             names_cache: HashMap::new(),
             searches_cache: HashMap::new(),
+            inferred_cache: HashMap::new(),
+            cross_depth: 0,
         }
     }
 
@@ -576,6 +582,21 @@ impl<'a> Resolver<'a> {
             .as_ref()
             .map(|cls| cls.subst_files.clone())
             .unwrap_or_default();
+        // An enum class attribute is an enum member: its value is an instance
+        // of the enum class, not the assigned literal's type.
+        if let Some(owner) = owner.as_ref() {
+            if hit.kind == "attribute"
+                && hit.owner.as_deref() == Some(owner.name.as_str())
+                && self.is_enum_class(owner)
+                && !is_self_attribute_hit(hit)
+            {
+                return Some(Val::Instance(TypeRef {
+                    expr: owner.name.clone(),
+                    file: owner.file.clone(),
+                    at: None,
+                }));
+            }
+        }
         let mut type_ref = hit
             .type_expr
             .as_deref()
@@ -588,6 +609,13 @@ impl<'a> Resolver<'a> {
         if let Some(tr) = type_ref.as_mut() {
             *tr = subst_type_ref(tr, &subst, &subst_files);
         }
+        let inferred = if type_ref.is_none()
+            && matches!(hit.kind.as_str(), "function" | "method" | "property")
+        {
+            self.infer_hit_return(hit, depth + 1)
+        } else {
+            None
+        };
         match hit.kind.as_str() {
             "class" => Some(Val::Class(ClassDecl {
                 name: hit.name.clone(),
@@ -599,13 +627,16 @@ impl<'a> Resolver<'a> {
             })),
             "function" | "method" => Some(Val::Func {
                 name: name.to_string(),
-                returns: type_ref,
+                returns: type_ref.or(inferred),
                 owner,
                 inferred: None,
             }),
             _ => {
                 if let Some(type_ref) = type_ref {
                     return Some(Val::Instance(type_ref));
+                }
+                if let Some(inferred) = inferred {
+                    return Some(Val::Instance(inferred));
                 }
                 let init = hit.init_expr.as_deref().filter(|s| !s.is_empty())?;
                 let mut val = self.eval_expr(init, &hit.path, None, depth + 1)?;
@@ -614,6 +645,91 @@ impl<'a> Resolver<'a> {
                 }
                 Some(val)
             }
+        }
+    }
+
+    /// Infer the return value of an unannotated function/method declared in
+    /// another file by reusing the local analyzer on that file. Results are
+    /// cached for this request only and hops are bounded.
+    fn infer_hit_return(&mut self, hit: &PySymbolHit, depth: u32) -> Option<TypeRef> {
+        if self.cross_depth >= MAX_CROSS_DEPTH || depth > MAX_DEPTH {
+            return None;
+        }
+        let key = format!("{}:{}:{}:{}", hit.path, hit.line, hit.column, hit.name);
+        if let Some(cached) = self.inferred_cache.get(&key) {
+            return cached.clone();
+        }
+        let result = self.infer_hit_return_uncached(hit, depth);
+        self.inferred_cache.insert(key, result.clone());
+        result
+    }
+
+    fn infer_hit_return_uncached(&mut self, hit: &PySymbolHit, depth: u32) -> Option<TypeRef> {
+        let metadata = std::fs::metadata(&hit.path).ok()?;
+        if !metadata.is_file() || metadata.len() > 4 * 1024 * 1024 {
+            return None;
+        }
+        let bytes = std::fs::read(&hit.path).ok()?;
+        let text = String::from_utf8(bytes)
+            .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned());
+        let analysis = scope::analyze(&text);
+        let binding = analysis
+            .bindings
+            .iter()
+            .position(|b| {
+                b.kind == BindingKind::Function && b.name == hit.name && b.line == hit.line
+            })?;
+        let mut nested = Resolver::new(&self.workspace, &hit.path, &analysis, self.mode);
+        nested.cross_depth = self.cross_depth + 1;
+        let val = nested.binding_val(binding, 0)?;
+        let inferred = match val {
+            Val::Func {
+                returns: Some(returns),
+                ..
+            } => return Some(returns),
+            Val::Func {
+                inferred: Some(inferred),
+                ..
+            } => *inferred,
+            other => other,
+        };
+        nested.val_to_type_ref(&inferred, &hit.path, depth + 1)
+    }
+
+    fn val_to_type_ref(&self, val: &Val, fallback_file: &str, depth: u32) -> Option<TypeRef> {
+        if depth > MAX_DEPTH {
+            return None;
+        }
+        match val {
+            Val::Instance(type_ref) => Some(type_ref.clone()),
+            Val::Object(cls) | Val::Class(cls) | Val::Super(cls) => Some(TypeRef {
+                expr: cls.name.clone(),
+                file: cls.file.clone(),
+                at: None,
+            }),
+            Val::Union(variants) => {
+                let mut exprs: Vec<String> = Vec::new();
+                let mut file: Option<String> = None;
+                for variant in variants {
+                    let type_ref = self.val_to_type_ref(variant, fallback_file, depth + 1)?;
+                    if file.is_none() {
+                        file = Some(type_ref.file.clone());
+                    }
+                    if !exprs.contains(&type_ref.expr) {
+                        exprs.push(type_ref.expr);
+                    }
+                }
+                if exprs.is_empty() {
+                    None
+                } else {
+                    Some(TypeRef {
+                        expr: exprs.join(" | "),
+                        file: file.unwrap_or_else(|| fallback_file.to_string()),
+                        at: None,
+                    })
+                }
+            }
+            _ => None,
         }
     }
 
@@ -1003,6 +1119,21 @@ impl<'a> Resolver<'a> {
                 inferred,
             });
         }
+        // Enum members are instances of their enum class, not plain values of
+        // the assigned literal type; `Member.value`, `.name` and custom
+        // attributes then navigate through the enum class and its bases.
+        if b.kind == BindingKind::Var && self.analysis.binding_in_class_scope(binding) {
+            if let Some(owner) = self.binding_class_scope(binding) {
+                let cls = self.local_class(owner);
+                if self.is_enum_class(&cls) {
+                    return Some(Val::Instance(TypeRef {
+                        expr: cls.name,
+                        file,
+                        at: Some(b.offset),
+                    }));
+                }
+            }
+        }
         if b.kind == BindingKind::Class {
             if let Some(scope) = b.extra.scope {
                 return Some(Val::Class(self.local_class(scope)));
@@ -1214,6 +1345,17 @@ impl<'a> Resolver<'a> {
                 }
                 None
             }
+            Val::Class(cls) => {
+                if self.is_enum_class(&cls) {
+                    Some(Val::Instance(TypeRef {
+                        expr: cls.name,
+                        file: cls.file,
+                        at: None,
+                    }))
+                } else {
+                    None
+                }
+            }
             _ => None,
         }
     }
@@ -1245,6 +1387,51 @@ impl<'a> Resolver<'a> {
         }
     }
 
+    fn binding_class_scope(&self, binding: BindingId) -> Option<ScopeId> {
+        self.analysis.scope_order.iter().copied().find(|&scope_id| {
+            self.analysis.scopes.get(scope_id).is_some_and(|scope| {
+                scope.kind == ScopeKind::Class
+                    && (scope.bindings.contains(&binding) || scope.attrs.contains(&binding))
+            })
+        })
+    }
+
+    /// Enum subclasses expose members as instances of the enum class; detect
+    /// the common stdlib enum bases without needing to resolve them first.
+    fn is_enum_class(&self, cls: &ClassDecl) -> bool {
+        let bases: Vec<String> = if let Some(scope_id) = cls.scope {
+            self.analysis
+                .scopes
+                .get(scope_id)
+                .map(|scope| scope.bases.clone())
+                .unwrap_or_default()
+        } else if let Some(hit) = &cls.hit {
+            hit.bases.clone()
+        } else {
+            Vec::new()
+        };
+        bases.iter().any(|base| {
+            let (name, _) = scope::py_generic(&scope::py_unwrap_type(base));
+            matches!(
+                last_segment(&name),
+                "Enum" | "IntEnum" | "StrEnum" | "Flag" | "IntFlag" | "ReprEnum"
+            )
+        })
+    }
+
+    /// The receiver class keeps its own identity for `Self` returns while
+    /// inheriting type arguments from the generic base that defined a member.
+    fn receiver_class(&self, receiver: &ClassDecl, current: &ClassDecl) -> ClassDecl {
+        let mut merged = receiver.clone();
+        for (key, value) in &current.subst {
+            merged.subst.insert(key.clone(), value.clone());
+        }
+        for (key, value) in &current.subst_files {
+            merged.subst_files.insert(key.clone(), value.clone());
+        }
+        merged
+    }
+
     fn binding_signature(&self, binding: BindingId, in_class: bool) -> String {
         let Some(b) = self.analysis.bindings.get(binding) else {
             return String::new();
@@ -1253,6 +1440,14 @@ impl<'a> Resolver<'a> {
             return sig.to_string();
         }
         let type_expr = b.extra.type_expr.as_deref().filter(|s| !s.is_empty());
+        if b.kind == BindingKind::Var && self.analysis.binding_in_class_scope(binding) {
+            if let Some(owner) = self.binding_class_scope(binding) {
+                let cls = self.local_class(owner);
+                if self.is_enum_class(&cls) {
+                    return typed_name("attribute ", &b.name, Some(&cls.name));
+                }
+            }
+        }
         if b.kind == BindingKind::Param {
             let star = b.extra.star.map(|s| s.as_str()).unwrap_or("");
             let prefix = format!("param {}", star);
@@ -1296,8 +1491,18 @@ impl<'a> Resolver<'a> {
     }
 
     fn hit_member(&self, hit: &PySymbolHit, name: &str, owner: Option<ClassDecl>, external: Option<bool>) -> Member {
+        let mut location = self.hit_location(hit, name, external);
+        if let Some(owner) = owner.as_ref() {
+            if hit.kind == "attribute"
+                && hit.owner.as_deref() == Some(owner.name.as_str())
+                && self.is_enum_class(owner)
+                && !is_self_attribute_hit(hit)
+            {
+                location.signature = Some(typed_name("attribute ", &hit.name, Some(&owner.name)));
+            }
+        }
         Member {
-            location: self.hit_location(hit, name, external),
+            location,
             value: MemberValue {
                 hit: Some((hit.clone(), name.to_string(), owner)),
                 ..Member::empty()
@@ -1309,10 +1514,8 @@ impl<'a> Resolver<'a> {
         if let Some((binding, cls)) = member.value.local.as_ref() {
             let mut val = self.binding_val(*binding, depth + 1)?;
             if let Val::Func { owner, .. } = &mut val {
-                if owner.is_none() {
-                    if let Some(cls) = cls.clone() {
-                        *owner = Some(cls);
-                    }
+                if let Some(cls) = cls.clone() {
+                    *owner = Some(cls);
                 }
             }
             if let Some(cls) = cls.as_ref() {
@@ -1346,6 +1549,7 @@ impl<'a> Resolver<'a> {
             if super_only && index == 0 {
                 continue;
             }
+            let receiver = self.receiver_class(cls, current);
             if let Some(scope_id) = current.scope {
                 let Some(scope) = self.analysis.scopes.get(scope_id).cloned() else {
                     continue;
@@ -1366,7 +1570,7 @@ impl<'a> Resolver<'a> {
                 });
                 let best = body.or(init).or_else(|| own.first().copied());
                 if let Some(best) = best {
-                    return vec![self.local_member(best, Some(current.clone()))];
+                    return vec![self.local_member(best, Some(receiver))];
                 }
                 continue;
             }
@@ -1381,7 +1585,7 @@ impl<'a> Resolver<'a> {
                 if !own.is_empty() {
                     return own
                         .iter()
-                        .map(|hit| self.hit_member(hit, name, Some(current.clone()), None))
+                        .map(|hit| self.hit_member(hit, name, Some(receiver.clone()), None))
                         .collect();
                 }
             }
@@ -1735,6 +1939,13 @@ impl<'a> Resolver<'a> {
             }
         }
         if let Val::Class(cls) = val {
+            if self.is_enum_class(&cls) {
+                return Some(Val::Instance(TypeRef {
+                    expr: cls.name,
+                    file: cls.file,
+                    at: None,
+                }));
+            }
             let args: Vec<String> = scope::split_type_args(args, ',');
             return Some(Val::Class(self.with_args(cls, args, Some(file))));
         }
@@ -2572,6 +2783,13 @@ fn is_property_decorator(name: &str) -> bool {
         last_segment(name),
         "property" | "cached_property" | "abstractproperty"
     )
+}
+
+/// Self attributes are declared as `self.x = ...` inside methods; class-body
+/// attributes (including enum members) do not start with `self.`/`cls.`.
+fn is_self_attribute_hit(hit: &PySymbolHit) -> bool {
+    let preview = hit.preview.trim_start();
+    preview.starts_with("self.") || preview.starts_with("cls.")
 }
 
 /// Annotations that carry no type by themselves; the initializer supplies it.
