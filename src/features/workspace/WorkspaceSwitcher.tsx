@@ -14,6 +14,7 @@ import {
   FolderGit2,
   FolderTree,
   GitBranch,
+  Search,
   Trash2,
 } from "lucide-react";
 import type { Workspace } from "@/types";
@@ -62,10 +63,12 @@ export function WorkspaceSwitcher({ compact }: WorkspaceSwitcherProps) {
   const gitInfo = useAppStore((state) => state.gitInfo);
 
   const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const [placement, setPlacement] = useState<Placement>(INITIAL_PLACEMENT);
   const chipRef = useRef<HTMLButtonElement>(null);
   const popRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
 
   const current = useMemo(
     () => workspaces.find((workspace) => workspace.id === activeWorkspaceId) ?? null,
@@ -76,6 +79,23 @@ export function WorkspaceSwitcher({ compact }: WorkspaceSwitcherProps) {
     () => [...workspaces].sort((a, b) => b.lastOpenedAt - a.lastOpenedAt),
     [workspaces],
   );
+
+  const filtered = useMemo(() => {
+    const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    if (tokens.length === 0) return recent;
+    return recent.filter((workspace) => {
+      const haystack = [
+        workspace.name,
+        workspace.path,
+        workspace.specPath ?? "",
+        workspace.gitBranch ?? "",
+        ...rootsOf(workspace).map((root) => root.path),
+      ]
+        .join("\n")
+        .toLowerCase();
+      return tokens.every((token) => haystack.includes(token));
+    });
+  }, [recent, query]);
 
   const isDirty = useCallback(
     (workspace: Workspace) =>
@@ -108,7 +128,7 @@ export function WorkspaceSwitcher({ compact }: WorkspaceSwitcherProps) {
       return;
     }
     measure();
-  }, [open, measure, recent.length]);
+  }, [open, measure, filtered.length]);
 
   useEffect(() => {
     if (!open) return;
@@ -118,9 +138,13 @@ export function WorkspaceSwitcher({ compact }: WorkspaceSwitcherProps) {
   }, [open, measure]);
 
   useEffect(() => {
-    if (!open) return;
-    popRef.current?.focus({ preventScroll: true });
+    if (!open || !placement.ready) return;
+    searchRef.current?.focus({ preventScroll: true });
   }, [open, placement.ready]);
+
+  useEffect(() => {
+    if (!open) setQuery("");
+  }, [open]);
 
   const close = useCallback(() => {
     setOpen(false);
@@ -169,6 +193,7 @@ export function WorkspaceSwitcher({ compact }: WorkspaceSwitcherProps) {
 
   const toggle = useCallback(() => {
     if (!open) {
+      setQuery("");
       setActiveIndex(
         Math.max(0, recent.findIndex((workspace) => workspace.id === activeWorkspaceId)),
       );
@@ -207,12 +232,12 @@ export function WorkspaceSwitcher({ compact }: WorkspaceSwitcherProps) {
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
         event.stopPropagation();
-        if (!recent.length) return;
+        if (!filtered.length) return;
         const delta = event.key === "ArrowDown" ? 1 : -1;
         setActiveIndex((index) => {
-          const next = index + delta;
-          if (next < 0) return recent.length - 1;
-          if (next >= recent.length) return 0;
+          const next = Math.min(index, filtered.length - 1) + delta;
+          if (next < 0) return filtered.length - 1;
+          if (next >= filtered.length) return 0;
           return next;
         });
         return;
@@ -221,7 +246,7 @@ export function WorkspaceSwitcher({ compact }: WorkspaceSwitcherProps) {
         // A focused action button (remove row, add/reload folder) owns Enter; the
         // list navigation must not swallow it and switch workspaces instead.
         if ((event.target as HTMLElement | null)?.closest("button")) return;
-        const workspace = recent[activeIndex];
+        const workspace = filtered[activeIndex];
         if (!workspace) return;
         event.preventDefault();
         event.stopPropagation();
@@ -230,7 +255,7 @@ export function WorkspaceSwitcher({ compact }: WorkspaceSwitcherProps) {
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [open, recent, activeIndex, choose, close]);
+  }, [open, filtered, activeIndex, choose, close]);
 
   const currentUnavailable = current?.available === false;
   const currentDirty = current ? isDirty(current) : false;
@@ -279,7 +304,7 @@ export function WorkspaceSwitcher({ compact }: WorkspaceSwitcherProps) {
               role="menu"
               aria-label={t("workspaceSwitcher.title")}
               aria-activedescendant={
-                activeIndex >= 0 && activeIndex < recent.length
+                activeIndex >= 0 && activeIndex < filtered.length
                   ? "ws-switcher-item-" + activeIndex
                   : undefined
               }
@@ -290,15 +315,49 @@ export function WorkspaceSwitcher({ compact }: WorkspaceSwitcherProps) {
                 visibility: placement.ready ? undefined : "hidden",
               }}
             >
+              <div className="ws-switcher-pop__search">
+                <LineIcon icon={Search} size={14} />
+                <input
+                  ref={searchRef}
+                  className="ws-switcher-pop__input"
+                  role="combobox"
+                  aria-expanded={true}
+                  aria-controls="ws-switcher-list"
+                  aria-autocomplete="list"
+                  aria-activedescendant={
+                    activeIndex >= 0 && activeIndex < filtered.length
+                      ? "ws-switcher-item-" + activeIndex
+                      : undefined
+                  }
+                  value={query}
+                  onChange={(event) => {
+                    setQuery(event.target.value);
+                    setActiveIndex(0);
+                  }}
+                  placeholder={t("workspaceSwitcher.search")}
+                  aria-label={t("workspaceSwitcher.search")}
+                  spellCheck={false}
+                  autoComplete="off"
+                />
+              </div>
               <div className="ws-switcher-pop__head">
                 <span className="ws-switcher-pop__title">{t("workspaceSwitcher.title")}</span>
-                <span className="ws-switcher-pop__count">{recent.length}</span>
+                <span className="ws-switcher-pop__count">{filtered.length}</span>
               </div>
-              <div className="ws-switcher-pop__list">
+              <div
+                id="ws-switcher-list"
+                className="ws-switcher-pop__list"
+                role="listbox"
+                aria-label={t("workspaceSwitcher.title")}
+              >
                 {recent.length === 0 ? (
                   <div className="ws-switcher-pop__empty">{t("workspaceSwitcher.none")}</div>
+                ) : filtered.length === 0 ? (
+                  <div className="ws-switcher-pop__empty">
+                    {t("workspaceSwitcher.noMatches")}
+                  </div>
                 ) : (
-                  recent.map((workspace, index) => {
+                  filtered.map((workspace, index) => {
                     const isCurrent = workspace.id === activeWorkspaceId;
                     const unavailable = workspace.available === false;
                     const dirty = isDirty(workspace);

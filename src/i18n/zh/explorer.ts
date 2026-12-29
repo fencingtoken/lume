@@ -49,6 +49,8 @@ export const zh: Record<keyof typeof en, string> = {
   "explorer.drop.failed": "无法打开「{name}」",
   "explorer.drop.failedMany": "有 {count} 项无法打开",
   "workspaceSwitcher.title": "工作区",
+  "workspaceSwitcher.search": "搜索工作区…",
+  "workspaceSwitcher.noMatches": "没有匹配的工作区",
   "workspaceSwitcher.add": "添加工作区",
   "workspaceSwitcher.current": "当前",
   "workspaceSwitcher.none": "暂无工作区",

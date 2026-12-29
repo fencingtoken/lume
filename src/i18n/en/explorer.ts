@@ -47,6 +47,8 @@ export const en = {
   "explorer.drop.failed": "Can't open “{name}”",
   "explorer.drop.failedMany": "{count} items can't be opened",
   "workspaceSwitcher.title": "Workspaces",
+  "workspaceSwitcher.search": "Search workspaces…",
+  "workspaceSwitcher.noMatches": "No matching workspaces",
   "workspaceSwitcher.add": "Add workspace",
   "workspaceSwitcher.current": "Current",
   "workspaceSwitcher.none": "No workspaces",

@@ -100,6 +100,38 @@ await gotoApp(page, base + "/?scene=docs&theme=ink&lang=zh");
 await page.locator(".md-scroll").first().waitFor({ timeout: 15000 });
 await quiet(page);
 
+await step("workspace switcher search filters by name/path and clears on close", async () => {
+  const check = (condition, message) => {
+    if (!condition) throw new Error(message);
+  };
+  await page.locator(".ws-switcher").click();
+  const input = page.locator(".ws-switcher-pop__input");
+  await input.waitFor();
+  check(await input.evaluate((element) => document.activeElement === element), "search input is not focused");
+  await input.fill("field-notes");
+  await until(async () => {
+    const ids = await page.locator(".ws-switcher-item").evaluateAll((rows) => rows.map((row) => row.getAttribute("data-workspace-id")));
+    check(ids.length === 1 && ids[0] === "/Users/demo/field-notes", "field-notes search: " + JSON.stringify(ids));
+  });
+  await input.fill("no-such-workspace-xyz");
+  await until(async () => {
+    const empty = await page.locator(".ws-switcher-pop__empty").innerText();
+    check(empty.includes("没有匹配") || empty.includes("No matching"), "empty state: " + empty);
+  });
+  await input.fill("atlas");
+  await until(async () => {
+    const count = await page.locator(".ws-switcher-item").count();
+    check(count >= 1, "atlas search returned no rows");
+  });
+  await page.keyboard.press("Enter");
+  await page.locator(".ws-switcher-pop").waitFor({ state: "detached", timeout: 3000 });
+  await page.locator(".ws-switcher").click();
+  await page.locator(".ws-switcher-pop__input").waitFor();
+  check((await page.locator(".ws-switcher-pop__input").inputValue()) === "", "search query survived close");
+  await page.keyboard.press("Escape");
+  await page.locator(".ws-switcher-pop").waitFor({ state: "detached", timeout: 3000 });
+});
+
 /* ------------------------------------------------------------------ */
 /* 1. Command palette entries and shortcut labels                      */
 /* ------------------------------------------------------------------ */
