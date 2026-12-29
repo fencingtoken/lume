@@ -22,6 +22,8 @@ use std::time::{Duration, Instant};
 /// Sources larger than this are not scanned.
 const MAX_SOURCE_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_DEPTH: u32 = 24;
+/// Return statements inspected when inferring a function's return type.
+const MAX_RETURNS: usize = 12;
 
 /// File models cached by realpath, validated by modification time and size.
 #[derive(Default)]
@@ -105,6 +107,41 @@ pub enum Ty {
         keys: Vec<String>,
         omit: bool,
     },
+    /// `Record<K, V>`: arbitrary property names whose values have type V.
+    Index(Box<Ty>),
+    /// A union `A | B`: member lookups try each branch in order.
+    Union(Vec<Ty>),
+}
+
+fn ty_same(a: &Ty, b: &Ty) -> bool {
+    match (a, b) {
+        (Ty::Decl(x, xi), Ty::Decl(y, yi)) => {
+            xi == yi && x.d == y.d && x.tok == y.tok && Arc::ptr_eq(&x.m, &y.m)
+        }
+        (Ty::Module(x), Ty::Module(y)) => {
+            x.d == y.d && x.tok == y.tok && Arc::ptr_eq(&x.m, &y.m)
+        }
+        (Ty::Literal(am, _, ao), Ty::Literal(bm, _, bo)) => {
+            ao == bo && Arc::ptr_eq(am, bm)
+        }
+        (
+            Ty::Mapped {
+                base: ab,
+                keys: ak,
+                omit: ao,
+            },
+            Ty::Mapped {
+                base: bb,
+                keys: bk,
+                omit: bo,
+            },
+        ) => ao == bo && ak == bk && ty_same(ab, bb),
+        (Ty::Index(x), Ty::Index(y)) => ty_same(x, y),
+        (Ty::Union(x), Ty::Union(y)) => {
+            x.len() == y.len() && x.iter().zip(y.iter()).all(|(a, b)| ty_same(a, b))
+        }
+        _ => false,
+    }
 }
 
 pub fn file_flags(path: &Path) -> (bool, bool, bool) {
@@ -632,6 +669,16 @@ impl<'c> Session<'c> {
                 }
                 return self.members(base, name);
             }
+            Ty::Index(_) => return Vec::new(),
+            Ty::Union(parts) => {
+                for p in parts {
+                    let hits = self.members(p, name);
+                    if !hits.is_empty() {
+                        return hits;
+                    }
+                }
+                return Vec::new();
+            }
             Ty::Decl(r, instance) => (r.clone(), *instance),
         };
         let Some(d) = r.decl() else { return Vec::new() };
@@ -762,6 +809,8 @@ impl<'c> Session<'c> {
                     }
                 })
             }
+            Kind::Param => self.param_value_type(r),
+            Kind::Getter => self.getter_type(r),
             Kind::Function | Kind::Method | Kind::Constructor | Kind::TypeParam => None,
             _ => {
                 if let Some((a, b)) = d.ty {
@@ -780,6 +829,10 @@ impl<'c> Session<'c> {
                             let f = self.follow(hr);
                             f.first().and_then(|x| self.type_of_value(x))
                         })
+                    } else if direct_fn_scope(&r.m, a as usize, b as usize).is_some() {
+                        // A function value: call results are inferred at the
+                        // call site, but the value itself is not its result.
+                        None
                     } else {
                         self.eval_range(&r.m, &r.path, a as usize, b as usize)
                     }
@@ -792,8 +845,10 @@ impl<'c> Session<'c> {
         out
     }
 
-    /// The type a type expression [a, b) names (first non-nullish member of
-    /// a union; utility wrappers such as Readonly<T> are looked through).
+    /// The type a type expression [a, b) names. Nullish members of a union
+    /// are dropped (as before, `T | null` is T); a union of several non-null
+    /// types becomes Ty::Union. Utility wrappers such as Readonly<T> are
+    /// looked through.
     pub fn resolve_type(
         &mut self,
         m: &Arc<FileModel>,
@@ -801,16 +856,43 @@ impl<'c> Session<'c> {
         a: usize,
         b: usize,
     ) -> Option<Ty> {
-        let mut i = a;
-        while i < b && matches!(tok_text(m, i), "|" | "&" | "readonly" | "(") {
-            i += 1;
+        let (mut a, b) = strip_outer_parens(m, a, b);
+        while a < b && matches!(tok_text(m, a), "|" | "&" | "readonly") {
+            a += 1;
         }
-        if i >= b || !self.enter() {
+        if a >= b || !self.enter() {
             return None;
         }
-        let out = self.resolve_type_inner(m, path, i, b);
+        let mut out: Vec<Ty> = Vec::new();
+        for (pa, pb) in split_top(m, a, b, &["|"]) {
+            let (mut pa, pb) = strip_outer_parens(m, pa, pb);
+            while pa < pb && matches!(tok_text(m, pa), "|" | "&" | "readonly") {
+                pa += 1;
+            }
+            if pa >= pb {
+                continue;
+            }
+            if let Some(t) = self.resolve_type_inner(m, path, pa, pb) {
+                let add = |t: Ty, out: &mut Vec<Ty>| {
+                    if let Ty::Union(inner) = t {
+                        for x in inner {
+                            if !out.iter().any(|y| ty_same(y, &x)) {
+                                out.push(x);
+                            }
+                        }
+                    } else if !out.iter().any(|y| ty_same(y, &t)) {
+                        out.push(t);
+                    }
+                };
+                add(t, &mut out);
+            }
+        }
         self.depth -= 1;
-        out
+        match out.len() {
+            0 => None,
+            1 => out.pop(),
+            _ => Some(Ty::Union(out)),
+        }
     }
 
     fn resolve_type_inner(
@@ -839,7 +921,14 @@ impl<'c> Session<'c> {
             if e == i + 1
                 && matches!(
                     w,
-                    "Readonly" | "Partial" | "Required" | "NonNullable" | "NoInfer" | "Awaited"
+                    "Readonly"
+                        | "Partial"
+                        | "Required"
+                        | "NonNullable"
+                        | "NoInfer"
+                        | "Awaited"
+                        | "PropsWithChildren"
+                        | "PropsWithoutRef"
                 )
             {
                 return self.resolve_type(m, path, e + 1, close);
@@ -856,6 +945,47 @@ impl<'c> Session<'c> {
                     keys,
                     omit: w == "Omit",
                 });
+            }
+            if e == i + 1 && w == "Record" {
+                let args = split_commas(m, e + 1, close);
+                if args.len() < 2 {
+                    return None;
+                }
+                let value = self.resolve_type(m, path, args[1].0, args[1].1)?;
+                return Some(Ty::Index(Box::new(value)));
+            }
+            if e == i + 1 && w == "ReturnType" {
+                let args = split_commas(m, e + 1, close);
+                if args.len() != 1 {
+                    return None;
+                }
+                let (aa, ab) = args[0];
+                if is_tok(m, aa, "typeof") {
+                    let te = dotted_end(m, aa + 1, ab);
+                    for h in self.qualified(m, path, aa + 1, te, VALUE | NAMESPACE) {
+                        if let Some(t) = self.call_return_type(&h) {
+                            return Some(t);
+                        }
+                    }
+                    return None;
+                }
+                let mut k = aa;
+                let mut depth = 0i32;
+                while k < ab {
+                    match tok_text(m, k) {
+                        "(" | "[" | "{"
+                            if m.tokens[k].kind == Tok::Punct && m.brackets[k] != NONE =>
+                        {
+                            k = m.brackets[k] as usize;
+                        }
+                        "<" => depth += 1,
+                        ">" => depth -= 1,
+                        "=>" if depth <= 0 => return self.resolve_type(m, path, k + 1, ab),
+                        _ => {}
+                    }
+                    k += 1;
+                }
+                return None;
             }
             after = close + 1;
         }
@@ -1048,12 +1178,8 @@ impl<'c> Session<'c> {
                 };
             }
             for callee in self.decls_at_end(m, path, c, lo) {
-                let Some(cd) = callee.decl() else { continue };
-                if matches!(cd.kind, Kind::Function | Kind::Method) {
-                    if let Some((a, b)) = cd.ty {
-                        let (cm, cp) = (callee.m.clone(), callee.path.clone());
-                        return self.resolve_type(&cm, &cp, a as usize, b as usize);
-                    }
+                if let Some(ty) = self.call_return_type(&callee) {
+                    return Some(ty);
                 }
             }
             return None;
@@ -1071,7 +1197,8 @@ impl<'c> Session<'c> {
                 return if open <= lo || !operand_before {
                     self.global_type("Array")
                 } else {
-                    None
+                    self.eval_end(m, path, open - 1, lo)
+                        .and_then(|recv| self.index_value(&recv))
                 };
             }
             Tok::Ident => {}
@@ -1093,13 +1220,40 @@ impl<'c> Session<'c> {
             }
             _ => {}
         }
-        let decls = self.decls_at_end(m, path, j, lo);
-        for d in decls {
-            if let Some(ty) = self.type_of_value(&d) {
-                return Some(ty);
+        let is_member =
+            j >= lo + 2 && j >= 2 && (is_tok(m, j - 1, ".") || is_tok(m, j - 1, "?."));
+        let mut base = None;
+        if is_member {
+            let name = tok_text(m, j).to_string();
+            if let Some(recv) = self.eval_end(m, path, j - 2, lo) {
+                let hits = self.members(&recv, &name);
+                let hits: Vec<DRef> = hits.into_iter().flat_map(|h| self.follow(h)).collect();
+                for d in &hits {
+                    if let Some(ty) = self.type_of_value(d) {
+                        base = Some(ty);
+                        break;
+                    }
+                }
+                if base.is_none() {
+                    if let Some(ty) = self.index_value(&recv) {
+                        return Some(ty);
+                    }
+                }
+            }
+        } else {
+            let decls = self.decls_at_end(m, path, j, lo);
+            for d in &decls {
+                if let Some(ty) = self.type_of_value(d) {
+                    base = Some(ty);
+                    break;
+                }
+            }
+            let name = tok_text(m, j);
+            if let Some(nt) = self.narrow_type(m, path, j, name, base.as_ref()) {
+                return Some(nt);
             }
         }
-        None
+        base
     }
 
     /// Declarations an identifier at j refers to as a value (after a dot:
@@ -1164,6 +1318,438 @@ impl<'c> Session<'c> {
             }
             s = scope.parent;
         }
+    }
+}
+
+impl<'c> Session<'c> {
+    /// Return type of a call: the annotation, or for an unannotated function
+    /// the union of types of its explicit return expressions.
+    fn call_return_type(&mut self, r: &DRef) -> Option<Ty> {
+        let d = r.decl()?.clone();
+        if let Some((a, b)) = d.ty {
+            return self.resolve_type(&r.m, &r.path, a as usize, b as usize);
+        }
+        let fs = match d.kind {
+            Kind::Function | Kind::Method | Kind::Getter => {
+                (d.body_scope != NONE).then_some(d.body_scope)
+            }
+            Kind::Const | Kind::Let | Kind::Var | Kind::Property | Kind::ExportDefault => d
+                .init
+                .and_then(|(a, b)| direct_fn_scope(&r.m, a as usize, b as usize)),
+            _ => None,
+        }?;
+        self.scope_return_type(&r.m, &r.path, fs)
+    }
+
+    fn scope_return_type(
+        &mut self,
+        m: &Arc<FileModel>,
+        path: &Arc<PathBuf>,
+        fs: u32,
+    ) -> Option<Ty> {
+        let sc = m.scopes.get(fs as usize)?;
+        if sc.owner != NONE {
+            let od = m.decls.get(sc.owner as usize)?;
+            if let Some((a, b)) = od.ty {
+                return self.resolve_type(m, path, a as usize, b as usize);
+            }
+            if is_async_decl(m, od) || is_generator_decl(m, od) {
+                return None;
+            }
+        } else if sc.kind == ScopeKind::Arrow {
+            if is_async_scope(m, fs) {
+                return None;
+            }
+            if let Some((a, b)) = arrow_return_annotation(m, fs) {
+                return self.resolve_type(m, path, a as usize, b as usize);
+            }
+        } else {
+            return None;
+        }
+        let rets = m.scopes.get(fs as usize)?.returns.clone();
+        let mut types: Vec<Ty> = Vec::new();
+        for (a, b) in rets.into_iter().take(MAX_RETURNS) {
+            let (a, b) = (a as usize, b as usize);
+            if a >= b || b > m.tokens.len() || is_fn_expr_range(m, a, b) {
+                continue;
+            }
+            if let Some(t) = self.eval_range(m, path, a, b) {
+                if !types.iter().any(|x| ty_same(x, &t)) {
+                    types.push(t);
+                }
+            }
+        }
+        match types.len() {
+            0 => None,
+            1 => types.pop(),
+            _ => Some(Ty::Union(types)),
+        }
+    }
+
+    fn getter_type(&mut self, r: &DRef) -> Option<Ty> {
+        let d = r.decl()?.clone();
+        if let Some((a, b)) = d.ty {
+            return self.resolve_type(&r.m, &r.path, a as usize, b as usize);
+        }
+        if d.body_scope != NONE {
+            return self.scope_return_type(&r.m, &r.path, d.body_scope);
+        }
+        None
+    }
+
+    fn param_value_type(&mut self, r: &DRef) -> Option<Ty> {
+        let d = r.decl()?.clone();
+        if let Some((a, b)) = d.ty {
+            return self.resolve_type(&r.m, &r.path, a as usize, b as usize);
+        }
+        let tok = d.name_tok as usize;
+        match destructured_keys(&r.m, tok) {
+            Some(keys) => {
+                let props = if let Some((a, b)) = d.pattern_ty {
+                    self.resolve_type(&r.m, &r.path, a as usize, b as usize)?
+                } else {
+                    self.component_props_for_param(&r.m, &r.path, tok)?
+                };
+                if keys.is_empty() {
+                    return Some(props);
+                }
+                self.member_path_type(&props, &keys)
+            }
+            None => self.component_props_for_param(&r.m, &r.path, tok),
+        }
+    }
+
+    fn member_path_type(&mut self, ty: &Ty, keys: &[String]) -> Option<Ty> {
+        let mut cur = ty.clone();
+        for (i, key) in keys.iter().enumerate() {
+            let hits = self.members(&cur, key);
+            let hit = hits.first()?.clone();
+            if i + 1 == keys.len() {
+                return self.type_of_value(&hit);
+            }
+            cur = self.type_of_value(&hit)?;
+        }
+        None
+    }
+
+    /// The property declaration of a destructured parameter name, when its
+    /// pattern type is known (annotation or component props context).
+    pub fn param_member(
+        &mut self,
+        m: &Arc<FileModel>,
+        path: &Arc<PathBuf>,
+        tok: usize,
+        d: &Decl,
+    ) -> Option<Vec<DRef>> {
+        let keys = destructured_keys(m, tok)?;
+        if keys.is_empty() {
+            return None;
+        }
+        let props = if let Some((a, b)) = d.pattern_ty {
+            self.resolve_type(m, path, a as usize, b as usize)?
+        } else {
+            self.component_props_for_param(m, path, tok)?
+        };
+        let mut cur = props;
+        let last = keys.len() - 1;
+        for (i, key) in keys.iter().enumerate() {
+            let hits = self.members(&cur, key);
+            if i == last {
+                return (!hits.is_empty()).then_some(hits);
+            }
+            let hit = hits.first()?.clone();
+            cur = self.type_of_value(&hit)?;
+        }
+        None
+    }
+
+    /// The props type of a component declaration: an FC/FunctionComponent/
+    /// ComponentType annotation, forwardRef's second type argument, a class
+    /// component's Component<Props> heritage, or the first parameter type.
+    pub fn component_props_type(&mut self, r: &DRef) -> Option<Ty> {
+        let d = r.decl()?.clone();
+        let (m, path) = (r.m.clone(), r.path.clone());
+        if let Some((a, b)) = d.ty {
+            if let Some((pa, pb)) = wrapper_props_range(&m, a as usize, b as usize) {
+                if let Some(t) = self.resolve_type(&m, &path, pa, pb) {
+                    return Some(t);
+                }
+            }
+        }
+        if d.kind == Kind::Class {
+            for &(implements, a, b) in &d.heritage {
+                if implements {
+                    continue;
+                }
+                if let Some((pa, pb)) = wrapper_props_range(&m, a as usize, b as usize) {
+                    if let Some(t) = self.resolve_type(&m, &path, pa, pb) {
+                        return Some(t);
+                    }
+                }
+            }
+        }
+        if let Some((a, b)) = d.init {
+            let (a, b) = (a as usize, b as usize);
+            if direct_fn_scope(&m, a, b).is_none() {
+                if let Some((pa, pb)) = forward_ref_props_range(&m, a, b) {
+                    if let Some(t) = self.resolve_type(&m, &path, pa, pb) {
+                        return Some(t);
+                    }
+                }
+            }
+            if let Some(fs) = first_fn_scope_in_init(&m, a, b) {
+                if let Some((pa, pb)) = first_param_type_range(&m, fs) {
+                    if let Some(t) = self.resolve_type(&m, &path, pa as usize, pb as usize) {
+                        return Some(t);
+                    }
+                }
+            }
+        }
+        if d.body_scope != NONE {
+            if let Some((pa, pb)) = first_param_type_range(&m, d.body_scope) {
+                if let Some(t) = self.resolve_type(&m, &path, pa as usize, pb as usize) {
+                    return Some(t);
+                }
+            }
+        }
+        None
+    }
+
+    fn component_props_for_param(
+        &mut self,
+        m: &Arc<FileModel>,
+        path: &Arc<PathBuf>,
+        tok: usize,
+    ) -> Option<Ty> {
+        let pos = m.tokens.get(tok)?.start;
+        let mut s = scope_at(m, pos);
+        let mut guard = 0;
+        while !matches!(
+            m.scopes.get(s as usize).map(|x| x.kind),
+            Some(ScopeKind::Function | ScopeKind::Arrow)
+        ) {
+            let p = m.scopes.get(s as usize)?.parent;
+            if p == NONE || p == s {
+                return None;
+            }
+            s = p;
+            guard += 1;
+            if guard > 16 {
+                return None;
+            }
+        }
+        if !first_param_contains(m, s, tok) {
+            return None;
+        }
+        let sc = m.scopes.get(s as usize)?.clone();
+        let start_tok = token_starting_at(m, sc.start)?;
+        let enc = if sc.owner != NONE {
+            let od = m.decls.get(sc.owner as usize)?;
+            enclosing_init_decl(m, od.start_tok as usize)
+                .or_else(|| enclosing_init_decl(m, start_tok))
+        } else {
+            enclosing_init_decl(m, start_tok)
+        }?;
+        let enc_decl = m.decls.get(enc)?;
+        let (a, b) = enc_decl.init?;
+        let comp_fs = direct_fn_scope(m, a as usize, b as usize)
+            .or_else(|| first_fn_scope_in_init(m, a as usize, b as usize));
+        if comp_fs != Some(s) {
+            return None;
+        }
+        let er = Self::mk(m, path, enc as u32);
+        self.component_props_type(&er)
+    }
+
+    fn index_value(&mut self, ty: &Ty) -> Option<Ty> {
+        if !self.enter() {
+            return None;
+        }
+        let out = self.index_value_inner(ty);
+        self.depth -= 1;
+        out
+    }
+
+    fn index_value_inner(&mut self, ty: &Ty) -> Option<Ty> {
+        match ty {
+            Ty::Index(v) => Some((**v).clone()),
+            Ty::Mapped { base, .. } => self.index_value(base),
+            Ty::Union(parts) => {
+                let mut out = Vec::new();
+                for p in parts {
+                    if let Some(t) = self.index_value(p) {
+                        if !out.iter().any(|x| ty_same(x, &t)) {
+                            out.push(t);
+                        }
+                    }
+                }
+                match out.len() {
+                    0 => None,
+                    1 => out.pop(),
+                    _ => Some(Ty::Union(out)),
+                }
+            }
+            Ty::Decl(r, true) => {
+                let d = r.decl()?.clone();
+                if d.kind == Kind::TypeAlias {
+                    if let Some((a, b)) = d.init {
+                        let t = self.resolve_type(&r.m, &r.path, a as usize, b as usize)?;
+                        return self.index_value(&t);
+                    }
+                }
+                None
+            }
+            _ => None,
+        }
+    }
+
+    /// Narrow a local binding at tok using enclosing &&, if/while and ternary
+    /// conditions (instanceof, typeof equality, null checks, truthiness).
+    fn narrow_type(
+        &mut self,
+        m: &Arc<FileModel>,
+        path: &Arc<PathBuf>,
+        tok: usize,
+        name: &str,
+        base: Option<&Ty>,
+    ) -> Option<Ty> {
+        let here = lookup(m, m.tokens.get(tok)?.start, name, VALUE | NAMESPACE);
+        if here.is_empty() {
+            return None;
+        }
+        let mut conds = Vec::new();
+        conds.extend(and_conditions(m, tok));
+        conds.extend(if_conditions(m, tok));
+        conds.extend(ternary_conditions(m, tok));
+        if conds.is_empty() {
+            return None;
+        }
+        conds.sort_unstable();
+        conds.dedup();
+        let mut cur: Option<Ty> = base.cloned();
+        let mut changed = false;
+        for (a, b) in conds {
+            let atoms = self.parse_cond_range(m, path, a, b);
+            for (vtok, op) in atoms {
+                if m.tokens.get(vtok).is_none() || tok_text(m, vtok) != name {
+                    continue;
+                }
+                let there = lookup(m, m.tokens[vtok].start, name, VALUE | NAMESPACE);
+                if there != here {
+                    continue;
+                }
+                match op {
+                    Narrow::Replace(t) => {
+                        cur = Some(t);
+                        changed = true;
+                    }
+                    Narrow::NonNullish => {
+                        if let Some(t) = cur.as_ref() {
+                            let nt = non_nullish(t);
+                            if !ty_same(t, &nt) {
+                                cur = Some(nt);
+                            }
+                            changed = true;
+                        }
+                    }
+                }
+            }
+        }
+        if changed {
+            cur
+        } else {
+            None
+        }
+    }
+
+    fn parse_cond_range(
+        &mut self,
+        m: &Arc<FileModel>,
+        path: &Arc<PathBuf>,
+        a: usize,
+        b: usize,
+    ) -> Vec<(usize, Narrow)> {
+        let mut out = Vec::new();
+        let (a, b) = strip_outer_parens(m, a, b);
+        if a >= b || b > m.tokens.len() {
+            return out;
+        }
+        if has_top_level_op(m, a, b, &["||", "??"]) {
+            return out;
+        }
+        let parts = split_cond(m, a, b, &["&&"]);
+        if parts.len() > 1 {
+            for (pa, pb) in parts {
+                out.extend(self.parse_cond_range(m, path, pa, pb));
+            }
+            return out;
+        }
+        self.parse_cond_atom(m, path, a, b, &mut out);
+        out
+    }
+
+    fn parse_cond_atom(
+        &mut self,
+        m: &Arc<FileModel>,
+        path: &Arc<PathBuf>,
+        a: usize,
+        b: usize,
+        out: &mut Vec<(usize, Narrow)>,
+    ) {
+        let (a, b) = strip_outer_parens(m, a, b);
+        if a >= b || b > m.tokens.len() {
+            return;
+        }
+        if is_tok(m, a, "!") {
+            return;
+        }
+        if let Some(k) = find_top_level_tok(m, a, b, "instanceof") {
+            if k > a && k + 1 < b {
+                if let Some(v) = simple_ident(m, a, k) {
+                    if let Some(ty) = self.resolve_type(m, path, k + 1, b) {
+                        let inst = match ty {
+                            Ty::Decl(r, _) => Ty::Decl(r, true),
+                            other => other,
+                        };
+                        out.push((v, Narrow::Replace(inst)));
+                    }
+                }
+            }
+            return;
+        }
+        if let Some((vtok, s)) = typeof_pattern(m, a, b) {
+            if let Some(t) = self.typeof_type(&s) {
+                out.push((vtok, Narrow::Replace(t)));
+            }
+            return;
+        }
+        if let Some((vtok, non_null)) = null_check(m, a, b) {
+            if non_null {
+                out.push((vtok, Narrow::NonNullish));
+            }
+            return;
+        }
+        let end = if b > a + 1 && is_tok(m, b - 1, "!") {
+            b - 1
+        } else {
+            b
+        };
+        if let Some(v) = simple_ident(m, a, end) {
+            out.push((v, Narrow::NonNullish));
+        }
+    }
+
+    fn typeof_type(&mut self, s: &str) -> Option<Ty> {
+        let name = match s {
+            "string" => "String",
+            "number" => "Number",
+            "boolean" => "Boolean",
+            "bigint" => "BigInt",
+            "symbol" => "Symbol",
+            "function" => "Function",
+            _ => return None,
+        };
+        self.global_type(name)
     }
 }
 
@@ -1287,6 +1873,924 @@ fn split_top(m: &FileModel, a: usize, b: usize, seps: &[&str]) -> Vec<(usize, us
         } else if w == ">" {
             depth -= 1;
         } else if depth == 0 && seps.contains(&w) {
+            if k > start {
+                out.push((start, k));
+            }
+            start = k + 1;
+        }
+        k += 1;
+    }
+    if b > start {
+        out.push((start, b));
+    }
+    out
+}
+
+fn strip_outer_parens(m: &FileModel, mut a: usize, mut b: usize) -> (usize, usize) {
+    while a < b && is_tok(m, a, "(") && m.brackets.get(a).copied() == Some((b - 1) as u32) {
+        a += 1;
+        b -= 1;
+    }
+    (a, b)
+}
+
+fn token_starting_at(m: &FileModel, byte: u32) -> Option<usize> {
+    let i = m.tokens.partition_point(|t| t.start < byte);
+    m.tokens.get(i).filter(|t| t.start == byte).map(|_| i)
+}
+
+fn scope_at_token_start(m: &FileModel, k: usize) -> Option<u32> {
+    let t = m.tokens.get(k)?;
+    m.scope_at_start.get(&t.start).copied()
+}
+
+fn function_scope_at(m: &FileModel, fn_tok: usize) -> Option<u32> {
+    let mut j = fn_tok + 1;
+    if is_tok(m, j, "*") {
+        j += 1;
+    }
+    if m.tokens.get(j).map(|t| t.kind) == Some(Tok::Ident)
+        && !is_tok(m, j, "(")
+        && !is_tok(m, j, "<")
+    {
+        j += 1;
+    }
+    let fs = scope_at_token_start(m, j)?;
+    (m.scopes.get(fs as usize)?.kind == ScopeKind::Function).then_some(fs)
+}
+
+/// Scope of a function/arrow expression that is the whole initializer.
+fn direct_fn_scope(m: &FileModel, a: usize, b: usize) -> Option<u32> {
+    if a >= b || a >= m.tokens.len() {
+        return None;
+    }
+    let mut k = a;
+    if is_tok(m, k, "async") && k + 1 < b {
+        k += 1;
+    }
+    if is_tok(m, k, "function") {
+        return function_scope_at(m, k);
+    }
+    if is_tok(m, k, "<") {
+        let c = angle_close(m, k, b);
+        if c >= b || c + 1 >= b {
+            return None;
+        }
+        k = c + 1;
+    }
+    if is_tok(m, k, "(") {
+        let fs = scope_at_token_start(m, k)?;
+        return (m.scopes.get(fs as usize)?.kind == ScopeKind::Arrow).then_some(fs);
+    }
+    if m.tokens.get(k).map(|t| t.kind) == Some(Tok::Ident) && is_tok(m, k + 1, "=>") {
+        let fs = scope_at_token_start(m, k)?;
+        return (m.scopes.get(fs as usize)?.kind == ScopeKind::Arrow).then_some(fs);
+    }
+    None
+}
+
+/// Earliest function or arrow scope inside an initializer that has parameters.
+fn first_fn_scope_in_init(m: &FileModel, a: usize, b: usize) -> Option<u32> {
+    if a >= b || a >= m.tokens.len() || b > m.tokens.len() {
+        return None;
+    }
+    let start = m.tokens[a].start;
+    let end = m.tokens[b - 1].end;
+    let mut best: Option<u32> = None;
+    for (i, sc) in m.scopes.iter().enumerate() {
+        if i == 0 || !matches!(sc.kind, ScopeKind::Function | ScopeKind::Arrow) {
+            continue;
+        }
+        if sc.start < start || sc.end > end {
+            continue;
+        }
+        let has_param = sc
+            .bindings
+            .iter()
+            .any(|&d| m.decls.get(d as usize).is_some_and(|x| x.kind == Kind::Param));
+        if !has_param {
+            continue;
+        }
+        if best.map_or(true, |b| sc.start < m.scopes[b as usize].start) {
+            best = Some(i as u32);
+        }
+    }
+    best
+}
+
+fn first_param_type_range(m: &FileModel, fs: u32) -> Option<(u32, u32)> {
+    let sc = m.scopes.get(fs as usize)?;
+    for &d in &sc.bindings {
+        let x = m.decls.get(d as usize)?;
+        if x.kind == Kind::Param {
+            return x.ty.or(x.pattern_ty);
+        }
+    }
+    None
+}
+
+/// Whether tok lies inside the first parameter of the function scope fs.
+fn first_param_contains(m: &FileModel, fs: u32, tok: usize) -> bool {
+    let Some(sc) = m.scopes.get(fs as usize) else {
+        return false;
+    };
+    let Some(mut k) = token_starting_at(m, sc.start) else {
+        return false;
+    };
+    if is_tok(m, k, "<") {
+        let c = angle_close(m, k, m.tokens.len());
+        if c >= m.tokens.len() {
+            return false;
+        }
+        k = c + 1;
+    }
+    if !is_tok(m, k, "(") {
+        return tok == k;
+    }
+    let close = match m.brackets.get(k).copied() {
+        Some(c) if c != NONE => c as usize,
+        _ => return false,
+    };
+    let mut j = k + 1;
+    while j < close {
+        if is_tok(m, j, ",") {
+            break;
+        }
+        if matches!(tok_text(m, j), "(" | "[" | "{")
+            && m.tokens[j].kind == Tok::Punct
+            && m.brackets[j] != NONE
+        {
+            j = m.brackets[j] as usize;
+        }
+        j += 1;
+    }
+    tok > k && tok < j.min(close + 1)
+}
+
+/// An initializer that is itself a function or arrow expression.
+fn is_fn_expr_range(m: &FileModel, mut a: usize, mut b: usize) -> bool {
+    loop {
+        let (na, nb) = strip_outer_parens(m, a, b);
+        if na == a && nb == b {
+            break;
+        }
+        a = na;
+        b = nb;
+    }
+    if a >= b {
+        return false;
+    }
+    if is_tok(m, a, "function") || is_tok(m, a, "async") && is_tok(m, a + 1, "function") {
+        return true;
+    }
+    let mut k = a;
+    while k < b.min(m.tokens.len()) {
+        if matches!(tok_text(m, k), "(" | "[" | "{")
+            && m.tokens[k].kind == Tok::Punct
+            && m.brackets[k] != NONE
+        {
+            k = m.brackets[k] as usize;
+        } else if is_tok(m, k, "=>") {
+            return true;
+        }
+        k += 1;
+    }
+    false
+}
+
+/// Explicit return type annotation of an arrow: `(x): R => ...`.
+fn arrow_return_annotation(m: &FileModel, fs: u32) -> Option<(u32, u32)> {
+    let sc = m.scopes.get(fs as usize)?;
+    let start = token_starting_at(m, sc.start)?;
+    if !is_tok(m, start, "(") {
+        return None;
+    }
+    let close = m.brackets.get(start).copied()?;
+    if close == NONE || !is_tok(m, close as usize + 1, ":") {
+        return None;
+    }
+    let begin = close as usize + 2;
+    let mut k = begin;
+    let mut depth = 0i32;
+    while k < m.tokens.len() {
+        match tok_text(m, k) {
+            "(" | "[" | "{" if m.tokens[k].kind == Tok::Punct && m.brackets[k] != NONE => {
+                k = m.brackets[k] as usize;
+            }
+            "<" => depth += 1,
+            ">" => depth -= 1,
+            "=>" if depth <= 0 => return (begin < k).then_some((begin as u32, k as u32)),
+            ";" | ")" | "]" | "}" | "," | "=" if depth <= 0 => return None,
+            _ => {}
+        }
+        k += 1;
+    }
+    None
+}
+
+fn is_async_decl(m: &FileModel, d: &Decl) -> bool {
+    match d.kind {
+        Kind::Function => {
+            let st = d.start_tok as usize;
+            st > 0 && is_tok(m, st - 1, "async") && !m.tokens.get(st).is_some_and(|t| t.nl_before)
+        }
+        Kind::Method | Kind::Getter | Kind::Setter => {
+            let st = d.start_tok as usize;
+            st > 0 && is_tok(m, st - 1, "async")
+        }
+        _ => false,
+    }
+}
+
+fn is_generator_decl(m: &FileModel, d: &Decl) -> bool {
+    match d.kind {
+        Kind::Function => is_tok(m, d.start_tok as usize + 1, "*"),
+        Kind::Method | Kind::Getter | Kind::Setter => {
+            (d.stmt_tok..=d.start_tok).any(|k| is_tok(m, k as usize, "*"))
+        }
+        _ => false,
+    }
+}
+
+fn is_async_scope(m: &FileModel, fs: u32) -> bool {
+    let Some(sc) = m.scopes.get(fs as usize) else {
+        return false;
+    };
+    if sc.kind == ScopeKind::Arrow {
+        let Some(start) = token_starting_at(m, sc.start) else {
+            return false;
+        };
+        if start > 0 && is_tok(m, start - 1, "async") {
+            return true;
+        }
+        if start > 0 && is_tok(m, start - 1, ">") {
+            let lt = angle_open_back(m, start - 1, 0);
+            if lt > 0 && is_tok(m, lt - 1, "async") {
+                return true;
+            }
+        }
+        false
+    } else if sc.owner != NONE {
+        m.decls
+            .get(sc.owner as usize)
+            .is_some_and(|d| is_async_decl(m, d))
+    } else {
+        false
+    }
+}
+
+fn imported_original(m: &FileModel, name: &str) -> Option<String> {
+    for d in &m.decls {
+        if d.kind == Kind::Import && d.name == name {
+            if let Some(info) = &d.import {
+                if let Imported::Named(orig) = &info.what {
+                    return Some(orig.clone());
+                }
+            }
+        }
+    }
+    None
+}
+
+fn wrapper_name(m: &FileModel, name: &str) -> String {
+    imported_original(m, name).unwrap_or_else(|| name.to_string())
+}
+
+fn is_forward_ref_name(m: &FileModel, name: &str) -> bool {
+    name == "forwardRef" || imported_original(m, name).as_deref() == Some("forwardRef")
+}
+
+fn forward_props_arg(m: &FileModel, a: usize, b: usize) -> Option<(usize, usize)> {
+    for (pa, pb) in split_top(m, a, b, &["&"]) {
+        let (pa, pb) = strip_outer_parens(m, pa, pb);
+        if pa >= pb || m.tokens[pa].kind != Tok::Ident {
+            continue;
+        }
+        let e = dotted_end(m, pa, pb);
+        if e <= pa {
+            continue;
+        }
+        let name = wrapper_name(m, tok_text(m, e - 1));
+        if matches!(name.as_str(), "RefAttributes" | "Ref" | "LegacyRef") {
+            continue;
+        }
+        if matches!(name.as_str(), "PropsWithoutRef" | "PropsWithChildren") && is_tok(m, e, "<") {
+            let close = angle_close(m, e, pb);
+            let args = split_commas(m, e + 1, close);
+            if let Some(f) = args.first() {
+                return Some(*f);
+            }
+        }
+        return Some((pa, pb));
+    }
+    None
+}
+
+fn wrapper_props_range(m: &FileModel, a: usize, b: usize) -> Option<(usize, usize)> {
+    let (a, b) = strip_outer_parens(m, a, b);
+    if a >= b || m.tokens[a].kind != Tok::Ident {
+        return None;
+    }
+    let e = dotted_end(m, a, b);
+    if e <= a {
+        return None;
+    }
+    let name = wrapper_name(m, tok_text(m, e - 1));
+    let wrappers = [
+        "FC",
+        "FunctionComponent",
+        "VFC",
+        "ComponentType",
+        "ComponentClass",
+        "NamedExoticComponent",
+        "ForwardRefExoticComponent",
+        "MemoExoticComponent",
+        "LazyExoticComponent",
+        "Component",
+        "PureComponent",
+    ];
+    if !wrappers.contains(&name.as_str()) || !is_tok(m, e, "<") {
+        return None;
+    }
+    let close = angle_close(m, e, b);
+    if close >= b {
+        return None;
+    }
+    let args = split_commas(m, e + 1, close);
+    let first = *args.first()?;
+    match name.as_str() {
+        "ForwardRefExoticComponent" => forward_props_arg(m, first.0, first.1),
+        "MemoExoticComponent" | "LazyExoticComponent" => wrapper_props_range(m, first.0, first.1),
+        _ => Some(first),
+    }
+}
+
+fn forward_ref_props_range(m: &FileModel, a: usize, b: usize) -> Option<(usize, usize)> {
+    let mut k = a;
+    let end = b.min(m.tokens.len());
+    while k < end {
+        if m.tokens[k].kind == Tok::Punct
+            && matches!(tok_text(m, k), "{" | "[")
+            && m.brackets[k] != NONE
+        {
+            k = m.brackets[k] as usize + 1;
+            continue;
+        }
+        if m.tokens[k].kind == Tok::Ident && is_forward_ref_name(m, tok_text(m, k)) {
+            if is_tok(m, k + 1, "<") {
+                let close = angle_close(m, k + 1, end);
+                if close < end && is_tok(m, close + 1, "(") {
+                    let args = split_commas(m, k + 2, close);
+                    if args.len() >= 2 {
+                        return Some(args[1]);
+                    }
+                }
+            }
+        }
+        k += 1;
+    }
+    None
+}
+
+fn enclosing_init_decl(m: &FileModel, tok: usize) -> Option<usize> {
+    let mut best: Option<(usize, usize)> = None;
+    for (i, d) in m.decls.iter().enumerate() {
+        if let Some((a, b)) = d.init {
+            let (a, b) = (a as usize, b as usize);
+            if a <= tok && tok < b {
+                let span = b - a;
+                if best.map_or(true, |(_, s)| span < s) {
+                    best = Some((i, span));
+                }
+            }
+        }
+    }
+    best.map(|(i, _)| i)
+}
+
+fn enclosing_opener(m: &FileModel, tok: usize) -> Option<usize> {
+    let mut k = tok;
+    loop {
+        if k == 0 {
+            return None;
+        }
+        k -= 1;
+        let w = tok_text(m, k);
+        if matches!(w, ")" | "]" | "}")
+            && m.tokens[k].kind == Tok::Punct
+            && m.brackets[k] != NONE
+            && (m.brackets[k] as usize) < k
+        {
+            k = m.brackets[k] as usize;
+            continue;
+        }
+        if matches!(w, "(" | "[" | "{") && m.tokens[k].kind == Tok::Punct {
+            return Some(k);
+        }
+    }
+}
+
+/// Keys from outer to inner for a name inside an object destructuring
+/// pattern; None when the name is a plain parameter. A rest binding yields
+/// the keys of its enclosing levels (empty at the top level).
+fn destructured_keys(m: &FileModel, tok: usize) -> Option<Vec<String>> {
+    let mut keys_rev: Vec<String> = Vec::new();
+    let mut cur = tok;
+    let mut guard = 0;
+    loop {
+        guard += 1;
+        if guard > 16 {
+            return None;
+        }
+        let open = enclosing_opener(m, cur)?;
+        if !is_tok(m, open, "{") {
+            return None;
+        }
+        let prev = cur.checked_sub(1)?;
+        if !is_tok(m, prev, "...") {
+            let key_tok = if is_tok(m, prev, ":") {
+                prev.checked_sub(1)?
+            } else {
+                cur
+            };
+            let key = match m.tokens.get(key_tok).map(|t| t.kind) {
+                Some(Tok::Ident | Tok::Str | Tok::Num) => tok_text(m, key_tok)
+                    .trim_matches(['"', '\''])
+                    .to_string(),
+                _ => return None,
+            };
+            keys_rev.push(key);
+        }
+        if open == 0 {
+            break;
+        }
+        let before_open = open - 1;
+        if is_tok(m, before_open, ":") {
+            cur = before_open.checked_sub(1)?;
+            continue;
+        }
+        break;
+    }
+    keys_rev.reverse();
+    Some(keys_rev)
+}
+
+#[derive(Clone)]
+enum Narrow {
+    Replace(Ty),
+    NonNullish,
+}
+
+fn is_cond_boundary(m: &FileModel, k: usize) -> bool {
+    let Some(t) = m.tokens.get(k) else {
+        return true;
+    };
+    let w = tok_text(m, k);
+    match t.kind {
+        Tok::Punct => matches!(
+            w,
+            ";" | "," | "?" | ":" | "=" | "=>" | "||" | "??" | "&&" | "{" | "}"
+        ),
+        Tok::Ident => matches!(
+            w,
+            "return"
+                | "throw"
+                | "if"
+                | "while"
+                | "for"
+                | "switch"
+                | "case"
+                | "else"
+                | "do"
+                | "const"
+                | "let"
+                | "var"
+                | "function"
+                | "class"
+                | "yield"
+        ),
+        _ => false,
+    }
+}
+
+fn is_ternary_scan_boundary(m: &FileModel, k: usize) -> bool {
+    let Some(t) = m.tokens.get(k) else {
+        return true;
+    };
+    let w = tok_text(m, k);
+    match t.kind {
+        Tok::Punct => matches!(w, ";" | "," | "=" | "=>" | "{" | "}"),
+        Tok::Ident => matches!(
+            w,
+            "return" | "throw" | "if" | "while" | "else" | "case" | "const" | "let" | "var"
+                | "do" | "yield"
+        ),
+        _ => false,
+    }
+}
+
+fn find_and_left(m: &FileModel, pos: usize) -> Option<usize> {
+    let mut k = pos.checked_sub(1)?;
+    loop {
+        let w = tok_text(m, k);
+        if m.tokens[k].kind == Tok::Punct
+            && matches!(w, ")" | "]" | "}")
+            && m.brackets[k] != NONE
+            && (m.brackets[k] as usize) < k
+        {
+            k = m.brackets[k] as usize;
+            if k == 0 {
+                return None;
+            }
+            k -= 1;
+            continue;
+        }
+        if w == "&&" && m.tokens[k].kind == Tok::Punct {
+            return Some(k);
+        }
+        if m.tokens[k].kind == Tok::Punct && matches!(w, "(" | "[") {
+            if k == 0 {
+                return None;
+            }
+            k -= 1;
+            continue;
+        }
+        if is_cond_boundary(m, k) {
+            return None;
+        }
+        if k == 0 {
+            return None;
+        }
+        k -= 1;
+    }
+}
+
+fn operand_start_left(m: &FileModel, and: usize) -> usize {
+    let mut k = match and.checked_sub(1) {
+        Some(k) => k,
+        None => return 0,
+    };
+    loop {
+        let w = tok_text(m, k);
+        if m.tokens[k].kind == Tok::Punct
+            && matches!(w, ")" | "]" | "}")
+            && m.brackets[k] != NONE
+            && (m.brackets[k] as usize) < k
+        {
+            k = m.brackets[k] as usize;
+            if k == 0 {
+                return 0;
+            }
+            k -= 1;
+            continue;
+        }
+        if m.tokens[k].kind == Tok::Punct && matches!(w, "(" | "[" | "{") {
+            return k + 1;
+        }
+        if m.tokens[k].kind == Tok::Punct && matches!(w, "&&" | "||" | "??") {
+            return k + 1;
+        }
+        if is_cond_boundary(m, k) {
+            return k + 1;
+        }
+        if k == 0 {
+            return 0;
+        }
+        k -= 1;
+    }
+}
+
+fn and_conditions(m: &FileModel, tok: usize) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut pos = tok;
+    let mut guard = 0;
+    loop {
+        guard += 1;
+        if guard > 64 {
+            break;
+        }
+        let Some(and) = find_and_left(m, pos) else {
+            break;
+        };
+        let s = operand_start_left(m, and);
+        if s < and {
+            out.push((s, and));
+        }
+        pos = and;
+    }
+    out
+}
+
+fn control_cond_before(m: &FileModel, close_paren: usize) -> Option<(usize, usize, usize)> {
+    if !is_tok(m, close_paren, ")") {
+        return None;
+    }
+    let open = m.brackets.get(close_paren).copied()?;
+    if open == NONE || open as usize >= close_paren || open == 0 {
+        return None;
+    }
+    let open = open as usize;
+    let kw = open - 1;
+    if m.tokens.get(kw).map(|t| t.kind) == Some(Tok::Ident)
+        && matches!(tok_text(m, kw), "if" | "while")
+    {
+        return Some((open + 1, close_paren, kw));
+    }
+    None
+}
+
+fn if_conditions(m: &FileModel, tok: usize) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut starts = vec![tok];
+    let pos = m.tokens.get(tok).map(|t| t.start).unwrap_or(0);
+    for (si, sc) in m.scopes.iter().enumerate() {
+        if si == 0 || sc.kind != ScopeKind::Block {
+            continue;
+        }
+        if !(sc.start <= pos && pos < sc.end) {
+            continue;
+        }
+        let Some(open_tok) = token_starting_at(m, sc.start) else {
+            continue;
+        };
+        if is_tok(m, open_tok, "{") && open_tok > 0 && is_tok(m, open_tok - 1, ")") {
+            if let Some((a, b, kw)) = control_cond_before(m, open_tok - 1) {
+                out.push((a, b));
+                starts.push(kw);
+            }
+        }
+    }
+    for mut s in starts {
+        let mut guard = 0;
+        loop {
+            guard += 1;
+            if guard > 32 || s == 0 {
+                break;
+            }
+            let mut k = s;
+            let mut start = 0usize;
+            let mut found = false;
+            while k > 0 {
+                k -= 1;
+                let w = tok_text(m, k);
+                if m.tokens[k].kind == Tok::Punct
+                    && matches!(w, ")" | "]" | "}")
+                    && m.brackets[k] != NONE
+                    && (m.brackets[k] as usize) < k
+                {
+                    if w == ")" && control_cond_before(m, k).is_some() {
+                        start = k + 1;
+                        found = true;
+                        break;
+                    }
+                    k = m.brackets[k] as usize;
+                    continue;
+                }
+                if m.tokens[k].kind == Tok::Punct && matches!(w, ";" | "{" | "}" | "=>") {
+                    start = k + 1;
+                    found = true;
+                    break;
+                }
+                if m.tokens[k].kind == Tok::Ident
+                    && matches!(w, "else" | "do" | "try" | "finally")
+                {
+                    start = k + 1;
+                    found = true;
+                    break;
+                }
+                if k == 0 {
+                    start = 0;
+                    found = true;
+                    break;
+                }
+            }
+            if !found || start == 0 {
+                break;
+            }
+            if is_tok(m, start - 1, ")") {
+                if let Some((a, b, kw)) = control_cond_before(m, start - 1) {
+                    out.push((a, b));
+                    s = kw;
+                    continue;
+                }
+            }
+            break;
+        }
+    }
+    out
+}
+
+fn expr_start_left(m: &FileModel, end: usize) -> usize {
+    let mut k = end;
+    while k > 0 {
+        k -= 1;
+        let w = tok_text(m, k);
+        if m.tokens[k].kind == Tok::Punct
+            && matches!(w, ")" | "]" | "}")
+            && m.brackets[k] != NONE
+            && (m.brackets[k] as usize) < k
+        {
+            k = m.brackets[k] as usize;
+            if k == 0 {
+                return 0;
+            }
+            continue;
+        }
+        if m.tokens[k].kind == Tok::Punct
+            && matches!(w, ";" | "," | "=" | "=>" | "?" | ":" | "{" | "}" | "(" | "[")
+        {
+            return k + 1;
+        }
+        if m.tokens[k].kind == Tok::Ident
+            && matches!(
+                w,
+                "return"
+                    | "throw"
+                    | "if"
+                    | "while"
+                    | "else"
+                    | "case"
+                    | "const"
+                    | "let"
+                    | "var"
+                    | "do"
+                    | "yield"
+            )
+        {
+            return k + 1;
+        }
+    }
+    0
+}
+
+fn ternary_conditions(m: &FileModel, tok: usize) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut k = tok;
+    let mut pending_colon = 0i32;
+    let mut guard = 0;
+    while k > 0 {
+        guard += 1;
+        if guard > 256 {
+            break;
+        }
+        k -= 1;
+        let w = tok_text(m, k);
+        if m.tokens[k].kind == Tok::Punct
+            && matches!(w, ")" | "]" | "}")
+            && m.brackets[k] != NONE
+            && (m.brackets[k] as usize) < k
+        {
+            k = m.brackets[k] as usize;
+            continue;
+        }
+        if m.tokens[k].kind == Tok::Punct && matches!(w, "(" | "[") {
+            continue;
+        }
+        if m.tokens[k].kind == Tok::Punct && w == ":" {
+            pending_colon += 1;
+            continue;
+        }
+        if m.tokens[k].kind == Tok::Punct && w == "?" {
+            if pending_colon > 0 {
+                pending_colon -= 1;
+                continue;
+            }
+            let start = expr_start_left(m, k);
+            if start < k {
+                out.push((start, k));
+            }
+            break;
+        }
+        if is_ternary_scan_boundary(m, k) {
+            break;
+        }
+    }
+    out
+}
+
+fn simple_ident(m: &FileModel, a: usize, b: usize) -> Option<usize> {
+    if b == a + 1
+        && m.tokens.get(a).map(|t| t.kind) == Some(Tok::Ident)
+        && !scan::is_reserved(tok_text(m, a))
+    {
+        Some(a)
+    } else {
+        None
+    }
+}
+
+fn find_top_level_tok(m: &FileModel, a: usize, b: usize, s: &str) -> Option<usize> {
+    let mut k = a;
+    while k < b.min(m.tokens.len()) {
+        let w = tok_text(m, k);
+        if matches!(w, "(" | "[" | "{")
+            && m.tokens[k].kind == Tok::Punct
+            && m.brackets[k] != NONE
+        {
+            k = m.brackets[k] as usize;
+        } else if m.tokens[k].kind == Tok::Ident && w == s {
+            return Some(k);
+        }
+        k += 1;
+    }
+    None
+}
+
+fn typeof_pattern(m: &FileModel, a: usize, b: usize) -> Option<(usize, String)> {
+    if b != a + 4 {
+        return None;
+    }
+    let str_at = |k: usize| {
+        m.tokens
+            .get(k)
+            .filter(|t| t.kind == Tok::Str)
+            .map(|_| tok_text(m, k).trim_matches(['"', '\'']).to_string())
+    };
+    if is_tok(m, a, "typeof")
+        && m.tokens.get(a + 1).map(|t| t.kind) == Some(Tok::Ident)
+        && (is_tok(m, a + 2, "===") || is_tok(m, a + 2, "=="))
+    {
+        if let Some(s) = str_at(a + 3) {
+            return Some((a + 1, s));
+        }
+    }
+    if m.tokens.get(a).map(|t| t.kind) == Some(Tok::Str)
+        && (is_tok(m, a + 1, "===") || is_tok(m, a + 1, "=="))
+        && is_tok(m, a + 2, "typeof")
+        && m.tokens.get(a + 3).map(|t| t.kind) == Some(Tok::Ident)
+    {
+        if let Some(s) = str_at(a) {
+            return Some((a + 3, s));
+        }
+    }
+    None
+}
+
+fn null_check(m: &FileModel, a: usize, b: usize) -> Option<(usize, bool)> {
+    if b != a + 3 || m.tokens[a + 1].kind != Tok::Punct {
+        return None;
+    }
+    let op = tok_text(m, a + 1);
+    let non_null = matches!(op, "!=" | "!==");
+    if !(non_null || matches!(op, "==" | "===")) {
+        return None;
+    }
+    if let Some(v) = simple_ident(m, a, a + 1) {
+        if matches!(tok_text(m, a + 2), "null" | "undefined") {
+            return Some((v, non_null));
+        }
+    }
+    if matches!(tok_text(m, a), "null" | "undefined") {
+        if let Some(v) = simple_ident(m, a + 2, b) {
+            return Some((v, non_null));
+        }
+    }
+    None
+}
+
+fn non_nullish(ty: &Ty) -> Ty {
+    match ty {
+        Ty::Union(parts) => {
+            let kept: Vec<Ty> = parts.iter().map(non_nullish).collect();
+            if kept.len() == 1 {
+                kept.into_iter().next().unwrap()
+            } else {
+                Ty::Union(kept)
+            }
+        }
+        _ => ty.clone(),
+    }
+}
+
+fn has_top_level_op(m: &FileModel, a: usize, b: usize, ops: &[&str]) -> bool {
+    let mut k = a;
+    while k < b.min(m.tokens.len()) {
+        let w = tok_text(m, k);
+        if matches!(w, "(" | "[" | "{")
+            && m.tokens[k].kind == Tok::Punct
+            && m.brackets[k] != NONE
+        {
+            k = m.brackets[k] as usize;
+        } else if ops.contains(&w) {
+            return true;
+        }
+        k += 1;
+    }
+    false
+}
+
+fn split_cond(m: &FileModel, a: usize, b: usize, seps: &[&str]) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut start = a;
+    let mut k = a;
+    while k < b.min(m.tokens.len()) {
+        let w = tok_text(m, k);
+        if matches!(w, "(" | "[" | "{")
+            && m.tokens[k].kind == Tok::Punct
+            && m.brackets[k] != NONE
+        {
+            k = m.brackets[k] as usize;
+        } else if seps.contains(&w) {
             if k > start {
                 out.push((start, k));
             }

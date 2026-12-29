@@ -253,21 +253,11 @@ pub fn targets(
                 return (if f.is_empty() { vec![r] } else { f }, false);
             }
             let d = &m.decls[d as usize];
-            // A shorthand name in a typed destructuring parameter
-            // ({ a }: Props) goes to the property, like tsc.
-            if d.kind == Kind::Param
-                && d.ty.is_none()
-                && i > 0
-                && matches!(tok_text(m, i - 1), "{" | ",")
-                && matches!(tok_text(m, i + 1), "," | "}" | "=")
-            {
-                if let Some((a, b)) = pattern_type(m, i) {
-                    if let Some(t) = s.resolve_type(m, path, a as usize, b as usize) {
-                        let hits = s.members(&t, &d.name);
-                        if !hits.is_empty() {
-                            return (hits, false);
-                        }
-                    }
+            // A name in a destructuring parameter ({ a }: Props, or a
+            // component's forwardRef/FC props) goes to the property, like tsc.
+            if d.kind == Kind::Param && d.ty.is_none() {
+                if let Some(hits) = s.param_member(m, path, i, d) {
+                    return (hits, false);
                 }
             }
             (vec![r], false)
@@ -372,68 +362,14 @@ fn jsx_attribute(s: &mut Session, m: &Arc<FileModel>, path: &Arc<PathBuf>, i: us
     let comps = s.decls_at_end(m, path, k, 0);
     let name = tok_text(m, i).to_string();
     for c in comps {
-        let Some(cd) = c.decl() else { continue };
-        let fscope = if cd.body_scope != NONE {
-            cd.body_scope
-        } else if let Some((a, _)) = cd.init {
-            // const C = (props: P) => ...: the arrow scope opened at the initializer.
-            let start = c.m.tokens.get(a as usize).map(|t| t.start).unwrap_or(0);
-            match c.m.scopes.iter().position(|sc| {
-                sc.start == start
-                    || sc.start == c.m.tokens.get(a as usize + 1).map(|t| t.start).unwrap_or(0)
-            }) {
-                Some(p) => p as u32,
-                None => continue,
-            }
-        } else {
-            continue;
-        };
-        let first_param = c.m.scopes[fscope as usize]
-            .bindings
-            .iter()
-            .copied()
-            .find(|&b| c.m.decls[b as usize].kind == Kind::Param);
-        let Some(p) = first_param else { continue };
-        let pd = &c.m.decls[p as usize];
-        // Destructured props: the type annotation follows the pattern.
-        let ty = pd.ty.or_else(|| pattern_type(&c.m, pd.name_tok as usize));
-        if let Some((a, b)) = ty {
-            let (cm, cp) = (c.m.clone(), c.path.clone());
-            if let Some(t) = s.resolve_type(&cm, &cp, a as usize, b as usize) {
-                let hits = s.members(&t, &name);
-                if !hits.is_empty() {
-                    return hits;
-                }
+        if let Some(t) = s.component_props_type(&c) {
+            let hits = s.members(&t, &name);
+            if !hits.is_empty() {
+                return hits;
             }
         }
     }
     Vec::new()
-}
-
-/// For a name inside a destructuring parameter ({ a, b }: Props) the
-/// annotation after the pattern.
-fn pattern_type(m: &FileModel, tok: usize) -> Option<(u32, u32)> {
-    let mut k = tok;
-    while k > 0 && tok_text(m, k) != "{" {
-        k -= 1;
-    }
-    let close = m.brackets.get(k).copied().filter(|&c| c != NONE)? as usize;
-    if tok_text(m, close + 1) != ":" {
-        return None;
-    }
-    let mut e = close + 2;
-    let mut depth = 0i32;
-    while e < m.tokens.len() {
-        match tok_text(m, e) {
-            "(" | "[" | "{" if m.brackets[e] != NONE => e = m.brackets[e] as usize,
-            "<" => depth += 1,
-            ">" => depth -= 1,
-            "," | ")" | "=" if depth <= 0 => break,
-            _ => {}
-        }
-        e += 1;
-    }
-    Some((close as u32 + 2, e as u32))
 }
 
 fn collapse(s: &str, max: usize) -> String {

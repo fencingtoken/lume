@@ -67,4 +67,7 @@ pub async fn ts_release(workspace_path: String) -> Result<(), String> {
 mod tests;
 
 #[cfg(test)]
+mod tests_depth;
+
+#[cfg(test)]
 mod eval;

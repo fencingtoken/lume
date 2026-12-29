@@ -122,6 +122,9 @@ pub struct Decl {
     pub head_end: u32,
     /// Type annotation token range [a, b).
     pub ty: Option<(u32, u32)>,
+    /// Annotation of the binding pattern a destructured parameter belongs to
+    /// (`{ a }: Props`): the pattern type, not the type of the bound name.
+    pub pattern_ty: Option<(u32, u32)>,
     /// Initializer token range [a, b); for type aliases the aliased type.
     pub init: Option<(u32, u32)>,
     /// extends (false) / implements (true) clauses as token ranges.
@@ -159,6 +162,9 @@ pub struct Scope {
     /// Declaration that opened it (function, class, namespace), or NONE.
     pub owner: u32,
     pub bindings: Vec<u32>,
+    /// Explicit `return` expressions (or an arrow's expression body) of the
+    /// function this scope belongs to, as token ranges [a, b).
+    pub returns: Vec<(u32, u32)>,
 }
 
 // Token positions are kept for callers that report them.
@@ -217,6 +223,8 @@ pub struct FileModel {
     pub comments: Vec<(u32, u32)>,
     pub decls: Vec<Decl>,
     pub scopes: Vec<Scope>,
+    /// Scope opened at a token's start byte (functions, arrows, classes, ...).
+    pub scope_at_start: HashMap<u32, u32>,
     pub exports: Vec<Export>,
     pub roles: Vec<Role>,
     pub type_pos: Vec<bool>,
@@ -397,6 +405,7 @@ pub fn scan(text: String, jsx: bool, dts: bool, js: bool) -> FileModel {
         kind: ScopeKind::Module,
         owner: NONE,
         bindings: Vec::new(),
+        returns: Vec::new(),
     });
     s.stmts(0, n, 0, 0);
     let mut roles = vec![Role::None; n];
@@ -467,6 +476,10 @@ pub fn scan(text: String, jsx: bool, dts: bool, js: bool) -> FileModel {
             }
         }
     }
+    let mut scope_at_start = HashMap::new();
+    for (i, sc) in s.scopes.iter().enumerate() {
+        scope_at_start.entry(sc.start).or_insert(i as u32);
+    }
     let (decls, scopes, exports, tok_decl, umd_namespaces) =
         (s.decls, s.scopes, s.exports, s.tok_decl, s.umd);
     let mut line_starts = vec![0u32];
@@ -482,6 +495,7 @@ pub fn scan(text: String, jsx: bool, dts: bool, js: bool) -> FileModel {
         comments: lexed.comments,
         decls,
         scopes,
+        scope_at_start,
         exports,
         roles,
         type_pos,
@@ -558,6 +572,7 @@ impl<'a> S<'a> {
             kind,
             owner,
             bindings: Vec::new(),
+            returns: Vec::new(),
         });
         (self.scopes.len() - 1) as u32
     }
@@ -571,6 +586,7 @@ impl<'a> S<'a> {
             start_tok: stmt_tok as u32,
             head_end: name_tok as u32 + 1,
             ty: None,
+            pattern_ty: None,
             init: None,
             heritage: Vec::new(),
             container: NONE,
@@ -782,7 +798,34 @@ impl<'a> S<'a> {
                 c + 1
             }
             "else" | "do" | "try" | "finally" | "break" | "continue" | "debugger" => i + 1,
-            "return" | "throw" => self.expr_stmt(i + 1, end, scope, fscope),
+            "return" => {
+                let v = i + 1;
+                if v < end
+                    && !self.is(v, ";")
+                    && !self.is(v, "}")
+                    && !self.t[v].nl_before
+                {
+                    let e = self.expr(v, end, scope, fscope, Stop::All);
+                    if e > v && fscope != NONE {
+                        let sk = self.scopes[fscope as usize].kind;
+                        if matches!(sk, ScopeKind::Function | ScopeKind::Arrow) {
+                            self.scopes[fscope as usize]
+                                .returns
+                                .push((v as u32, e as u32));
+                        }
+                    }
+                    if self.is(e, ";") {
+                        e + 1
+                    } else {
+                        e.max(i + 1)
+                    }
+                } else if self.is(v, ";") {
+                    v + 1
+                } else {
+                    v
+                }
+            }
+            "throw" => self.expr_stmt(i + 1, end, scope, fscope),
             "case" => {
                 // case <expr>: the colon ends the label (a ? b : c inside is skipped).
                 let mut j = i + 1;
@@ -1082,7 +1125,13 @@ impl<'a> S<'a> {
         } else {
             stop
         };
+        let body_start = j;
         j = self.expr(j, end, s, s, stop);
+        if j > body_start {
+            self.scopes[s as usize]
+                .returns
+                .push((body_start as u32, j as u32));
+        }
         self.scopes[s as usize].end = self.t.get(j.saturating_sub(1)).map(|t| t.end).unwrap_or(0);
         j
     }
@@ -1108,6 +1157,7 @@ impl<'a> S<'a> {
             }
             let mut j;
             let mut decls = Vec::new();
+            let mut pattern_decls = Vec::new();
             if self.is(k, "this") {
                 j = k + 1;
             } else {
@@ -1117,10 +1167,10 @@ impl<'a> S<'a> {
                 let single = self.ident(k);
                 let (after, ds) = self.pattern(k, close, scope, Kind::Param, pstart);
                 j = after;
-                if !single {
-                    decls.clear();
-                } else {
+                if single {
                     decls = ds;
+                } else {
+                    pattern_decls = ds;
                 }
             }
             if self.is(j, "?") {
@@ -1130,6 +1180,10 @@ impl<'a> S<'a> {
                 let te = self.type_(j + 1, close, false);
                 for &d in &decls {
                     self.decls[d as usize].ty = Some((j as u32 + 1, te as u32));
+                    self.decls[d as usize].head_end = te as u32;
+                }
+                for &d in &pattern_decls {
+                    self.decls[d as usize].pattern_ty = Some((j as u32 + 1, te as u32));
                     self.decls[d as usize].head_end = te as u32;
                 }
                 j = te;
