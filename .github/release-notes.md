@@ -1,39 +1,39 @@
-Lume 0.3.0 is a code-navigation and workspace release: TS/JS go-to-definition now follows React component props, destructured bindings, generic calls such as `useState<T>()` and `ComponentProps`, discriminated unions and generic JSX tags; Python navigation adds generics with C3 MRO, union members, async, TypedDict/NamedTuple, Enum and pydantic-style models; and the workspace switcher gains a search field that filters by name, path, branch and workspace roots, matching the branch switcher.
+Lume 0.3.1 is a preview and Rust-offload release: ZIP archives now render syntax-highlighted text, structured JSON trees with a raw/tree toggle, 2 MB text previews with accurate size and binary states, copy actions and expand/collapse-all folders; the Git changes panel gains Discard all on Unstaged and Untracked sections and a cross-section Stage all action; Go/Python outlines and diff line statistics now run in the Rust backend; and Windows Python navigation handles native backslash paths correctly.
 
 ## Downloads
 
-- `Lume-0.3.0-arm64.dmg` — Apple silicon Macs (M1+), macOS 11+. Unsigned: right-click **Open**, or `xattr -dr com.apple.quarantine /Applications/Lume.app`.
-- `Lume-0.3.0-x64-setup.exe` — 64-bit Windows 10/11. Unsigned: SmartScreen → **More info** → **Run anyway**.
+- `Lume-0.3.1-arm64.dmg` — Apple silicon Macs (M1+), macOS 11+. Unsigned: right-click **Open**, or `xattr -dr com.apple.quarantine /Applications/Lume.app`.
+- `Lume-0.3.1-x64-setup.exe` — 64-bit Windows 10/11. Unsigned: SmartScreen → **More info** → **Run anyway**.
 
 Already on 0.2.0+? The status bar (or Settings ▸ Privacy) offers the update in the app.
 
 ## What changed
 
-- **TS/JS definitions understand real React code:** `forwardRef`/`FC`/`FunctionComponent` props and `ComponentProps*`, destructured parameters and `for...of` bindings, inline type literals, and generic JSX tags like `<Select<Width>>` resolve to the right declaration. Unannotated functions, methods, getters and arrows infer simple return types, while `instanceof`, `typeof`, truthiness and discriminated-union checks narrow member access.
-- **Generic calls and unions resolve:** explicit type arguments on calls, classes and hooks such as `useState<T>()`, `useRef<T>()` and `useMemo<T>()` substitute into return types; `Record`/`ReturnType`, union members and package ambient module declarations resolve as well. On the maintained fixture set, definition exact matches are 99.3% (cases) and 99.0% (holdout); hover remains around 44–45%.
-- **Python types go deeper:** `Generic`/`Protocol`/PEP 695 type arguments, C3 linearization for inheritance and `super()`, `typing.cast`, `type[T]()` and builtin generic constructors, `Union`/`Optional` member access across branches, multiple simple returns, `async def`/`await`/`async with`/`async for`, cross-file `TypeVar`/`NewType`, and class-based `TypedDict`/`NamedTuple` fields.
-- **Python everyday library patterns:** `Enum` members and inheritance, pydantic-style `BaseModel` fields, `Field(...)`, `Optional`/`Literal`, `model_dump()` chains, `classmethod`/`staticmethod`, `Self` preserving subclass types, and bounded cross-file return inference.
-- **Workspace switcher search:** a search field above the workspace list, matching the branch switcher, filters by workspace name, path, `.code-workspace` path, branch and root paths. Arrow keys and Enter navigate the filtered list, a no-match message replaces the list, and closing the popover resets the query while existing remove and manage actions stay available.
-- **No LSP, no new runtime dependencies:** all language analysis stays in the bundled Rust backend, request-local and bounded, with no startup scans or toolchain requirements.
+- **Richer ZIP previews:** `.json` and `.jsonc` entries open in the shared JSON tree with a raw/tree toggle; invalid JSON falls back to raw text with a line/column hint. JSON, YAML and common code entries get lazy highlight.js syntax highlighting, and the text preview limit rises from 512 KB to 2 MB with clear separate states for oversized files and binary entries. The preview header can copy the entry path or content, and the archive list gains expand-all/collapse-all folder controls.
+- **Git changes actions:** Unstaged and Untracked section headers now offer Discard all through the existing confirmation dialog: tracked edits are restored while staged content is kept, and untracked files go to the Trash. A new toolbar Stage all action stages every Unstaged and Untracked file in the active commit root in one call and leaves conflicted files to be resolved explicitly. The existing Sync action remains fetch plus safe fast-forward only.
+- **Go and Python outlines move to Rust:** new `go_outline` and `py_outline` commands replace the TypeScript outline parsers. The desktop app uses the native Go/Python scanners for the Outline panel, while the browser preview keeps a lightweight generic fallback.
+- **Diff line statistics move to Rust:** `GitDiff` responses now carry `additions`/`deletions` computed with the bounded line LCS on the blocking pool, and `fs_diff_stats` provides the same counts for arbitrary file comparison. The diff, story-diff and file-compare views no longer run the LCS on the UI thread.
+- **Windows Python navigation fix:** native Windows paths with `\` are now handled in workspace root matching, relative detail paths, package names, typing-path checks and package `__init__` paths, so project files are no longer mistaken for external files in Python navigation.
+- **No new runtime dependencies:** preview highlights reuse the existing highlight.js chunk lazily, and all new analysis stays in the bundled Rust/TypeScript code with no LSP or toolchain requirement.
 
 ---
 
 ## 中文
 
-0.3.0 是代码导航与工作区体验版本：TS/JS 的定义跳转现在支持 React 组件 props、解构绑定、`useState<T>()`/`ComponentProps` 等泛型调用、可辨识联合与泛型 JSX 标签；Python 导航新增 C3 MRO 泛型继承、union 多分支、async、TypedDict/NamedTuple、Enum 与 pydantic 风格模型；工作区切换器加入与分支切换器一致的搜索框，可按名称、路径、分支和根目录过滤。
+0.3.1 是预览与 Rust 卸载计算版本：ZIP 压缩包现在支持语法高亮文本、带原文/树形切换的 JSON 树、2 MB 文本预览与更准确的大小/二进制状态、复制路径/内容和全部展开/折叠；Git 变动界面新增未暂存/未跟踪分区的「全部放弃」与跨分区「全部暂存」；Go/Python 大纲和 diff 行统计迁入 Rust 后端；同时修复 Windows 下 Python 导航的原生反斜杠路径处理。
 
 ## 下载
 
-- `Lume-0.3.0-arm64.dmg` —— Apple 芯片 Mac（M1 及以后），macOS 11 及以上。没有签名：右键 **打开**，或运行 `xattr -dr com.apple.quarantine /Applications/Lume.app`。
-- `Lume-0.3.0-x64-setup.exe` —— 64 位 Windows 10/11。没有签名：SmartScreen 里点 **更多信息** → **仍要运行**。
+- `Lume-0.3.1-arm64.dmg` —— Apple 芯片 Mac（M1 及以后），macOS 11 及以上。没有签名：右键 **打开**，或运行 `xattr -dr com.apple.quarantine /Applications/Lume.app`。
+- `Lume-0.3.1-x64-setup.exe` —— 64 位 Windows 10/11。没有签名：SmartScreen 里点 **更多信息** → **仍要运行**。
 
 已经在 0.2.0 及以上，直接在应用里（底栏或 设置 → 隐私）点更新即可。
 
 ## 本次改动
 
-- **TS/JS 定义跳转更懂真实 React 代码：** `forwardRef`/`FC`/`FunctionComponent` 的 props 与 `ComponentProps*`、解构参数和 `for...of` 绑定、内联类型字面量、`<Select<Width>>` 这类泛型 JSX 标签都能定位到正确声明；无返回注解的函数、方法、getter 和箭头函数可从简单 `return` 推断返回类型，`instanceof`、`typeof`、真值判断和可辨识联合条件会收窄成员访问。
-- **泛型调用与联合类型可解析：** 调用、类和 hook 上的显式类型参数（如 `useState<T>()`、`useRef<T>()`、`useMemo<T>()`）会代入返回类型；`Record`/`ReturnType`、union 成员和包内 ambient module 声明也能解析。在维护的评测集上，定义精确命中率为 cases 99.3%、holdout 99.0%；hover 仍约 44–45%。
-- **Python 类型分析更深入：** 支持 `Generic`/`Protocol`/PEP 695 类型参数、继承与 `super()` 的 C3 线性化、`typing.cast`、`type[T]()` 与内建泛型构造、`Union`/`Optional` 多分支成员访问、多个简单 return、`async def`/`await`/`async with`/`async for`、跨文件 `TypeVar`/`NewType`，以及类式 `TypedDict`/`NamedTuple` 字段。
-- **Python 日常库模式：** 支持 `Enum` 成员与继承、pydantic 风格 `BaseModel` 字段、`Field(...)`、`Optional`/`Literal`、`model_dump()` 链式调用、`classmethod`/`staticmethod`、保留子类类型的 `Self`，以及有界的跨文件返回推断。
-- **工作区切换器支持搜索：** 工作区列表上方新增与分支切换器一致的搜索框，可按工作区名称、路径、`.code-workspace` 路径、分支和根目录过滤；上下键与回车在过滤结果中导航，无匹配时显示提示，关闭弹层后自动清空，原有的移除和管理操作保持不变。
-- **仍然不使用 LSP，也没有新增运行时依赖：** 所有语言分析都在内置 Rust 后端中按请求有界执行，不增加启动扫描，也不依赖额外工具链。
+- **ZIP 预览更完整：** `.json` / `.jsonc` 条目复用现有 JSON 树，支持「原文 / 树形」切换；无效 JSON 自动回退原文并提示行列。JSON、YAML 和常见代码条目按需使用 highlight.js 语法高亮；文本预览上限从 512 KB 提升到 2 MB，并区分「文件过大」与「二进制条目」等准确状态。预览头可复制条目路径或内容，压缩包列表支持全部展开 / 全部折叠文件夹。
+- **Git 变动操作：** 未暂存和未跟踪分区 header 新增「全部放弃」，复用现有确认弹窗：已跟踪修改会恢复、已暂存内容保留，未跟踪文件移到废纸篓。工具栏新增跨分区「全部暂存」，一次暂存当前提交目标仓库的未暂存与未跟踪文件，冲突文件仍需显式解决。现有「同步」仍然只做 fetch + 安全快进。
+- **Go/Python 大纲迁入 Rust：** 新增 `go_outline` / `py_outline` 命令，替换 TypeScript 大纲解析器。桌面端大纲面板使用原生 Go/Python 扫描器，浏览器预览保留轻量 generic 回退。
+- **Diff 行统计迁入 Rust：** `GitDiff` 响应直接携带在阻塞线程池中用有界行 LCS 计算的 `additions`/`deletions`，`fs_diff_stats` 为任意两个文件的对比提供相同统计。Diff、Story diff 和文件对比视图不再在 UI 线程跑 LCS。
+- **Windows Python 导航修复：** 原生 Windows `\` 路径现在正确用于工作区根匹配、相对 detail 路径、包名、typing 路径判断和包的 `__init__` 路径，避免 Windows 上把项目内文件误判为外部文件。
+- **没有新增运行时依赖：** 预览高亮继续按需复用现有 highlight.js chunk，新增分析都在内置 Rust/TypeScript 代码中完成，仍然不依赖 LSP 或外部工具链。
