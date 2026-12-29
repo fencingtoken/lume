@@ -14,6 +14,7 @@ use super::scope::{
 };
 use regex::Regex;
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::sync::OnceLock;
 
 const MAX_LOCATIONS: usize = 20;
@@ -256,26 +257,34 @@ pub struct Resolver<'a> {
 }
 
 fn dirname(path: &str) -> String {
-    match path.rfind('/') {
+    match path.rfind(['/', '\\']) {
         None => ".".to_string(),
         Some(0) => "/".to_string(),
+        Some(index) if index == 2 && path.as_bytes().get(1) == Some(&b':') => {
+            path[..=index].to_string()
+        }
         Some(index) => path[..index].to_string(),
     }
 }
 
 fn basename(path: &str) -> &str {
-    path.rsplit('/').next().unwrap_or(path)
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
 }
 
 fn root_for(roots: &[String], path: &str) -> Option<String> {
     let mut best: Option<String> = None;
     for raw in roots {
-        let root = if raw.len() > 1 && raw.ends_with('/') {
-            &raw[..raw.len() - 1]
-        } else {
+        let trimmed = raw.trim_end_matches(['/', '\\']);
+        let root = if trimmed.is_empty() {
             raw.as_str()
+        } else {
+            trimmed
         };
-        if path == root || path.starts_with(&format!("{}/", root)) {
+        let matches = path == root
+            || (path.starts_with(root)
+                && (root.ends_with(['/', '\\'])
+                    || path[root.len()..].starts_with(['/', '\\'])));
+        if matches {
             if best.as_ref().is_none_or(|b| root.len() > b.len()) {
                 best = Some(root.to_string());
             }
@@ -285,17 +294,21 @@ fn root_for(roots: &[String], path: &str) -> Option<String> {
 }
 
 pub fn guess_py_package(path: &str) -> String {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    let re = RE.get_or_init(|| {
-        Regex::new(r"/(?:site-packages|dist-packages|lib/python\d+(?:\.\d+)*|typeshed/stdlib)/(.+)$")
-            .expect("package regex")
-    });
-    let rest = re
-        .captures(path)
-        .and_then(|caps| caps.get(1))
-        .map(|m| m.as_str())
-        .unwrap_or_else(|| basename(path));
-    let first = rest.split('/').next().unwrap_or(rest);
+    let normalized = path.replace('\\', "/");
+    let rest = ["/site-packages/", "/dist-packages/", "/typeshed/stdlib/"]
+        .iter()
+        .find_map(|marker| normalized.rsplit_once(marker).map(|(_, rest)| rest.to_string()))
+        .or_else(|| {
+            static RE: OnceLock<Regex> = OnceLock::new();
+            let re = RE.get_or_init(|| {
+                Regex::new(r"/lib/python\d+(?:\.\d+)*/(.+)$").expect("package regex")
+            });
+            re.captures(&normalized)
+                .and_then(|caps| caps.get(1))
+                .map(|m| m.as_str().to_string())
+        })
+        .unwrap_or_else(|| basename(path).to_string());
+    let first = rest.split('/').next().unwrap_or(rest.as_str());
     let trimmed = first.strip_suffix(".pyi").or_else(|| first.strip_suffix(".py")).unwrap_or(first);
     trimmed.to_string()
 }
@@ -355,7 +368,17 @@ impl<'a> Resolver<'a> {
         }
         let root = root_for(&self.roots, path);
         let rel = match root {
-            Some(root) if path.len() > root.len() + 1 => path[root.len() + 1..].to_string(),
+            Some(root) => {
+                let rest = path
+                    .strip_prefix(&root)
+                    .unwrap_or(path)
+                    .trim_start_matches(['/', '\\']);
+                if rest.is_empty() {
+                    basename(path).to_string()
+                } else {
+                    rest.replace('\\', "/")
+                }
+            }
             _ => basename(path).to_string(),
         };
         format!("{}:{}", rel, line)
@@ -367,7 +390,14 @@ impl<'a> Resolver<'a> {
         let entry = resolution
             .path
             .clone()
-            .unwrap_or_else(|| format!("{}/__init__.py", resolution.dir.as_deref().unwrap_or("")));
+            .unwrap_or_else(|| {
+                let dir = resolution.dir.as_deref().unwrap_or("");
+                if dir.is_empty() {
+                    "__init__.py".to_string()
+                } else {
+                    Path::new(dir).join("__init__.py").to_string_lossy().into_owned()
+                }
+            });
         let external = self.is_external(&entry, Some(resolution.external));
         Some(ModRef {
             module: module.to_string(),
@@ -2804,7 +2834,7 @@ fn is_bare_annotation(expr: &str) -> bool {
 
 fn is_typing_path(path: &str) -> bool {
     matches!(
-        path.rsplit('/').next().unwrap_or(path),
+        path.rsplit(['/', '\\']).next().unwrap_or(path),
         "typing.py" | "typing.pyi" | "typing_extensions.py" | "typing_extensions.pyi"
     )
 }
@@ -3409,4 +3439,40 @@ fn parse_chain(source: &str) -> Option<Chain> {
         }
     }
     Some(Chain { head, steps })
+}
+
+#[cfg(test)]
+mod path_tests {
+    use super::*;
+
+    #[test]
+    fn path_helpers_accept_windows_and_posix_separators() {
+        let roots = vec![
+            r"C:\Users\me\proj".to_string(),
+            "/Users/me/proj".to_string(),
+        ];
+        assert_eq!(
+            root_for(&roots, r"C:\Users\me\proj\app\main.py").as_deref(),
+            Some(r"C:\Users\me\proj")
+        );
+        assert_eq!(
+            root_for(&roots, r"C:\Users\me\proj\app/main.py").as_deref(),
+            Some(r"C:\Users\me\proj")
+        );
+        assert_eq!(
+            root_for(&roots, "/Users/me/proj/app/main.py").as_deref(),
+            Some("/Users/me/proj")
+        );
+        assert_eq!(root_for(&roots, r"C:\Users\me\proj-other\main.py"), None);
+        assert_eq!(root_for(&["/".to_string()], "/a/b.py").as_deref(), Some("/"));
+        assert_eq!(basename(r"C:\Users\me\proj\app\main.py"), "main.py");
+        assert_eq!(basename("/Users/me/proj/app/main.py"), "main.py");
+        assert_eq!(dirname(r"C:\Users\me\proj\app\main.py"), r"C:\Users\me\proj\app");
+        assert_eq!(dirname(r"C:\main.py"), "C:\\");
+        assert_eq!(dirname("/main.py"), "/");
+        assert_eq!(guess_py_package(r"C:\venv\Lib\site-packages\pkg\mod.py"), "pkg");
+        assert_eq!(guess_py_package("/venv/lib/python3.12/site-packages/pkg/mod.py"), "pkg");
+        assert!(is_typing_path(r"C:\venv\Lib\site-packages\typing.py"));
+        assert!(is_typing_path("/venv/lib/python3.12/site-packages/typing.pyi"));
+    }
 }

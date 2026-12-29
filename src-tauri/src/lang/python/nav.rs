@@ -1297,14 +1297,14 @@ mod tests {
         // C3 order is Diamond, Left, Right, Root: Right overrides Root.shared.
         let shared = member("shared");
         let shared = one(&shared);
-        assert!(shared.path.ends_with("pkg/right.py"));
+        assert!(Path::new(&shared.path).ends_with("pkg/right.py"));
         assert_eq!((shared.owner.as_deref(), shared.line), (Some("Right"), 3));
         let root_only = member("root_only");
         let root_only = one(&root_only);
-        assert!(root_only.path.ends_with("pkg/root.py"));
+        assert!(Path::new(&root_only.path).ends_with("pkg/root.py"));
         assert_eq!((root_only.owner.as_deref(), root_only.line), (Some("Root"), 4));
         let left_only = member("left_only");
-        assert!(one(&left_only).path.ends_with("pkg/left.py"));
+        assert!(Path::new(&one(&left_only).path).ends_with("pkg/left.py"));
         assert!(member("missing").is_empty());
         let _ = fs::remove_dir_all(&root);
     }

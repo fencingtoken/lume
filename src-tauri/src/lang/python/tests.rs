@@ -35,6 +35,14 @@ fn path_str(path: &Path) -> String {
     path.to_string_lossy().to_string()
 }
 
+fn slash(path: &str) -> String {
+    path.replace('\\', "/")
+}
+
+fn path_key(path: &Path) -> String {
+    slash(&path_str(path))
+}
+
 fn at(text: &str, needle: &str, nth: usize, delta: usize) -> u32 {
     let mut index = 0usize;
     let mut found = None;
@@ -139,12 +147,12 @@ fn dataclass_field_through_parameter_and_import() {
     let text = "from .models import Config\n\ndef run(cfg: Config):\n    return cfg.retries\n";
     let file = write(&ws, "app/main.py", text);
     let field = first(&def(&ws, &file, text, at(text, "retries", 0, 0))).clone();
-    assert_eq!((path_str(Path::new(&field.path)), field.line, field.column, field.kind.as_str()),
-        (path_str(&models_path), 6, 5, "attribute"));
+    assert_eq!((slash(&field.path), field.line, field.column, field.kind.as_str()),
+        (path_key(&models_path), 6, 5, "attribute"));
     let hover = hov(&ws, &file, text, at(text, "retries", 0, 0)).unwrap();
     assert_eq!(hover.signature, "attribute retries: int = 3");
     let cls = first(&def(&ws, &file, text, at(text, "Config", 1, 0))).clone();
-    assert_eq!((path_str(Path::new(&cls.path)), cls.line), (path_str(&models_path), 4));
+    assert_eq!((slash(&cls.path), cls.line), (path_key(&models_path), 4));
     let from_import = first(&def(&ws, &file, text, at(text, "Config", 0, 0))).clone();
     assert_eq!(from_import.line, 4);
 }
@@ -196,7 +204,7 @@ fn reexport_constructor_return_annotation_and_optional() {
     for nth in 0..4 {
         let get = first(&def(&ws, &file, &text, at(&text, ".get", nth, 1))).clone();
         assert_eq!(
-            (get.path.rsplit('/').next().unwrap(), get.line, get.kind.as_str()),
+            (Path::new(&get.path).file_name().and_then(|name| name.to_str()).unwrap(), get.line, get.kind.as_str()),
             ("base.py", 20, "method"),
             "get #{}",
             nth
@@ -233,22 +241,22 @@ fn module_attribute_chains_os_path_and_sibling() {
     let file = write(&ws, "app/main.py", text);
     let join = first(&def(&ws, &file, text, at(text, "join", 0, 0))).clone();
     assert_eq!(
-        (join.path.ends_with("site-packages/posixpath.py"), join.line, join.detail.as_str()),
+        (Path::new(&join.path).ends_with("site-packages/posixpath.py"), join.line, join.detail.as_str()),
         (true, 71, ".venv/lib/python3.12/site-packages/posixpath.py:71")
     );
     let os = first(&def(&ws, &file, text, at(text, "os.path", 0, 0))).clone();
-    assert!(os.path.ends_with("site-packages/os.py"));
+    assert!(Path::new(&os.path).ends_with("site-packages/os.py"));
     assert_eq!(os.kind, "module");
     let helper = first(&def(&ws, &file, text, at(text, "helper", 0, 0))).clone();
-    assert!(helper.path.ends_with("app/sibling.py"));
+    assert!(Path::new(&helper.path).ends_with("app/sibling.py"));
     assert_eq!(helper.line, 3);
     let sibling = first(&def(&ws, &file, text, at(text, "sibling", 1, 0))).clone();
-    assert!(sibling.path.ends_with("app/sibling.py"));
+    assert!(Path::new(&sibling.path).ends_with("app/sibling.py"));
     assert_eq!(sibling.kind, "module");
     let thing = first(&def(&ws, &file, text, at(text, "thing", 0, 0))).clone();
     assert_eq!(thing.line, 9);
     let pkg = first(&def(&ws, &file, text, at(text, "sub as", 0, 0))).clone();
-    assert!(pkg.path.ends_with("pkg/sub.py"));
+    assert!(Path::new(&pkg.path).ends_with("pkg/sub.py"));
 }
 
 #[test]
@@ -283,7 +291,7 @@ fn iteration_unpacking_builtins_and_with_targets() {
     let file = write(&ws, "app/main.py", &text);
     for nth in 0..3 {
         let name = first(&def(&ws, &file, &text, at(&text, ".name", nth, 1))).clone();
-        assert!(name.path.ends_with("app/models.py"), "name #{}", nth);
+        assert!(Path::new(&name.path).ends_with("app/models.py"), "name #{}", nth);
         assert_eq!(name.line, 2, "name #{}", nth);
     }
     let query = first(&def(&ws, &file, &text, at(&text, "query", 0, 0))).clone();
@@ -350,13 +358,13 @@ fn star_imports_and_unknown_receiver_search_fallback() {
     let text = "from helpers import *\n\nrender()\nload_thing().refresh()\n";
     let file = write(&ws, "main.py", text);
     let render = first(&def(&ws, &file, text, at(text, "render", 0, 0))).clone();
-    assert!(render.path.ends_with("helpers.py"));
+    assert!(Path::new(&render.path).ends_with("helpers.py"));
     assert_eq!(render.line, 5);
     assert!(hov(&ws, &file, text, at(text, "refresh", 0, 0)).is_none());
     let refresh = def(&ws, &file, text, at(text, "refresh", 0, 0));
     assert!(refresh.approximate);
     assert!(!refresh.locations.is_empty());
-    assert!(refresh.locations[0].path.ends_with("lib/cache.py"));
+    assert!(Path::new(&refresh.locations[0].path).ends_with("lib/cache.py"));
     assert_eq!(refresh.locations[0].kind, "function");
     assert_eq!(refresh.locations[0].detail, "lib/cache.py:30");
 }
@@ -693,14 +701,14 @@ fn typing_cast_type_aliases_and_property_variants() {
     .join("\n");
     let file = write(&ws, "app/main.py", &text);
     let models = ws.join("app/models.py");
-    let models_str = path_str(&models);
+    let models_str = path_key(&models);
     let get = |needle: &str, nth: usize| {
         first(&def(&ws, &file, &text, at(&text, needle, nth, 1))).clone()
     };
     for nth in 0..7 {
         let found = get(".get", nth);
         assert_eq!(
-            (path_str(Path::new(&found.path)), found.kind.as_str(), found.line),
+            (slash(&found.path), found.kind.as_str(), found.line),
             (models_str.clone(), "method", 2),
             ".get #{}",
             nth
@@ -708,7 +716,7 @@ fn typing_cast_type_aliases_and_property_variants() {
     }
     let query = get("query", 0);
     assert_eq!(
-        (path_str(Path::new(&query.path)), query.kind.as_str(), query.line),
+        (slash(&query.path), query.kind.as_str(), query.line),
         (models_str.clone(), "method", 6)
     );
     let cached = first(&def(&ws, &file, &text, at(&text, "h.client", 0, 2))).clone();
@@ -779,8 +787,8 @@ fn return_inference_and_cross_file_initializers() {
     for nth in 0..6 {
         let found = first(&def(&ws, &file, &text, at(&text, ".get", nth, 1))).clone();
         assert_eq!(
-            (path_str(Path::new(&found.path)), found.kind.as_str(), found.line),
-            (path_str(&client_file), "method", 4),
+            (slash(&found.path), found.kind.as_str(), found.line),
+            (path_key(&client_file), "method", 4),
             ".get #{}",
             nth
         );
@@ -823,14 +831,14 @@ fn star_imports_respect_all_and_explicit_imports() {
     ]
     .join("\n");
     let file = write(&ws, "main.py", &text);
-    let models = path_str(&ws.join("pkg/models.py"));
+    let models = path_key(&ws.join("pkg/models.py"));
     let user = first(&def(&ws, &file, &text, at(&text, "User()", 0, 0))).clone();
-    assert_eq!((path_str(Path::new(&user.path)), user.line), (models.clone(), 1));
+    assert_eq!((slash(&user.path), user.line), (models.clone(), 1));
     assert!(!def(&ws, &file, &text, at(&text, "u.get", 0, 2)).approximate);
     let explicit = first(&def(&ws, &file, &text, at(&text, "Explicit()", 0, 0))).clone();
-    assert_eq!((path_str(Path::new(&explicit.path)), explicit.line), (models.clone(), 4));
+    assert_eq!((slash(&explicit.path), explicit.line), (models.clone(), 4));
     let run = first(&def(&ws, &file, &text, at(&text, "e.run", 0, 2))).clone();
-    assert_eq!((path_str(Path::new(&run.path)), run.line), (models, 5));
+    assert_eq!((slash(&run.path), run.line), (models, 5));
     // Hidden is not re-exported by `from pkg import *`: only the approximate
     // workspace declaration search may find it.
     let hidden = def(&ws, &file, &text, at(&text, "Hidden()", 0, 0));
@@ -886,18 +894,18 @@ fn cross_file_mro_and_generic_imports() {
     let file = write(&ws, "main.py", &text);
     let shared = first(&def(&ws, &file, &text, at(&text, "d.shared", 0, 2))).clone();
     assert_eq!(
-        (shared.path.ends_with("pkg/right.py"), shared.line, shared.kind.as_str()),
+        (Path::new(&shared.path).ends_with("pkg/right.py"), shared.line, shared.kind.as_str()),
         (true, line_of(right_src, "def shared"), "method")
     );
     let root_only = first(&def(&ws, &file, &text, at(&text, "d.root_only", 0, 2))).clone();
     assert_eq!(
-        (root_only.path.ends_with("pkg/root.py"), root_only.line),
+        (Path::new(&root_only.path).ends_with("pkg/root.py"), root_only.line),
         (true, line_of(root_src, "def root_only"))
     );
     for nth in 0..2 {
         let name = first(&def(&ws, &file, &text, at(&text, ".name", nth, 1))).clone();
         assert_eq!(
-            (name.path.ends_with("pkg/models.py"), name.line, name.kind.as_str()),
+            (Path::new(&name.path).ends_with("pkg/models.py"), name.line, name.kind.as_str()),
             (true, line_of(models_src, "name: str"), "attribute"),
             ".name #{}",
             nth
@@ -1270,8 +1278,8 @@ fn cross_file_typevar_typeddict_namedtuple_and_attribute_chain() {
     ]
     .join("\n");
     let file = write(&ws, "app/main.py", &text);
-    let models_path = path_str(&ws.join("app/models.py"));
-    let box_path = path_str(&ws.join("app/box.py"));
+    let models_path = path_key(&ws.join("app/models.py"));
+    let box_path = path_key(&ws.join("app/box.py"));
     let name_line = line_of(&models, "name: str");
     let greet_line = line_of(&models, "def greet");
     let level_line = line_of(&models, "level: int");
@@ -1293,7 +1301,7 @@ fn cross_file_typevar_typeddict_namedtuple_and_attribute_chain() {
         );
         let found = result.locations[0].clone();
         assert_eq!(
-            (path_str(Path::new(&found.path)), found.kind.as_str(), found.line),
+            (slash(&found.path), found.kind.as_str(), found.line),
             (path.to_string(), kind, line),
             "{needle} #{nth}"
         );
@@ -1461,11 +1469,11 @@ fn pydantic_like_models_module_chains_and_classmethods() {
     ]
     .join("\n");
     let file = write(&ws, "app.py", &text);
-    let main_path = path_str(&ws.join("pydantic/main.py"));
-    let fields_path = path_str(&ws.join("pydantic/fields.py"));
-    let enum_path = path_str(&ws.join("enum.py"));
-    let models_path = path_str(&ws.join("services/models.py"));
-    let schemas_path = path_str(&ws.join("libs/schemas.py"));
+    let main_path = path_key(&ws.join("pydantic/main.py"));
+    let fields_path = path_key(&ws.join("pydantic/fields.py"));
+    let enum_path = path_key(&ws.join("enum.py"));
+    let models_path = path_key(&ws.join("services/models.py"));
+    let schemas_path = path_key(&ws.join("libs/schemas.py"));
     let model_dump = line_of(&pydantic_main, "def model_dump");
     let model_validate = line_of(&pydantic_main, "def model_validate");
     let field_line = line_of(&pydantic_fields, "def Field");
@@ -1480,7 +1488,7 @@ fn pydantic_like_models_module_chains_and_classmethods() {
         assert!(!result.approximate, "{needle} fell back to approximate search");
         let found = &result.locations[0];
         assert_eq!(
-            (path_str(Path::new(&found.path)), found.kind.as_str(), found.line),
+            (slash(&found.path), found.kind.as_str(), found.line),
             (path.to_string(), kind, line),
             "{needle}"
         );
@@ -1563,8 +1571,8 @@ fn enum_members_iteration_and_custom_attributes() {
     ]
     .join("\n");
     let file = write(&ws, "main.py", &text);
-    let models_path = path_str(&ws.join("models.py"));
-    let enum_path = path_str(&ws.join("enum.py"));
+    let models_path = path_key(&ws.join("models.py"));
+    let enum_path = path_key(&ws.join("enum.py"));
     let value_line = line_of(&std::fs::read_to_string(ws.join("enum.py")).unwrap(), "def value");
     let name_line = line_of(&std::fs::read_to_string(ws.join("enum.py")).unwrap(), "def name");
     let check = |needle: &str, delta: usize, path: &str, line: u32, kind: &str| {
@@ -1577,7 +1585,7 @@ fn enum_members_iteration_and_custom_attributes() {
         assert!(!result.approximate, "{needle} fell back to approximate search");
         let found = &result.locations[0];
         assert_eq!(
-            (path_str(Path::new(&found.path)), found.kind.as_str(), found.line),
+            (slash(&found.path), found.kind.as_str(), found.line),
             (path.to_string(), kind, line),
             "{needle}"
         );
