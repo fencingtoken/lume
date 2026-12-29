@@ -996,6 +996,7 @@ impl<'a> S<'a> {
                     _ if self.is(i + 1, "<") && t.jsx == Jsx::Code && !self.is_reserved_word(i) => {
                         if let Some(c) = self.type_args(i + 1) {
                             self.type_ranges.push((i as u32 + 1, c as u32 + 1));
+                            self.mark_type_keys(i + 2, c);
                             i = c + 1;
                             continue;
                         }
@@ -1830,6 +1831,7 @@ impl<'a> S<'a> {
         let id = self.add(d, scope);
         let mut j = i + 2;
         let ts = self.new_scope(ScopeKind::Class, i, i, scope, id);
+        self.decls[id as usize].body_scope = ts;
         if self.is(j, "<") {
             let c = self.angle_close(j);
             self.type_params(j, ts);

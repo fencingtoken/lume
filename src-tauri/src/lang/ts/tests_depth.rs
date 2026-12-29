@@ -590,3 +590,170 @@ export function extract(t: PyTokens) {
         ["SettingsModal.tsx:977"]
     );
 }
+
+#[test]
+fn generic_call_return_substitution_hooks_and_component_props() {
+    let root = temp("generics");
+    put(
+        &root,
+        "hooks.ts",
+        r#"export interface User {
+  name: string;
+  age: number;
+}
+export interface Box<T> {
+  value: T;
+  get(): T;
+  map: () => T;
+}
+export function useRef<T>(initialValue: T | null): RefObject<T | null> { return null as any; }
+export interface RefObject<T> {
+  current: T | null;
+}
+export type SetStateAction<S> = S | ((prev: S) => S);
+export type Dispatch<A> = (value: A) => void;
+export function useState<S = undefined>(): [S | undefined, Dispatch<SetStateAction<S | undefined>>] { return null as any; }
+export function useState<S>(initialState: S | ((prev: S) => S)): [S, Dispatch<SetStateAction<S>>] { return null as any; }
+export function makeBox<T>(value: T): Box<T> { return null as any; }
+export function makePair<T>(value: T): [T, T] { return null as any; }
+export function memo<T>(factory: () => T, deps: unknown[]): T { return null as any; }
+export class Holder<T> { item: T; constructor(item: T) { this.item = item; } }
+export function Panel(props: { title: string; count: number }) { return props.title; }
+export type PanelProps = ComponentProps<typeof Panel>;
+export const Wrapped = forwardRef<HTMLDivElement, PanelProps>(function Wrapped({ title }) { return title; });
+export type WrappedProps = ComponentPropsWithRef<typeof Wrapped>;
+export const useHooks = (user: User) => {
+  const [state, setState] = useState<User>();
+  const ref = useRef<User>(null);
+  const box = makeBox<User>(user);
+  const [first, second] = makePair<User>(user);
+  const cached = memo<User>(() => user, []);
+  const holder: Holder<User> = new Holder<User>(user);
+  state.name;
+  ref.current?.name;
+  box.value.name;
+  box.get().name;
+  box.map().name;
+  first.name;
+  second.name;
+  cached.name;
+  holder.item.name;
+  const panel: PanelProps = { title: "t", count: 1 };
+  panel.title;
+  const wrapped: WrappedProps = { title: "t" };
+  wrapped.title;
+  const same = id<User>(user);
+  same.name;
+  const inferredHolder = new Holder<User>(user);
+  inferredHolder.item.name;
+  const wb: WrappedBox<User> = { item: user };
+  wb.item.name;
+  const ub: UserBox = { baseValue: user, extra: 1 };
+  ub.baseValue.name;
+  const dv: Derived<User> = { baseValue: user };
+  dv.baseValue.name;
+  const refs = useRef<(User | null)[]>([]);
+  refs.current[0]?.name;
+  const picked = pick<User>(user);
+  picked.name;
+};
+export function id<T>(value: T): T { return value; }
+export const pick = <T>(value: T): T => value;
+export type WrappedBox<T> = { item: T };
+export interface BaseBox<T> { baseValue: T; }
+export interface UserBox extends BaseBox<User> { extra: number; }
+export interface Derived<T> extends BaseBox<T> {}
+"#,
+    );
+    let want = vec![
+        ("state.name", 6, vec!["hooks.ts:2"]),
+        ("current?.name", 9, vec!["hooks.ts:2"]),
+        ("value.name", 6, vec!["hooks.ts:2"]),
+        ("get().name", 6, vec!["hooks.ts:2"]),
+        ("map().name", 6, vec!["hooks.ts:2"]),
+        ("first.name", 6, vec!["hooks.ts:2"]),
+        ("second.name", 7, vec!["hooks.ts:2"]),
+        ("cached.name", 7, vec!["hooks.ts:2"]),
+        ("holder.item.name", 12, vec!["hooks.ts:2"]),
+        ("panel.title", 6, vec!["hooks.ts:22"]),
+        ("wrapped.title", 8, vec!["hooks.ts:22"]),
+        ("same.name", 5, vec!["hooks.ts:2"]),
+        ("wb.item.name", 8, vec!["hooks.ts:2"]),
+        ("ub.baseValue.name", 13, vec!["hooks.ts:2"]),
+        ("dv.baseValue.name", 13, vec!["hooks.ts:2"]),
+        ("refs.current[0]?.name", 17, vec!["hooks.ts:2"]),
+        ("picked.name", 7, vec!["hooks.ts:2"]),
+    ];
+    for (needle, delta, expected) in want {
+        assert_eq!(
+            def_at(&root, "hooks.ts", needle, 0, delta)[..],
+            expected[..],
+            "{needle}"
+        );
+    }
+    assert_eq!(
+        def_at(&root, "hooks.ts", "item.name", 1, 5)[..],
+        ["hooks.ts:2"],
+        "new Holder<User>()"
+    );
+    put(
+        &root,
+        "inline-hooks.ts",
+        r#"export function useState<S = undefined>(): [S | undefined, S] { return null as any; }
+function usePoint() {
+  const [point, setPoint] = useState<{ x: number; y: number } | null>(null);
+  return point?.x;
+}
+"#,
+    );
+    assert_eq!(
+        def_at(&root, "inline-hooks.ts", "point?.x", 0, 7)[..],
+        ["inline-hooks.ts:3"]
+    );
+    put(
+        &root,
+        "memo.ts",
+        r#"export function Panel(props: { title: string; count: number }) { return null as any; }
+export const MemoPanel = memo(Panel);
+export type MemoProps = ComponentPropsWithoutRef<typeof MemoPanel>;
+export function useMemoPanel(p: MemoProps) { return p.title; }
+"#,
+    );
+    assert_eq!(
+        def_at(&root, "memo.ts", "p.title", 0, 2)[..],
+        ["memo.ts:1"]
+    );
+}
+
+#[test]
+fn discriminated_union_narrowing_in_switch_if_and_ternary() {
+    let root = temp("discriminant");
+    put(
+        &root,
+        "shapes.ts",
+        r#"type Shape =
+  | { kind: "circle"; radius: number }
+  | { kind: "square"; side: number };
+interface Box { kind: "box"; size: number }
+function area(shape: Shape) {
+  switch (shape.kind) {
+    case "circle": return shape.radius;
+    case "square": return shape.side;
+  }
+}
+function check(shape: Shape) {
+  if (shape.kind === "square") return shape.side;
+  return shape.kind === "circle" ? shape.radius : 0;
+}
+function both(shape: Shape | Box) {
+  if (shape.kind === "box") return shape.size;
+  return 0;
+}
+"#,
+    );
+    assert_eq!(def_at(&root, "shapes.ts", "shape.radius", 0, 6)[..], ["shapes.ts:2"]);
+    assert_eq!(def_at(&root, "shapes.ts", "shape.side", 0, 6)[..], ["shapes.ts:3"]);
+    assert_eq!(def_at(&root, "shapes.ts", "shape.side", 1, 6)[..], ["shapes.ts:3"]);
+    assert_eq!(def_at(&root, "shapes.ts", "shape.radius", 1, 6)[..], ["shapes.ts:2"]);
+    assert_eq!(def_at(&root, "shapes.ts", "shape.size", 0, 6)[..], ["shapes.ts:4"]);
+}
